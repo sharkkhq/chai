@@ -2008,9 +2008,14 @@ export function gc_collect(vm: *VmState)
 	end
 
 	vm.gc_collections += 1
+	local min_thresh: u64 = 1048576
+	if vm.max_memory > 0 and (vm.max_memory >> 1) < min_thresh then
+		min_thresh = vm.max_memory >> 1
+		if min_thresh < 65536 then min_thresh = 65536 end
+	end
 	local next_thresh = vm.bytes_used * 2
-	if next_thresh < 262144 then
-		next_thresh = 262144
+	if next_thresh < min_thresh then
+		next_thresh = min_thresh
 	end
 	vm.gc_threshold = next_thresh
 	vm.in_gc = 0
@@ -4045,7 +4050,7 @@ export function core_init(vm: *VmState, heap_ptr: *u8, heap_bytes: u64): i32
 	vm.hash_k0 = 0x0706050403020100
 	vm.hash_k1 = 0x0F0E0D0C0B0A0908
 
-	vm.gc_threshold = 262144
+	vm.gc_threshold = 1048576
 	vm.max_call_depth = 1000
 	vm.cur_exc = VAL_NONE
 	vm.status = STATUS_OK
