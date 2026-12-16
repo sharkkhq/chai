@@ -1503,6 +1503,27 @@ a = make_acc(10)
 for i in range(1, 51):
     last_a = a(i)
 print("jit_closure:", last_a)
+
+# 8. In-place dunder (__iadd__) & __delitem__ inside JITted functions
+class InplaceBox:
+    def __init__(self, v): self.v = v
+    def __add__(self, o): return InplaceBox(self.v + o)
+    def __iadd__(self, o): self.v += o * 10; return self
+def jit_iadd(c):
+    c += 2
+    return c.v
+for _ in range(25):
+    ri = jit_iadd(InplaceBox(1))
+
+class DelMap:
+    def __init__(self): self.d = {1: 2, 3: 4}
+    def __delitem__(self, k): del self.d[k]
+def jit_delitem(m):
+    del m[1]
+    return m.d
+for _ in range(25):
+    rd = jit_delitem(DelMap())
+print("jit_dunders:", ri, rd)
 """),
 ]
 

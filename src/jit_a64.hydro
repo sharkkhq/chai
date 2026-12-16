@@ -899,7 +899,8 @@ function _alloc_slab_block(vm: *core.VmState, nbytes: u64): *u8
 		vm.jit_slab_used = 0
 	end
 	if vm.jit_slab_used + aligned > vm.jit_slab_bytes then
-		// Bounded slab reset: invalidate all live code pointers and reuse slab cleanly
+		// NEVER overwrite active JIT machine code while JIT frames are on the C call stack!
+		if vm.jit_active > 0 then return 0 as *u8 end
 		core.core_jit_invalidate_all(vm)
 		vm.jit_slab_used = 0
 	end
@@ -1356,7 +1357,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	if (e.buf as u64) ~= 0 then core.raw_free(vm, e.buf as *u8) end
 	if (e.pc_off as u64) ~= 0 then core.raw_free(vm, e.pc_off as *u8) end
 	if (e.patches as u64) ~= 0 then core.raw_free(vm, e.patches as *u8) end
-	if code_ptr == 0 then co.jit_code = 1 end
+	if code_ptr == 0 and vm.jit_active == 0 then co.jit_code = 1 end
 	return code_ptr
 end
 

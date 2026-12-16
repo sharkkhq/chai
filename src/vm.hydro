@@ -7986,6 +7986,30 @@ export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u6
 		if not ok then return core.VAL_EXC end
 		return core.val_from_bool(not tr)
 	elseif op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR then
+		if core.val_obj_kind(lhs) == core.GC_INSTANCE then
+			local inst = core.val_as_gc(lhs) as *core.PyInstance
+			local idn = "" as *const u8
+			local idlen: u32 = 0
+			if op == comp.OP_INPLACE_ADD then idn = "__iadd__" as *const u8; idlen = 8
+			elseif op == comp.OP_INPLACE_SUB then idn = "__isub__" as *const u8; idlen = 8
+			elseif op == comp.OP_INPLACE_MUL then idn = "__imul__" as *const u8; idlen = 8
+			elseif op == comp.OP_INPLACE_TDIV then idn = "__itruediv__" as *const u8; idlen = 12
+			elseif op == comp.OP_INPLACE_FDIV then idn = "__ifloordiv__" as *const u8; idlen = 13
+			elseif op == comp.OP_INPLACE_MOD then idn = "__imod__" as *const u8; idlen = 8
+			elseif op == comp.OP_INPLACE_POW then idn = "__ipow__" as *const u8; idlen = 8
+			elseif op == comp.OP_INPLACE_LSH then idn = "__ilshift__" as *const u8; idlen = 11
+			elseif op == comp.OP_INPLACE_RSH then idn = "__irshift__" as *const u8; idlen = 11
+			elseif op == comp.OP_INPLACE_AND then idn = "__iand__" as *const u8; idlen = 8
+			elseif op == comp.OP_INPLACE_XOR then idn = "__ixor__" as *const u8; idlen = 8
+			elseif op == comp.OP_INPLACE_OR then idn = "__ior__" as *const u8; idlen = 7 end
+			if idlen > 0 then
+				local ifn, ok = _lookup_dunder(vm, inst.cls, idn, idlen)
+				if ok then
+					local r = _vm_call_sync_2(vm, ifn, lhs, rhs, 0)
+					if r ~= core.VAL_NOT_IMPL then return r end
+				end
+			end
+		end
 		local bop = (op - comp.OP_INPLACE_ADD) + comp.OP_ADD
 		return _do_binop(vm, bop, lhs, rhs, 0)
 	end
@@ -8131,6 +8155,13 @@ export function vm_jit_del_subscr(vm: *core.VmState, obj: u64, idx: u64): u64
 		while j + 1 < lst.len do lst.items[j as u64] = lst.items[(j + 1) as u64]; j += 1 end
 		lst.len -= 1
 		return 0
+	elseif core.val_obj_kind(obj) == core.GC_INSTANCE then
+		local inst = core.val_as_gc(obj) as *core.PyInstance
+		local df, ok = _lookup_dunder(vm, inst.cls, "__delitem__" as *const u8, 11)
+		if ok then
+			if _vm_call_sync_2(vm, df, obj, idx, 0) == core.VAL_EXC then return 1 end
+			return 0
+		end
 	end
 	core.vm_raise(vm, core.EXC_TYPE, "object does not support item deletion" as *const u8, 0)
 	return 1
@@ -8144,7 +8175,9 @@ function _vm_try_jit(vm: *core.VmState, fr: *core.CallFrame, entry_pc: u32): (i6
 		local _ = rt.call2(vm.jit_compile_fn, vm as u64, co as u64)
 	end
 	if co.jit_code <= 1 then return -2, 0 end
+	vm.jit_active += 1
 	local jst, jrv = jrt.jit_invoke(co.jit_code, vm as *u8, &vm.stack[fr.base as u64], co.consts, entry_pc as u64)
+	vm.jit_active -= 1
 	if jst > 0 then
 		fr.pc = (jst - 1) as u32
 		co.deopt_count += 1

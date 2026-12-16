@@ -590,7 +590,7 @@ export struct VmState
 	type_epoch:      u32
 	eq_depth:        u32
 	jit_rec_depth:   u32
-	pad_jit:         u32
+	jit_active:      u32
 	type_object:     *PyType
 	type_type:       *PyType
 	custom_hash_fn:  u64
