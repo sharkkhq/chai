@@ -155,6 +155,7 @@ export const STR_FLAG_INLINE:   u16 = 1
 export const STR_FLAG_INTERNED: u16 = 2
 export const STR_FLAG_HASHED:   u16 = 4
 export const STR_FLAG_EXTERNAL: u16 = 8
+export const DICT_FLAG_TYPE:    u16 = 1
 
 // ---- Iter Kinds (GcHdr.aux) ----
 export const ITER_LIST:      u32 = 1
@@ -398,16 +399,21 @@ export const NAT_ID_LEN: u32 = 2
 export const NAT_ID_ORD: u32 = 17
 
 export struct PyType
-	hdr:        GcHdr
-	name:       *PyStr
-	bases:      *PyTuple
-	mro:        *PyTuple
-	dict:       *PyDict
-	metaclass:  *PyType
-	inst_shape: u32
-	dict_shape: u32
-	exc_kind:   u32
-	builtin_id: u32
+	hdr:               GcHdr
+	name:              *PyStr
+	bases:             *PyTuple
+	mro:               *PyTuple
+	dict:              *PyDict
+	metaclass:         *PyType
+	inst_shape:        u32
+	dict_shape:        u32
+	exc_kind:          u32
+	builtin_id:        u32
+	cached_new:        u64
+	cached_init:       u64
+	cached_match_args: u64
+	cache_epoch:       u32
+	pad_tp:            u32
 end
 
 export struct BuiltinTypes
@@ -659,7 +665,7 @@ export struct VmState
 	gray_len:        u32
 	gray_cap:        u32
 	gray_overflow:   u32
-	pad_gc:          u32
+	has_del_types:   u32
 
 	// Weak string intern table & per-VM SipHash-1-3 key
 	intern_buckets:  **PyStr
@@ -1440,6 +1446,11 @@ function _gc_mark_obj(vm: *VmState, h: *GcHdr)
 	if h.mark ~= GC_WHITE then
 		return
 	end
+	local k = h.kind
+	if k == GC_STR or k == GC_BIGINT or k == GC_BYTES or k == GC_BYTEARRAY or k == GC_RANGE or k == GC_COMPLEX then
+		h.mark = GC_BLACK
+		return
+	end
 	h.mark = GC_GRAY
 	if vm.gray_len >= vm.gray_cap then
 		local ncap = vm.gray_cap * 2
@@ -1585,6 +1596,9 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 		_gc_mark_obj(vm, tp.mro as *GcHdr)
 		_gc_mark_obj(vm, tp.dict as *GcHdr)
 		_gc_mark_obj(vm, tp.metaclass as *GcHdr)
+		_gc_mark_val(vm, tp.cached_new)
+		_gc_mark_val(vm, tp.cached_init)
+		_gc_mark_val(vm, tp.cached_match_args)
 	elseif k == GC_INSTANCE then
 		local inst = h as *PyInstance
 		_gc_mark_obj(vm, inst.cls as *GcHdr)
@@ -1747,13 +1761,9 @@ function _gc_free_obj(vm: *VmState, h: *GcHdr)
 		if (d.indices as u64) ~= 0 then
 			raw_free(vm, d.indices as *u8)
 		end
-		if (d.entries as u64) ~= 0 then
-			raw_free(vm, d.entries as *u8)
-		end
 	elseif k == GC_SET or k == GC_FROZENSET then
 		local st = h as *PySet
 		if (st.indices as u64) ~= 0 then raw_free(vm, st.indices as *u8) end
-		if (st.entries as u64) ~= 0 then raw_free(vm, st.entries as *u8) end
 	elseif k == GC_BYTES or k == GC_BYTEARRAY then
 		local bs = h as *PyBytes
 		if (bs.data as u64) ~= 0 then raw_free(vm, bs.data) end
@@ -1946,23 +1956,25 @@ export function gc_collect(vm: *VmState)
 	end
 	_gc_drain_gray(vm)
 
-	// PEP 442 finalizer rescue: find unmarked GC_INSTANCEs with __del__ not yet finalized
-	local rescued = false
-	local fcur = vm.gc_objects
-	while (fcur as u64) ~= 0 do
-		if fcur.mark == GC_WHITE and fcur.kind == GC_INSTANCE and (fcur.flags & GC_FLAG_FINALIZED) == 0 then
-			local inst = fcur as *PyInstance
-			if (inst.cls as u64) ~= 0 and (inst.cls.hdr.flags & TP_FLAG_HAS_DEL) ~= 0 then
-				fcur.flags = fcur.flags | GC_FLAG_FINALIZED
-				_fin_push(vm, val_from_obj(fcur))
-				_gc_mark_obj(vm, fcur)
-				rescued = true
+	// PEP 442 finalizer rescue: skip full-heap scan when no class defines __del__!
+	if vm.has_del_types ~= 0 then
+		local rescued = false
+		local fcur = vm.gc_objects
+		while (fcur as u64) ~= 0 do
+			if fcur.mark == GC_WHITE and fcur.kind == GC_INSTANCE and (fcur.flags & GC_FLAG_FINALIZED) == 0 then
+				local inst = fcur as *PyInstance
+				if (inst.cls as u64) ~= 0 and (inst.cls.hdr.flags & TP_FLAG_HAS_DEL) ~= 0 then
+					fcur.flags = fcur.flags | GC_FLAG_FINALIZED
+					_fin_push(vm, val_from_obj(fcur))
+					_gc_mark_obj(vm, fcur)
+					rescued = true
+				end
 			end
+			fcur = fcur.next
 		end
-		fcur = fcur.next
-	end
-	if rescued then
-		_gc_drain_gray(vm)
+		if rescued then
+			_gc_drain_gray(vm)
+		end
 	end
 
 	// Weakref clearing pass (O(live weakrefs), never scans full heap)
@@ -2204,42 +2216,27 @@ export function str_alloc_raw(vm: *VmState, byte_len: u32, cp_len: u32, is_ascii
 	if byte_len == 0 and (vm.empty_str as u64) ~= 0 then return vm.empty_str end
 	local kind = STR_KIND_LATIN1
 	if is_ascii then kind = STR_KIND_ASCII end
-	if byte_len <= 48 then
-		local h = gc_alloc_uninit(vm, (sizeof(PyStr) as u64) + (byte_len as u64) + 1, GC_STR)
-		if (h as u64) == 0 then return 0 as *PyStr end
-		local s = h as *PyStr
-		s.hdr.aux = kind
-		s.hdr.flags = STR_FLAG_INLINE
-		s.len = cp_len
-		s.byte_len = byte_len
-		s.hash = 0
-		local dst = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
-		dst[byte_len as u64] = 0
-		s.data = dst
-		return s
-	end
-	local h = gc_alloc_uninit(vm, sizeof(PyStr) as u64, GC_STR)
+	local h = gc_alloc_uninit(vm, (sizeof(PyStr) as u64) + (byte_len as u64) + 1, GC_STR)
 	if (h as u64) == 0 then return 0 as *PyStr end
 	local s = h as *PyStr
 	s.hdr.aux = kind
-	s.hdr.flags = 0
+	s.hdr.flags = STR_FLAG_INLINE
 	s.len = cp_len
 	s.byte_len = byte_len
 	s.hash = 0
-	s.data = 0 as *u8
-	local rm = gc_root_mark(vm)
-	gc_root_push_obj(vm, h)
-	local buf = raw_alloc(vm, (byte_len as u64) + 1)
-	gc_root_restore(vm, rm)
-	if (buf as u64) == 0 then return 0 as *PyStr end
-	buf[byte_len as u64] = 0
-	s.data = buf
+	local dst = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
+	dst[byte_len as u64] = 0
+	s.data = dst
 	return s
 end
 
 export function str_new_bytes(vm: *VmState, ptr: *const u8, byte_len: u32): *PyStr
 	if byte_len == 0 and (vm.empty_str as u64) ~= 0 then
 		return vm.empty_str
+	end
+	if byte_len == 1 and ptr[0] < 128 and (vm.btypes as u64) ~= 0 then
+		local cached = vm.btypes.ascii_chars[ptr[0] as u64]
+		if (cached as u64) ~= 0 then return cached end
 	end
 	local kind = STR_KIND_ASCII
 	local i: u32 = 0
@@ -2254,41 +2251,22 @@ export function str_new_bytes(vm: *VmState, ptr: *const u8, byte_len: u32): *PyS
 	if kind ~= STR_KIND_ASCII then
 		cp_len = utf8_cp_len(ptr, byte_len)
 	end
-	if byte_len <= 48 then
-		local h = gc_alloc(vm, (sizeof(PyStr) as u64) + (byte_len as u64) + 1, GC_STR)
-		if (h as u64) == 0 then
-			return 0 as *PyStr
-		end
-		local s = h as *PyStr
-		s.hdr.aux = kind
-		s.hdr.flags = STR_FLAG_INLINE
-		s.len = cp_len
-		s.byte_len = byte_len
-		s.data = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
-		if byte_len > 0 then
-			mem.copy(s.data, ptr, byte_len as usize)
-		end
-		s.data[byte_len as u64] = 0
-		return s
-	end
-	local h = gc_alloc(vm, sizeof(PyStr) as u64, GC_STR)
+	local h = gc_alloc_uninit(vm, (sizeof(PyStr) as u64) + (byte_len as u64) + 1, GC_STR)
 	if (h as u64) == 0 then
 		return 0 as *PyStr
 	end
 	local s = h as *PyStr
 	s.hdr.aux = kind
+	s.hdr.flags = STR_FLAG_INLINE
 	s.len = cp_len
 	s.byte_len = byte_len
-	local rm = gc_root_mark(vm)
-	gc_root_push_obj(vm, h)
-	local buf = raw_alloc(vm, (byte_len as u64) + 1)
-	gc_root_restore(vm, rm)
-	if (buf as u64) == 0 then
-		return 0 as *PyStr
+	s.hash = 0
+	local dst = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
+	s.data = dst
+	if byte_len > 0 then
+		mem.copy(dst, ptr, byte_len as usize)
 	end
-	mem.copy(buf, ptr, byte_len as usize)
-	buf[byte_len as u64] = 0
-	s.data = buf
+	dst[byte_len as u64] = 0
 	return s
 end
 
@@ -2385,34 +2363,16 @@ export function str_concat(vm: *VmState, a: *PyStr, b: *PyStr): *PyStr
 	local rm = gc_root_mark(vm)
 	gc_root_push_obj(vm, a as *GcHdr)
 	gc_root_push_obj(vm, b as *GcHdr)
-	local s: *PyStr = 0 as *PyStr
-	if total <= 48 then
-		local h = gc_alloc_uninit(vm, (sizeof(PyStr) as u64) + (total as u64) + 1, GC_STR)
-		if (h as u64) == 0 then
-			gc_root_restore(vm, rm)
-			return 0 as *PyStr
-		end
-		s = h as *PyStr
-		s.hdr.flags = STR_FLAG_INLINE
-		s.hash = 0
-		s.data = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
-	else
-		local h = gc_alloc_uninit(vm, sizeof(PyStr) as u64, GC_STR)
-		if (h as u64) == 0 then
-			gc_root_restore(vm, rm)
-			return 0 as *PyStr
-		end
-		s = h as *PyStr
-		s.hash = 0
-		s.data = 0 as *u8
-		gc_root_push_obj(vm, h)
-		local buf = raw_alloc(vm, (total as u64) + 1)
-		if (buf as u64) == 0 then
-			gc_root_restore(vm, rm)
-			return 0 as *PyStr
-		end
-		s.data = buf
+	local h = gc_alloc_uninit(vm, (sizeof(PyStr) as u64) + (total as u64) + 1, GC_STR)
+	if (h as u64) == 0 then
+		gc_root_restore(vm, rm)
+		return 0 as *PyStr
 	end
+	local s = h as *PyStr
+	s.hdr.flags = STR_FLAG_INLINE
+	s.hash = 0
+	local dst = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
+	s.data = dst
 	if a.hdr.aux >= b.hdr.aux then
 		s.hdr.aux = a.hdr.aux
 	else
@@ -2420,11 +2380,11 @@ export function str_concat(vm: *VmState, a: *PyStr, b: *PyStr): *PyStr
 	end
 	s.len = a.len + b.len
 	s.byte_len = total
-	if a.byte_len == 1 then s.data[0] = a.data[0]
-	else mem.copy(s.data, a.data as *const u8, a.byte_len as usize) end
-	if b.byte_len == 1 then s.data[a.byte_len as u64] = b.data[0]
-	else mem.copy(((s.data as u64) + (a.byte_len as u64)) as *u8, b.data as *const u8, b.byte_len as usize) end
-	s.data[total as u64] = 0
+	if a.byte_len == 1 then dst[0] = a.data[0]
+	else mem.copy(dst, a.data as *const u8, a.byte_len as usize) end
+	if b.byte_len == 1 then dst[a.byte_len as u64] = b.data[0]
+	else mem.copy(((dst as u64) + (a.byte_len as u64)) as *u8, b.data as *const u8, b.byte_len as usize) end
+	dst[total as u64] = 0
 	gc_root_restore(vm, rm)
 	return s
 end
@@ -2997,17 +2957,15 @@ function _dict_resize(vm: *VmState, d: *PyDict, min_idx_cap: u32): bool
 	end
 	local rm = gc_root_mark(vm)
 	gc_root_push_obj(vm, d as *GcHdr)
-	local new_idx = raw_alloc(vm, (nidx as u64) * 4) as *i32
-	if (new_idx as u64) == 0 then
+	local idx_bytes = (nidx as u64) * 4
+	local ent_bytes = (nent as u64) * (sizeof(PyDictEntry) as u64)
+	local buf = raw_alloc(vm, idx_bytes + ent_bytes)
+	if (buf as u64) == 0 then
 		gc_root_restore(vm, rm)
 		return false
 	end
-	local new_ent = raw_alloc(vm, (nent as u64) * (sizeof(PyDictEntry) as u64)) as *PyDictEntry
-	if (new_ent as u64) == 0 then
-		raw_free(vm, new_idx as *u8)
-		gc_root_restore(vm, rm)
-		return false
-	end
+	local new_idx = buf as *i32
+	local new_ent = ((buf as u64) + idx_bytes) as *PyDictEntry
 	local i: u32 = 0
 	while i < nidx do
 		new_idx[i as u64] = DICT_EMPTY
@@ -3034,7 +2992,6 @@ function _dict_resize(vm: *VmState, d: *PyDict, min_idx_cap: u32): bool
 		i += 1
 	end
 	if (d.indices as u64) ~= 0 then raw_free(vm, d.indices as *u8) end
-	if (d.entries as u64) ~= 0 then raw_free(vm, d.entries as *u8) end
 	d.indices = new_idx
 	d.entries = new_ent
 	d.idx_cap = nidx
@@ -3059,7 +3016,7 @@ export function dict_get_hashed(vm: *VmState, d: *PyDict, key: u64, h: i64): (u6
 		end
 		if idx >= 0 then
 			local ent = &d.entries[idx as u64]
-			if ent.hash == h and val_key_eq(vm, ent.key, key) then
+			if ent.hash == h and (ent.key == key or val_eq(vm, ent.key, key)) then
 				return ent.val, true
 			end
 		end
@@ -3122,6 +3079,7 @@ export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h:
 			d.ent_len += 1
 			d.count += 1
 			if d.hdr.aux < 0xFFFFFFFF then d.hdr.aux += 1 end
+			if (d.hdr.flags & DICT_FLAG_TYPE) ~= 0 then vm.type_epoch += 1 end
 			return true
 		end
 		if idx == DICT_DUMMY then
@@ -3130,8 +3088,9 @@ export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h:
 			end
 		else
 			local ent = &d.entries[idx as u64]
-			if ent.hash == h and val_key_eq(vm, ent.key, key) then
+			if ent.hash == h and (ent.key == key or val_eq(vm, ent.key, key)) then
 				ent.val = val
+				if (d.hdr.flags & DICT_FLAG_TYPE) ~= 0 then vm.type_epoch += 1 end
 				return true
 			end
 		end
@@ -3178,12 +3137,13 @@ export function dict_del(vm: *VmState, d: *PyDict, key: u64): bool
 		end
 		if idx >= 0 then
 			local ent = &d.entries[idx as u64]
-			if ent.hash == h and val_key_eq(vm, ent.key, key) then
+			if ent.hash == h and (ent.key == key or val_eq(vm, ent.key, key)) then
 				d.indices[slot as u64] = DICT_DUMMY
 				ent.key = VAL_UNBOUND
 				ent.val = VAL_NONE
 				d.count -= 1
 				if d.hdr.aux < 0xFFFFFFFF then d.hdr.aux += 1 end
+				if (d.hdr.flags & DICT_FLAG_TYPE) ~= 0 then vm.type_epoch += 1 end
 				return true
 			end
 		end
@@ -3219,14 +3179,12 @@ function _set_resize(vm: *VmState, st: *PySet, min_idx_cap: u32): bool
 	if nent < 5 then nent = 5 end
 	local rm = gc_root_mark(vm)
 	gc_root_push_obj(vm, st as *GcHdr)
-	local new_idx = raw_alloc(vm, (nidx as u64) * 4) as *i32
-	if (new_idx as u64) == 0 then gc_root_restore(vm, rm); return false end
-	local new_ent = raw_alloc(vm, (nent as u64) * (sizeof(PySetEntry) as u64)) as *PySetEntry
-	if (new_ent as u64) == 0 then
-		raw_free(vm, new_idx as *u8)
-		gc_root_restore(vm, rm)
-		return false
-	end
+	local idx_bytes = (nidx as u64) * 4
+	local ent_bytes = (nent as u64) * (sizeof(PySetEntry) as u64)
+	local buf = raw_alloc(vm, idx_bytes + ent_bytes)
+	if (buf as u64) == 0 then gc_root_restore(vm, rm); return false end
+	local new_idx = buf as *i32
+	local new_ent = ((buf as u64) + idx_bytes) as *PySetEntry
 	local i: u32 = 0
 	while i < nidx do new_idx[i as u64] = DICT_EMPTY; i += 1 end
 	local mask = nidx - 1
@@ -3249,7 +3207,6 @@ function _set_resize(vm: *VmState, st: *PySet, min_idx_cap: u32): bool
 		i += 1
 	end
 	if (st.indices as u64) ~= 0 then raw_free(vm, st.indices as *u8) end
-	if (st.entries as u64) ~= 0 then raw_free(vm, st.entries as *u8) end
 	st.indices = new_idx
 	st.entries = new_ent
 	st.idx_cap = nidx
@@ -3270,7 +3227,7 @@ export function set_contains_hashed(vm: *VmState, st: *PySet, key: u64, h: i64):
 		if idx == DICT_EMPTY then return false end
 		if idx >= 0 then
 			local ent = &st.entries[idx as u64]
-			if ent.hash == h and val_key_eq(vm, ent.key, key) then return true end
+			if ent.hash == h and (ent.key == key or val_eq(vm, ent.key, key)) then return true end
 		end
 		perturb >>= 5
 		slot = ((slot * 5) + 1 + (perturb as u32)) & mask
@@ -3329,7 +3286,7 @@ export function set_add_hashed(vm: *VmState, st: *PySet, key: u64, h: i64): bool
 			if first_dummy < 0 then first_dummy = slot as i64 end
 		else
 			local ent = &st.entries[idx as u64]
-			if ent.hash == h and val_key_eq(vm, ent.key, key) then
+			if ent.hash == h and (ent.key == key or val_eq(vm, ent.key, key)) then
 				return true
 			end
 		end
@@ -3357,7 +3314,7 @@ export function set_remove(vm: *VmState, st: *PySet, key: u64): (bool, bool)
 		if idx == DICT_EMPTY then return false, true end
 		if idx >= 0 then
 			local ent = &st.entries[idx as u64]
-			if ent.hash == h and val_key_eq(vm, ent.key, key) then
+			if ent.hash == h and (ent.key == key or val_eq(vm, ent.key, key)) then
 				st.indices[slot as u64] = DICT_DUMMY
 				ent.key = VAL_UNBOUND
 				st.count -= 1
@@ -3760,14 +3717,49 @@ function _type_refresh_one(vm: *VmState, cls: *PyType)
 			local _, h7 = dict_get_str(vm, t.dict, str_intern(vm, "__get__" as *const u8, 7))
 			if h7 then flags = flags | TP_FLAG_NONDATA_DESC end
 			local _, h8 = dict_get_str(vm, t.dict, str_intern(vm, "__del__" as *const u8, 7))
-			if h8 then flags = flags | TP_FLAG_HAS_DEL end
+			if h8 then flags = flags | TP_FLAG_HAS_DEL; vm.has_del_types = 1 end
 		end
 		i += 1
 	end
 	cls.hdr.flags = flags
+	cls.cached_new = VAL_UNBOUND
+	cls.cached_init = VAL_UNBOUND
+	cls.cached_match_args = VAL_UNBOUND
+	if (vm.btypes as u64) ~= 0 then
+		local bt = vm.btypes
+		local j: u32 = 0
+		while j < m.len do
+			local t = val_as_gc(items[j as u64]) as *PyType
+			if (t.dict as u64) ~= 0 and t.dict.count > 0 then
+				if cls.cached_new == VAL_UNBOUND and t ~= vm.type_object and (bt.d_new as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.d_new)
+					if ok then cls.cached_new = v end
+				end
+				if cls.cached_init == VAL_UNBOUND and t ~= vm.type_object and (bt.d_init as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.d_init)
+					if ok then cls.cached_init = v end
+				end
+				if cls.cached_match_args == VAL_UNBOUND and (bt.d_match_args as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.d_match_args)
+					if ok then cls.cached_match_args = v end
+				end
+			end
+			j += 1
+		end
+		cls.cache_epoch = vm.type_epoch
+	else
+		cls.cache_epoch = 0
+	end
+end
+
+export function type_ensure_cache(vm: *VmState, cls: *PyType)
+	if cls.cache_epoch ~= vm.type_epoch then
+		_type_refresh_one(vm, cls)
+	end
 end
 
 export function type_refresh_flags(vm: *VmState, cls: *PyType)
+	vm.type_epoch += 1
 	_type_refresh_one(vm, cls)
 	// Propagate flag changes to all live subclasses whose MRO includes `cls`!
 	local cur = vm.gc_objects
@@ -3780,7 +3772,6 @@ export function type_refresh_flags(vm: *VmState, cls: *PyType)
 		end
 		cur = cur.next
 	end
-	vm.type_epoch += 1
 end
 
 export function type_new(vm: *VmState, name: *PyStr, bases: *PyTuple, ns: *PyDict): *PyType
@@ -3795,6 +3786,10 @@ export function type_new(vm: *VmState, name: *PyStr, bases: *PyTuple, ns: *PyDic
 	tp.name = name
 	tp.bases = bases
 	tp.dict = ns
+	if (ns as u64) ~= 0 then ns.hdr.flags = ns.hdr.flags | DICT_FLAG_TYPE end
+	tp.cached_new = VAL_UNBOUND
+	tp.cached_init = VAL_UNBOUND
+	tp.cached_match_args = VAL_UNBOUND
 	tp.metaclass = vm.type_type
 	tp.inst_shape = shape_new_root(vm)
 	tp.dict_shape = shape_new_root(vm)
@@ -4135,6 +4130,7 @@ export function core_init(vm: *VmState, heap_ptr: *u8, heap_bytes: u64): i32
 	if (dot_s as u64) ~= 0 then list_push(vm, vm.sys_path, val_from_str(dot_s)) end
 	vm.rng_s0 = 0x243F6A8885A308D3
 	vm.rng_s1 = 0x13198A2E03707344
+	vm.type_epoch = 1
 
 	// Bootstrap root `object` and `type` PyType singletons
 	local obj_name = str_intern(vm, "object" as *const u8, 6)

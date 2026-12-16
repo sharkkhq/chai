@@ -1027,7 +1027,9 @@ function _instantiate_type(vm: *core.VmState, tp: *core.PyType, cs: *CallSpec): 
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, tp as *core.GcHdr)
 	local obj_val = core.VAL_NONE
-	local new_fn, has_new = core.type_lookup_mro(vm, tp, vm.btypes.d_new)
+	core.type_ensure_cache(vm, tp)
+	local new_fn = tp.cached_new
+	local has_new = (new_fn ~= core.VAL_UNBOUND)
 	local is_obj_new = has_new and core.val_obj_kind(new_fn) == core.GC_NATIVE and (core.val_as_gc(new_fn) as *core.PyNative).native_id == NAT_OBJ_NEW
 	if has_new and not is_obj_new then
 		local npos = cs.pos_argc + 1
@@ -1064,8 +1066,10 @@ function _instantiate_type(vm: *core.VmState, tp: *core.PyType, cs: *CallSpec): 
 	// Call __init__(obj, *args, **kwargs) if obj is an instance of tp (zero-alloc stack fast path!)
 	if core.val_obj_kind(obj_val) == core.GC_INSTANCE then
 		local inst = core.val_as_gc(obj_val) as *core.PyInstance
-		if core.type_issubclass(inst.cls, tp) then
-			local init_fn, has_init = core.type_lookup_mro(vm, inst.cls, vm.btypes.d_init)
+		if inst.cls == tp or core.type_issubclass(inst.cls, tp) then
+			core.type_ensure_cache(vm, inst.cls)
+			local init_fn = inst.cls.cached_init
+			local has_init = (init_fn ~= core.VAL_UNBOUND)
 			local is_noop = has_init and core.val_obj_kind(init_fn) == core.GC_NATIVE and (core.val_as_gc(init_fn) as *core.PyNative).native_id == NAT_NOOP_INIT
 			if has_init and not is_noop then
 				local init_ret = core.VAL_UNBOUND
@@ -9734,8 +9738,9 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			local out_v = core.VAL_UNBOUND
 			if core.val_obj_kind(sv) == core.GC_INSTANCE then
 				local inst = core.val_as_gc(sv) as *core.PyInstance
-				local ma, has_ma = core.type_lookup_mro(vm, inst.cls, vm.btypes.d_match_args)
-				if not has_ma or core.val_obj_kind(ma) ~= core.GC_TUPLE then
+				core.type_ensure_cache(vm, inst.cls)
+				local ma = inst.cls.cached_match_args
+				if ma == core.VAL_UNBOUND or core.val_obj_kind(ma) ~= core.GC_TUPLE then
 					core.vm_raise(vm, core.EXC_TYPE, "class accepts 0 positional sub-patterns" as *const u8, line)
 					exc_hit = true
 				else
@@ -11065,8 +11070,9 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 		local out_v = core.VAL_UNBOUND
 		if core.val_obj_kind(sv) == core.GC_INSTANCE then
 			local inst = core.val_as_gc(sv) as *core.PyInstance
-			local ma, has_ma = core.type_lookup_mro(vm, inst.cls, vm.btypes.d_match_args)
-			if not has_ma or core.val_obj_kind(ma) ~= core.GC_TUPLE then
+			core.type_ensure_cache(vm, inst.cls)
+			local ma = inst.cls.cached_match_args
+			if ma == core.VAL_UNBOUND or core.val_obj_kind(ma) ~= core.GC_TUPLE then
 				core.vm_raise(vm, core.EXC_TYPE, "class accepts 0 positional sub-patterns" as *const u8, line); return 1
 			end
 			local mt = core.val_as_gc(ma) as *core.PyTuple
