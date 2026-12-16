@@ -7316,8 +7316,8 @@ _hstr_6326:
 end
 // @hydro-provenance v1
 // @hydro-tool ver=0.1.0 commit=dev blake3=e2fd94b9bb23d66e4dca7fef99d646556e421ae7c63da8b9ae5be4d861ae1d8b target=portable
-// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=81549f4b668632c66cfdebb6e8f08ca384e4aaf20223d207bc17be865cefa226
-// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=87bbd01418f29c8d194a85612ff9fa67cca04b15722c873657b23b9e0e9f9715
+// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=bd154487bfa5e3331c8c91cbe2cd1b17e4b25a58ac0fd83815317cd9a55c9605
+// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=485e34b07bc616b217e236f652ca684fa8869725eefb09011faeb45b5b6f6493
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=5e55dd5907e0162cc6901c25aefe41d007fdd4a3e2ec2602ceb31940fe9483bd
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43

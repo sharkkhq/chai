@@ -2673,6 +2673,11 @@ export function val_hash(vm: *VmState, v: u64): (i64, bool)
 			return ptr_h, true
 		end
 	end
+	if (v & TAG_MASK) == TAG_INTERNAL then
+		local ptr_h = ((v & PTR_MASK) >> 4) as i64
+		if ptr_h == -1 then ptr_h = -2 end
+		return ptr_h, true
+	end
 	return 0, false
 end
 

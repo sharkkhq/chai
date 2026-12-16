@@ -1871,6 +1871,63 @@ with tempfile.TemporaryDirectory(prefix="chai_venv_") as vd:
     sys.path.pop(0)
     print("venv_meta:", has_cfg, has_act, ver)
 """),
+
+    ("m9_ecosystem_parity", r"""
+import abc, collections, collections.abc, inspect, re, struct, typing, urllib.parse
+
+# 1. Builtin subclassing with super().__new__ & super().__repr__ (MarkupSafe pattern)
+class Markup(str):
+    def __new__(cls, obj=""):
+        return super().__new__(cls, obj)
+    def __repr__(self):
+        return f"Markup({super().__repr__()})"
+m = Markup("a<b>c")
+print("markup:", str(m), repr(m), m.rsplit("b", 1), "foo_1".isidentifier(), "1foo".isidentifier())
+
+# 2. __iter__ returning generator + custom __next__ + del lst[slice] + list.remove (Jinja2 pattern)
+class Stream:
+    def __init__(self, xs): self._xs = list(xs); self._i = 0
+    def __iter__(self):
+        for x in self._xs: yield x * 10
+    def __next__(self):
+        if self._i >= len(self._xs): raise StopIteration
+        v = self._xs[self._i]; self._i += 1; return v
+st = Stream([1, 2, 3])
+print("iter_gen:", list(st), next(st), next(st))
+buf = [10, 20, 30, 40, 50]
+del buf[1:3]
+buf.remove(40)
+print("del_slice:", buf)
+
+# 3. Multi-arg set.union / difference / intersection
+print("sets_multi:", sorted({1}.union([2], {3, 4})), sorted({1, 2, 3, 4}.difference([2], {4})))
+
+# 4. exec(code, globs, locs) + code.co_filename
+g = {"k": 5}; l = {}
+exec("def fn(x): return x + k\nout = fn(7)", g, l)
+print("exec_locs:", l["out"], "out" in g, l["fn"].__code__.co_name)
+
+# 5. int.from_bytes / to_bytes / bit_length & bytes.maketrans / translate
+print("int_bytes:", int.from_bytes(b"\x01\x02", byteorder="big"), (258).to_bytes(2, "big"), (255).bit_length())
+btbl = bytes.maketrans(b"abc", b"XYZ")
+print("btrans:", b"a1b2c3".translate(btbl, b"123"))
+
+# 6. ABCMeta.register + typing.NamedTuple + re.VERBOSE named groups + urllib.parse + struct.Struct
+print("abc_reg:", isinstance({}, collections.abc.Mapping), isinstance("hi", collections.abc.Hashable))
+class Pt(typing.NamedTuple):
+    x: int
+    y: int = 10
+pt = Pt(x=3)
+print("namedtup:", pt.x, pt.y, pt[0], pt[1])
+rx = re.compile(r'''
+    (?P<maj>\d+)  # major
+    \.
+    (?P<min>\d+)  # minor
+''', re.VERBOSE)
+mm = rx.search("v3.12")
+print("re_v:", mm.group("maj"), mm.group("min"), mm.groupdict())
+print("url:", urllib.parse.quote("a b/c"), urllib.parse.unquote("a%20b/c"), struct.Struct("<HH").unpack(struct.Struct("<HH").pack(7, 9)))
+"""),
 ]
 
 
