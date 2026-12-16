@@ -86,23 +86,6 @@ export const OP_ASSERT:       u32 = 61  // iABC:  if not truthy(R[A]) raise Asse
 export const OP_EXC_MATCH:    u32 = 62  // iABC:  R[A] = exc_matches(R[B], R[C])
 export const OP_POP_EXCEPT:   u32 = 63  // iABC:  pop active exception on frame
 
-// ---- Instruction Encoding Helpers ----
-export function enc_abc(op: u32, a: u32, b: u32, c: u32): u32
-	return (op & 0xFF) | ((a & 0xFF) << 8) | ((b & 0xFF) << 16) | ((c & 0xFF) << 24)
-end
-
-export function enc_abx(op: u32, a: u32, bx: u32): u32
-	return (op & 0xFF) | ((a & 0xFF) << 8) | ((bx & 0xFFFF) << 16)
-end
-
-export function enc_asbx(op: u32, a: u32, sbx: i32): u32
-	return (op & 0xFF) | ((a & 0xFF) << 8) | (((sbx as u32) & 0xFFFF) << 16)
-end
-
-export function enc_sj(op: u32, sj: i32): u32
-	return (op & 0xFF) | (((sj as u32) & 0xFFFFFF) << 8)
-end
-
 // ---- Scope Variable Kinds ----
 const VAR_LOCAL:    u32 = 1
 const VAR_CELL:     u32 = 2
@@ -174,6 +157,23 @@ struct Compiler
 end
 
 region text
+
+// ---- Instruction Encoding Helpers ----
+export function enc_abc(op: u32, a: u32, b: u32, c: u32): u32
+	return (op & 0xFF) | ((a & 0xFF) << 8) | ((b & 0xFF) << 16) | ((c & 0xFF) << 24)
+end
+
+export function enc_abx(op: u32, a: u32, bx: u32): u32
+	return (op & 0xFF) | ((a & 0xFF) << 8) | ((bx & 0xFFFF) << 16)
+end
+
+export function enc_asbx(op: u32, a: u32, sbx: i32): u32
+	return (op & 0xFF) | ((a & 0xFF) << 8) | (((sbx as u32) & 0xFFFF) << 16)
+end
+
+export function enc_sj(op: u32, sj: i32): u32
+	return (op & 0xFF) | (((sj as u32) & 0xFFFFFF) << 8)
+end
 
 // ============================================================================
 // 2. Compiler Buffer Management
@@ -1399,11 +1399,25 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 					_compile_store_name(c, hn.str_val, exc_r, hn.line)
 				end
 				_compile_stmt(c, hn.b)
-				// Python 3 deletes `except E as e:` variable at end of handler
+				// Python 3 deletes `except E as e:` variable at end of handler (quiet if user already deleted it)
 				if (hn.str_val as u64) ~= 0 then
-					local ur = _alloc_reg(c)
-					_emit(c, enc_abc(OP_LOAD_UNBOUND, ur, 0, 0), hn.line)
-					_compile_store_name(c, hn.str_val, ur, hn.line)
+					if c.is_module == 0 then
+						local eidx = _sym_find(c, hn.str_val)
+						if eidx >= 0 then
+							local es = &c.syms[eidx as u64]
+							if es.kind == VAR_LOCAL then
+								_emit(c, enc_abc(OP_LOAD_UNBOUND, es.slot, 0, 0), hn.line)
+							elseif es.kind == VAR_CELL or es.kind == VAR_FREE then
+								_emit(c, enc_abc(OP_DEL_DEREF, 0, es.slot, 0), hn.line)
+							else
+								_emit(c, enc_abx(OP_DEL_GLOBAL, 1, _add_name(c, hn.str_val)), hn.line)
+							end
+						else
+							_emit(c, enc_abx(OP_DEL_GLOBAL, 1, _add_name(c, hn.str_val)), hn.line)
+						end
+					else
+						_emit(c, enc_abx(OP_DEL_GLOBAL, 1, _add_name(c, hn.str_val)), hn.line)
+					end
 				end
 				_emit(c, enc_abc(OP_POP_EXCEPT, 0, 0, 0), hn.line)
 				local j_exit = _emit(c, enc_sj(OP_JMP, 0), hn.line)

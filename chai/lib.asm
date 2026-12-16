@@ -1,0 +1,102 @@
+// chai/lib.asm — Chai Python 3 Runtime Public Embedding API
+// Zero-byte-on-import (`region rodata` + `region text`) with zero-byte `alias` exports.
+// Freestanding, OS-agnostic, zero libc, zero mutable global state.
+//
+// hydro: const CHAI_VM_SIZE: u64 = 768
+// hydro: const CHAI_STATUS_OK: i32 = 0
+// hydro: const CHAI_STATUS_SYNTAX_ERR: i32 = 1
+// hydro: const CHAI_STATUS_RUNTIME_ERR: i32 = 2
+// hydro: const CHAI_STATUS_FUEL: i32 = 3
+// hydro: const CHAI_STATUS_OOM: i32 = 4
+//
+// hydro: function chai_init(vm: *u8, heap_ptr: *u8, heap_bytes: u64): i32
+// hydro: function chai_eval(vm: *u8, src_ptr: *const u8, src_len: u64, disasm_only: u32): (u64, i32)
+// hydro: function chai_destroy(vm: *u8)
+// hydro: function chai_set_host_ctx(vm: *u8, ctx: u64)
+// hydro: function chai_set_page_hooks(vm: *u8, alloc_fn: u64, free_fn: u64)
+// hydro: function chai_set_write_hooks(vm: *u8, write_fn: u64, write_err_fn: u64)
+// hydro: function chai_set_output(vm: *u8, buf: *u8, cap: u64)
+// hydro: function chai_get_output_len(vm: *const u8): u64
+// hydro: function chai_set_fuel(vm: *u8, fuel_limit: u64)
+// hydro: function chai_set_max_memory(vm: *u8, max_bytes: u64)
+// hydro: function chai_set_hash_seed(vm: *u8, k0: u64, k1: u64)
+// hydro: function chai_gc_collect(vm: *u8)
+// hydro: function chai_format_exception(vm: *u8, dst: *u8, cap: u64): u64
+
+module_version 1, 0, 0
+
+import "std/mem.asm" as mem
+import "std/fmt_float.asm" as fmtf
+import "chai/rt.asm" as rt
+import "chai/core.asm" as core
+import "chai/lexer.asm" as lex
+import "chai/parser.asm" as par
+import "chai/comp.asm" as comp
+import "chai/vm.asm" as vm
+
+CHAI_VM_SIZE            = 768
+CHAI_STATUS_OK          = 0
+CHAI_STATUS_SYNTAX_ERR  = 1
+CHAI_STATUS_RUNTIME_ERR = 2
+CHAI_STATUS_FUEL        = 3
+CHAI_STATUS_OOM         = 4
+
+alias chai_eval             = vm.vm_eval
+alias chai_format_exception = vm.vm_format_exception
+alias chai_destroy          = core.core_destroy
+alias chai_set_host_ctx     = core.core_set_host_ctx
+alias chai_set_page_hooks   = core.core_set_page_hooks
+alias chai_set_write_hooks  = core.core_set_write_hooks
+alias chai_set_output       = core.core_set_output
+alias chai_get_output_len   = core.core_get_output_len
+alias chai_set_fuel         = core.core_set_fuel
+alias chai_set_max_memory   = core.core_set_max_memory
+alias chai_set_hash_seed    = core.core_set_hash_seed
+alias chai_gc_collect       = core.gc_collect
+
+contract chai_init
+	inputs    abi.arg0, abi.arg1, abi.arg2
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+
+region rodata
+	emit vm.rodata
+	emit comp.rodata
+	emit par.rodata
+	emit lex.rodata
+	emit core.rodata
+	emit rt.rodata
+end
+
+region text
+
+align 4
+chai_init:
+	do
+		let vm_p @ abi.s0
+		let a0 @ abi.arg0, r0 @ abi.ret0
+		frame save abi.lr, abi.s0, align 16
+			vm_p := a0
+			invoke core.core_init
+			if r0 ~= 0 then
+				goto .done
+			end
+			a0 := vm_p
+			invoke vm.vm_init_builtins
+			r0 = 0
+		.done:
+		end
+		ret
+	end
+
+	emit vm.text
+	emit comp.text
+	emit par.text
+	emit lex.text
+	emit core.text
+	emit rt.text
+	emit fmtf.text
+	emit mem.text
+end

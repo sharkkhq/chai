@@ -1,0 +1,454 @@
+#!/usr/bin/env python3
+"""Differential conformance test suite comparing Chai byte-for-byte against host CPython 3."""
+
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+
+TESTS = [
+    ("arith_basic", """
+print(1 + 2, 10 - 3, 6 * 7, 7 / 2)
+print(7 // 2, 7 % 2)
+print(-7 // 2, -7 % 2)
+print(7 // -2, 7 % -2)
+print(-7 // -2, -7 % -2)
+print(2 ** 3 ** 2, -2 ** 2, 2 ** 0, 0 ** 0)
+print(1 << 10, 1024 >> 3, 0xFF & 0x0F, 0xF0 | 0x0F, 0xFF ^ 0xAA, ~0, ~42)
+print(divmod(-7, 2), divmod(7, -2), pow(2, 10, 1000))
+print(abs(-42), abs(-3.5), round(2.5), round(3.5), round(-2.5))
+"""),
+
+    ("floats_and_nan", """
+print(0.1, 1.0, -0.0, 0.5 + 0.25, 1.5 * 2)
+print(-7.0 // 2.0, -7.0 % 2.0, 7.0 // -2.0, 7.0 % -2.0)
+print(-0.0 == 0.0, -0.0 == 0, 0 == False, 1 == 1.0, 1 == True, True == 1.0)
+print(True is 1, False is 0, None is None)
+nan = float('nan')
+print(nan == nan, nan != nan, nan < 1, nan > 1, nan <= 1, nan >= 1)
+print(nan in [nan], bool(nan), bool(-0.0), bool(0.0))
+inf = float('inf')
+ninf = float('-inf')
+print(inf, ninf, inf > 1000000, ninf < -1000000)
+"""),
+
+    ("int_bases_and_conv", """
+print(0xff, 0o77, 0b101010, 1_000_000)
+print(int("42"), int(" -123 "), int("ff", 16), int("0b1011", 0))
+print(hex(255), hex(-16), bin(42), oct(63))
+print(float("3.14"), float("-2.5e2"), int(3.9), int(-3.9))
+print(bool(0), bool(1), bool(""), bool("a"), bool([]), bool([0]), bool({}), bool({1: 2}))
+"""),
+
+    ("control_flow_and_indent", """
+def classify(n):
+    if n < 0:
+        return "neg"
+    elif n == 0:
+        return "zero"
+    elif n < 10:
+        return "small"
+    else:
+        return "big"
+
+print([classify(x) for x in [-5, 0, 3, 42]])
+
+# while/else and for/else with break & normal completion
+res = []
+i = 0
+while i < 5:
+    i += 1
+    if i == 3:
+        continue
+    res.append(i)
+else:
+    res.append(99)
+print(res)
+
+for x in range(5):
+    if x == 2:
+        break
+else:
+    print("should not print")
+print("after break", x)
+
+for y in range(3):
+    pass
+else:
+    print("for-else ran", y)
+
+# Implicit line joining & single-line suites
+total = (1 +
+         2 +
+         3)
+if total == 6: a = 10; b = 20
+print(total, a, b)
+"""),
+
+    ("bool_short_circuit_and_ternary", """
+log = []
+def f(name, val):
+    log.append(name)
+    return val
+
+print(f("a", 0) and f("b", 1))
+print(f("c", 2) and f("d", 3))
+print(f("e", 4) or f("f", 5))
+print(f("g", 0) or f("h", 6))
+print(log)
+print("yes" if 2 + 2 == 4 else "no")
+print("yes" if 0 else "no")
+"""),
+
+    ("chained_cmp_assign_eval_order", """
+log = []
+def rec(tag, val):
+    log.append(tag)
+    return val
+
+# Chained comparison evaluates middle operand ONCE and short-circuits
+print(rec("a", 1) < rec("b", 2) < rec("c", 3))
+print(log)
+log.clear()
+print(rec("a", 5) < rec("b", 2) < rec("c", 3))
+print(log)
+
+# Chained assignment evaluates RHS once, assigns left-to-right
+log.clear()
+arr = [0, 0, 0]
+def idx(tag, i):
+    log.append(tag)
+    return i
+
+arr[idx("L1", 0)] = arr[idx("L2", 1)] = rec("RHS", 77)
+print(arr, log)
+
+# Augmented assignment evaluates target index ONCE
+log.clear()
+arr[idx("AUG", 2)] += 5
+print(arr, log)
+"""),
+
+    ("unpacking_and_swap", """
+a, b = 10, 20
+a, b = b, a
+print(a, b)
+x, (y, z) = [1, (2, 3)]
+print(x, y, z)
+pairs = [(1, "a"), (2, "b"), (3, "c")]
+out = []
+for k, v in pairs:
+    out.append(v + str(k))
+print(out)
+"""),
+
+    ("functions_defaults_varargs_recursion", """
+def fib(n):
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+print(fib(15))
+
+def greet(who, punct="!", times=1):
+    return (who + punct) * times
+print(greet("hi"), greet("hi", "?"), greet("yo", ".", 3))
+
+# Default evaluated ONCE at def time
+def accum(v, box=[]):
+    box.append(v)
+    return box
+print(accum(1))
+print(accum(2))
+
+# *args varargs
+def collect(first, *rest):
+    return (first, rest)
+print(collect(1), collect(1, 2, 3, 4))
+
+# Lambdas
+sq = lambda x: x * x
+add = lambda a, b=10: a + b
+print(sq(9), add(5), add(5, 7))
+"""),
+
+    ("closures_nonlocal_global", """
+def make_counter(start):
+    n = start
+    def inc(step=1):
+        nonlocal n
+        n += step
+        return n
+    return inc
+
+c1 = make_counter(10)
+c2 = make_counter(100)
+print(c1(), c1(5), c2(), c1())
+
+# 3-level nested closure
+def outer(x):
+    def mid(y):
+        def inner(z):
+            return x * 100 + y * 10 + z
+        return inner
+    return mid
+print(outer(3)(4)(5))
+
+# global mutation
+G = 1
+def bump():
+    global G
+    G += 41
+bump()
+print(G)
+"""),
+
+    ("lists_and_slices", """
+a = [10, 20, 30, 40, 50]
+print(a[0], a[-1], a[1:4], a[:3], a[2:], a[::2], a[::-1], a[4:1:-1])
+a.append(60)
+print(a.pop(), a.pop(1), a)
+a.insert(1, 99)
+a.extend([1, 2])
+print(a, a.index(99), a.count(1))
+b = a.copy()
+b.sort()
+print("sorted:", b)
+b.reverse()
+print("rev:", b)
+del b[0]
+print("del0:", b, [1, 2] + [3, 4], [7, 8] * 3)
+print([1, 2] < [1, 3], [1, 2] < [1, 2, 0], [1, 2] == [1, 2])
+"""),
+
+    ("tuples_and_ranges", """
+t = (1, 2, 3, 2)
+print((), (42,), t, t[1:-1], t[::-1], t.count(2), t.index(3), (1,) + (2, 3))
+r = range(2, 12, 3)
+print(r, len(r), list(r), list(reversed(r)), 5 in r, 6 in r, r[2], r[-1])
+r2 = range(10, 0, -2)
+print(list(r2), 4 in r2, 3 in r2, len(r2))
+print(range(0, 5) == range(0, 5), range(0, 0) == range(5, 5))
+"""),
+
+    ("dicts_pep412_and_methods", """
+d = {"b": 2, "a": 1, "c": 3}
+print(d, len(d), "a" in d, "z" not in d)
+print(list(d.keys()), list(d.values()), list(d.items()))
+print(d.get("a"), d.get("missing"), d.get("missing", 99))
+print(d.pop("a"), d.pop("missing", -1), d)
+d["d"] = 4
+d2 = d.copy()
+d2.update({"e": 5, "b": 20})
+print(d, d2)
+
+# Numeric key equivalence preserves original key
+nd = {}
+nd[1] = "int"
+nd[1.0] = "float"
+nd[True] = "bool"
+print(len(nd), nd[1], nd[1.0], nd[True], list(nd.keys()))
+
+# Resize + delete stress preserving insertion order
+big = {}
+for i in range(120):
+    big[i] = i * i
+for i in range(0, 120, 2):
+    del big[i]
+print(len(big), big[1], big[119], list(big.keys())[:5])
+"""),
+
+    ("strings_and_methods", """
+s = "Hello, " "World!"
+print(s, len(s), s[0], s[-1], s[7:12], s[::-1])
+print(s.upper(), s.lower(), "  hi\\t\\n ".strip())
+print("a,b,c".split(","), "  one   two\\tthree ".split())
+print("-".join(["x", "y", "z"]))
+print("banana".replace("a", "o"), "banana".find("na"), "banana".count("na"))
+print("hello".startswith("he"), "hello".endswith("lo"))
+print("12345".isdigit(), "12a".isdigit(), "abc".isalpha(), "ab1".isalpha())
+print("lo" in "hello", "xy" not in "hello", "ab" * 3)
+print(ord("A"), chr(65), repr("a'b"), repr("hi\\n"))
+print(r"raw\\nstr")
+multi = \"\"\"line1
+line2\"\"\"
+print(multi)
+"""),
+
+    ("comprehensions_and_builtins", """
+print([x * x for x in range(8) if x % 2 == 0])
+print([(i, v) for i, v in enumerate(["a", "b", "c"], 1)])
+print(list(zip([1, 2, 3], ["x", "y"])))
+print(sum(range(1, 101)), min(5, 2, 9), max([3, 7, 1]))
+print(any([0, "", 3]), any([0, False]), all([1, "x", True]), all([1, 0]))
+print(sorted([5, 1, 4, 2, 8, 5, 3]))
+print(isinstance(True, int), isinstance(True, bool), isinstance(1, bool))
+print(isinstance("hi", str), isinstance([1], list), callable(len), callable(42))
+it = iter([10, 20])
+print(next(it), next(it), next(it, "done"))
+"""),
+
+    ("exceptions_try_except_finally", """
+out = []
+try:
+    x = 1 / 0
+except ZeroDivisionError as e:
+    out.append("zdiv")
+finally:
+    out.append("fin1")
+
+# Verify `e` was deleted after except block
+try:
+    print(e)
+except NameError:
+    out.append("e_deleted")
+except UnboundLocalError:
+    out.append("e_deleted")
+
+# Try-else runs only when no exception
+try:
+    v = 42
+except ValueError:
+    out.append("bad")
+else:
+    out.append(v)
+finally:
+    out.append("fin2")
+
+# Tuple of exception types & cross-frame unwinding
+def boom(kind):
+    if kind == 1:
+        raise ValueError("bad val")
+    if kind == 2:
+        d = {}
+        return d["nope"]
+    assert False, "assert failed"
+
+for k in [1, 2, 3]:
+    try:
+        boom(k)
+    except (ValueError, KeyError) as err:
+        out.append("caught:" + str(err))
+    except AssertionError as err:
+        out.append("assert:" + str(err))
+
+# Re-raise
+try:
+    try:
+        raise TypeError("inner")
+    except TypeError:
+        out.append("saw_type")
+        raise
+except Exception as ex:
+    out.append("outer:" + str(ex))
+
+print(out)
+"""),
+
+    ("gc_stress_runtime", """
+# Allocate thousands of lists/dicts/strings to trigger multiple GC cycles
+acc = 0
+for i in range(600):
+    d = {"k": "val_" + str(i), "n": [i, i + 1, i + 2]}
+    acc += d["n"][1]
+print(acc)
+"""),
+]
+
+
+def run_cmd(cmd, stdin_data=None):
+    return subprocess.run(
+        cmd,
+        input=stdin_data,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=30,
+    )
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--bin", required=True, help="Path to chai binary")
+    ap.add_argument("--qemu", default="", help="Optional QEMU user-mode emulator")
+    ap.add_argument("--filter", default="", help="Substring filter on test names")
+    args = ap.parse_args()
+
+    chai_cmd = ([args.qemu] if args.qemu else []) + [args.bin]
+    passed = 0
+    failed = 0
+
+    for name, code in TESTS:
+        if args.filter and args.filter not in name:
+            continue
+        py_res = run_cmd([sys.executable, "-c", code])
+        ch_res = run_cmd(chai_cmd + ["-c", code])
+        if py_res.returncode != 0:
+            print(f"TEST BUG [{name}]: CPython failed: {py_res.stderr.decode()}")
+            failed += 1
+            continue
+        if ch_res.returncode != 0 or ch_res.stdout != py_res.stdout:
+            print(f"FAIL [{name}]:")
+            print(f"  exit: chai={ch_res.returncode} py={py_res.returncode}")
+            print(f"  py   stdout: {py_res.stdout!r}")
+            print(f"  chai stdout: {ch_res.stdout!r}")
+            if ch_res.stderr:
+                print(f"  chai stderr: {ch_res.stderr.decode(errors='replace')}")
+            failed += 1
+        else:
+            passed += 1
+
+    # CLI & safety tests
+    if not args.filter or "cli_" in args.filter:
+        # 1. Stdin '-'
+        r = run_cmd(chai_cmd + ["-"], stdin_data=b"print(6 * 7)\n")
+        if r.returncode == 0 and r.stdout == b"42\n":
+            passed += 1
+        else:
+            print(f"FAIL [cli_stdin]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+            failed += 1
+
+        # 2. File execution
+        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as tf:
+            tf.write("print('from-file', 2 + 3)\n")
+            path = tf.name
+        try:
+            r = run_cmd(chai_cmd + [path])
+            if r.returncode == 0 and r.stdout == b"from-file 5\n":
+                passed += 1
+            else:
+                print(f"FAIL [cli_file]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+                failed += 1
+        finally:
+            os.unlink(path)
+
+        # 3. Uncatchable fuel exhaustion (cannot escape via try/except)
+        r = run_cmd(chai_cmd + ["--fuel", "5000", "-c", "try:\n    while True: pass\nexcept Exception:\n    print('ESCAPED')"])
+        if r.returncode != 0 and b"ESCAPED" not in r.stdout and b"FuelExhausted" in r.stderr:
+            passed += 1
+        else:
+            print(f"FAIL [cli_fuel]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+            failed += 1
+
+        # 4. Disassembler --disasm
+        r = run_cmd(chai_cmd + ["--disasm", "-c", "x = 1 + 2"])
+        if r.returncode == 0 and b"ADD" in r.stdout and b"STORE_GLOBAL" in r.stdout:
+            passed += 1
+        else:
+            print(f"FAIL [cli_disasm]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+            failed += 1
+
+        # 5. Syntax error fails cleanly with non-zero exit
+        r = run_cmd(chai_cmd + ["-c", "def broken(:"])
+        if r.returncode != 0 and b"SyntaxError" in r.stderr:
+            passed += 1
+        else:
+            print(f"FAIL [cli_syntax_err]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+            failed += 1
+
+    label = f"{args.bin}" + (f" ({args.qemu})" if args.qemu else " (native)")
+    print(f"Conformance [{label}]: {passed} passed, {failed} failed")
+    sys.exit(0 if failed == 0 else 1)
+
+
+if __name__ == "__main__":
+    main()

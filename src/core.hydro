@@ -2457,6 +2457,59 @@ end
 export function core_set_hash_seed(vm: *VmState, k0: u64, k1: u64)
 	vm.hash_k0 = k0
 	vm.hash_k1 = k1
+	// Invalidate cached string hashes on all live PyStr objects
+	local cur = vm.gc_objects
+	while (cur as u64) ~= 0 do
+		if cur.kind == GC_STR then
+			cur.flags = cur.flags & (~STR_FLAG_HASHED)
+		elseif cur.kind == GC_TUPLE then
+			(cur as *PyTuple).hash_cached = 0
+		end
+		cur = cur.next
+	end
+	// Rebuild weak intern table under new key
+	if (vm.intern_buckets as u64) ~= 0 and vm.intern_cap > 0 then
+		local cap = vm.intern_cap
+		local nb = raw_alloc_zero(vm, (cap as u64) * 8) as **PyStr
+		if (nb as u64) ~= 0 then
+			local mask = cap - 1
+			local i: u32 = 0
+			while i < cap do
+				local s = vm.intern_buckets[i as u64]
+				if (s as u64) ~= 0 then
+					local h = str_hash(vm, s)
+					local slot = (h as u32) & mask
+					while (nb[slot as u64] as u64) ~= 0 do
+						slot = (slot + 1) & mask
+					end
+					nb[slot as u64] = s
+				end
+				i += 1
+			end
+			raw_free(vm, vm.intern_buckets as *u8)
+			vm.intern_buckets = nb
+		end
+	end
+	// Rehash all live PyDicts under new key
+	cur = vm.gc_objects
+	while (cur as u64) ~= 0 do
+		if cur.kind == GC_DICT then
+			local d = cur as *PyDict
+			if d.count > 0 and d.idx_cap > 0 then
+				local i: u32 = 0
+				while i < d.ent_len do
+					local ent = &d.entries[i as u64]
+					if ent.key ~= VAL_UNBOUND then
+						local nh, _ = val_hash(vm, ent.key)
+						ent.hash = nh
+					end
+					i += 1
+				end
+				_dict_resize(vm, d, d.idx_cap)
+			end
+		end
+		cur = cur.next
+	end
 end
 
 export function core_ensure_stack(vm: *VmState, needed: u32): bool

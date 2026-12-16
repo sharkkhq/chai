@@ -1,0 +1,110 @@
+# Chai — Freestanding Dual-Arch Python 3 Runtime in Hydro & Portable Sapphire Assembly
+
+SAPPHIRE  ?= $(HOME)/projects/sapphire/sapphire
+HYDRO     ?= $(HOME)/projects/sapphire/hydro
+BUILD_DIR ?= build
+QEMU_X64  ?= qemu-x86_64
+QEMU_A64  ?= qemu-aarch64
+
+UNAME_S := $(shell uname -s)
+UNAME_M := $(shell uname -m)
+ifeq ($(UNAME_S),Darwin)
+  HOST_ABI := darwin_a64
+  CODESIGN = codesign -s - -f $@
+else ifeq ($(UNAME_M),aarch64)
+  HOST_ABI := aapcs64
+  CODESIGN = @true
+else ifeq ($(UNAME_M),arm64)
+  HOST_ABI := aapcs64
+  CODESIGN = @true
+else
+  HOST_ABI := sysv_x64
+  CODESIGN = @true
+endif
+
+CHAI_HYDRO_ASM := \
+	chai/core.asm \
+	chai/lexer.asm \
+	chai/parser.asm \
+	chai/comp.asm \
+	chai/vm.asm
+
+CHAI_DEPS := chai/lib.asm chai/rt.asm $(CHAI_HYDRO_ASM)
+
+.PHONY: all hydro cli check test test-m0-a64 test-m0-x64 test-conformance-a64 test-conformance-x64 exe clean
+
+all: hydro check cli test exe
+
+$(BUILD_DIR):
+	@mkdir -p $(BUILD_DIR)
+
+hydro: $(CHAI_HYDRO_ASM) tests/m0_core_test.asm
+
+chai/core.asm: src/core.hydro chai/rt.asm
+	$(HYDRO) compile -t portable $< -o $@
+
+chai/lexer.asm: src/lexer.hydro chai/core.asm chai/rt.asm
+	$(HYDRO) compile -t portable $< -o $@
+
+chai/parser.asm: src/parser.hydro chai/core.asm chai/lexer.asm
+	$(HYDRO) compile -t portable $< -o $@
+
+chai/comp.asm: src/comp.hydro chai/core.asm chai/parser.asm
+	$(HYDRO) compile -t portable $< -o $@
+
+chai/vm.asm: src/vm.hydro chai/core.asm chai/rt.asm chai/lexer.asm chai/comp.asm
+	$(HYDRO) compile -t portable $< -o $@
+
+tests/m0_core_test.asm: tests/m0_core_test.hydro chai/core.asm chai/rt.asm
+	$(HYDRO) compile -t portable $< -o $@
+
+# Standalone cross-OS CLI binaries
+cli: $(BUILD_DIR)/chai_a64 $(BUILD_DIR)/chai_x64
+
+$(BUILD_DIR)/chai_a64: cli/chai.asm $(CHAI_DEPS) | $(BUILD_DIR)
+	$(SAPPHIRE) build --target aapcs64 -o $@ cli/chai.asm
+	@chmod +x $@
+
+$(BUILD_DIR)/chai_x64: cli/chai.asm $(CHAI_DEPS) | $(BUILD_DIR)
+	$(SAPPHIRE) build --target sysv_x64 -o $@ cli/chai.asm
+	@chmod +x $@
+
+$(BUILD_DIR)/smoke_test_a64: tests/smoke_test.asm $(CHAI_DEPS) tests/m0_core_test.asm | $(BUILD_DIR)
+	$(SAPPHIRE) build --target aapcs64 -o $@ tests/smoke_test.asm
+	@chmod +x $@
+
+$(BUILD_DIR)/smoke_test_x64: tests/smoke_test.asm $(CHAI_DEPS) tests/m0_core_test.asm | $(BUILD_DIR)
+	$(SAPPHIRE) build --target sysv_x64 -o $@ tests/smoke_test.asm
+	@chmod +x $@
+
+test-m0-a64: $(BUILD_DIR)/smoke_test_a64
+	./$(BUILD_DIR)/smoke_test_a64
+
+test-m0-x64: $(BUILD_DIR)/smoke_test_x64
+	$(QEMU_X64) ./$(BUILD_DIR)/smoke_test_x64
+
+test-conformance-a64: $(BUILD_DIR)/chai_a64
+	python3 tests/run_conformance.py --bin ./$(BUILD_DIR)/chai_a64
+
+test-conformance-x64: $(BUILD_DIR)/chai_x64
+	python3 tests/run_conformance.py --bin ./$(BUILD_DIR)/chai_x64 --qemu $(QEMU_X64)
+
+ifeq ($(HOST_ABI),aapcs64)
+test: test-m0-a64 test-m0-x64 test-conformance-a64 test-conformance-x64
+else
+test: test-m0-x64 test-conformance-x64
+endif
+
+# Dual-arch freestanding strict-W^X EXE1 smoke binaries
+exe: $(CHAI_DEPS) tests/exe_smoke.asm | $(BUILD_DIR)
+	$(SAPPHIRE) build --emit exe --target aapcs64 --prune -o $(BUILD_DIR)/chai_smoke_a64.exe tests/exe_smoke.asm
+	$(SAPPHIRE) build --emit exe --target sysv_x64 --prune -o $(BUILD_DIR)/chai_smoke_x64.exe tests/exe_smoke.asm
+
+# Static multi-ABI Sapphire contract proofs
+check: hydro
+	$(SAPPHIRE) check --check-unemitted --failures-only --target sysv_x64,win64_x64,darwin_x64,aapcs64,win64_a64,darwin_a64 --contracts chai/rt.asm
+	$(SAPPHIRE) check --emit exe --prune --failures-only --target sysv_x64,aapcs64,darwin_a64 --contracts tests/exe_smoke.asm
+	$(SAPPHIRE) check --failures-only --target sysv_x64,aapcs64,darwin_a64 --contracts cli/chai.asm
+
+clean:
+	rm -rf $(BUILD_DIR)
