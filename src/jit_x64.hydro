@@ -660,6 +660,19 @@ function _emit_for_iter(e: *X64Emit, a: u32, target_pc: u32)
 	_patch_rel32_here(e, jd2)
 end
 
+function _emit_for_iter_u2(e: *X64Emit, a: u32, target_pc: u32)
+	_mov_rr(e, X_RDI, X_RBX)
+	_ldr64(e, X_RSI, X_R12, (a * 8) as i32)
+	_call_helper(e, offsetof(core.JitHelpers, for_iter_u2) as i32)
+	_emit_check_exc(e)
+	_lea_disp(e, X_R10, X_R15, 7) // VAL_STOP_ITER
+	_cmp_rr(e, X_RAX, X_R10)
+	local jstop = _jcc_ph(e, CC_E)
+	_add_patch(e, jstop, target_pc)
+	_str64(e, X_RAX, X_R12, ((a + 1) * 8) as i32)
+	_str64(e, X_RDX, X_R12, ((a + 2) * 8) as i32)
+end
+
 function _emit_get_subscr(e: *X64Emit, a: u32, b: u32, c: u32)
 	// Inline GC_LIST[i48], GC_TUPLE[i48], and ASCII TAG_STR[i48] fast paths; fallback to vm_jit_get_subscr!
 	_ldr64(e, X_R8, X_R12, (b * 8) as i32)
@@ -1146,7 +1159,7 @@ function _is_jit_supported_op(op: u32): bool
 	if (op >= comp.OP_ADD and op <= comp.OP_BITOR) or (op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR) then return true end
 	if op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_NOT or op == comp.OP_UNARY_INV then return true end
 	if op >= comp.OP_CMP_LT and op <= comp.OP_CMP_IS_NOT then return true end
-	if op == comp.OP_JMP or op == comp.OP_JMP_FALSE or op == comp.OP_JMP_TRUE or op == comp.OP_GET_ITER or op == comp.OP_FOR_ITER then return true end
+	if op == comp.OP_JMP or op == comp.OP_JMP_FALSE or op == comp.OP_JMP_TRUE or op == comp.OP_GET_ITER or op == comp.OP_FOR_ITER or op == comp.OP_FOR_ITER_U2 then return true end
 	if op == comp.OP_GET_SUBSCR or op == comp.OP_SET_SUBSCR or op == comp.OP_DEL_SUBSCR or op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_LIST_APPEND or op == comp.OP_BUILD_LIST or op == comp.OP_BUILD_TUPLE or op == comp.OP_BUILD_DICT or op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF or op == comp.OP_CALL then return true end
 	if _is_jit_slow_op(op) then return true end
 	return false
@@ -1448,6 +1461,9 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 		elseif op == comp.OP_FOR_ITER then
 			local tgt = ((pc as i32) + 1 + sbx) as u32
 			_emit_for_iter(&e, a, tgt)
+		elseif op == comp.OP_FOR_ITER_U2 then
+			local tgt = ((pc as i32) + 1 + sbx) as u32
+			_emit_for_iter_u2(&e, a, tgt)
 		elseif op == comp.OP_GET_SUBSCR then
 			_emit_get_subscr(&e, a, b, c)
 		elseif op == comp.OP_SET_SUBSCR then

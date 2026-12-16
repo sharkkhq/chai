@@ -8996,6 +8996,16 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			else
 				vm.stack[(base + a + 1) as u64] = nv
 			end
+		elseif op == comp.OP_FOR_ITER_U2 then
+			local v0, v1 = vm_jit_for_iter_u2(vm, vm.stack[(base + a) as u64])
+			if v0 == core.VAL_EXC then
+				exc_hit = true
+			elseif v0 == core.VAL_STOP_ITER then
+				fr.pc = ((fr.pc as i32) + sbx) as u32
+			else
+				vm.stack[(base + a + 1) as u64] = v0
+				vm.stack[(base + a + 2) as u64] = v1
+			end
 		elseif op == comp.OP_BUILD_LIST then
 			local lst = core.list_new(vm, c)
 			if (lst as u64) == 0 then exc_hit = true
@@ -10543,6 +10553,100 @@ export function vm_jit_for_iter(vm: *core.VmState, it_val: u64): u64
 		end
 	end
 	return _iter_next(vm, it_val, 0)
+end
+
+// Zero-tuple 2-unpacking iterator step: returns (v0, v1), or (VAL_STOP_ITER, 0), or (VAL_EXC, 0)
+export function vm_jit_for_iter_u2(vm: *core.VmState, it_val: u64): (u64, u64)
+	if core.val_obj_kind(it_val) == core.GC_ITER then
+		local it = core.val_as_gc(it_val) as *core.PyIter
+		local k = it.hdr.aux
+		if k == core.ITER_ENUMERATE then
+			local v = core.VAL_STOP_ITER
+			local inner_v = it.target
+			if core.val_obj_kind(inner_v) == core.GC_ITER then
+				local iit = core.val_as_gc(inner_v) as *core.PyIter
+				if iit.hdr.aux == core.ITER_LIST then
+					local lst = core.val_as_gc(iit.target) as *core.PyList
+					if (iit.index as u32) >= lst.len then return core.VAL_STOP_ITER, 0 end
+					v = lst.items[iit.index as u64]
+					iit.index += 1
+				elseif iit.hdr.aux == core.ITER_TUPLE then
+					local tup = core.val_as_gc(iit.target) as *core.PyTuple
+					if (iit.index as u32) >= tup.len then return core.VAL_STOP_ITER, 0 end
+					v = core.tuple_items(tup)[iit.index as u64]
+					iit.index += 1
+				else
+					v = _iter_next(vm, inner_v, 0)
+					if v == core.VAL_STOP_ITER or v == core.VAL_EXC then return v, 0 end
+				end
+			else
+				v = _iter_next(vm, inner_v, 0)
+				if v == core.VAL_STOP_ITER or v == core.VAL_EXC then return v, 0 end
+			end
+			local idx_val = core.val_from_i48(it.index)
+			it.index += 1
+			return idx_val, v
+		elseif k == core.ITER_DICT_ITMS then
+			local d = core.val_as_gc(it.target) as *core.PyDict
+			while (it.index as u32) < d.ent_len do
+				local ent = &d.entries[it.index as u64]
+				it.index += 1
+				if ent.key ~= core.VAL_UNBOUND then return ent.key, ent.val end
+			end
+			return core.VAL_STOP_ITER, 0
+		elseif k == core.ITER_ZIP then
+			local iters = core.val_as_gc(it.target) as *core.PyTuple
+			if iters.len == 2 then
+				local src = core.tuple_items(iters)
+				local v0 = _iter_next(vm, src[0], 0)
+				if v0 == core.VAL_STOP_ITER or v0 == core.VAL_EXC then return v0, 0 end
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push(vm, v0)
+				local v1 = _iter_next(vm, src[1], 0)
+				core.gc_root_restore(vm, rm)
+				if v1 == core.VAL_STOP_ITER or v1 == core.VAL_EXC then return v1, 0 end
+				return v0, v1
+			end
+		end
+	end
+	local item = _iter_next(vm, it_val, 0)
+	if item == core.VAL_STOP_ITER or item == core.VAL_EXC then return item, 0 end
+	local ik = core.val_obj_kind(item)
+	if ik == core.GC_TUPLE then
+		local tup = core.val_as_gc(item) as *core.PyTuple
+		if tup.len == 2 then
+			local items = core.tuple_items(tup)
+			return items[0], items[1]
+		end
+		if tup.len < 2 then core.vm_raise(vm, core.EXC_VALUE, "not enough values to unpack" as *const u8, 0)
+		else core.vm_raise(vm, core.EXC_VALUE, "too many values to unpack" as *const u8, 0) end
+		return core.VAL_EXC, 0
+	elseif ik == core.GC_LIST then
+		local lst = core.val_as_gc(item) as *core.PyList
+		if lst.len == 2 then return lst.items[0], lst.items[1] end
+		if lst.len < 2 then core.vm_raise(vm, core.EXC_VALUE, "not enough values to unpack" as *const u8, 0)
+		else core.vm_raise(vm, core.EXC_VALUE, "too many values to unpack" as *const u8, 0) end
+		return core.VAL_EXC, 0
+	end
+	// Generic iterable unpack of 2 items
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push(vm, item)
+	local it2 = _make_iter(vm, item, 0)
+	if it2 == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC, 0 end
+	core.gc_root_push(vm, it2)
+	local v0 = _iter_next(vm, it2, 0)
+	if v0 == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC, 0 end
+	if v0 == core.VAL_STOP_ITER then core.gc_root_restore(vm, rm); core.vm_raise(vm, core.EXC_VALUE, "not enough values to unpack" as *const u8, 0); return core.VAL_EXC, 0 end
+	core.gc_root_push(vm, v0)
+	local v1 = _iter_next(vm, it2, 0)
+	if v1 == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC, 0 end
+	if v1 == core.VAL_STOP_ITER then core.gc_root_restore(vm, rm); core.vm_raise(vm, core.EXC_VALUE, "not enough values to unpack" as *const u8, 0); return core.VAL_EXC, 0 end
+	core.gc_root_push(vm, v1)
+	local v2 = _iter_next(vm, it2, 0)
+	core.gc_root_restore(vm, rm)
+	if v2 == core.VAL_EXC then return core.VAL_EXC, 0 end
+	if v2 ~= core.VAL_STOP_ITER then core.vm_raise(vm, core.EXC_VALUE, "too many values to unpack" as *const u8, 0); return core.VAL_EXC, 0 end
+	return v0, v1
 end
 
 export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u64
