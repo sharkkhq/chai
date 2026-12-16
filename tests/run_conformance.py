@@ -1815,6 +1815,62 @@ with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
 print("blake2b:", hashlib.blake2b(b"chai").hexdigest()[:32])
 print("unicode:", unicodedata.category("A"), unicodedata.category("a"), unicodedata.category("5"), unicodedata.category(" "))
 """),
+
+    ("m7_os_proc_socket_venv", r"""
+import os, sys, shutil, tempfile, secrets, subprocess, socket, pathlib, venv, importlib.metadata
+
+# 1. Real OS filesystem + pathlib + shutil + tempfile
+with tempfile.TemporaryDirectory(prefix="chai_m7_") as td:
+    p = pathlib.Path(td)
+    sub = p / "sub" / "nested"
+    sub.mkdir(parents=True, exist_ok=True)
+    f1 = sub / "hello.txt"
+    f1.write_text("hello chai fs")
+    f2 = sub / "copy.txt"
+    shutil.copyfile(str(f1), str(f2))
+    os.rename(str(f2), str(sub / "renamed.txt"))
+    print("fs:", p.is_dir(), f1.is_file(), os.path.getsize(str(f1)), sorted(os.listdir(str(sub))))
+    walked = [(len(ds), sorted(fs)) for r, ds, fs in os.walk(td)]
+    print("walk_cnt:", len(walked), walked[-1][1])
+
+# 2. CSPRNG os.urandom & secrets
+r1 = os.urandom(32)
+r2 = os.urandom(32)
+print("secrets:", len(r1), r1 != r2, len(secrets.token_hex(16)), secrets.compare_digest("abc", "abc"), secrets.compare_digest("abc", "abd"))
+
+# 3. Real subprocess.run with stdout, stderr, stdin piping & returncode
+cp = subprocess.run(["/bin/sh", "-c", "read line; echo out:$line; echo err_msg >&2"], input="chai_pipe\n", capture_output=True, text=True)
+print("subproc:", cp.returncode, cp.stdout.strip(), cp.stderr.strip(), shutil.which("sh") is not None)
+
+# 4. Real loopback TCP socket server + client
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", 0))
+srv.listen(4)
+port = srv.getsockname()[1]
+cli = socket.create_connection(("127.0.0.1", port))
+cli.sendall(b"ping_chai")
+conn, _ = srv.accept()
+got = conn.recv(64)
+conn.sendall(b"pong:" + got)
+reply = cli.recv(64)
+conn.close(); cli.close(); srv.close()
+print("socket:", socket.gethostbyname("localhost"), port > 0, got, reply)
+
+# 5. PEP 405 venv.create + importlib.metadata
+with tempfile.TemporaryDirectory(prefix="chai_venv_") as vd:
+    venv.create(vd, with_pip=False)
+    has_cfg = os.path.isfile(os.path.join(vd, "pyvenv.cfg"))
+    has_act = os.path.isfile(os.path.join(vd, "bin", "activate"))
+    sp = os.path.join(vd, "lib", "python3.12", "site-packages")
+    os.makedirs(os.path.join(sp, "demo-1.2.3.dist-info"), exist_ok=True)
+    with open(os.path.join(sp, "demo-1.2.3.dist-info", "METADATA"), "w") as mf:
+        mf.write("Metadata-Version: 2.1\nName: demo\nVersion: 1.2.3\n")
+    sys.path.insert(0, sp)
+    ver = importlib.metadata.version("demo")
+    sys.path.pop(0)
+    print("venv_meta:", has_cfg, has_act, ver)
+"""),
 ]
 
 

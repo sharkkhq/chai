@@ -8941,9 +8941,21 @@ export function vm_run_module(vm: *core.VmState, mod_ptr: *const u8, mod_len: u6
 			core.raw_free(vm, rel)
 		end
 	end
-	// Fallback: import stdlib/builtin module directly
+	// Fallback: import stdlib/builtin module directly; if it exposes `main()`, invoke it (e.g. `chai -m venv <dir>`)
 	local mv = _import_single(vm, mname, 0)
 	if mv == core.VAL_EXC then return vm.status end
+	if core.val_obj_kind(mv) == core.GC_MODULE then
+		local md = core.val_as_gc(mv) as *core.PyModule
+		local mfn, ok_m = core.dict_get_str(vm, md.dict, core.str_intern(vm, "main" as *const u8, 4))
+		if ok_m then
+			local cs0: CallSpec
+			cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
+			cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
+			cs0.ret_reg = 0; cs0.line = 0
+			local mr = _vm_call_sync(vm, mfn, &cs0)
+			if mr == core.VAL_EXC then return vm.status end
+		end
+	end
 	return core.STATUS_OK
 end
 

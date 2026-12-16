@@ -11,6 +11,8 @@
 import "std/host_exe.asm" as host
 import "std/os/io.asm" as osio
 import "std/os/fs.asm" as osfs
+import "std/os/proc.asm" as osproc
+import "std/os/net.asm" as osnet
 import "std/os/vm.asm" as osvm
 import "std/os/time.asm" as ostime
 import "std/crypto/random.asm" as osrand
@@ -76,6 +78,13 @@ contract host_read_file
 end
 
 contract host_write_file
+	inputs    abi.arg0, abi.arg1, abi.arg2
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+
+contract host_os_dispatch
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0
 	clobbers  abi.volatile_gp, flags
@@ -253,6 +262,174 @@ host_write_file:
 	do
 		frame save abi.lr, align 16
 			invoke osfs.write_file_all
+		end
+		ret
+	end
+
+// host_os_dispatch(envp, op, args_ptr) -> i64
+align 4
+host_os_dispatch:
+	do
+		let envp @ abi.s0, op @ abi.s1, args @ abi.s2
+		let out_p @ abi.s3, out_cap @ abi.s4, out_pos @ abi.s5
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4
+		let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(walker: u8[48], ent: u8[24]), align 16
+			envp := a0
+			op := a1
+			args := a2
+			if op == 1 then
+				a0 = mem64[args + 0]
+				invoke osfs.exists
+			elseif op == 2 then
+				a0 = mem64[args + 0]
+				invoke osfs.is_dir
+			elseif op == 3 then
+				a0 = mem64[args + 0]
+				invoke osfs.file_size
+			elseif op == 4 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				invoke osfs.mkdir
+			elseif op == 5 then
+				a0 = mem64[args + 0]
+				invoke osfs.rmdir
+			elseif op == 6 then
+				a0 = mem64[args + 0]
+				invoke osfs.remove
+			elseif op == 7 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				invoke osfs.rename
+			elseif op == 8 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				invoke osfs.getcwd
+			elseif op == 9 then
+				a0 = mem64[args + 0]
+				invoke osfs.chdir
+			elseif op == 10 then
+				// listdir(path, out_buf, out_cap, scratch_16k) -> NUL-separated basenames
+				out_p = mem64[args + 8]
+				out_cap = mem64[args + 16]
+				out_pos = 0
+				addr_stack @a0, frame.walker
+				a1 = mem64[args + 0]
+				a2 = mem64[args + 24]
+				movi @a3, 16384
+				movi @a4, 1
+				invoke osfs.dir_walk_init
+				if r0 <s 0 then
+					goto .done
+				end
+				repeat
+					addr_stack @a0, frame.walker
+					addr_stack @a1, frame.ent
+					invoke osfs.dir_walk_next
+					if r0 <=s 0 then
+						break
+					end
+					// Extract basename from ent.path_ptr[0..ent.path_len]
+					t0 = mem64[stack + frame.ent + 0]
+					t1 = mem32[stack + frame.ent + 8]
+					a3 := t1
+					while a3 >u 0 do
+						a0 := a3
+						a0 -= 1
+						a1 = mem8[t0 + a0]
+						if a1 == 47 then
+							break
+						end
+						if a1 == 92 then
+							break
+						end
+						a3 -= 1
+					end
+					// basename is t0 + a3 .. t0 + t1 (length = t1 - a3)
+					t0 += a3
+					t1 -= a3
+					a0 := out_pos
+					a0 += t1
+					a0 += 1
+					if a0 <=u out_cap then
+						a1 = 0
+						while a1 <u t1 do
+							a2 = mem8[t0 + a1]
+							mem8[out_p + out_pos] = a2
+							out_pos += 1
+							a1 += 1
+						end
+						a2 = 0
+						mem8[out_p + out_pos] = a2
+						out_pos += 1
+					end
+				until out_pos >u out_cap
+				addr_stack @a0, frame.walker
+				invoke osfs.dir_walk_close
+				r0 := out_pos
+			elseif op == 11 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				invoke osrand.fill_bytes
+			elseif op == 12 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				a2 := envp
+				a3 = mem64[args + 16]
+				invoke osproc.spawn_io
+			elseif op == 13 then
+				a0 = mem64[args + 0]
+				a1 := envp
+				a2 = mem64[args + 8]
+				a3 = mem64[args + 16]
+				invoke osproc.find_on_path
+			elseif op == 20 then
+				a0 = mem64[args + 0]
+				invoke osnet.resolve_ipv4
+			elseif op == 21 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				a2 = mem64[args + 16]
+				invoke osnet.tcp_listen
+			elseif op == 22 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				invoke osnet.tcp_accept
+			elseif op == 23 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				invoke osnet.tcp_connect
+			elseif op == 24 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				a2 = mem64[args + 16]
+				invoke osnet.send_all
+			elseif op == 25 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				a2 = mem64[args + 16]
+				invoke osnet.recv_some
+			elseif op == 26 then
+				a0 = mem64[args + 0]
+				invoke osnet.close
+			elseif op == 27 then
+				a0 = mem64[args + 0]
+				invoke osnet.local_port
+			elseif op == 28 then
+				invoke osnet.udp_socket
+			elseif op == 29 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				a2 = mem64[args + 16]
+				invoke osnet.udp_bind
+			elseif op == 30 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				invoke osnet.set_nonblock
+			else
+				r0 = -1
+			end
+		.done:
 		end
 		ret
 	end
@@ -681,6 +858,7 @@ main:
 					t0 <<= 3
 					t0 = mem64[argv + t0]
 					mem64[stack + frame.mod_name] = t0
+					mem64[stack + frame.argv_start] = arg_i
 					break
 				end
 
@@ -795,6 +973,25 @@ main:
 			addr @a0, cli_vm
 			addr @a1, host_write_file
 			invoke chai.chai_set_write_file_hook
+
+			addr @a0, cli_vm
+			a1 = mem64[stack + frame.envp_p]
+			invoke chai.chai_set_host_ctx
+
+			addr @a0, cli_vm
+			addr @a1, host_os_dispatch
+			invoke chai.chai_set_host_ops_hook
+
+			if argc >u 0 then
+				a0 = mem64[argv + 0]
+				if a0 ~= 0 then
+					invoke cstr_len
+					a2 := r0
+					a1 = mem64[argv + 0]
+					addr @a0, cli_vm
+					invoke chai.chai_set_executable
+				end
+			end
 
 			// Populate sys.argv (script path + script args, or ["-c"] / ["-m"])
 			arg_i = mem64[stack + frame.argv_start]
@@ -921,6 +1118,8 @@ main:
 emit chai.text
 emit osio.text
 emit osfs.text
+emit osproc.text
+emit osnet.text
 emit osvm.text
 emit osvm.text_jit
 emit ostime.text

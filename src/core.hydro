@@ -517,6 +517,39 @@ export struct PyMemView
 	len:    u32
 end
 
+// Unified 4-arg struct passed to caller-owned `vm.host_ops_fn(ctx, op, &args)`
+export struct HostArgs
+	a0: u64
+	a1: u64
+	a2: u64
+	a3: u64
+end
+
+export const HOP_EXISTS:      u64 = 1
+export const HOP_ISDIR:       u64 = 2
+export const HOP_FILESIZE:    u64 = 3
+export const HOP_MKDIR:       u64 = 4
+export const HOP_RMDIR:       u64 = 5
+export const HOP_REMOVE:      u64 = 6
+export const HOP_RENAME:      u64 = 7
+export const HOP_GETCWD:      u64 = 8
+export const HOP_CHDIR:       u64 = 9
+export const HOP_LISTDIR:     u64 = 10
+export const HOP_URANDOM:     u64 = 11
+export const HOP_SPAWN_IO:    u64 = 12
+export const HOP_FIND_PATH:   u64 = 13
+export const HOP_NET_RESOLVE: u64 = 20
+export const HOP_NET_LISTEN:  u64 = 21
+export const HOP_NET_ACCEPT:  u64 = 22
+export const HOP_NET_CONNECT: u64 = 23
+export const HOP_NET_SEND:    u64 = 24
+export const HOP_NET_RECV:    u64 = 25
+export const HOP_NET_CLOSE:   u64 = 26
+export const HOP_NET_PORT:    u64 = 27
+export const HOP_UDP_OPEN:    u64 = 28
+export const HOP_UDP_BIND:    u64 = 29
+export const HOP_NET_NONBLK:  u64 = 30
+
 export struct StdCallArgs
 	args: *u64
 	argc: u32
@@ -668,6 +701,8 @@ export struct VmState
 	random_fn:       u64
 	read_file_fn:    u64
 	write_file_fn:   u64
+	host_ops_fn:     u64
+	sys_exe:         *PyStr
 	jit_alloc_fn:    u64
 	jit_write_fn:    u64
 	jit_seal_fn:     u64
@@ -1766,6 +1801,7 @@ export function gc_collect(vm: *VmState)
 	_gc_mark_obj(vm, vm.modules as *GcHdr)
 	_gc_mark_obj(vm, vm.sys_path as *GcHdr)
 	_gc_mark_obj(vm, vm.sys_argv as *GcHdr)
+	_gc_mark_obj(vm, vm.sys_exe as *GcHdr)
 	_gc_mark_obj(vm, vm.os_environ as *GcHdr)
 	_gc_mark_obj(vm, vm.empty_str as *GcHdr)
 	_gc_mark_obj(vm, vm.empty_tuple as *GcHdr)
@@ -4053,6 +4089,15 @@ end
 
 export function core_set_write_file_hook(vm: *VmState, write_file_fn: u64)
 	vm.write_file_fn = write_file_fn
+end
+
+export function core_set_host_ops_hook(vm: *VmState, host_ops_fn: u64)
+	vm.host_ops_fn = host_ops_fn
+end
+
+export function core_set_executable(vm: *VmState, ptr: *const u8, len: u64)
+	local s = str_new_bytes(vm, ptr, len as u32)
+	if (s as u64) ~= 0 then vm.sys_exe = s end
 end
 
 export function core_push_argv(vm: *VmState, ptr: *const u8, len: u64)

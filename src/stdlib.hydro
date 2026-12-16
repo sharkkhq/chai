@@ -82,6 +82,29 @@ const STD_BZ2_COMP:      u32 = 1126
 const STD_BZ2_DECOMP:    u32 = 1127
 const STD_UNI_CAT:       u32 = 1128
 const STD_UNI_WIDTH:     u32 = 1129
+// host OS / proc / net (1140..1179)
+const STD_OS_EXISTS:     u32 = 1140
+const STD_OS_ISDIR:      u32 = 1141
+const STD_OS_FILESIZE:   u32 = 1142
+const STD_OS_MKDIR:      u32 = 1143
+const STD_OS_RMDIR:      u32 = 1144
+const STD_OS_REMOVE:     u32 = 1145
+const STD_OS_RENAME:     u32 = 1146
+const STD_OS_GETCWD:     u32 = 1147
+const STD_OS_CHDIR:      u32 = 1148
+const STD_OS_LISTDIR:    u32 = 1149
+const STD_OS_URANDOM:    u32 = 1150
+const STD_OS_SPAWN:      u32 = 1151
+const STD_OS_WHICH:      u32 = 1152
+const STD_NET_RESOLVE:   u32 = 1160
+const STD_NET_LISTEN:    u32 = 1161
+const STD_NET_ACCEPT:    u32 = 1162
+const STD_NET_CONNECT:   u32 = 1163
+const STD_NET_SEND:      u32 = 1164
+const STD_NET_RECV:      u32 = 1165
+const STD_NET_CLOSE:     u32 = 1166
+const STD_NET_PORT:      u32 = 1167
+const STD_NET_NONBLK:    u32 = 1168
 
 // random (1070..1079)
 const STD_RNG_SEED:      u32 = 1070
@@ -1137,6 +1160,351 @@ function _call_compress_uni(vm: *core.VmState, id: u32, args: *u64, argc: u32, l
 	return core.VAL_NONE
 end
 
+function _hop_call(vm: *core.VmState, op: u64, ha: *core.HostArgs): i64
+	if vm.host_ops_fn == 0 then return -1 end
+	return rt.call3(vm.host_ops_fn, vm.host_ctx, op, ha as u64) as i64
+end
+
+function _str_cstr_alloc(vm: *core.VmState, s: *core.PyStr): *u8
+	local p = core.raw_alloc(vm, (s.byte_len as u64) + 1)
+	if (p as u64) == 0 then return 0 as *u8 end
+	if s.byte_len > 0 then mem.copy(p, s.data as *const u8, s.byte_len as usize) end
+	p[s.byte_len as u64] = 0
+	return p
+end
+
+struct SpawnOptsC
+	stdin_ptr:  u64
+	stdin_len:  u64
+	stdout_buf: u64
+	stdout_cap: u64
+	stderr_buf: u64
+	stderr_cap: u64
+	stdout_len: u64
+	stderr_len: u64
+	exit_code:  i32
+	flags:      u32
+end
+
+function _call_host_net(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	local ha: core.HostArgs
+	ha.a0 = 0; ha.a1 = 0; ha.a2 = 0; ha.a3 = 0
+	if id == STD_NET_RESOLVE then
+		if argc ~= 1 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "hostname must be str" as *const u8, line) end
+		local cs = _str_cstr_alloc(vm, core.val_as_str(args[0]))
+		if (cs as u64) == 0 then return core.VAL_EXC end
+		ha.a0 = cs as u64
+		local ip = _hop_call(vm, core.HOP_NET_RESOLVE, &ha)
+		core.raw_free(vm, cs)
+		if ip < 0 then return core.vm_raise(vm, core.EXC_OS, "gaierror: name resolution failed" as *const u8, line) end
+		return core.val_from_i48(ip & 0xFFFFFFFF)
+	elseif id == STD_NET_LISTEN then
+		if argc < 2 or not core.val_is_int_or_bool(args[0]) or not core.val_is_int_or_bool(args[1]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "invalid listen args" as *const u8, line)
+		end
+		ha.a0 = (core.val_as_i64(args[0]) & 0xFFFFFFFF) as u64
+		ha.a1 = (core.val_as_i64(args[1]) & 0xFFFF) as u64
+		ha.a2 = 16
+		if argc >= 3 and core.val_is_int_or_bool(args[2]) then ha.a2 = core.val_as_i64(args[2]) as u64 end
+		local fd = _hop_call(vm, core.HOP_NET_LISTEN, &ha)
+		if fd < 0 then return core.vm_raise(vm, core.EXC_OS, "socket listen failed" as *const u8, line) end
+		return core.val_from_i48(fd)
+	elseif id == STD_NET_ACCEPT then
+		if argc < 1 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "fd must be int" as *const u8, line) end
+		ha.a0 = core.val_as_i64(args[0]) as u64
+		if argc >= 2 and core.val_is_int_or_bool(args[1]) then ha.a1 = core.val_as_i64(args[1]) as u64 end
+		local cfd = _hop_call(vm, core.HOP_NET_ACCEPT, &ha)
+		if cfd < 0 then return core.vm_raise(vm, core.EXC_OS, "socket accept failed" as *const u8, line) end
+		return core.val_from_i48(cfd)
+	elseif id == STD_NET_CONNECT then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[0]) or not core.val_is_int_or_bool(args[1]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "invalid connect args" as *const u8, line)
+		end
+		ha.a0 = (core.val_as_i64(args[0]) & 0xFFFFFFFF) as u64
+		ha.a1 = (core.val_as_i64(args[1]) & 0xFFFF) as u64
+		local fd = _hop_call(vm, core.HOP_NET_CONNECT, &ha)
+		if fd < 0 then return core.vm_raise(vm, core.EXC_OS, "ConnectionRefusedError: connect failed" as *const u8, line) end
+		return core.val_from_i48(fd)
+	elseif id == STD_NET_SEND then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "invalid send args" as *const u8, line) end
+		local slen: u32 = 0
+		local src, bok = _bytes_slice(args[1], &slen)
+		if not bok then return core.vm_raise(vm, core.EXC_TYPE, "a bytes-like object is required" as *const u8, line) end
+		ha.a0 = core.val_as_i64(args[0]) as u64
+		ha.a1 = src as u64
+		ha.a2 = slen as u64
+		local n = _hop_call(vm, core.HOP_NET_SEND, &ha)
+		if n < 0 then return core.vm_raise(vm, core.EXC_OS, "socket send failed" as *const u8, line) end
+		return core.val_from_i48(n)
+	elseif id == STD_NET_RECV then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[0]) or not core.val_is_int_or_bool(args[1]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "invalid recv args" as *const u8, line)
+		end
+		local cap = core.val_as_i64(args[1])
+		if cap < 0 then cap = 0 end
+		if cap > 1048576 then cap = 1048576 end
+		local buf = core.raw_alloc(vm, (cap as u64) + 1)
+		if (buf as u64) == 0 then return core.VAL_EXC end
+		ha.a0 = core.val_as_i64(args[0]) as u64
+		ha.a1 = buf as u64
+		ha.a2 = cap as u64
+		local n = _hop_call(vm, core.HOP_NET_RECV, &ha)
+		if n < 0 then core.raw_free(vm, buf); return core.vm_raise(vm, core.EXC_OS, "socket recv failed" as *const u8, line) end
+		local bs = core.bytes_new(vm, buf as *const u8, n as u32, false)
+		core.raw_free(vm, buf)
+		if (bs as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(bs as *core.GcHdr)
+	elseif id == STD_NET_CLOSE then
+		if argc ~= 1 or not core.val_is_int_or_bool(args[0]) then return core.VAL_NONE end
+		ha.a0 = core.val_as_i64(args[0]) as u64
+		_hop_call(vm, core.HOP_NET_CLOSE, &ha)
+		return core.VAL_NONE
+	elseif id == STD_NET_PORT then
+		if argc ~= 1 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "fd must be int" as *const u8, line) end
+		ha.a0 = core.val_as_i64(args[0]) as u64
+		local p = _hop_call(vm, core.HOP_NET_PORT, &ha)
+		if p < 0 then return core.vm_raise(vm, core.EXC_OS, "getsockname failed" as *const u8, line) end
+		return core.val_from_i48(p)
+	elseif id == STD_NET_NONBLK then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[0]) then return core.VAL_NONE end
+		ha.a0 = core.val_as_i64(args[0]) as u64
+		ha.a1 = 0
+		if core.val_truthy(args[1]) then ha.a1 = 1 end
+		_hop_call(vm, core.HOP_NET_NONBLK, &ha)
+		return core.VAL_NONE
+	end
+	return core.VAL_NONE
+end
+
+function _call_host_os(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if vm.host_ops_fn == 0 then
+		return core.vm_raise(vm, core.EXC_OS, "OS operations unavailable in freestanding mode" as *const u8, line)
+	end
+	if id >= 1160 then return _call_host_net(vm, id, args, argc, line) end
+	local ha: core.HostArgs
+	ha.a0 = 0; ha.a1 = 0; ha.a2 = 0; ha.a3 = 0
+
+	if id == STD_OS_EXISTS or id == STD_OS_ISDIR or id == STD_OS_FILESIZE or id == STD_OS_RMDIR or id == STD_OS_REMOVE or id == STD_OS_CHDIR then
+		if argc ~= 1 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "path must be str" as *const u8, line) end
+		local cs = _str_cstr_alloc(vm, core.val_as_str(args[0]))
+		if (cs as u64) == 0 then return core.VAL_EXC end
+		ha.a0 = cs as u64
+		local hop = core.HOP_EXISTS
+		if id == STD_OS_ISDIR then hop = core.HOP_ISDIR
+		elseif id == STD_OS_FILESIZE then hop = core.HOP_FILESIZE
+		elseif id == STD_OS_RMDIR then hop = core.HOP_RMDIR
+		elseif id == STD_OS_REMOVE then hop = core.HOP_REMOVE
+		elseif id == STD_OS_CHDIR then hop = core.HOP_CHDIR end
+		local r = _hop_call(vm, hop, &ha)
+		core.raw_free(vm, cs)
+		if id == STD_OS_EXISTS or id == STD_OS_ISDIR then return core.val_from_bool(r > 0) end
+		if id == STD_OS_FILESIZE then
+			if r < 0 then return core.vm_raise(vm, core.EXC_FILE_NOT_FOUND, "No such file or directory" as *const u8, line) end
+			return core.val_from_i48(r)
+		end
+		if r < 0 then return core.vm_raise(vm, core.EXC_OS, "OS filesystem operation failed" as *const u8, line) end
+		return core.VAL_NONE
+	elseif id == STD_OS_MKDIR then
+		if argc < 1 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "mkdir path must be str" as *const u8, line) end
+		local mode: u64 = 493 // 0o755
+		if argc >= 2 and core.val_is_int_or_bool(args[1]) then mode = core.val_as_i64(args[1]) as u64 end
+		local cs = _str_cstr_alloc(vm, core.val_as_str(args[0]))
+		if (cs as u64) == 0 then return core.VAL_EXC end
+		ha.a0 = cs as u64; ha.a1 = mode
+		local r = _hop_call(vm, core.HOP_MKDIR, &ha)
+		core.raw_free(vm, cs)
+		if r < 0 then return core.vm_raise(vm, core.EXC_OS, "mkdir failed" as *const u8, line) end
+		return core.VAL_NONE
+	elseif id == STD_OS_RENAME then
+		if argc ~= 2 or not core.val_is_str(args[0]) or not core.val_is_str(args[1]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "rename requires two str paths" as *const u8, line)
+		end
+		local c0 = _str_cstr_alloc(vm, core.val_as_str(args[0]))
+		local c1 = _str_cstr_alloc(vm, core.val_as_str(args[1]))
+		if (c0 as u64) == 0 or (c1 as u64) == 0 then
+			if (c0 as u64) ~= 0 then core.raw_free(vm, c0) end
+			if (c1 as u64) ~= 0 then core.raw_free(vm, c1) end
+			return core.VAL_EXC
+		end
+		ha.a0 = c0 as u64; ha.a1 = c1 as u64
+		local r = _hop_call(vm, core.HOP_RENAME, &ha)
+		core.raw_free(vm, c0); core.raw_free(vm, c1)
+		if r < 0 then return core.vm_raise(vm, core.EXC_OS, "rename failed" as *const u8, line) end
+		return core.VAL_NONE
+	elseif id == STD_OS_GETCWD then
+		local buf = core.raw_alloc(vm, 4096)
+		if (buf as u64) == 0 then return core.VAL_EXC end
+		ha.a0 = buf as u64; ha.a1 = 4096
+		local r = _hop_call(vm, core.HOP_GETCWD, &ha)
+		if r <= 0 then core.raw_free(vm, buf); return core.vm_raise(vm, core.EXC_OS, "getcwd failed" as *const u8, line) end
+		local slen: u32 = 0
+		while slen < 4095 and buf[slen as u64] ~= 0 do slen += 1 end
+		local s = core.str_new_bytes(vm, buf as *const u8, slen)
+		core.raw_free(vm, buf)
+		if (s as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_str(s)
+	elseif id == STD_OS_LISTDIR then
+		local p_cstr = 0 as *u8
+		if argc == 0 then
+			p_cstr = core.raw_alloc(vm, 2)
+			if (p_cstr as u64) ~= 0 then p_cstr[0] = 46; p_cstr[1] = 0 end
+		elseif core.val_is_str(args[0]) then
+			p_cstr = _str_cstr_alloc(vm, core.val_as_str(args[0]))
+		else
+			return core.vm_raise(vm, core.EXC_TYPE, "listdir path must be str" as *const u8, line)
+		end
+		local out = core.raw_alloc(vm, 65536)
+		local scr = core.raw_alloc(vm, 16384)
+		if (p_cstr as u64) == 0 or (out as u64) == 0 or (scr as u64) == 0 then
+			if (p_cstr as u64) ~= 0 then core.raw_free(vm, p_cstr) end
+			if (out as u64) ~= 0 then core.raw_free(vm, out) end
+			if (scr as u64) ~= 0 then core.raw_free(vm, scr) end
+			return core.VAL_EXC
+		end
+		ha.a0 = p_cstr as u64; ha.a1 = out as u64; ha.a2 = 65536; ha.a3 = scr as u64
+		local n = _hop_call(vm, core.HOP_LISTDIR, &ha)
+		core.raw_free(vm, p_cstr); core.raw_free(vm, scr)
+		if n < 0 then core.raw_free(vm, out); return core.vm_raise(vm, core.EXC_FILE_NOT_FOUND, "listdir failed" as *const u8, line) end
+		local rm = core.gc_root_mark(vm)
+		local lst = core.list_new(vm, 8)
+		if (lst as u64) == 0 then core.raw_free(vm, out); core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, lst as *core.GcHdr)
+		local pos: u64 = 0
+		while pos < (n as u64) do
+			local st = pos
+			while pos < (n as u64) and out[pos] ~= 0 do pos += 1 end
+			if pos > st then
+				local s = core.str_new_bytes(vm, ((out as u64) + st) as *const u8, (pos - st) as u32)
+				if (s as u64) ~= 0 then core.list_push(vm, lst, core.val_from_str(s)) end
+			end
+			pos += 1
+		end
+		core.raw_free(vm, out)
+		core.gc_root_restore(vm, rm)
+		return core.val_from_obj(lst as *core.GcHdr)
+	elseif id == STD_OS_URANDOM then
+		if argc ~= 1 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "urandom(n) requires int" as *const u8, line) end
+		local n = core.val_as_i64(args[0])
+		if n < 0 then return core.vm_raise(vm, core.EXC_VALUE, "negative argument not allowed" as *const u8, line) end
+		local bs = core.bytes_new(vm, 0 as *const u8, n as u32, false)
+		if (bs as u64) == 0 then return core.VAL_EXC end
+		if n > 0 then
+			ha.a0 = bs.data as u64; ha.a1 = n as u64
+			local r = _hop_call(vm, core.HOP_URANDOM, &ha)
+			if r < 0 then return core.vm_raise(vm, core.EXC_OS, "urandom failed" as *const u8, line) end
+		end
+		return core.val_from_obj(bs as *core.GcHdr)
+	elseif id == STD_OS_WHICH then
+		if argc ~= 1 or not core.val_is_str(args[0]) then return core.VAL_NONE end
+		local cs = _str_cstr_alloc(vm, core.val_as_str(args[0]))
+		local buf = core.raw_alloc(vm, 4096)
+		if (cs as u64) == 0 or (buf as u64) == 0 then
+			if (cs as u64) ~= 0 then core.raw_free(vm, cs) end
+			if (buf as u64) ~= 0 then core.raw_free(vm, buf) end
+			return core.VAL_EXC
+		end
+		ha.a0 = cs as u64; ha.a1 = buf as u64; ha.a2 = 4096
+		local r = _hop_call(vm, core.HOP_FIND_PATH, &ha)
+		core.raw_free(vm, cs)
+		if r <= 0 then core.raw_free(vm, buf); return core.VAL_NONE end
+		local s = core.str_new_bytes(vm, buf as *const u8, r as u32)
+		core.raw_free(vm, buf)
+		if (s as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_str(s)
+	elseif id == STD_OS_SPAWN then
+		// _spawn(argv_list, stdin_bytes_or_None) -> (returncode, stdout_bytes, stderr_bytes)
+		if argc < 1 or core.val_obj_kind(args[0]) ~= core.GC_LIST then
+			return core.vm_raise(vm, core.EXC_TYPE, "spawn requires list of str args" as *const u8, line)
+		end
+		local lst = core.val_as_gc(args[0]) as *core.PyList
+		if lst.len == 0 or not core.val_is_str(lst.items[0]) then
+			return core.vm_raise(vm, core.EXC_VALUE, "empty command" as *const u8, line)
+		end
+		local argv_p = core.raw_alloc_zero(vm, ((lst.len as u64) + 1) * 8) as *u64
+		if (argv_p as u64) == 0 then return core.VAL_EXC end
+		local i: u32 = 0
+		while i < lst.len do
+			if not core.val_is_str(lst.items[i as u64]) then
+				local j: u32 = 0; while j < i do core.raw_free(vm, argv_p[j as u64] as *u8); j += 1 end
+				core.raw_free(vm, argv_p as *u8)
+				return core.vm_raise(vm, core.EXC_TYPE, "command args must be str" as *const u8, line)
+			end
+			local cs = _str_cstr_alloc(vm, core.val_as_str(lst.items[i as u64]))
+			if (cs as u64) == 0 then
+				local j: u32 = 0; while j < i do core.raw_free(vm, argv_p[j as u64] as *u8); j += 1 end
+				core.raw_free(vm, argv_p as *u8)
+				return core.VAL_EXC
+			end
+			argv_p[i as u64] = cs as u64
+			i += 1
+		end
+		// Resolve executable on PATH if it contains no '/'
+		local exe_s = core.val_as_str(lst.items[0])
+		local has_slash = false
+		local si: u32 = 0
+		while si < exe_s.byte_len do if exe_s.data[si as u64] == 47 then has_slash = true; break end; si += 1 end
+		local exe_buf = 0 as *u8
+		local exe_ptr = argv_p[0]
+		if not has_slash then
+			exe_buf = core.raw_alloc(vm, 4096)
+			if (exe_buf as u64) ~= 0 then
+				ha.a0 = argv_p[0]; ha.a1 = exe_buf as u64; ha.a2 = 4096
+				local fl = _hop_call(vm, core.HOP_FIND_PATH, &ha)
+				if fl > 0 then exe_ptr = exe_buf as u64 end
+			end
+		end
+		local out_buf = core.raw_alloc(vm, 65536)
+		local err_buf = core.raw_alloc(vm, 65536)
+		if (out_buf as u64) == 0 or (err_buf as u64) == 0 then
+			i = 0; while i < lst.len do if argv_p[i as u64] ~= 0 then core.raw_free(vm, argv_p[i as u64] as *u8) end; i += 1 end
+			core.raw_free(vm, argv_p as *u8)
+			if (exe_buf as u64) ~= 0 then core.raw_free(vm, exe_buf) end
+			if (out_buf as u64) ~= 0 then core.raw_free(vm, out_buf) end
+			if (err_buf as u64) ~= 0 then core.raw_free(vm, err_buf) end
+			return core.VAL_EXC
+		end
+		local opts: SpawnOptsC
+		opts.stdin_ptr = 0; opts.stdin_len = 0
+		if argc >= 2 and args[1] ~= core.VAL_NONE then
+			local in_len: u32 = 0
+			local in_p, iok = _bytes_slice(args[1], &in_len)
+			if iok then opts.stdin_ptr = in_p as u64; opts.stdin_len = in_len as u64 end
+		end
+		opts.stdout_buf = out_buf as u64; opts.stdout_cap = 65536
+		opts.stderr_buf = err_buf as u64; opts.stderr_cap = 65536
+		opts.stdout_len = 0; opts.stderr_len = 0; opts.exit_code = 0; opts.flags = 0
+		ha.a0 = exe_ptr; ha.a1 = argv_p as u64; ha.a2 = (&opts) as u64
+		local rc = _hop_call(vm, core.HOP_SPAWN_IO, &ha)
+		i = 0; while i < lst.len do if argv_p[i as u64] ~= 0 then core.raw_free(vm, argv_p[i as u64] as *u8) end; i += 1 end
+		core.raw_free(vm, argv_p as *u8)
+		if (exe_buf as u64) ~= 0 then core.raw_free(vm, exe_buf) end
+		if rc < 0 then
+			core.raw_free(vm, out_buf); core.raw_free(vm, err_buf)
+			return core.vm_raise(vm, core.EXC_FILE_NOT_FOUND, "subprocess spawn failed" as *const u8, line)
+		end
+		local rm = core.gc_root_mark(vm)
+		local tup = core.tuple_new(vm, 3)
+		if (tup as u64) == 0 then
+			core.raw_free(vm, out_buf); core.raw_free(vm, err_buf); core.gc_root_restore(vm, rm); return core.VAL_EXC
+		end
+		core.gc_root_push_obj(vm, tup as *core.GcHdr)
+		local bo = core.bytes_new(vm, out_buf as *const u8, opts.stdout_len as u32, false)
+		core.raw_free(vm, out_buf)
+		if (bo as u64) == 0 then core.raw_free(vm, err_buf); core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, bo as *core.GcHdr)
+		local be = core.bytes_new(vm, err_buf as *const u8, opts.stderr_len as u32, false)
+		core.raw_free(vm, err_buf)
+		if (be as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		local items = core.tuple_items(tup)
+		items[0] = core.val_from_i48(opts.exit_code as i64)
+		items[1] = core.val_from_obj(bo as *core.GcHdr)
+		items[2] = core.val_from_obj(be as *core.GcHdr)
+		core.gc_root_restore(vm, rm)
+		return core.val_from_obj(tup as *core.GcHdr)
+	end
+	return core.VAL_NONE
+end
+
 // ============================================================================
 // 5. Native `random` (SplitMix64 + xoshiro128++)
 // ============================================================================
@@ -1479,6 +1847,7 @@ export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: 
 	if id >= 1070 and id < 1080 then return _call_random(vm, id, args, argc, line) end
 	if id >= 1080 and id < 1090 then return _call_struct(vm, id, args, argc, line) end
 	if id >= 1120 and id < 1140 then return _call_compress_uni(vm, id, args, argc, line) end
+	if id >= 1140 and id < 1180 then return _call_host_os(vm, id, args, argc, line) end
 	if id == STD_TIME_TIME then
 		if vm.now_ms_fn ~= 0 then
 			local ms = rt.call1(vm.now_ms_fn, vm.host_ctx)
@@ -1629,6 +1998,11 @@ function _load_sys(vm: *core.VmState, name: *core.PyStr): u64
 	core.dict_set_str(vm, d, core.str_intern(vm, "modules" as *const u8, 7), core.val_from_obj(vm.modules as *core.GcHdr))
 	core.dict_set_str(vm, d, core.str_intern(vm, "path" as *const u8, 4), core.val_from_obj(vm.sys_path as *core.GcHdr))
 	core.dict_set_str(vm, d, core.str_intern(vm, "argv" as *const u8, 4), core.val_from_obj(vm.sys_argv as *core.GcHdr))
+	if (vm.sys_exe as u64) ~= 0 then
+		core.dict_set_str(vm, d, core.str_intern(vm, "executable" as *const u8, 10), core.val_from_str(vm.sys_exe))
+	else
+		core.dict_set_str(vm, d, core.str_intern(vm, "executable" as *const u8, 10), core.val_from_str(vm.empty_str))
+	end
 	core.dict_set_str(vm, d, core.str_intern(vm, "platform" as *const u8, 8), core.val_from_str(core.str_intern(vm, "linux" as *const u8, 5)))
 	core.dict_set_str(vm, d, core.str_intern(vm, "version" as *const u8, 7), core.val_from_str(core.str_intern(vm, "3.12.0 (Chai)" as *const u8, 13)))
 	core.dict_set_str(vm, d, core.str_intern(vm, "maxsize" as *const u8, 7), core.val_from_i48(core.I48_MAX))
@@ -1837,7 +2211,21 @@ function _load_frozen_b(vm: *core.VmState, name: *core.PyStr): u64
 	elseif core.str_eq_bytes(name, "re" as *const u8, 2) then
 		return _exec_py_mod(vm, name, "IGNORECASE = I = 2\nMULTILINE = M = 8\nDOTALL = S = 16\nUNICODE = U = 32\nVERBOSE = X = 64\nASCII = A = 256\nerror = ValueError\ndef escape(pat):\n    out = []\n    for c in pat:\n        if c in '()[]{}?*+-|^$\\\\.#&~ \\t\\n\\r': out.append('\\\\' + c)\n        else: out.append(c)\n    return ''.join(out)\ndef _is_word(c): return ('a' <= c <= 'z') or ('A' <= c <= 'Z') or ('0' <= c <= '9') or c == '_'\ndef _match_atom(atom, ch, flags):\n    k = atom[0]\n    if k == 'dot': return True if (flags & DOTALL) else (ch != '\\n')\n    if k == 'lit': return ch.lower() == atom[1].lower() if (flags & IGNORECASE) else (ch == atom[1])\n    if k == 'd': return '0' <= ch <= '9'\n    if k == 'D': return not ('0' <= ch <= '9')\n    if k == 'w': return _is_word(ch)\n    if k == 'W': return not _is_word(ch)\n    if k == 's': return ch in ' \\t\\n\\r\\f\\v'\n    if k == 'S': return ch not in ' \\t\\n\\r\\f\\v'\n    if k == 'cls':\n        neg, items = atom[1], atom[2]\n        c = ch.lower() if (flags & IGNORECASE) else ch\n        hit = False\n        for it in items:\n            if it[0] == 'rng':\n                a, b = (it[1].lower(), it[2].lower()) if (flags & IGNORECASE) else (it[1], it[2])\n                if a <= c <= b: hit = True; break\n            elif _match_atom(it, ch, flags): hit = True; break\n        return (not hit) if neg else hit\n    return False\ndef _parse_re(pat):\n    pos = [0]\n    gid = [0]\n    n = len(pat)\n    def parse_alt():\n        branches = [parse_seq()]\n        while pos[0] < n and pat[pos[0]] == '|':\n            pos[0] += 1\n            branches.append(parse_seq())\n        return branches[0] if len(branches) == 1 else ('alt', branches)\n    def parse_seq():\n        seq = []\n        while pos[0] < n and pat[pos[0]] not in '|)':\n            c = pat[pos[0]]\n            if c == '^': pos[0] += 1; seq.append(('bol',)); continue\n            if c == '$': pos[0] += 1; seq.append(('eol',)); continue\n            if c == '(':\n                pos[0] += 1\n                cap = None\n                if pos[0] + 1 < n and pat[pos[0]] == '?' and pat[pos[0] + 1] == ':': pos[0] += 2\n                else: gid[0] += 1; cap = gid[0]\n                sub = parse_alt()\n                if pos[0] < n and pat[pos[0]] == ')': pos[0] += 1\n                atom = ('grp', cap, sub)\n            elif c == '[':\n                pos[0] += 1\n                neg = False\n                if pos[0] < n and pat[pos[0]] == '^': neg = True; pos[0] += 1\n                items = []\n                while pos[0] < n and pat[pos[0]] != ']':\n                    if pat[pos[0]] == '\\\\' and pos[0] + 1 < n:\n                        e = pat[pos[0] + 1]; pos[0] += 2\n                        if e in 'dDwWsS': items.append((e,)); continue\n                        ch = {'n': '\\n', 't': '\\t', 'r': '\\r'}.get(e, e)\n                    else:\n                        ch = pat[pos[0]]; pos[0] += 1\n                    if pos[0] + 1 < n and pat[pos[0]] == '-' and pat[pos[0] + 1] != ']':\n                        pos[0] += 1\n                        hi = pat[pos[0]]; pos[0] += 1\n                        items.append(('rng', ch, hi))\n                    else:\n                        items.append(('lit', ch))\n                if pos[0] < n and pat[pos[0]] == ']': pos[0] += 1\n                atom = ('cls', neg, items)\n            elif c == '\\\\' and pos[0] + 1 < n:\n                e = pat[pos[0] + 1]; pos[0] += 2\n                if e in 'dDwWsSbB': atom = (e,)\n                else: atom = ('lit', {'n': '\\n', 't': '\\t', 'r': '\\r'}.get(e, e))\n            elif c == '.': pos[0] += 1; atom = ('dot',)\n            else: pos[0] += 1; atom = ('lit', c)\n            if pos[0] < n and pat[pos[0]] in '*+?{':\n                q = pat[pos[0]]\n                if q == '*': lo, hi = 0, 1000000; pos[0] += 1\n                elif q == '+': lo, hi = 1, 1000000; pos[0] += 1\n                elif q == '?': lo, hi = 0, 1; pos[0] += 1\n                else:\n                    endb = pat.find('}', pos[0] + 1)\n                    if endb > 0:\n                        inner = pat[pos[0] + 1:endb]\n                        if ',' in inner:\n                            p1, p2 = inner.split(',', 1)\n                            lo = int(p1) if p1 else 0\n                            hi = int(p2) if p2 else 1000000\n                        else:\n                            lo = hi = int(inner)\n                        pos[0] = endb + 1\n                    else: lo, hi = 1, 1\n                lazy = False\n                if pos[0] < n and pat[pos[0]] == '?': lazy = True; pos[0] += 1\n                atom = ('rep', atom, lo, hi, lazy)\n            seq.append(atom)\n        return ('seq', seq)\n    return parse_alt(), gid[0]\ndef _run_node(node, s, idx, groups, flags, cont):\n    k = node[0]\n    if k == 'seq':\n        items = node[1]\n        def step(si, i, gr):\n            if si == len(items): return cont(i, gr)\n            return _run_node(items[si], s, i, gr, flags, lambda ni, ngr: step(si + 1, ni, ngr))\n        return step(0, idx, groups)\n    if k == 'alt':\n        for br in node[1]:\n            r = _run_node(br, s, idx, groups, flags, cont)\n            if r is not None: return r\n        return None\n    if k == 'bol':\n        ok = (idx == 0) or ((flags & MULTILINE) and idx > 0 and s[idx - 1] == '\\n')\n        return cont(idx, groups) if ok else None\n    if k == 'eol':\n        ok = (idx == len(s)) or ((flags & MULTILINE) and s[idx] == '\\n')\n        return cont(idx, groups) if ok else None\n    if k == 'b' or k == 'B':\n        l = idx > 0 and _is_word(s[idx - 1])\n        r = idx < len(s) and _is_word(s[idx])\n        ok = (l != r) if k == 'b' else (l == r)\n        return cont(idx, groups) if ok else None\n    if k == 'grp':\n        cap, sub = node[1], node[2]\n        if cap is None: return _run_node(sub, s, idx, groups, flags, cont)\n        def after(ni, ngr):\n            ng = dict(ngr)\n            ng[cap] = (idx, ni)\n            return cont(ni, ng)\n        return _run_node(sub, s, idx, groups, flags, after)\n    if k == 'rep':\n        atom, lo, hi, lazy = node[1], node[2], node[3], node[4]\n        def rep_go(cnt, i, gr):\n            if lazy:\n                if cnt >= lo:\n                    r = cont(i, gr)\n                    if r is not None: return r\n                if cnt < hi:\n                    return _run_node(atom, s, i, gr, flags, lambda ni, ngr: None if (ni == i and cnt >= lo) else rep_go(cnt + 1, ni, ngr))\n                return None\n            if cnt < hi:\n                r = _run_node(atom, s, i, gr, flags, lambda ni, ngr: None if (ni == i and cnt >= lo) else rep_go(cnt + 1, ni, ngr))\n                if r is not None: return r\n            if cnt >= lo: return cont(i, gr)\n            return None\n        return rep_go(0, idx, groups)\n    if idx < len(s) and _match_atom(node, s[idx], flags): return cont(idx + 1, groups)\n    return None\nclass Match:\n    def __init__(self, s, st, en, groups, ngrp):\n        self.string = s\n        self._st = st\n        self._en = en\n        self._g = groups\n        self._n = ngrp\n    def span(self, g=0):\n        if g == 0: return (self._st, self._en)\n        return self._g.get(g, (-1, -1))\n    def start(self, g=0): return self.span(g)[0]\n    def end(self, g=0): return self.span(g)[1]\n    def group(self, *args):\n        if not args: return self.string[self._st:self._en]\n        if len(args) == 1:\n            sp = self.span(args[0])\n            return None if sp[0] < 0 else self.string[sp[0]:sp[1]]\n        return tuple(self.group(a) for a in args)\n    def groups(self, default=None):\n        return tuple(default if g not in self._g else self.string[self._g[g][0]:self._g[g][1]] for g in range(1, self._n + 1))\nclass Pattern:\n    def __init__(self, pat, flags=0):\n        self.pattern = pat\n        self.flags = flags\n        self._ast, self._ng = _parse_re(pat)\n    def match(self, s, pos=0):\n        r = _run_node(self._ast, s, pos, {}, self.flags, lambda ni, ng: (ni, ng))\n        return None if r is None else Match(s, pos, r[0], r[1], self._ng)\n    def fullmatch(self, s):\n        r = _run_node(self._ast, s, 0, {}, self.flags, lambda ni, ng: (ni, ng) if ni == len(s) else None)\n        return None if r is None else Match(s, 0, r[0], r[1], self._ng)\n    def search(self, s, pos=0):\n        for i in range(pos, len(s) + 1):\n            m = self.match(s, i)\n            if m is not None: return m\n        return None\n    def finditer(self, s):\n        pos = 0\n        while pos <= len(s):\n            m = self.search(s, pos)\n            if m is None: break\n            yield m\n            pos = m.end() if m.end() > m.start() else m.end() + 1\n    def findall(self, s):\n        out = []\n        for m in self.finditer(s):\n            if self._ng == 0: out.append(m.group(0))\n            elif self._ng == 1: out.append(m.group(1) or '')\n            else: out.append(tuple(g or '' for g in m.groups()))\n        return out\n    def sub(self, repl, s, count=0):\n        out = []\n        last = 0\n        n = 0\n        for m in self.finditer(s):\n            if count > 0 and n >= count: break\n            out.append(s[last:m.start()])\n            if callable(repl): out.append(repl(m))\n            else:\n                ri = 0\n                rlen = len(repl)\n                while ri < rlen:\n                    if repl[ri] == '\\\\' and ri + 1 < rlen:\n                        nx = repl[ri + 1]\n                        if '1' <= nx <= '9':\n                            gv = m.group(int(nx))\n                            out.append('' if gv is None else gv)\n                            ri += 2; continue\n                        if nx == '\\\\': out.append('\\\\'); ri += 2; continue\n                        if nx == 'n': out.append('\\n'); ri += 2; continue\n                        if nx == 't': out.append('\\t'); ri += 2; continue\n                    out.append(repl[ri]); ri += 1\n            last = m.end()\n            n += 1\n        out.append(s[last:])\n        return ''.join(out)\n    def split(self, s, maxsplit=0):\n        out = []\n        last = 0\n        n = 0\n        for m in self.finditer(s):\n            if maxsplit > 0 and n >= maxsplit: break\n            out.append(s[last:m.start()])\n            if self._ng > 0:\n                for g in m.groups(): out.append(g)\n            last = m.end()\n            n += 1\n        out.append(s[last:])\n        return out\ndef compile(pat, flags=0): return Pattern(pat, flags)\ndef match(pat, s, flags=0): return Pattern(pat, flags).match(s)\ndef fullmatch(pat, s, flags=0): return Pattern(pat, flags).fullmatch(s)\ndef search(pat, s, flags=0): return Pattern(pat, flags).search(s)\ndef findall(pat, s, flags=0): return Pattern(pat, flags).findall(s)\ndef finditer(pat, s, flags=0): return Pattern(pat, flags).finditer(s)\ndef sub(pat, repl, s, count=0, flags=0): return Pattern(pat, flags).sub(repl, s, count)\ndef split(pat, s, maxsplit=0, flags=0): return Pattern(pat, flags).split(s, maxsplit)\n" as *const u8)
 	elseif core.str_eq_bytes(name, "os.path" as *const u8, 7) then
-		return _exec_py_mod(vm, name, "sep = '/'\ndef isabs(p): return p.startswith('/')\ndef join(a, *p):\n    path = a\n    for b in p:\n        if b.startswith('/'): path = b\n        elif not path or path.endswith('/'): path += b\n        else: path += '/' + b\n    return path\ndef split(p):\n    i = p.rfind('/')\n    if i < 0: return ('', p)\n    head = p[:i] or '/'\n    return (head, p[i + 1:])\ndef basename(p): return split(p)[1]\ndef dirname(p): return split(p)[0]\ndef splitext(p):\n    i = p.rfind('.')\n    s = p.rfind('/')\n    if i > s + 1: return (p[:i], p[i:])\n    return (p, '')\n" as *const u8)
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		core.dict_set_str(vm, vm.modules, name, core.val_from_obj(m as *core.GcHdr))
+		_reg_fn(vm, m.dict, "exists" as *const u8, STD_OS_EXISTS)
+		_reg_fn(vm, m.dict, "isdir" as *const u8, STD_OS_ISDIR)
+		_reg_fn(vm, m.dict, "getsize" as *const u8, STD_OS_FILESIZE)
+		_reg_fn(vm, m.dict, "_getcwd" as *const u8, STD_OS_GETCWD)
+		local py = "sep = '/'\ndef isfile(p): return exists(p) and not isdir(p)\ndef isabs(p): return p.startswith('/')\ndef join(a, *p):\n    path = a\n    for b in p:\n        if b.startswith('/'): path = b\n        elif not path or path.endswith('/'): path += b\n        else: path += '/' + b\n    return path\ndef split(p):\n    i = p.rfind('/')\n    if i < 0: return ('', p)\n    head = p[:i] or '/'\n    return (head, p[i + 1:])\ndef basename(p): return split(p)[1]\ndef dirname(p): return split(p)[0]\ndef splitext(p):\n    i = p.rfind('.')\n    s = p.rfind('/')\n    if i > s + 1: return (p[:i], p[i:])\n    return (p, '')\ndef normpath(p):\n    if not p: return '.'\n    ab = p.startswith('/')\n    parts = []\n    for seg in p.split('/'):\n        if not seg or seg == '.': continue\n        if seg == '..':\n            if parts and parts[-1] != '..': parts.pop()\n            elif not ab: parts.append('..')\n        else: parts.append(seg)\n    return (('/' if ab else '') + '/'.join(parts)) or ('/' if ab else '.')\ndef abspath(p): return normpath(p if isabs(p) else join(_getcwd(), p))\nrealpath = abspath\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
 	elseif core.str_eq_bytes(name, "os" as *const u8, 2) then
 		local rm = core.gc_root_mark(vm)
 		local m = core.module_new(vm, name)
@@ -1845,7 +2233,19 @@ function _load_frozen_b(vm: *core.VmState, name: *core.PyStr): u64
 		core.gc_root_push_obj(vm, m as *core.GcHdr)
 		core.dict_set_str(vm, vm.modules, name, core.val_from_obj(m as *core.GcHdr))
 		core.dict_set_str(vm, m.dict, core.str_intern(vm, "environ" as *const u8, 7), core.val_from_obj(vm.os_environ as *core.GcHdr))
-		local py = "import os.path as path\nname = 'posix'\nsep = '/'\npathsep = ':'\nlinesep = '\\n'\ndef getenv(key, default=None): return environ.get(key, default)\n" as *const u8
+		_reg_fn(vm, m.dict, "getcwd" as *const u8, STD_OS_GETCWD)
+		_reg_fn(vm, m.dict, "chdir" as *const u8, STD_OS_CHDIR)
+		_reg_fn(vm, m.dict, "listdir" as *const u8, STD_OS_LISTDIR)
+		_reg_fn(vm, m.dict, "mkdir" as *const u8, STD_OS_MKDIR)
+		_reg_fn(vm, m.dict, "rmdir" as *const u8, STD_OS_RMDIR)
+		_reg_fn(vm, m.dict, "remove" as *const u8, STD_OS_REMOVE)
+		_reg_fn(vm, m.dict, "unlink" as *const u8, STD_OS_REMOVE)
+		_reg_fn(vm, m.dict, "rename" as *const u8, STD_OS_RENAME)
+		_reg_fn(vm, m.dict, "replace" as *const u8, STD_OS_RENAME)
+		_reg_fn(vm, m.dict, "urandom" as *const u8, STD_OS_URANDOM)
+		_reg_fn(vm, m.dict, "_spawn" as *const u8, STD_OS_SPAWN)
+		_reg_fn(vm, m.dict, "_which" as *const u8, STD_OS_WHICH)
+		local py = "import os.path as path\nname = 'posix'\nsep = '/'\npathsep = ':'\nlinesep = '\\n'\ncurdir = '.'\npardir = '..'\ndef getenv(key, default=None): return environ.get(key, default)\ndef makedirs(p, mode=0o755, exist_ok=False):\n    if path.isdir(p):\n        if not exist_ok: raise OSError('File exists: ' + p)\n        return\n    par = path.dirname(p)\n    if par and par != p and not path.exists(par): makedirs(par, mode, True)\n    mkdir(p, mode)\ndef walk(top):\n    dirs = []; files = []\n    for e in sorted(listdir(top)):\n        fp = path.join(top, e)\n        if path.isdir(fp): dirs.append(e)\n        else: files.append(e)\n    yield (top, dirs, files)\n    for d in dirs:\n        yield from walk(path.join(top, d))\ndef system(cmd):\n    rc, _, _ = _spawn(['/bin/sh', '-c', cmd], None)\n    return rc\n" as *const u8
 		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
 		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
 		core.gc_root_restore(vm, rm)
@@ -1865,7 +2265,7 @@ function _load_frozen_c(vm: *core.VmState, name: *core.PyStr): u64
 	elseif core.str_eq_bytes(name, "typing" as *const u8, 6) then
 		return _exec_py_mod(vm, name, "class _Special:\n    def __init__(self, name): self._name = name\n    def __getitem__(self, item): return self\n    def __repr__(self): return 'typing.' + self._name\nAny = _Special('Any')\nOptional = _Special('Optional')\nUnion = _Special('Union')\nList = _Special('List')\nDict = _Special('Dict')\nTuple = _Special('Tuple')\nSet = _Special('Set')\nCallable = _Special('Callable')\nSequence = _Special('Sequence')\nMapping = _Special('Mapping')\nIterable = _Special('Iterable')\nIterator = _Special('Iterator')\nFinal = _Special('Final')\nLiteral = _Special('Literal')\nclass Generic:\n    @classmethod\n    def __class_getitem__(cls, item): return cls\nclass Protocol: pass\ndef TypeVar(name, *constraints, **kw): return _Special(name)\n" as *const u8)
 	elseif core.str_eq_bytes(name, "pathlib" as *const u8, 7) then
-		return _exec_py_mod(vm, name, "import os.path as _op\nclass PurePosixPath:\n    def __init__(self, *parts):\n        p = ''\n        for x in parts:\n            s = str(x)\n            p = s if not p else _op.join(p, s)\n        while len(p) > 1 and p.endswith('/'): p = p[:-1]\n        self._str = p or '.'\n    def __str__(self): return self._str\n    def __repr__(self): return f'PosixPath({self._str!r})'\n    def __eq__(self, o): return isinstance(o, PurePosixPath) and self._str == o._str\n    def __hash__(self): return hash(self._str)\n    def __truediv__(self, other): return self.__class__(self._str, str(other))\n    def joinpath(self, *other): return self.__class__(self._str, *other)\n    def as_posix(self): return self._str\n    def is_absolute(self): return self._str.startswith('/')\n    @property\n    def name(self): return _op.basename(self._str)\n    @property\n    def parent(self):\n        d = _op.dirname(self._str)\n        return self.__class__(d if d else '.')\n    @property\n    def suffix(self): return _op.splitext(self.name)[1]\n    @property\n    def stem(self): return _op.splitext(self.name)[0]\n    @property\n    def parts(self):\n        if self._str == '/': return ('/',)\n        if self._str.startswith('/'): return ('/',) + tuple(x for x in self._str[1:].split('/') if x)\n        return tuple(x for x in self._str.split('/') if x)\n    def with_name(self, name): return self.parent / name\n    def with_suffix(self, suf): return self.parent / (self.stem + suf)\nclass Path(PurePosixPath):\n    def read_text(self, encoding='utf-8'):\n        with open(self._str, 'r', encoding=encoding) as f: return f.read()\n    def write_text(self, data, encoding='utf-8'):\n        with open(self._str, 'w', encoding=encoding) as f: return f.write(data)\n    def read_bytes(self):\n        with open(self._str, 'rb') as f: return f.read()\n    def write_bytes(self, data):\n        with open(self._str, 'wb') as f: return f.write(data)\nPosixPath = Path\n" as *const u8)
+		return _exec_py_mod(vm, name, "import os.path as _op\nclass PurePosixPath:\n    def __init__(self, *parts):\n        p = ''\n        for x in parts:\n            s = str(x)\n            p = s if not p else _op.join(p, s)\n        while len(p) > 1 and p.endswith('/'): p = p[:-1]\n        self._str = p or '.'\n    def __str__(self): return self._str\n    def __repr__(self): return f'PosixPath({self._str!r})'\n    def __eq__(self, o): return isinstance(o, PurePosixPath) and self._str == o._str\n    def __hash__(self): return hash(self._str)\n    def __truediv__(self, other): return self.__class__(self._str, str(other))\n    def joinpath(self, *other): return self.__class__(self._str, *other)\n    def as_posix(self): return self._str\n    def is_absolute(self): return self._str.startswith('/')\n    @property\n    def name(self): return _op.basename(self._str)\n    @property\n    def parent(self):\n        d = _op.dirname(self._str)\n        return self.__class__(d if d else '.')\n    @property\n    def suffix(self): return _op.splitext(self.name)[1]\n    @property\n    def stem(self): return _op.splitext(self.name)[0]\n    @property\n    def parts(self):\n        if self._str == '/': return ('/',)\n        if self._str.startswith('/'): return ('/',) + tuple(x for x in self._str[1:].split('/') if x)\n        return tuple(x for x in self._str.split('/') if x)\n    def with_name(self, name): return self.parent / name\n    def with_suffix(self, suf): return self.parent / (self.stem + suf)\nclass Path(PurePosixPath):\n    def read_text(self, encoding='utf-8'):\n        with open(self._str, 'r', encoding=encoding) as f: return f.read()\n    def write_text(self, data, encoding='utf-8'):\n        with open(self._str, 'w', encoding=encoding) as f: return f.write(data)\n    def read_bytes(self):\n        with open(self._str, 'rb') as f: return f.read()\n    def write_bytes(self, data):\n        with open(self._str, 'wb') as f: return f.write(data)\n    def exists(self):\n        import os; return os.path.exists(self._str)\n    def is_dir(self):\n        import os; return os.path.isdir(self._str)\n    def is_file(self):\n        import os; return os.path.isfile(self._str)\n    def mkdir(self, mode=0o755, parents=False, exist_ok=False):\n        import os\n        if parents: os.makedirs(self._str, mode, exist_ok)\n        elif exist_ok and os.path.isdir(self._str): return\n        else: os.mkdir(self._str, mode)\n    def unlink(self, missing_ok=False):\n        import os\n        if missing_ok and not os.path.exists(self._str): return\n        os.remove(self._str)\n    def iterdir(self):\n        import os\n        for e in os.listdir(self._str): yield self / e\n    def resolve(self):\n        import os; return self.__class__(os.path.abspath(self._str))\nPosixPath = Path\n" as *const u8)
 	elseif core.str_eq_bytes(name, "csv" as *const u8, 3) then
 		return _exec_py_mod(vm, name, "def _parse_line(line, delim, quote):\n    line = line.rstrip('\\r\\n')\n    fields = []; buf = []; in_q = False; i = 0; n = len(line)\n    while i < n:\n        c = line[i]\n        if in_q:\n            if c == quote:\n                if i + 1 < n and line[i + 1] == quote: buf.append(quote); i += 2; continue\n                in_q = False; i += 1\n            else: buf.append(c); i += 1\n        else:\n            if c == quote and not buf: in_q = True; i += 1\n            elif c == delim: fields.append(''.join(buf)); buf = []; i += 1\n            else: buf.append(c); i += 1\n    fields.append(''.join(buf))\n    return fields\ndef reader(lines, delimiter=',', quotechar='\"'):\n    for ln in lines:\n        if ln.rstrip('\\r\\n'): yield _parse_line(ln, delimiter, quotechar)\nclass _Writer:\n    def __init__(self, f, delimiter=',', quotechar='\"', lineterminator='\\r\\n'):\n        self._f = f; self._d = delimiter; self._q = quotechar; self._lt = lineterminator\n    def writerow(self, row):\n        cells = []\n        for v in row:\n            s = '' if v is None else str(v)\n            if self._d in s or self._q in s or '\\n' in s:\n                s = self._q + s.replace(self._q, self._q + self._q) + self._q\n            cells.append(s)\n        self._f.write(self._d.join(cells) + self._lt)\n    def writerows(self, rows):\n        for r in rows: self.writerow(r)\ndef writer(f, delimiter=',', quotechar='\"', lineterminator='\\r\\n'): return _Writer(f, delimiter, quotechar, lineterminator)\ndef DictReader(lines, fieldnames=None, delimiter=','):\n    r = reader(lines, delimiter=delimiter)\n    hdr = list(fieldnames) if fieldnames is not None else next(r)\n    for row in r:\n        yield {hdr[i]: (row[i] if i < len(row) else None) for i in range(len(hdr))}\n" as *const u8)
 	end
@@ -1969,6 +2369,58 @@ function _load_frozen_d(vm: *core.VmState, name: *core.PyStr): u64
 	return core.VAL_UNBOUND
 end
 
+function _load_frozen_os(vm: *core.VmState, name: *core.PyStr): u64
+	if core.str_eq_bytes(name, "subprocess" as *const u8, 10) then
+		return _exec_py_mod(vm, name, "import os\nPIPE = -1\nSTDOUT = -2\nDEVNULL = -3\nclass CalledProcessError(Exception):\n    def __init__(self, returncode, cmd, output=None, stderr=None):\n        self.returncode = returncode; self.cmd = cmd; self.output = output; self.stdout = output; self.stderr = stderr\nclass CompletedProcess:\n    def __init__(self, args, returncode, stdout=None, stderr=None):\n        self.args = args; self.returncode = returncode; self.stdout = stdout; self.stderr = stderr\n    def check_returncode(self):\n        if self.returncode != 0: raise CalledProcessError(self.returncode, self.args, self.stdout, self.stderr)\ndef run(args, stdin=None, input=None, stdout=None, stderr=None, capture_output=False, shell=False, text=False, encoding=None, check=False):\n    cmd = ['/bin/sh', '-c', args] if shell and isinstance(args, str) else (list(args) if not isinstance(args, str) else [args])\n    inp = input.encode(encoding or 'utf-8') if isinstance(input, str) else input\n    rc, out, err = os._spawn(cmd, inp)\n    if text or encoding is not None:\n        enc = encoding or 'utf-8'\n        out = out.decode(enc); err = err.decode(enc)\n    if not capture_output and stdout is None: out = None\n    if not capture_output and stderr is None: err = None\n    cp = CompletedProcess(args, rc, out, err)\n    if check: cp.check_returncode()\n    return cp\ndef check_output(args, shell=False, text=False, input=None):\n    return run(args, capture_output=True, shell=shell, text=text, input=input, check=True).stdout\n" as *const u8)
+	elseif core.str_eq_bytes(name, "socket" as *const u8, 6) then
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		core.dict_set_str(vm, vm.modules, name, core.val_from_obj(m as *core.GcHdr))
+		_reg_fn(vm, m.dict, "_resolve" as *const u8, STD_NET_RESOLVE)
+		_reg_fn(vm, m.dict, "_listen" as *const u8, STD_NET_LISTEN)
+		_reg_fn(vm, m.dict, "_accept" as *const u8, STD_NET_ACCEPT)
+		_reg_fn(vm, m.dict, "_connect" as *const u8, STD_NET_CONNECT)
+		_reg_fn(vm, m.dict, "_send" as *const u8, STD_NET_SEND)
+		_reg_fn(vm, m.dict, "_recv" as *const u8, STD_NET_RECV)
+		_reg_fn(vm, m.dict, "_close" as *const u8, STD_NET_CLOSE)
+		_reg_fn(vm, m.dict, "_port" as *const u8, STD_NET_PORT)
+		_reg_fn(vm, m.dict, "_nonblk" as *const u8, STD_NET_NONBLK)
+		local py = "AF_INET = 2\nSOCK_STREAM = 1\nSOCK_DGRAM = 2\nSOL_SOCKET = 1\nSO_REUSEADDR = 2\nerror = OSError\ngaierror = OSError\ndef _ip_str(ip): return f'{ip & 255}.{(ip >> 8) & 255}.{(ip >> 16) & 255}.{(ip >> 24) & 255}'\ndef gethostbyname(host): return _ip_str(_resolve(host))\nclass socket:\n    def __init__(self, family=AF_INET, type=SOCK_STREAM, proto=0, _fd=-1):\n        self.family = family; self.type = type; self._fd = _fd; self._bind = ('0.0.0.0', 0); self._nonblock = 0\n    def setsockopt(self, level, optname, value): pass\n    def setblocking(self, flag):\n        self._nonblock = 0 if flag else 1\n        if self._fd >= 0: _nonblk(self._fd, self._nonblock)\n    def bind(self, addr): self._bind = (addr[0] or '0.0.0.0', int(addr[1]))\n    def listen(self, backlog=16):\n        ip = _resolve(self._bind[0])\n        self._fd = _listen(ip, self._bind[1], backlog)\n        if self._nonblock: _nonblk(self._fd, 1)\n    def accept(self):\n        cfd = _accept(self._fd, self._nonblock)\n        return (socket(self.family, self.type, 0, cfd), ('127.0.0.1', 0))\n    def connect(self, addr):\n        ip = _resolve(addr[0])\n        self._fd = _connect(ip, int(addr[1]))\n        if self._nonblock: _nonblk(self._fd, 1)\n    def send(self, data): return _send(self._fd, data)\n    def sendall(self, data): _send(self._fd, data)\n    def recv(self, bufsize): return _recv(self._fd, bufsize)\n    def getsockname(self): return (self._bind[0], _port(self._fd) if self._fd >= 0 else self._bind[1])\n    def fileno(self): return self._fd\n    def close(self):\n        if self._fd >= 0: _close(self._fd); self._fd = -1\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\ndef create_connection(addr, timeout=None):\n    s = socket(AF_INET, SOCK_STREAM); s.connect(addr); return s\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
+	elseif core.str_eq_bytes(name, "secrets" as *const u8, 7) then
+		return _exec_py_mod(vm, name, "import os, base64\ndef token_bytes(nbytes=32): return os.urandom(nbytes)\ndef token_hex(nbytes=32): return os.urandom(nbytes).hex()\ndef token_urlsafe(nbytes=32): return base64.b64encode(os.urandom(nbytes)).decode('ascii').replace('+', '-').replace('/', '_').rstrip('=')\ndef randbelow(n):\n    if n <= 0: raise ValueError('Upper bound must be positive')\n    v = 0\n    for b in os.urandom(8): v = (v << 8) | b\n    return v % n\ndef choice(seq): return seq[randbelow(len(seq))]\ndef compare_digest(a, b):\n    if len(a) != len(b): return False\n    acc = 0\n    for x, y in zip(a, b): acc |= (ord(x) ^ ord(y)) if isinstance(x, str) else (x ^ y)\n    return acc == 0\n" as *const u8)
+	elseif core.str_eq_bytes(name, "shutil" as *const u8, 6) then
+		return _exec_py_mod(vm, name, "import os\ndef copyfile(src, dst):\n    with open(src, 'rb') as f: data = f.read()\n    with open(dst, 'wb') as f: f.write(data)\n    return dst\ndef copy(src, dst):\n    if os.path.isdir(dst): dst = os.path.join(dst, os.path.basename(src))\n    return copyfile(src, dst)\ndef rmtree(path, ignore_errors=False):\n    try:\n        for e in os.listdir(path):\n            fp = os.path.join(path, e)\n            if os.path.isdir(fp): rmtree(fp, ignore_errors)\n            else: os.remove(fp)\n        os.rmdir(path)\n    except Exception:\n        if not ignore_errors: raise\ndef move(src, dst):\n    if os.path.isdir(dst): dst = os.path.join(dst, os.path.basename(src))\n    os.rename(src, dst); return dst\ndef which(cmd): return os._which(cmd)\n" as *const u8)
+	elseif core.str_eq_bytes(name, "tempfile" as *const u8, 8) then
+		return _exec_py_mod(vm, name, "import os, secrets, shutil\ndef gettempdir(): return os.environ.get('TMPDIR', '/tmp')\ndef mkdtemp(suffix='', prefix='tmp', dir=None):\n    base = dir or gettempdir()\n    p = os.path.join(base, prefix + secrets.token_hex(6) + suffix)\n    os.makedirs(p, exist_ok=True)\n    return p\nclass TemporaryDirectory:\n    def __init__(self, suffix='', prefix='tmp', dir=None): self.name = mkdtemp(suffix, prefix, dir)\n    def cleanup(self): shutil.rmtree(self.name, ignore_errors=True)\n    def __enter__(self): return self.name\n    def __exit__(self, *a): self.cleanup(); return False\n" as *const u8)
+	elseif core.str_eq_bytes(name, "http" as *const u8, 4) then
+		return _exec_py_mod(vm, name, "__path__ = []\n" as *const u8)
+	elseif core.str_eq_bytes(name, "urllib" as *const u8, 6) then
+		return _exec_py_mod(vm, name, "__path__ = []\n" as *const u8)
+	elseif core.str_eq_bytes(name, "importlib" as *const u8, 9) then
+		return _exec_py_mod(vm, name, "__path__ = []\ndef import_module(name):\n    return __import__(name)\n" as *const u8)
+	elseif core.str_eq_bytes(name, "http.client" as *const u8, 11) then
+		return _exec_py_mod(vm, name, "import socket\nclass HTTPResponse:\n    def __init__(self, status, reason, headers, body):\n        self.status = status; self.code = status; self.reason = reason; self.headers = headers; self._body = body\n    def read(self): return self._body\n    def getheader(self, name, default=None): return self.headers.get(name.lower(), default)\n    def __enter__(self): return self\n    def __exit__(self, *a): return False\nclass HTTPConnection:\n    def __init__(self, host, port=80, timeout=None):\n        self.host = host; self.port = port; self._sock = None; self._resp = None\n    def request(self, method, url, body=None, headers=None):\n        s = socket.create_connection((self.host, self.port))\n        self._sock = s\n        hdrs = {'Host': f'{self.host}:{self.port}', 'Connection': 'close'}\n        if headers:\n            for k, v in headers.items(): hdrs[k] = v\n        if body is not None:\n            if isinstance(body, str): body = body.encode('utf-8')\n            hdrs['Content-Length'] = str(len(body))\n        req = f'{method} {url} HTTP/1.1\\r\\n' + ''.join(f'{k}: {v}\\r\\n' for k, v in hdrs.items()) + '\\r\\n'\n        s.sendall(req.encode('ascii'))\n        if body: s.sendall(body)\n        chunks = []\n        while True:\n            c = s.recv(4096)\n            if not c: break\n            chunks.append(c)\n        s.close()\n        raw = b''.join(chunks)\n        sep = raw.find(b'\\r\\n\\r\\n')\n        head = raw[:sep].decode('latin-1') if sep >= 0 else raw.decode('latin-1')\n        bdata = raw[sep+4:] if sep >= 0 else b''\n        lines = head.split('\\r\\n')\n        parts = lines[0].split(' ', 2)\n        st = int(parts[1]) if len(parts) > 1 else 200\n        rsn = parts[2] if len(parts) > 2 else 'OK'\n        rh = {}\n        for ln in lines[1:]:\n            if ':' in ln: k, v = ln.split(':', 1); rh[k.strip().lower()] = v.strip()\n        self._resp = HTTPResponse(st, rsn, rh, bdata)\n    def getresponse(self): return self._resp\n    def close(self):\n        if self._sock: self._sock.close()\n" as *const u8)
+	elseif core.str_eq_bytes(name, "urllib.request" as *const u8, 14) then
+		return _exec_py_mod(vm, name, "import http.client as _hc\nclass Request:\n    def __init__(self, url, data=None, headers=None, method=None):\n        self.full_url = url; self.data = data; self.headers = headers or {}; self.method = method or ('POST' if data is not None else 'GET')\ndef urlopen(url, data=None, timeout=None):\n    req = url if isinstance(url, Request) else Request(url, data=data)\n    u = req.full_url\n    if u.startswith('http://'): u = u[7:]\n    slash = u.find('/')\n    hp = u if slash < 0 else u[:slash]\n    path = '/' if slash < 0 else u[slash:]\n    if ':' in hp: h, p = hp.split(':', 1); port = int(p)\n    else: h, port = hp, 80\n    c = _hc.HTTPConnection(h, port)\n    c.request(req.method, path, body=req.data, headers=req.headers)\n    return c.getresponse()\n" as *const u8)
+	elseif core.str_eq_bytes(name, "threading" as *const u8, 9) then
+		return _exec_py_mod(vm, name, "class Lock:\n    def __init__(self): self._l = False\n    def acquire(self, blocking=True): self._l = True; return True\n    def release(self): self._l = False\n    def locked(self): return self._l\n    def __enter__(self): self.acquire(); return self\n    def __exit__(self, *a): self.release(); return False\nRLock = Lock\nclass Event:\n    def __init__(self): self._f = False\n    def is_set(self): return self._f\n    def set(self): self._f = True\n    def clear(self): self._f = False\n    def wait(self, timeout=None): return self._f\nclass Semaphore:\n    def __init__(self, value=1): self._v = value\n    def acquire(self, blocking=True): self._v -= 1; return True\n    def release(self, n=1): self._v += n\n    def __enter__(self): self.acquire(); return self\n    def __exit__(self, *a): self.release(); return False\nclass local: pass\nclass Thread:\n    def __init__(self, target=None, name='Thread', args=(), kwargs=None, daemon=False):\n        self._t = target; self.name = name; self._a = args; self._kw = kwargs or {}; self.daemon = daemon; self._alive = False\n    def start(self):\n        self._alive = True\n        if self._t: self._t(*self._a, **self._kw)\n        self._alive = False\n    def join(self, timeout=None): pass\n    def is_alive(self): return self._alive\n_main = Thread(name='MainThread')\ndef current_thread(): return _main\ndef main_thread(): return _main\n" as *const u8)
+	elseif core.str_eq_bytes(name, "venv" as *const u8, 4) then
+		return _exec_py_mod(vm, name, "import os, sys\ndef create(env_dir, system_site_packages=False, clear=False, symlinks=False, with_pip=False, prompt=None):\n    env_dir = os.path.abspath(env_dir)\n    bindir = os.path.join(env_dir, 'bin')\n    sitedir = os.path.join(env_dir, 'lib', 'python3.12', 'site-packages')\n    os.makedirs(bindir, exist_ok=True)\n    os.makedirs(sitedir, exist_ok=True)\n    home = os.path.dirname(os.path.abspath(sys.executable)) if sys.executable else '/usr/bin'\n    cfg = f'home = {home}\\ninclude-system-site-packages = {\"true\" if system_site_packages else \"false\"}\\nversion = 3.12.0\\nexecutable = {sys.executable}\\n'\n    with open(os.path.join(env_dir, 'pyvenv.cfg'), 'w') as f: f.write(cfg)\n    act = f'export VIRTUAL_ENV=\"{env_dir}\"\\nexport PATH=\"$VIRTUAL_ENV/bin:$PATH\"\\n'\n    with open(os.path.join(bindir, 'activate'), 'w') as f: f.write(act)\ndef main(args=None):\n    av = sys.argv[1:] if args is None else args\n    if not av: raise SystemExit('usage: chai -m venv ENV_DIR')\n    for d in av:\n        if not d.startswith('-'): create(d)\nif __name__ == '__main__': main()\n" as *const u8)
+	elseif core.str_eq_bytes(name, "importlib.metadata" as *const u8, 18) then
+		return _exec_py_mod(vm, name, "import os, sys\nclass PackageNotFoundError(Exception): pass\nclass Distribution:\n    def __init__(self, path):\n        self._path = path; self.metadata = {}\n        mp = os.path.join(path, 'METADATA')\n        if os.path.isfile(mp):\n            for ln in open(mp, 'r').read().splitlines():\n                if not ln: break\n                if ':' in ln:\n                    k, v = ln.split(':', 1)\n                    if k not in self.metadata: self.metadata[k] = v.strip()\n    @property\n    def version(self): return self.metadata.get('Version', '0.0.0')\n    @property\n    def name(self): return self.metadata.get('Name', '')\ndef distributions():\n    res = []\n    for p in sys.path:\n        if p and os.path.isdir(p):\n            for e in os.listdir(p):\n                if e.endswith('.dist-info'): res.append(Distribution(os.path.join(p, e)))\n    return res\ndef distribution(name):\n    norm = name.lower().replace('-', '_')\n    for d in distributions():\n        if d.name.lower().replace('-', '_') == norm: return d\n    raise PackageNotFoundError(name)\ndef metadata(name): return distribution(name).metadata\ndef version(name): return distribution(name).version\n" as *const u8)
+	elseif core.str_eq_bytes(name, "site" as *const u8, 4) then
+		return _exec_py_mod(vm, name, "import os, sys\ndef addsitedir(sitedir):\n    if sitedir not in sys.path: sys.path.append(sitedir)\n    if os.path.isdir(sitedir):\n        for fn in sorted(os.listdir(sitedir)):\n            if fn.endswith('.pth'):\n                for ln in open(os.path.join(sitedir, fn), 'r').read().splitlines():\n                    ln = ln.strip()\n                    if not ln or ln.startswith('#'): continue\n                    if ln.startswith('import '): exec(ln)\n                    else:\n                        p = ln if os.path.isabs(ln) else os.path.join(sitedir, ln)\n                        if p not in sys.path: sys.path.append(p)\ndef getsitepackages(): return [p for p in sys.path if 'site-packages' in p]\n" as *const u8)
+	end
+	return core.VAL_UNBOUND
+end
+
 export function stdlib_load_module(vm: *core.VmState, name: *core.PyStr): u64
 	if core.str_eq_bytes(name, "sys" as *const u8, 3) then return _load_sys(vm, name) end
 	if core.str_eq_bytes(name, "math" as *const u8, 4) then return _load_math(vm, name) end
@@ -2006,7 +2458,9 @@ export function stdlib_load_module(vm: *core.VmState, name: *core.PyStr): u64
 	if r ~= core.VAL_UNBOUND then return r end
 	r = _load_frozen_c(vm, name)
 	if r ~= core.VAL_UNBOUND then return r end
-	return _load_frozen_d(vm, name)
+	r = _load_frozen_d(vm, name)
+	if r ~= core.VAL_UNBOUND then return r end
+	return _load_frozen_os(vm, name)
 end
 
 end
