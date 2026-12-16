@@ -96,6 +96,15 @@ export const OP_CALL_EX:      u32 = 70  // iABC:  R[A] = call_ex(R[B], pos_list=
 export const OP_LIST_EXTEND:  u32 = 71  // iABC:  R[A].extend(R[B])
 export const OP_DICT_MERGE:   u32 = 72  // iABC:  merge kwargs mapping R[B] into R[A]
 export const OP_SET_KWDEFS:   u32 = 73  // iABC:  R[A].kwdefaults = R[B]
+export const OP_DEL_ATTR:     u32 = 74  // iABC:  delattr(R[A], R[B])
+export const OP_LOAD_NAME:    u32 = 75  // iABx:  R[A] = locals/globals/builtins[names[Bx]]
+export const OP_STORE_NAME:   u32 = 76  // iABx:  locals[names[Bx]] = R[A]
+export const OP_DEL_NAME:     u32 = 77  // iABx:  del locals[names[Bx]]
+export const OP_BUILD_CLASS:  u32 = 78  // iABC:  R[A] = build_class(body_fn=R[B], name=R[B+1], bases=R[B+2])
+export const OP_WITH_ENTER:   u32 = 79  // iABC:  R[A] = __enter__(R[B]); R[C] = __exit__
+export const OP_WITH_EXIT:    u32 = 80  // iABC:  R[A] = __exit__(ctx=R[B], exit=R[B+1], exc=R[C]) (if C==255 -> normal exit)
+export const OP_RAISE_FROM:   u32 = 81  // iABC:  raise R[A] from R[B]
+export const OP_LOAD_ELLIPSIS: u32 = 82 // iABC:  R[A] = Ellipsis
 
 // ---- Scope Variable Kinds ----
 const VAR_LOCAL:    u32 = 1
@@ -123,6 +132,7 @@ struct Compiler
 	arena:       *par.AstArena
 	parent:      *Compiler
 	is_module:   u32
+	is_class:    u32
 	arg_count:   u32
 	kwonly_cnt:  u32
 	total_param: u32
@@ -170,9 +180,10 @@ struct Compiler
 	brk_len:     u32
 	brk_cap:     u32
 
-	// Active enclosing `finally` blocks (for return/break/continue unwinding)
+	// Active enclosing `finally` / `with` cleanups (for return/break/continue unwinding)
 	fin_blocks:  [32]u32
 	fin_loop_d:  [32]u32
+	fin_with_r:  [32]u32  // 0 = normal finally AST block; non-zero = (ctx_reg + 1) for OP_WITH_EXIT!
 	fin_len:     u32
 
 	// Inlined list-comprehension local variable overrides (PEP 709 isolation)
@@ -489,6 +500,8 @@ function _scan_decls(c: *Compiler, node_id: u32)
 	elseif k == par.AST_FOR then
 		_scan_decls(c, n.c)
 		_scan_decls(c, n.d)
+	elseif k == par.AST_WITH then
+		_scan_decls(c, n.c)
 	elseif k == par.AST_TRY then
 		_scan_decls(c, n.a)
 		local i: u32 = 0
@@ -507,10 +520,19 @@ function _scan_locals(c: *Compiler, node_id: u32)
 	if node_id == 0 then return end
 	local n = &c.arena.nodes[node_id as u64]
 	local k = n.kind
-	if k == par.AST_DEF then
-		// The function's name is bound in the enclosing scope; do NOT descend into its body
+	if k == par.AST_DEF or k == par.AST_CLASS then
+		// The function/class name is bound in the enclosing scope; do NOT descend into its body
 		local ex = _sym_find(c, n.str_val)
 		if ex < 0 then _sym_add(c, n.str_val, VAR_LOCAL, 0xFFFF) end
+		return
+	elseif k == par.AST_WITH then
+		local i: u32 = 0
+		while i < n.b do
+			local wi = &c.arena.nodes[c.arena.items[(n.a + i) as u64] as u64]
+			if wi.b ~= 0 then _scan_target_binds(c, wi.b) end
+			i += 1
+		end
+		_scan_locals(c, n.c)
 		return
 	elseif k == par.AST_LAMBDA then
 		return
@@ -576,14 +598,41 @@ function _scan_nested_captures(c: *Compiler, node_id: u32, inside_nested: bool)
 		end
 		return
 	elseif k == par.AST_DEF then
-		// Default expressions execute in enclosing scope; body executes in nested scope
+		// Default expressions & decorators execute in enclosing scope; body executes in nested scope
 		local i: u32 = 0
 		while i < n.b do
 			local pid = c.arena.items[(n.a + i) as u64]
 			_scan_nested_captures(c, c.arena.nodes[pid as u64].a, inside_nested)
 			i += 1
 		end
+		i = 0
+		while i < n.flags do
+			_scan_nested_captures(c, c.arena.items[(n.d + i) as u64], inside_nested)
+			i += 1
+		end
 		_scan_nested_captures(c, n.c, true)
+		return
+	elseif k == par.AST_CLASS then
+		local i: u32 = 0
+		while i < n.b do
+			_scan_nested_captures(c, c.arena.items[(n.a + i) as u64], inside_nested)
+			i += 1
+		end
+		i = 0
+		while i < n.flags do
+			_scan_nested_captures(c, c.arena.items[(n.d + i) as u64], inside_nested)
+			i += 1
+		end
+		_scan_nested_captures(c, n.c, true)
+		return
+	elseif k == par.AST_WITH then
+		local i: u32 = 0
+		while i < n.b do
+			local wi = &c.arena.nodes[c.arena.items[(n.a + i) as u64] as u64]
+			_scan_nested_captures(c, wi.a, inside_nested)
+			i += 1
+		end
+		_scan_nested_captures(c, n.c, inside_nested)
 		return
 	elseif k == par.AST_LAMBDA then
 		local i: u32 = 0
@@ -701,11 +750,25 @@ function _scan_nested_captures(c: *Compiler, node_id: u32, inside_nested: bool)
 end
 
 // Resolve a free variable from parent compiler chain; returns cell index in `c` or -1 if global
+// Note: Python methods do NOT close over class-body variables EXCEPT the implicit `__class__` cell!
 function _resolve_free(c: *Compiler, name: *core.PyStr): i32
 	if (c.parent as u64) == 0 or c.parent.is_module ~= 0 then
 		return -1
 	end
 	local p = c.parent
+	if p.is_class ~= 0 and not core.str_eq_bytes(name, "__class__" as *const u8, 9) then
+		// Skip class scope for normal variables, continue resolving from class's enclosing function!
+		local p_cell_idx = _resolve_free(p, name)
+		if p_cell_idx < 0 then return -1 end
+		local idx = _sym_add(c, name, VAR_FREE, 0xFFFF)
+		if idx < 0 then return -1 end
+		local my_slot = c.ncells + c.nfree
+		c.syms[idx as u64].kind = VAR_FREE
+		c.syms[idx as u64].slot = my_slot
+		c.syms[idx as u64].par_cell = p_cell_idx as u32
+		c.nfree += 1
+		return my_slot as i32
+	end
 	local pix = _sym_find(p, name)
 	local p_cell_idx: i32 = -1
 	if pix >= 0 then
@@ -826,6 +889,23 @@ function _compile_load_name(c: *Compiler, name: *core.PyStr, dst: u32, line: u32
 		end
 		return
 	end
+	if c.is_class ~= 0 then
+		local idx = _sym_find(c, name)
+		if idx >= 0 and (c.syms[idx as u64].kind == VAR_CELL or c.syms[idx as u64].kind == VAR_FREE) then
+			_emit(c, enc_abc(OP_LOAD_DEREF, dst, c.syms[idx as u64].slot, 0), line)
+			return
+		end
+		if idx < 0 then
+			local fslot = _resolve_free(c, name)
+			if fslot >= 0 then
+				_emit(c, enc_abc(OP_LOAD_DEREF, dst, fslot as u32, 0), line)
+				return
+			end
+		end
+		local nidx = _add_name(c, name)
+		_emit(c, enc_abx(OP_LOAD_NAME, dst, nidx), line)
+		return
+	end
 	if c.is_module == 0 then
 		local idx = _sym_find(c, name)
 		if idx >= 0 then
@@ -858,6 +938,21 @@ function _compile_store_name(c: *Compiler, name: *core.PyStr, src: u32, line: u3
 		if src ~= (cr as u32) then
 			_emit(c, enc_abc(OP_MOVE, cr as u32, src, 0), line)
 		end
+		return
+	end
+	if c.is_class ~= 0 then
+		local idx = _sym_find(c, name)
+		if idx >= 0 and c.syms[idx as u64].kind == VAR_GLOBAL then
+			local nidx = _add_name(c, name)
+			_emit(c, enc_abx(OP_STORE_GLOBAL, src, nidx), line)
+			return
+		end
+		if idx >= 0 and (c.syms[idx as u64].kind == VAR_CELL or c.syms[idx as u64].kind == VAR_FREE) then
+			_emit(c, enc_abc(OP_STORE_DEREF, src, c.syms[idx as u64].slot, 0), line)
+			return
+		end
+		local nidx = _add_name(c, name)
+		_emit(c, enc_abx(OP_STORE_NAME, src, nidx), line)
 		return
 	end
 	if c.is_module == 0 then
@@ -1076,6 +1171,15 @@ function _compile_func_obj(c: *Compiler, name: *core.PyStr, node_id: u32, is_exp
 	_scan_nested_captures(&sub, body_id, false)
 	_assign_slots(&sub)
 
+	// If this function is defined inside a class body, ensure `__class__` cell is captured
+	// whenever `super` is referenced (or unconditionally if parent is a class!) so 0-arg `super()` works!
+	if c.is_class ~= 0 then
+		local cls_sym = core.str_intern(c.vm, "__class__" as *const u8, 9)
+		if _sym_find(&sub, cls_sym) < 0 then
+			_resolve_free(&sub, cls_sym)
+		end
+	end
+
 	if is_expr_body then
 		local r = _alloc_reg(&sub)
 		_compile_expr(&sub, body_id, r)
@@ -1180,6 +1284,8 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 
 	if k == par.AST_NONE_LIT then
 		_emit(c, enc_abc(OP_LOAD_NONE, dst, 0, 0), line)
+	elseif k == par.AST_ELLIPSIS then
+		_emit(c, enc_abc(OP_LOAD_ELLIPSIS, dst, 0, 0), line)
 	elseif k == par.AST_BOOL_LIT then
 		_emit(c, enc_abc(OP_LOAD_BOOL, dst, n.num_val as u32, 0), line)
 	elseif k == par.AST_INT_LIT then
@@ -1545,6 +1651,80 @@ function _pop_loop(c: *Compiler, after_loop_pc: u32)
 	end
 end
 
+function _emit_fin_unwind(c: *Compiler, min_loop_depth: u32, line: u32)
+	local fi = c.fin_len
+	while fi > 0 do
+		fi -= 1
+		if c.fin_loop_d[fi as u64] >= min_loop_depth then
+			local saved_fl = c.fin_len
+			c.fin_len = fi
+			if c.fin_with_r[fi as u64] ~= 0 then
+				local ctx_base = c.fin_with_r[fi as u64] - 1
+				local saved_r = c.reg_top
+				local dummy_r = _alloc_reg(c)
+				_emit(c, enc_abc(OP_WITH_EXIT, dummy_r, ctx_base, 255), line)
+				c.reg_top = saved_r
+			else
+				_compile_stmt(c, c.fin_blocks[fi as u64])
+			end
+			c.fin_len = saved_fl
+		end
+	end
+end
+
+function _compile_with_nested(c: *Compiler, items_start: u32, items_cnt: u32, idx: u32, body_id: u32)
+	if idx >= items_cnt then
+		_compile_stmt(c, body_id)
+		return
+	end
+	local wi = &c.arena.nodes[c.arena.items[(items_start + idx) as u64] as u64]
+	local line = wi.line
+	local saved = c.reg_top
+	local ctx_r = _alloc_reg(c)   // ctx_r
+	local exit_r = _alloc_reg(c)  // ctx_r + 1 (contiguous for OP_WITH_EXIT!)
+	local val_r = _alloc_reg(c)
+	local exc_r = _alloc_reg(c)
+	local sup_r = _alloc_reg(c)
+
+	_compile_expr(c, wi.a, ctx_r)
+	_emit(c, enc_abc(OP_WITH_ENTER, val_r, ctx_r, exit_r), line)
+	if wi.b ~= 0 then
+		_compile_store_target(c, wi.b, val_r, line)
+	end
+
+	local pushed = false
+	if c.fin_len < 32 then
+		c.fin_blocks[c.fin_len as u64] = 0
+		c.fin_loop_d[c.fin_len as u64] = c.loop_len
+		c.fin_with_r[c.fin_len as u64] = ctx_r + 1
+		c.fin_len += 1
+		pushed = true
+	end
+
+	local try_start = c.code_len
+	_compile_with_nested(c, items_start, items_cnt, idx + 1, body_id)
+	local try_end = c.code_len
+	if pushed then c.fin_len -= 1 end
+
+	// Normal exit: __exit__(None, None, None)
+	_emit(c, enc_abc(OP_WITH_EXIT, sup_r, ctx_r, 255), line)
+	local j_done = _emit(c, enc_sj(OP_JMP, 0), line)
+
+	// Exception exit: call __exit__(type(exc), exc, None); suppress iff truthy!
+	local h_entry = c.code_len
+	_add_handler(c, try_start, try_end, h_entry, exc_r, core.HANDLER_EXCEPT)
+	_emit(c, enc_abc(OP_WITH_EXIT, sup_r, ctx_r, exc_r), line)
+	local j_reraise = _emit(c, enc_asbx(OP_JMP_FALSE, sup_r, 0), line)
+	_emit(c, enc_abc(OP_POP_EXCEPT, 0, 0, 0), line)
+	local j_suppressed = _emit(c, enc_sj(OP_JMP, 0), line)
+	_patch_jmp(c, j_reraise, c.code_len)
+	_emit(c, enc_abc(OP_POP_EXCEPT, 0, 0, 0), line)
+	_emit(c, enc_abc(OP_RAISE, exc_r, 0, 0), line)
+	_patch_jmp(c, j_done, c.code_len)
+	_patch_jmp(c, j_suppressed, c.code_len)
+	c.reg_top = saved
+end
+
 function _compile_stmt(c: *Compiler, node_id: u32)
 	if c.err ~= 0 or node_id == 0 then return end
 	local n = &c.arena.nodes[node_id as u64]
@@ -1597,6 +1777,19 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			_compile_expr(c, n.b, rhs_r)
 			_emit(c, enc_abc(_binop_to_opcode(n.op), cur_r, cur_r, rhs_r), line)
 			_emit(c, enc_abc(OP_SET_SUBSCR, obj_r, idx_r, cur_r), line)
+		elseif tn.kind == par.AST_ATTR then
+			// Evaluate obj ONCE for `obj.attr += rhs`
+			local obj_r = _alloc_reg(c)
+			local attr_r = _alloc_reg(c)
+			local cur_r = _alloc_reg(c)
+			local rhs_r = _alloc_reg(c)
+			_compile_expr(c, tn.a, obj_r)
+			local kidx = _add_const(c, core.val_from_str(tn.str_val))
+			_emit(c, enc_abx(OP_LOAD_K, attr_r, kidx), line)
+			_emit(c, enc_abc(OP_GET_ATTR, cur_r, obj_r, attr_r), line)
+			_compile_expr(c, n.b, rhs_r)
+			_emit(c, enc_abc(_binop_to_opcode(n.op), cur_r, cur_r, rhs_r), line)
+			_emit(c, enc_abc(OP_SET_ATTR, obj_r, cur_r, attr_r), line)
 		else
 			_comp_err(c, "unsupported augmented assignment target" as *const u8, line)
 		end
@@ -1656,17 +1849,7 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			_comp_err(c, "'break' outside loop" as *const u8, line)
 			return
 		end
-		// Run enclosing finally blocks that live inside the broken loop
-		local fi = c.fin_len
-		while fi > 0 do
-			fi -= 1
-			if c.fin_loop_d[fi as u64] >= c.loop_len then
-				local saved_fl = c.fin_len
-				c.fin_len = fi
-				_compile_stmt(c, c.fin_blocks[fi as u64])
-				c.fin_len = saved_fl
-			end
-		end
+		_emit_fin_unwind(c, c.loop_len, line)
 		local jpc = _emit(c, enc_sj(OP_JMP, 0), line)
 		_push_brk(c, jpc)
 	elseif k == par.AST_CONTINUE then
@@ -1674,27 +1857,107 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			_comp_err(c, "'continue' not properly in loop" as *const u8, line)
 			return
 		end
-		local fi = c.fin_len
-		while fi > 0 do
-			fi -= 1
-			if c.fin_loop_d[fi as u64] >= c.loop_len then
-				local saved_fl = c.fin_len
-				c.fin_len = fi
-				_compile_stmt(c, c.fin_blocks[fi as u64])
-				c.fin_len = saved_fl
-			end
-		end
+		_emit_fin_unwind(c, c.loop_len, line)
 		local lp = &c.loops[(c.loop_len - 1) as u64]
 		local rel = (lp.continue_pc as i32) - ((c.code_len + 1) as i32)
 		_emit(c, enc_sj(OP_JMP, rel), line)
 	elseif k == par.AST_DEF then
 		local saved = c.reg_top
+		local dcnt = n.flags
+		local dec_base: u32 = 0
+		if dcnt > 0 then
+			dec_base = _alloc_regs(c, dcnt)
+			local di: u32 = 0
+			while di < dcnt do
+				_compile_expr(c, c.arena.items[(n.d + di) as u64], dec_base + di)
+				di += 1
+			end
+		end
 		local fn_r = _alloc_reg(c)
 		_compile_func_obj(c, n.str_val, node_id, false, fn_r)
+		// Apply decorators bottom-up: @d0 @d1 def f -> f = d0(d1(f))
+		if dcnt > 0 then
+			local call_base = _alloc_regs(c, 2)
+			local di = dcnt
+			while di > 0 do
+				di -= 1
+				_emit(c, enc_abc(OP_MOVE, call_base, dec_base + di, 0), line)
+				_emit(c, enc_abc(OP_MOVE, call_base + 1, fn_r, 0), line)
+				_emit(c, enc_abc(OP_CALL, fn_r, call_base, 1), line)
+			end
+		end
 		_compile_store_name(c, n.str_val, fn_r, line)
 		c.reg_top = saved
+	elseif k == par.AST_CLASS then
+		local saved = c.reg_top
+		local dcnt = n.flags
+		local dec_base: u32 = 0
+		if dcnt > 0 then
+			dec_base = _alloc_regs(c, dcnt)
+			local di: u32 = 0
+			while di < dcnt do
+				_compile_expr(c, c.arena.items[(n.d + di) as u64], dec_base + di)
+				di += 1
+			end
+		end
+		// Compile class body code object (with implicit `__class__` cell at slot 0!)
+		local sub: Compiler
+		_comp_init(&sub, c.vm, c.arena, c, 0)
+		sub.is_class = 1
+		sub.flags = core.CODE_FLAG_CLASS_BODY
+		local cls_sym = core.str_intern(c.vm, "__class__" as *const u8, 9)
+		_sym_add(&sub, cls_sym, VAR_CELL, 0xFFFF)
+		sub.syms[0].slot = 0
+		sub.ncells = 1
+		_scan_decls(&sub, n.c)
+		_compile_stmt(&sub, n.c)
+		local r_none = _alloc_reg(&sub)
+		_emit(&sub, enc_abc(OP_LOAD_NONE, r_none, 0, 0), line)
+		_emit(&sub, enc_abc(OP_RETURN, r_none, 0, 0), line)
+		if sub.err ~= 0 then c.err = 1; _comp_free(&sub); c.reg_top = saved; return end
+		local body_co = _build_code_obj(&sub, n.str_val)
+		_comp_free(&sub)
+		if (body_co as u64) == 0 then c.err = 1; c.reg_top = saved; return end
+
+		// Build class: R[cb]=body_fn, R[cb+1]=name_str, R[cb+2]=bases_tuple
+		local cls_r = _alloc_reg(c)
+		local cb = _alloc_regs(c, 3)
+		local code_r = _alloc_reg(c)
+		local none_r = _alloc_reg(c)
+		local ckidx = _add_const(c, core.val_from_internal(body_co as *core.GcHdr))
+		_emit(c, enc_abx(OP_LOAD_K, code_r, ckidx), line)
+		_emit(c, enc_abc(OP_LOAD_NONE, none_r, 0, 0), line)
+		_emit(c, enc_abc(OP_MAKE_FUNC, cb, code_r, none_r), line)
+		local nkidx = _add_const(c, core.val_from_str(n.str_val))
+		_emit(c, enc_abx(OP_LOAD_K, cb + 1, nkidx), line)
+		if n.b > 0 then
+			local bbase = _alloc_regs(c, n.b)
+			local bi_i: u32 = 0
+			while bi_i < n.b do
+				_compile_expr(c, c.arena.items[(n.a + bi_i) as u64], bbase + bi_i)
+				bi_i += 1
+			end
+			_emit(c, enc_abc(OP_BUILD_TUPLE, cb + 2, bbase, n.b), line)
+		else
+			_emit(c, enc_abc(OP_BUILD_TUPLE, cb + 2, 0, 0), line)
+		end
+		_emit(c, enc_abc(OP_BUILD_CLASS, cls_r, cb, 0), line)
+		if dcnt > 0 then
+			local call_base = _alloc_regs(c, 2)
+			local di = dcnt
+			while di > 0 do
+				di -= 1
+				_emit(c, enc_abc(OP_MOVE, call_base, dec_base + di, 0), line)
+				_emit(c, enc_abc(OP_MOVE, call_base + 1, cls_r, 0), line)
+				_emit(c, enc_abc(OP_CALL, cls_r, call_base, 1), line)
+			end
+		end
+		_compile_store_name(c, n.str_val, cls_r, line)
+		c.reg_top = saved
+	elseif k == par.AST_WITH then
+		_compile_with_nested(c, n.a, n.b, 0, n.c)
 	elseif k == par.AST_RETURN then
-		if c.is_module ~= 0 then
+		if c.is_module ~= 0 or c.is_class ~= 0 then
 			_comp_err(c, "'return' outside function" as *const u8, line)
 			return
 		end
@@ -1705,15 +1968,7 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 		else
 			_emit(c, enc_abc(OP_LOAD_NONE, r, 0, 0), line)
 		end
-		// Execute all enclosing finally blocks innermost-first BEFORE returning
-		local fi = c.fin_len
-		while fi > 0 do
-			fi -= 1
-			local saved_fl = c.fin_len
-			c.fin_len = fi
-			_compile_stmt(c, c.fin_blocks[fi as u64])
-			c.fin_len = saved_fl
-		end
+		_emit_fin_unwind(c, 0, line)
 		_emit(c, enc_abc(OP_RETURN, r, 0, 0), line)
 		c.reg_top = saved
 	elseif k == par.AST_ASSERT then
@@ -1760,6 +2015,15 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 				_compile_expr(c, tn.b, idx_r)
 				_emit(c, enc_abc(OP_DEL_SUBSCR, obj_r, idx_r, 0), line)
 				c.reg_top = saved
+			elseif tn.kind == par.AST_ATTR then
+				local saved = c.reg_top
+				local obj_r = _alloc_reg(c)
+				local attr_r = _alloc_reg(c)
+				_compile_expr(c, tn.a, obj_r)
+				local kidx = _add_const(c, core.val_from_str(tn.str_val))
+				_emit(c, enc_abx(OP_LOAD_K, attr_r, kidx), line)
+				_emit(c, enc_abc(OP_DEL_ATTR, obj_r, attr_r, 0), line)
+				c.reg_top = saved
 			else
 				_comp_err(c, "cannot delete expression" as *const u8, line)
 			end
@@ -1768,7 +2032,12 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 	elseif k == par.AST_RAISE then
 		local saved = c.reg_top
 		local r = _alloc_reg(c)
-		if n.a ~= 0 then
+		if n.b ~= 0 then
+			local cr = _alloc_reg(c)
+			_compile_expr(c, n.a, r)
+			_compile_expr(c, n.b, cr)
+			_emit(c, enc_abc(OP_RAISE_FROM, r, cr, 0), line)
+		elseif n.a ~= 0 then
 			_compile_expr(c, n.a, r)
 			_emit(c, enc_abc(OP_RAISE, r, 0, 0), line)
 		else
@@ -1783,6 +2052,7 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 		if n.d ~= 0 and c.fin_len < 32 then
 			c.fin_blocks[c.fin_len as u64] = n.d
 			c.fin_loop_d[c.fin_len as u64] = c.loop_len
+			c.fin_with_r[c.fin_len as u64] = 0
 			c.fin_len += 1
 			pushed_fin = true
 		end
@@ -2086,6 +2356,15 @@ function _op_name(op: u32): *const u8
 	if op == OP_LIST_EXTEND then return "LIST_EXTEND" as *const u8 end
 	if op == OP_DICT_MERGE then return "DICT_MERGE" as *const u8 end
 	if op == OP_SET_KWDEFS then return "SET_KWDEFS" as *const u8 end
+	if op == OP_DEL_ATTR then return "DEL_ATTR" as *const u8 end
+	if op == OP_LOAD_NAME then return "LOAD_NAME" as *const u8 end
+	if op == OP_STORE_NAME then return "STORE_NAME" as *const u8 end
+	if op == OP_DEL_NAME then return "DEL_NAME" as *const u8 end
+	if op == OP_BUILD_CLASS then return "BUILD_CLASS" as *const u8 end
+	if op == OP_WITH_ENTER then return "WITH_ENTER" as *const u8 end
+	if op == OP_WITH_EXIT then return "WITH_EXIT" as *const u8 end
+	if op == OP_RAISE_FROM then return "RAISE_FROM" as *const u8 end
+	if op == OP_LOAD_ELLIPSIS then return "LOAD_ELLIPSIS" as *const u8 end
 	return "UNKNOWN" as *const u8
 end
 

@@ -98,8 +98,26 @@ export const GC_NATIVE:    u8 = 12
 export const GC_EXC:       u8 = 13
 export const GC_SET:       u8 = 14
 export const GC_FROZENSET: u8 = 15
-export const GC_BYTES:     u8 = 16
-export const GC_BYTEARRAY: u8 = 17
+export const GC_BYTES:        u8 = 16
+export const GC_BYTEARRAY:    u8 = 17
+export const GC_TYPE:         u8 = 18
+export const GC_INSTANCE:     u8 = 19
+export const GC_BOUND_METHOD: u8 = 20
+export const GC_PROPERTY:     u8 = 21
+export const GC_CLASSMETHOD:  u8 = 22
+export const GC_STATICMETHOD: u8 = 23
+export const GC_SUPER:        u8 = 24
+
+// ---- Instance Inline Slot & Type Flags ----
+export const INLINE_SLOTS:          u32 = 8
+export const TP_FLAG_IS_EXC:        u16 = 1
+export const TP_FLAG_BUILTIN_EXC:   u16 = 2
+export const TP_FLAG_HAS_GETATTR:   u16 = 4
+export const TP_FLAG_HAS_GETATTRIB: u16 = 8
+export const TP_FLAG_HAS_SETATTR:   u16 = 16
+export const TP_FLAG_HAS_DELATTR:   u16 = 32
+export const TP_FLAG_DATA_DESC:     u16 = 64
+export const TP_FLAG_NONDATA_DESC:  u16 = 128
 
 // ---- GC Mark States ----
 export const GC_WHITE: u8 = 0
@@ -133,12 +151,14 @@ export const ITER_ENUMERATE: u32 = 11
 export const ITER_ZIP:       u32 = 12
 export const ITER_SET:       u32 = 13
 export const ITER_BYTES:     u32 = 14
+export const ITER_CUSTOM:    u32 = 15
 
 // ---- Code Flags ----
 export const CODE_FLAG_MODULE:      u32 = 1
 export const CODE_FLAG_IMM_RO:      u32 = 2
 export const CODE_FLAG_VARARGS:     u32 = 4
 export const CODE_FLAG_VARKEYWORDS: u32 = 8
+export const CODE_FLAG_CLASS_BODY:  u32 = 16
 
 // ---- Exception Handler Kinds ----
 export const HANDLER_EXCEPT:  u32 = 1
@@ -342,6 +362,18 @@ export struct PyNative
 	flags:     u32
 end
 
+export struct PyType
+	hdr:        GcHdr
+	name:       *PyStr
+	bases:      *PyTuple
+	mro:        *PyTuple
+	dict:       *PyDict
+	inst_shape: u32
+	dict_shape: u32
+	exc_kind:   u32
+	builtin_id: u32
+end
+
 export struct PyExc
 	hdr:       GcHdr
 	kind:      u32
@@ -349,12 +381,64 @@ export struct PyExc
 	type_name: *PyStr
 	msg:       *PyStr
 	tb:        *PyStr
+	cls:       *PyType
+	args:      *PyTuple
+	cause:     u64
+	context:   u64
+end
+
+export struct PyInstance
+	hdr:      GcHdr
+	cls:      *PyType
+	dict:     *PyDict
+	shape_id: u32
+	pad0:     u32
+	// followed inline by slots: [INLINE_SLOTS]u64 (64 bytes)
+end
+
+export struct PyBoundMethod
+	hdr:      GcHdr
+	func:     u64
+	self_val: u64
+end
+
+export struct PyProperty
+	hdr:  GcHdr
+	fget: u64
+	fset: u64
+	fdel: u64
+end
+
+export struct PyWrapDesc
+	hdr:  GcHdr
+	func: u64
+end
+
+export struct PySuper
+	hdr:      GcHdr
+	typ:      *PyType
+	obj:      u64
+	obj_type: *PyType
+end
+
+export struct ShapeDesc
+	key:    *PyStr
+	parent: u32
+	slot:   u16
+	count:  u16
+end
+
+export struct ShapeTrans
+	parent: u32
+	child:  u32
+	key:    *PyStr
 end
 
 export struct CallFrame
 	func:       *PyFunc
 	code:       *PyCode
 	globals:    *PyDict
+	locals:     *PyDict
 	cells:      **PyCell
 	pc:         u32
 	base:       u32
@@ -419,6 +503,18 @@ export struct VmState
 	empty_str:       *PyStr
 	empty_tuple:     *PyTuple
 
+	// Object model: per-type ShapeTable, global type_epoch, root types
+	shape_descs:     *ShapeDesc
+	shape_len:       u32
+	shape_cap:       u32
+	shape_trans:     *ShapeTrans
+	trans_cap:       u32
+	trans_len:       u32
+	type_epoch:      u32
+	pad_shape:       u32
+	type_object:     *PyType
+	type_type:       *PyType
+
 	// Output capture buffer (optional embedder buffer)
 	out_buf:         *u8
 	out_len:         u64
@@ -449,7 +545,10 @@ const assert(sizeof(PyDictEntry) == 24)
 const assert(sizeof(PyDict) == 48)
 const assert(sizeof(PyCodeImm) == 56)
 const assert(sizeof(PyCode) == 104)
-const assert(sizeof(CallFrame) == 64)
+const assert(sizeof(CallFrame) == 72)
+const assert(sizeof(PyInstance) == 40)
+const assert(sizeof(ShapeDesc) == 16)
+const assert(sizeof(ShapeTrans) == 16)
 const assert(sizeof(VmState) <= 768)
 
 region text
@@ -1255,6 +1354,45 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 		_gc_mark_obj(vm, ex.type_name as *GcHdr)
 		_gc_mark_obj(vm, ex.msg as *GcHdr)
 		_gc_mark_obj(vm, ex.tb as *GcHdr)
+		_gc_mark_obj(vm, ex.cls as *GcHdr)
+		_gc_mark_obj(vm, ex.args as *GcHdr)
+		_gc_mark_val(vm, ex.cause)
+		_gc_mark_val(vm, ex.context)
+	elseif k == GC_TYPE then
+		local tp = h as *PyType
+		_gc_mark_obj(vm, tp.name as *GcHdr)
+		_gc_mark_obj(vm, tp.bases as *GcHdr)
+		_gc_mark_obj(vm, tp.mro as *GcHdr)
+		_gc_mark_obj(vm, tp.dict as *GcHdr)
+	elseif k == GC_INSTANCE then
+		local inst = h as *PyInstance
+		_gc_mark_obj(vm, inst.cls as *GcHdr)
+		_gc_mark_obj(vm, inst.dict as *GcHdr)
+		if (inst.dict as u64) == 0 then
+			local slots = ((inst as u64) + (sizeof(PyInstance) as u64)) as *u64
+			local si: u32 = 0
+			while si < INLINE_SLOTS do
+				_gc_mark_val(vm, slots[si as u64])
+				si += 1
+			end
+		end
+	elseif k == GC_BOUND_METHOD then
+		local bm = h as *PyBoundMethod
+		_gc_mark_val(vm, bm.func)
+		_gc_mark_val(vm, bm.self_val)
+	elseif k == GC_PROPERTY then
+		local pr = h as *PyProperty
+		_gc_mark_val(vm, pr.fget)
+		_gc_mark_val(vm, pr.fset)
+		_gc_mark_val(vm, pr.fdel)
+	elseif k == GC_CLASSMETHOD or k == GC_STATICMETHOD then
+		local wd = h as *PyWrapDesc
+		_gc_mark_val(vm, wd.func)
+	elseif k == GC_SUPER then
+		local sp = h as *PySuper
+		_gc_mark_obj(vm, sp.typ as *GcHdr)
+		_gc_mark_val(vm, sp.obj)
+		_gc_mark_obj(vm, sp.obj_type as *GcHdr)
 	end
 end
 
@@ -1402,7 +1540,16 @@ export function gc_collect(vm: *VmState)
 	_gc_mark_obj(vm, vm.globals as *GcHdr)
 	_gc_mark_obj(vm, vm.empty_str as *GcHdr)
 	_gc_mark_obj(vm, vm.empty_tuple as *GcHdr)
+	_gc_mark_obj(vm, vm.type_object as *GcHdr)
+	_gc_mark_obj(vm, vm.type_type as *GcHdr)
 	_gc_mark_val(vm, vm.cur_exc)
+
+	// Mark shape key strings
+	local si: u32 = 1
+	while si < vm.shape_len do
+		_gc_mark_obj(vm, vm.shape_descs[si as u64].key as *GcHdr)
+		si += 1
+	end
 
 	// Mark shadow root stack
 	local i: u32 = 0
@@ -1432,6 +1579,7 @@ export function gc_collect(vm: *VmState)
 		_gc_mark_obj(vm, fr.func as *GcHdr)
 		_gc_mark_obj(vm, fr.code as *GcHdr)
 		_gc_mark_obj(vm, fr.globals as *GcHdr)
+		_gc_mark_obj(vm, fr.locals as *GcHdr)
 		_gc_mark_val(vm, fr.active_exc)
 		local ci: u32 = 0
 		while ci < fr.ncells do
@@ -2121,7 +2269,7 @@ export function val_hash(vm: *VmState, v: u64): (i64, bool)
 			local res = acc as i64
 			if res == -1 then res = -2 end
 			return res, true
-		elseif h.kind == GC_FUNC or h.kind == GC_NATIVE or h.kind == GC_CODE then
+		elseif h.kind == GC_FUNC or h.kind == GC_NATIVE or h.kind == GC_CODE or h.kind == GC_TYPE or h.kind == GC_INSTANCE or h.kind == GC_BOUND_METHOD or h.kind == GC_PROPERTY or h.kind == GC_CLASSMETHOD or h.kind == GC_STATICMETHOD or h.kind == GC_SUPER or h.kind == GC_EXC then
 			local ptr_h = ((v & PTR_MASK) >> 4) as i64
 			if ptr_h == -1 then ptr_h = -2 end
 			return ptr_h, true
@@ -2695,6 +2843,406 @@ export function bytes_push(vm: *VmState, bs: *PyBytes, byte_val: u8): bool
 end
 
 // ============================================================================
+// 10c. Per-Type ShapeTable, PyInstance Inline Slots, PyType & C3 MRO
+// ============================================================================
+
+export function shape_new_root(vm: *VmState): u32
+	if vm.shape_len >= vm.shape_cap then
+		local ncap = vm.shape_cap * 2
+		if ncap < 64 then ncap = 64 end
+		local nb = raw_alloc_zero(vm, (ncap as u64) * (sizeof(ShapeDesc) as u64)) as *ShapeDesc
+		if (nb as u64) == 0 then return 0 end
+		if vm.shape_len > 0 then
+			mem.copy(nb as *u8, vm.shape_descs as *const u8, ((vm.shape_len as u64) * (sizeof(ShapeDesc) as u64)) as usize)
+			raw_free(vm, vm.shape_descs as *u8)
+		end
+		vm.shape_descs = nb
+		vm.shape_cap = ncap
+		if vm.shape_len == 0 then vm.shape_len = 1 end // 0 = invalid
+	end
+	local id = vm.shape_len
+	vm.shape_len += 1
+	local d = &vm.shape_descs[id as u64]
+	d.key = 0 as *PyStr
+	d.parent = 0
+	d.slot = 0xFFFF
+	d.count = 0
+	return id
+end
+
+export function shape_lookup_slot(vm: *const VmState, shape_id: u32, key: *PyStr): i32
+	local cur = shape_id
+	while cur > 0 and cur < vm.shape_len do
+		local d = &vm.shape_descs[cur as u64]
+		if (d.key as u64) == 0 then break end
+		if d.key == key or str_eq(d.key, key) then
+			return d.slot as i32
+		end
+		cur = d.parent
+	end
+	return -1
+end
+
+function _shape_trans_grow(vm: *VmState): bool
+	local ncap = vm.trans_cap * 2
+	if ncap < 64 then ncap = 64 end
+	local nb = raw_alloc_zero(vm, (ncap as u64) * (sizeof(ShapeTrans) as u64)) as *ShapeTrans
+	if (nb as u64) == 0 then return false end
+	local mask = ncap - 1
+	local i: u32 = 0
+	while i < vm.trans_cap do
+		local t = &vm.shape_trans[i as u64]
+		if t.parent ~= 0 then
+			local h = ((t.parent as u64) * 2654435761) ^ (str_hash(vm, t.key) as u64)
+			local slot = (h as u32) & mask
+			while nb[slot as u64].parent ~= 0 do slot = (slot + 1) & mask end
+			nb[slot as u64].parent = t.parent
+			nb[slot as u64].child = t.child
+			nb[slot as u64].key = t.key
+		end
+		i += 1
+	end
+	if (vm.shape_trans as u64) ~= 0 then raw_free(vm, vm.shape_trans as *u8) end
+	vm.shape_trans = nb
+	vm.trans_cap = ncap
+	return true
+end
+
+// Transition (parent_shape, key) -> (child_shape, slot_idx); returns (0, 0) if full (>= INLINE_SLOTS)
+export function shape_transition(vm: *VmState, parent: u32, key: *PyStr): (u32, u32)
+	if parent == 0 or parent >= vm.shape_len then return 0, 0 end
+	local pdesc = &vm.shape_descs[parent as u64]
+	if (pdesc.count as u32) >= INLINE_SLOTS then return 0, 0 end
+	local kh = str_hash(vm, key) as u64
+	if vm.trans_cap > 0 then
+		local mask = vm.trans_cap - 1
+		local slot = ((((parent as u64) * 2654435761) ^ kh) as u32) & mask
+		while true do
+			local t = &vm.shape_trans[slot as u64]
+			if t.parent == 0 then break end
+			if t.parent == parent and (t.key == key or str_eq(t.key, key)) then
+				return t.child, vm.shape_descs[t.child as u64].slot as u32
+			end
+			slot = (slot + 1) & mask
+		end
+	end
+	// Create new child shape
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, key as *GcHdr)
+	local cid = shape_new_root(vm)
+	if cid == 0 then gc_root_restore(vm, rm); return 0, 0 end
+	local new_slot = vm.shape_descs[parent as u64].count
+	local cd = &vm.shape_descs[cid as u64]
+	cd.key = key
+	cd.parent = parent
+	cd.slot = new_slot
+	cd.count = new_slot + 1
+	if (vm.trans_len + 1) * 4 >= vm.trans_cap * 3 then
+		if not _shape_trans_grow(vm) then gc_root_restore(vm, rm); return cid, new_slot as u32 end
+	end
+	local mask = vm.trans_cap - 1
+	local slot = ((((parent as u64) * 2654435761) ^ kh) as u32) & mask
+	while vm.shape_trans[slot as u64].parent ~= 0 do slot = (slot + 1) & mask end
+	vm.shape_trans[slot as u64].parent = parent
+	vm.shape_trans[slot as u64].child = cid
+	vm.shape_trans[slot as u64].key = key
+	vm.trans_len += 1
+	gc_root_restore(vm, rm)
+	return cid, new_slot as u32
+end
+
+export function inst_slots(inst: *PyInstance): *u64
+	return ((inst as u64) + (sizeof(PyInstance) as u64)) as *u64
+end
+
+export function inst_new(vm: *VmState, cls: *PyType): *PyInstance
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, cls as *GcHdr)
+	local h = gc_alloc(vm, (sizeof(PyInstance) as u64) + ((INLINE_SLOTS as u64) * 8), GC_INSTANCE)
+	gc_root_restore(vm, rm)
+	if (h as u64) == 0 then return 0 as *PyInstance end
+	local inst = h as *PyInstance
+	inst.cls = cls
+	inst.dict = 0 as *PyDict
+	inst.shape_id = cls.inst_shape
+	local slots = inst_slots(inst)
+	local i: u32 = 0
+	while i < INLINE_SLOTS do
+		slots[i as u64] = VAL_UNBOUND
+		i += 1
+	end
+	return inst
+end
+
+export function inst_spill_to_dict(vm: *VmState, inst: *PyInstance): *PyDict
+	if (inst.dict as u64) ~= 0 then return inst.dict end
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, inst as *GcHdr)
+	local d = dict_new(vm)
+	if (d as u64) == 0 then gc_root_restore(vm, rm); return 0 as *PyDict end
+	gc_root_push_obj(vm, d as *GcHdr)
+	// Walk shape chain into a temporary stack array so we insert in original creation order!
+	local keys: [8]*PyStr
+	local sidx: [8]u16
+	local n: u32 = 0
+	local cur = inst.shape_id
+	while cur > 0 and cur < vm.shape_len and n < INLINE_SLOTS do
+		local desc = &vm.shape_descs[cur as u64]
+		if (desc.key as u64) == 0 then break end
+		keys[n as u64] = desc.key
+		sidx[n as u64] = desc.slot
+		n += 1
+		cur = desc.parent
+	end
+	local slots = inst_slots(inst)
+	while n > 0 do
+		n -= 1
+		local v = slots[sidx[n as u64] as u64]
+		if v ~= VAL_UNBOUND then
+			dict_set_str(vm, d, keys[n as u64], v)
+		end
+	end
+	inst.dict = d
+	inst.shape_id = inst.cls.dict_shape
+	gc_root_restore(vm, rm)
+	return d
+end
+
+export function inst_get_attr_local(vm: *const VmState, inst: *PyInstance, key: *PyStr): (u64, bool)
+	if (inst.dict as u64) ~= 0 then
+		local v, found = dict_get_str(vm as *VmState, inst.dict, key)
+		return v, found
+	end
+	local sl = shape_lookup_slot(vm, inst.shape_id, key)
+	if sl < 0 then return VAL_NONE, false end
+	local v = inst_slots(inst)[sl as u64]
+	if v == VAL_UNBOUND then return VAL_NONE, false end
+	return v, true
+end
+
+export function inst_set_attr_local(vm: *VmState, inst: *PyInstance, key: *PyStr, val: u64): bool
+	if (inst.dict as u64) ~= 0 then
+		return dict_set_str(vm, inst.dict, key, val)
+	end
+	local sl = shape_lookup_slot(vm, inst.shape_id, key)
+	if sl >= 0 then
+		inst_slots(inst)[sl as u64] = val
+		return true
+	end
+	local child, new_slot = shape_transition(vm, inst.shape_id, key)
+	if child ~= 0 then
+		inst.shape_id = child
+		inst_slots(inst)[new_slot as u64] = val
+		return true
+	end
+	// Exceeded INLINE_SLOTS -> spill cleanly to real PyDict!
+	local d = inst_spill_to_dict(vm, inst)
+	if (d as u64) == 0 then return false end
+	return dict_set_str(vm, d, key, val)
+end
+
+export function inst_del_attr_local(vm: *VmState, inst: *PyInstance, key: *PyStr): bool
+	if (inst.dict as u64) ~= 0 then
+		return dict_del(vm, inst.dict, val_from_str(key))
+	end
+	local sl = shape_lookup_slot(vm, inst.shape_id, key)
+	if sl < 0 then return false end
+	local slots = inst_slots(inst)
+	if slots[sl as u64] == VAL_UNBOUND then return false end
+	slots[sl as u64] = VAL_UNBOUND
+	return true
+end
+
+// C3 MRO Linearization: L[C(B1..Bn)] = [C] + merge(L[B1], ..., L[Bn], [B1..Bn])
+export function type_compute_mro(vm: *VmState, cls: *PyType): bool
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, cls as *GcHdr)
+	local nbases = cls.bases.len
+	if nbases == 0 then
+		local m = tuple_new(vm, 1)
+		if (m as u64) == 0 then gc_root_restore(vm, rm); return false end
+		tuple_items(m)[0] = val_from_obj(cls as *GcHdr)
+		cls.mro = m
+		gc_root_restore(vm, rm)
+		return true
+	end
+	local bitems = tuple_items(cls.bases)
+	// Fast path: single inheritance (99% of classes) -> [cls] + base.mro!
+	if nbases == 1 then
+		local base = val_as_gc(bitems[0]) as *PyType
+		local bm = base.mro
+		local m = tuple_new(vm, bm.len + 1)
+		if (m as u64) == 0 then gc_root_restore(vm, rm); return false end
+		local dst = tuple_items(m)
+		dst[0] = val_from_obj(cls as *GcHdr)
+		local i: u32 = 0
+		while i < bm.len do dst[(i + 1) as u64] = tuple_items(bm)[i as u64]; i += 1 end
+		cls.mro = m
+		gc_root_restore(vm, rm)
+		return true
+	end
+
+	// General C3 merge for multiple inheritance: seqs[0..nbases-1] = base.mro, seqs[nbases] = bases
+	local nseqs = nbases + 1
+	local heads = raw_alloc_zero(vm, (nseqs as u64) * 4) as *u32
+	local out = list_new(vm, 8)
+	if (heads as u64) == 0 or (out as u64) == 0 then
+		if (heads as u64) ~= 0 then raw_free(vm, heads as *u8) end
+		gc_root_restore(vm, rm)
+		return false
+	end
+	gc_root_push_obj(vm, out as *GcHdr)
+	list_push(vm, out, val_from_obj(cls as *GcHdr))
+
+	while true do
+		local any_left = false
+		local cand: u64 = 0
+		local si: u32 = 0
+		while si < nseqs do
+			local seq = cls.bases
+			if si < nbases then seq = (val_as_gc(bitems[si as u64]) as *PyType).mro end
+			local pos = heads[si as u64]
+			if pos < seq.len then
+				any_left = true
+				local hval = tuple_items(seq)[pos as u64]
+				// Good head iff hval does NOT appear in the tail (pos+1..len-1) of ANY sequence
+				local in_tail = false
+				local sj: u32 = 0
+				while sj < nseqs do
+					local seq2 = cls.bases
+					if sj < nbases then seq2 = (val_as_gc(bitems[sj as u64]) as *PyType).mro end
+					local k = heads[sj as u64] + 1
+					while k < seq2.len do
+						if tuple_items(seq2)[k as u64] == hval then in_tail = true; break end
+						k += 1
+					end
+					if in_tail then break end
+					sj += 1
+				end
+				if not in_tail then
+					cand = hval
+					break
+				end
+			end
+			si += 1
+		end
+		if not any_left then break end
+		if cand == 0 then
+			raw_free(vm, heads as *u8)
+			gc_root_restore(vm, rm)
+			return false // inconsistent MRO!
+		end
+		list_push(vm, out, cand)
+		// Advance all sequences whose head == cand
+		si = 0
+		while si < nseqs do
+			local seq = cls.bases
+			if si < nbases then seq = (val_as_gc(bitems[si as u64]) as *PyType).mro end
+			local pos = heads[si as u64]
+			if pos < seq.len and tuple_items(seq)[pos as u64] == cand then
+				heads[si as u64] = pos + 1
+			end
+			si += 1
+		end
+	end
+	raw_free(vm, heads as *u8)
+	local m = tuple_new(vm, out.len)
+	if (m as u64) == 0 then gc_root_restore(vm, rm); return false end
+	mem.copy(tuple_items(m) as *u8, out.items as *const u8, ((out.len as u64) * 8) as usize)
+	cls.mro = m
+	gc_root_restore(vm, rm)
+	return true
+end
+
+export function type_refresh_flags(vm: *VmState, cls: *PyType)
+	local flags: u16 = cls.hdr.flags & (TP_FLAG_IS_EXC | TP_FLAG_BUILTIN_EXC)
+	local m = cls.mro
+	if (m as u64) == 0 then cls.hdr.flags = flags; return end
+	local items = tuple_items(m)
+	local i: u32 = 0
+	while i < m.len do
+		local t = val_as_gc(items[i as u64]) as *PyType
+		if (t.hdr.flags & TP_FLAG_IS_EXC) ~= 0 then
+			flags = flags | TP_FLAG_IS_EXC
+			if cls.exc_kind == 0 and t.exc_kind ~= 0 then cls.exc_kind = t.exc_kind end
+		end
+		if (t.dict as u64) ~= 0 and t.dict.count > 0 then
+			local _, h1 = dict_get_str(vm, t.dict, str_intern(vm, "__getattr__" as *const u8, 11))
+			if h1 then flags = flags | TP_FLAG_HAS_GETATTR end
+			local _, h2 = dict_get_str(vm, t.dict, str_intern(vm, "__getattribute__" as *const u8, 16))
+			if h2 then flags = flags | TP_FLAG_HAS_GETATTRIB end
+			local _, h3 = dict_get_str(vm, t.dict, str_intern(vm, "__setattr__" as *const u8, 11))
+			if h3 then flags = flags | TP_FLAG_HAS_SETATTR end
+			local _, h4 = dict_get_str(vm, t.dict, str_intern(vm, "__delattr__" as *const u8, 11))
+			if h4 then flags = flags | TP_FLAG_HAS_DELATTR end
+			local _, h5 = dict_get_str(vm, t.dict, str_intern(vm, "__set__" as *const u8, 7))
+			local _, h6 = dict_get_str(vm, t.dict, str_intern(vm, "__delete__" as *const u8, 10))
+			if h5 or h6 then flags = flags | TP_FLAG_DATA_DESC end
+			local _, h7 = dict_get_str(vm, t.dict, str_intern(vm, "__get__" as *const u8, 7))
+			if h7 then flags = flags | TP_FLAG_NONDATA_DESC end
+		end
+		i += 1
+	end
+	cls.hdr.flags = flags
+	vm.type_epoch += 1
+end
+
+export function type_new(vm: *VmState, name: *PyStr, bases: *PyTuple, ns: *PyDict): *PyType
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, name as *GcHdr)
+	gc_root_push_obj(vm, bases as *GcHdr)
+	gc_root_push_obj(vm, ns as *GcHdr)
+	local h = gc_alloc(vm, sizeof(PyType) as u64, GC_TYPE)
+	if (h as u64) == 0 then gc_root_restore(vm, rm); return 0 as *PyType end
+	gc_root_push_obj(vm, h)
+	local tp = h as *PyType
+	tp.name = name
+	tp.bases = bases
+	tp.dict = ns
+	tp.inst_shape = shape_new_root(vm)
+	tp.dict_shape = shape_new_root(vm)
+	if not type_compute_mro(vm, tp) then
+		gc_root_restore(vm, rm)
+		return 0 as *PyType
+	end
+	type_refresh_flags(vm, tp)
+	gc_root_restore(vm, rm)
+	return tp
+end
+
+export function type_lookup_mro(vm: *VmState, cls: *PyType, key: *PyStr): (u64, bool)
+	local m = cls.mro
+	if (m as u64) == 0 then return VAL_NONE, false end
+	local h = str_hash(vm, key)
+	local kv = val_from_str(key)
+	local items = tuple_items(m)
+	local i: u32 = 0
+	while i < m.len do
+		local t = val_as_gc(items[i as u64]) as *PyType
+		if (t.dict as u64) ~= 0 and t.dict.count > 0 then
+			local v, found = dict_get_hashed(vm, t.dict, kv, h)
+			if found then return v, true end
+		end
+		i += 1
+	end
+	return VAL_NONE, false
+end
+
+export function type_issubclass(sub: *PyType, sup: *PyType): bool
+	if sub == sup then return true end
+	local m = sub.mro
+	if (m as u64) == 0 then return false end
+	local target = val_from_obj(sup as *GcHdr)
+	local items = tuple_items(m)
+	local i: u32 = 0
+	while i < m.len do
+		if items[i as u64] == target then return true end
+		i += 1
+	end
+	return false
+end
+
+// ============================================================================
 // 11. Output Buffer, Float Formatting & Exceptions
 // ============================================================================
 
@@ -2952,6 +3500,21 @@ export function core_init(vm: *VmState, heap_ptr: *u8, heap_bytes: u64): i32
 	if (vm.builtins as u64) == 0 or (vm.globals as u64) == 0 then
 		return STATUS_OOM
 	end
+
+	// Bootstrap root `object` and `type` PyType singletons
+	local obj_name = str_intern(vm, "object" as *const u8, 6)
+	local obj_ns = dict_new(vm)
+	vm.type_object = type_new(vm, obj_name, vm.empty_tuple, obj_ns)
+	if (vm.type_object as u64) == 0 then return STATUS_OOM end
+
+	local tp_name = str_intern(vm, "type" as *const u8, 4)
+	local tp_bases = tuple_new(vm, 1)
+	if (tp_bases as u64) == 0 then return STATUS_OOM end
+	tuple_items(tp_bases)[0] = val_from_obj(vm.type_object as *GcHdr)
+	local tp_ns = dict_new(vm)
+	vm.type_type = type_new(vm, tp_name, tp_bases, tp_ns)
+	if (vm.type_type as u64) == 0 then return STATUS_OOM end
+
 	return STATUS_OK
 end
 
@@ -3072,6 +3635,10 @@ export function core_set_hash_seed(vm: *VmState, k0: u64, k1: u64)
 			end
 		end
 		cur = cur.next
+	end
+	// Also rebuild shape transition table under new SipHash key
+	if (vm.shape_trans as u64) ~= 0 and vm.trans_cap > 0 then
+		_shape_trans_grow(vm)
 	end
 end
 

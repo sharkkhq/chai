@@ -66,6 +66,10 @@ export const AST_FORMAT_VAL:  u32 = 57
 export const AST_KWARG:       u32 = 58
 export const AST_STAR_ARG:    u32 = 59
 export const AST_COMP_CLAUSE: u32 = 60
+export const AST_CLASS:       u32 = 61
+export const AST_WITH:        u32 = 62
+export const AST_WITH_ITEM:   u32 = 63
+export const AST_ELLIPSIS:    u32 = 64
 
 export const PARAM_NORMAL:    u32 = 0
 export const PARAM_STAR:      u32 = 1
@@ -1142,6 +1146,9 @@ function _parse_atom(p: *Parser): u32
 	elseif k == lex.TOK_NONE then
 		_advance(p)
 		return _ast_new(p.arena, AST_NONE_LIT, line)
+	elseif k == lex.TOK_ELLIPSIS then
+		_advance(p)
+		return _ast_new(p.arena, AST_ELLIPSIS, line)
 	elseif k == lex.TOK_TRUE or k == lex.TOK_FALSE then
 		local b: u64 = 0
 		if k == lex.TOK_TRUE then b = 1 end
@@ -1411,11 +1418,16 @@ function _parse_small_stmt(p: *Parser): u32
 	elseif k == lex.TOK_RAISE then
 		_advance(p)
 		local exc: u32 = 0
+		local cause: u32 = 0
 		if p.cur.kind ~= lex.TOK_NEWLINE and p.cur.kind ~= lex.TOK_SEMI and p.cur.kind ~= lex.TOK_EOF and p.cur.kind ~= lex.TOK_DEDENT then
 			exc = _parse_expr(p)
+			if p.cur.kind == lex.TOK_FROM then
+				_advance(p)
+				cause = _parse_expr(p)
+			end
 		end
 		local id = _ast_new(p.arena, AST_RAISE, line)
-		if id ~= 0 then p.arena.nodes[id as u64].a = exc end
+		if id ~= 0 then p.arena.nodes[id as u64].a = exc; p.arena.nodes[id as u64].b = cause end
 		return id
 	elseif k == lex.TOK_DEL then
 		_advance(p)
@@ -1716,6 +1728,106 @@ function _parse_try(p: *Parser): u32
 	return id
 end
 
+function _parse_class(p: *Parser, dec_start: u32, dec_cnt: u32): u32
+	local line = p.cur.line
+	_advance(p) // consume 'class'
+	if p.cur.kind ~= lex.TOK_IDENT then
+		_syntax_err(p, "expected class name after 'class'" as *const u8)
+		return 0
+	end
+	local cname = p.cur.str_val
+	_advance(p)
+	local bstart: u32 = 0
+	local bcnt: u32 = 0
+	if p.cur.kind == lex.TOK_LPAREN then
+		_advance(p)
+		local mark = p.arena.scr_len
+		if p.cur.kind ~= lex.TOK_RPAREN then
+			while p.err == 0 do
+				_scr_push(p.arena, _parse_expr(p))
+				if p.cur.kind == lex.TOK_COMMA then
+					_advance(p)
+					if p.cur.kind == lex.TOK_RPAREN then break end
+				else
+					break
+				end
+			end
+		end
+		_expect(p, lex.TOK_RPAREN, "expected ')' after class bases" as *const u8)
+		local bs, bc = _commit_items(p.arena, mark)
+		bstart = bs; bcnt = bc
+	end
+	_expect(p, lex.TOK_COLON, "expected ':' after class header" as *const u8)
+	local body = _parse_suite(p)
+	local id = _ast_new(p.arena, AST_CLASS, line)
+	if id ~= 0 then
+		p.arena.nodes[id as u64].str_val = cname
+		p.arena.nodes[id as u64].a = bstart
+		p.arena.nodes[id as u64].b = bcnt
+		p.arena.nodes[id as u64].c = body
+		p.arena.nodes[id as u64].d = dec_start
+		p.arena.nodes[id as u64].flags = dec_cnt
+	end
+	return id
+end
+
+function _parse_with(p: *Parser): u32
+	local line = p.cur.line
+	_advance(p) // consume 'with'
+	local mark = p.arena.scr_len
+	while p.err == 0 do
+		local iline = p.cur.line
+		local ctx_e = _parse_expr(p)
+		local tgt: u32 = 0
+		if p.cur.kind == lex.TOK_AS then
+			_advance(p)
+			tgt = _parse_postfix(p)
+		end
+		local wi = _ast_new(p.arena, AST_WITH_ITEM, iline)
+		if wi ~= 0 then p.arena.nodes[wi as u64].a = ctx_e; p.arena.nodes[wi as u64].b = tgt end
+		_scr_push(p.arena, wi)
+		if p.cur.kind == lex.TOK_COMMA then
+			_advance(p)
+		else
+			break
+		end
+	end
+	_expect(p, lex.TOK_COLON, "expected ':' after with header" as *const u8)
+	local body = _parse_suite(p)
+	local ist, icnt = _commit_items(p.arena, mark)
+	local id = _ast_new(p.arena, AST_WITH, line)
+	if id ~= 0 then
+		p.arena.nodes[id as u64].a = ist
+		p.arena.nodes[id as u64].b = icnt
+		p.arena.nodes[id as u64].c = body
+	end
+	return id
+end
+
+function _parse_decorated(p: *Parser): u32
+	local mark = p.arena.scr_len
+	while p.err == 0 and p.cur.kind == lex.TOK_AT do
+		_advance(p)
+		local dec = _parse_expr(p)
+		_scr_push(p.arena, dec)
+		_expect(p, lex.TOK_NEWLINE, "expected newline after decorator" as *const u8)
+		_skip_newlines(p)
+	end
+	local dst, dcnt = _commit_items(p.arena, mark)
+	if p.cur.kind == lex.TOK_DEF then
+		local id = _parse_def(p)
+		if id ~= 0 then
+			p.arena.nodes[id as u64].d = dst
+			p.arena.nodes[id as u64].flags = dcnt
+		end
+		return id
+	elseif p.cur.kind == lex.TOK_CLASS then
+		return _parse_class(p, dst, dcnt)
+	end
+	_syntax_err(p, "expected 'def' or 'class' after decorator" as *const u8)
+	return 0
+end
+
 function _parse_stmt_into(p: *Parser, _mark: u32)
 	local k = p.cur.kind
 	if k == lex.TOK_IF then
@@ -1726,6 +1838,12 @@ function _parse_stmt_into(p: *Parser, _mark: u32)
 		_scr_push(p.arena, _parse_for(p))
 	elseif k == lex.TOK_DEF then
 		_scr_push(p.arena, _parse_def(p))
+	elseif k == lex.TOK_CLASS then
+		_scr_push(p.arena, _parse_class(p, 0, 0))
+	elseif k == lex.TOK_AT then
+		_scr_push(p.arena, _parse_decorated(p))
+	elseif k == lex.TOK_WITH then
+		_scr_push(p.arena, _parse_with(p))
 	elseif k == lex.TOK_TRY then
 		_scr_push(p.arena, _parse_try(p))
 	else

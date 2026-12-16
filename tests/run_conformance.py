@@ -661,6 +661,193 @@ for bad_fn in [
         print("fmt_err_ok")
 print("{:{w}}".format(7, w=4), "{!a}".format("\u00e9"))
 """),
+
+    ("classes_mro_shapes_and_super", r"""
+class A:
+    kind = "A"
+    def __init__(self, x):
+        self.x = x
+    def who(self):
+        return f"A({self.x})"
+
+class B(A):
+    def who(self):
+        return "B->" + super().who()
+
+class C(A):
+    def who(self):
+        return "C->" + super().who()
+
+class D(B, C):
+    def who(self):
+        return "D->" + super().who()
+
+d = D(42)
+print(d.who(), d.kind, isinstance(d, A), isinstance(d, B), issubclass(D, A), issubclass(B, C))
+print([t.__name__ for t in D.__mro__])
+
+# Inline slots (>8 attrs spilling seamlessly to live __dict__) & del exposing class attr
+d.kind = "inst_kind"
+print(d.kind)
+del d.kind
+print(d.kind)
+for i in range(12):
+    setattr(d, f"f{i}", i * 10)
+print(d.f0, d.f7, d.f11, len(vars(d)), hasattr(d, "f5"), hasattr(d, "nope"), getattr(d, "nope", -1))
+d.__dict__["f0"] = 999
+print(d.f0)
+
+# Dynamic type() creation & inconsistent MRO check
+Dyn = type("Dyn", (A,), {"tag": 77})
+dy = Dyn(5)
+print(dy.who(), dy.tag, type(dy).__name__)
+
+try:
+    class Bad(A, B):
+        pass
+    print("UNEXPECTED")
+except TypeError:
+    print("bad_mro_ok")
+"""),
+
+    ("descriptors_decorators_and_dunders", r"""
+# @property with setter/deleter, @classmethod, @staticmethod, custom data descriptor
+class Logged:
+    def __init__(self, name):
+        self.name = name
+    def __get__(self, obj, owner):
+        if obj is None:
+            return self
+        return obj.__dict__.get("_" + self.name, 0)
+    def __set__(self, obj, val):
+        obj.__dict__["_" + self.name] = val * 2
+
+class Vec:
+    scaled = Logged("scaled")
+    def __init__(self, x, y):
+        self._x = x
+        self._y = y
+    @property
+    def x(self):
+        return self._x
+    @x.setter
+    def x(self, v):
+        self._x = v
+    @classmethod
+    def zero(cls):
+        return cls(0, 0)
+    @staticmethod
+    def dot(a, b):
+        return a._x * b._x + a._y * b._y
+    def __repr__(self):
+        return f"Vec({self._x}, {self._y})"
+    def __add__(self, other):
+        if isinstance(other, Vec):
+            return Vec(self._x + other._x, self._y + other._y)
+        return NotImplemented
+    def __rmul__(self, k):
+        return Vec(self._x * k, self._y * k)
+    def __neg__(self):
+        return Vec(-self._x, -self._y)
+    def __abs__(self):
+        return self._x * self._x + self._y * self._y
+    def __eq__(self, other):
+        if isinstance(other, Vec):
+            return self._x == other._x and self._y == other._y
+        return NotImplemented
+    def __lt__(self, other):
+        return abs(self) < abs(other)
+    def __bool__(self):
+        return self._x != 0 or self._y != 0
+    def __len__(self):
+        return 2
+    def __getitem__(self, i):
+        return self._x if i == 0 else self._y
+    def __call__(self, s):
+        return Vec(self._x * s, self._y * s)
+
+v1 = Vec(1, 2)
+v2 = Vec(3, 4)
+v1.x = 10
+v1.scaled = 7
+print(v1, v1.x, v1.scaled, Vec.zero(), Vec.dot(v1, v2))
+print(v1 + v2, 3 * v2, -v2, abs(v2), v2(5), len(v2), v2[0], v2[1])
+print(bool(Vec.zero()), bool(v2), v2 == Vec(3, 4), v2 != v1, v2 < v1)
+
+# Custom iterator protocol (__iter__ / __next__) & decorators
+class CountDown:
+    def __init__(self, n):
+        self.n = n
+    def __iter__(self):
+        return self
+    def __next__(self):
+        if self.n <= 0:
+            raise StopIteration
+        self.n -= 1
+        return self.n + 1
+
+print(list(CountDown(4)), sum(CountDown(5)))
+
+# Decorators bottom-up order
+dlog = []
+def dec(tag):
+    dlog.append("make_" + tag)
+    def wrap(fn):
+        dlog.append("apply_" + tag)
+        def inner(x):
+            return fn(x) + ":" + tag
+        return inner
+    return wrap
+
+@dec("outer")
+@dec("inner")
+def greet(name):
+    return name
+
+print(greet("Chai"), dlog)
+"""),
+
+    ("with_context_managers_and_custom_exc", r"""
+log = []
+class CM:
+    def __init__(self, name, suppress=False):
+        self.name = name
+        self.suppress = suppress
+    def __enter__(self):
+        log.append("enter_" + self.name)
+        return self.name.upper()
+    def __exit__(self, et, ev, tb):
+        log.append("exit_" + self.name + "_" + ("none" if et is None else et.__name__))
+        return self.suppress
+
+# Normal multi-item with
+with CM("a") as a, CM("b") as b:
+    log.append(a + b)
+
+# Return inside with still runs __exit__!
+def ret_in_with():
+    with CM("ret") as r:
+        log.append("body_" + r)
+        return 123
+print(ret_in_with())
+
+# Exception suppression vs propagation
+with CM("sup", suppress=True):
+    raise ValueError("ignored")
+log.append("after_sup")
+
+class CustomErr(ValueError):
+    pass
+
+try:
+    with CM("prop", suppress=False):
+        raise CustomErr("bad") from KeyError("root")
+except ValueError as e:
+    log.append("caught_" + type(e).__name__ + "_" + str(e) + "_from_" + type(e.__cause__).__name__)
+
+print(log)
+print(Ellipsis, NotImplemented)
+"""),
 ]
 
 

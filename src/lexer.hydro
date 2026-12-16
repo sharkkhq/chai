@@ -69,6 +69,7 @@ export const TOK_COMMA:     u32 = 56
 export const TOK_COLON:     u32 = 57
 export const TOK_DOT:       u32 = 58
 export const TOK_SEMI:      u32 = 59
+export const TOK_ELLIPSIS:  u32 = 63
 export const TOK_ASSIGN:    u32 = 60
 export const TOK_ARROW:     u32 = 61
 export const TOK_WALRUS:    u32 = 62
@@ -1098,7 +1099,10 @@ export function lexer_next(lex: *Lexer, tok: *Token): bool
 		if c == 125 then lex.pos += 1; if lex.paren_depth > 0 then lex.paren_depth -= 1 end; tok.kind = TOK_RBRACE; return true end
 		if c == 44 then lex.pos += 1; tok.kind = TOK_COMMA; return true end
 		if c == 59 then lex.pos += 1; tok.kind = TOK_SEMI; return true end
-		if c == 46 then lex.pos += 1; tok.kind = TOK_DOT; return true end
+		if c == 46 then
+			if n1 == 46 and n2 == 46 then lex.pos += 3; tok.kind = TOK_ELLIPSIS; return true end
+			lex.pos += 1; tok.kind = TOK_DOT; return true
+		end
 		if c == 126 then lex.pos += 1; tok.kind = TOK_TILDE; return true end
 		if c == 64 then lex.pos += 1; tok.kind = TOK_AT; return true end
 
