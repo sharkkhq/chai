@@ -28,6 +28,7 @@ CHAI_HYDRO_ASM := \
 	chai/lexer.asm \
 	chai/parser.asm \
 	chai/comp.asm \
+	chai/cbc.asm \
 	chai/vm.asm \
 	chai/stdlib.asm
 
@@ -57,10 +58,13 @@ chai/parser.asm: src/parser.hydro chai/core.asm chai/lexer.asm
 chai/comp.asm: src/comp.hydro chai/core.asm chai/bigint.asm chai/parser.asm
 	$(HYDRO) compile -t portable $< -o $@
 
+chai/cbc.asm: src/cbc.hydro chai/core.asm chai/comp.asm
+	$(HYDRO) compile -t portable $< -o $@
+
 chai/vm.asm: src/vm.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai/lexer.asm chai/comp.asm
 	$(HYDRO) compile -t portable $< -o $@
 
-chai/stdlib.asm: src/stdlib.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai/vm.asm
+chai/stdlib.asm: src/stdlib.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai/comp.asm chai/cbc.asm chai/vm.asm
 	$(HYDRO) compile -t portable $< -o $@
 
 tests/m0_core_test.asm: tests/m0_core_test.hydro chai/core.asm chai/rt.asm

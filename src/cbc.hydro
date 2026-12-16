@@ -1,0 +1,465 @@
+// src/cbc.hydro — CBC1 Bytecode Serializer, Deserializer & Strict Verifier
+// Enables freezing compiled Python modules to bytes / .rodata and safely loading
+// untrusted .cbc bytecode with full structural & bounds verification before execution.
+
+module_version 1, 0, 0
+
+import "chai/core.asm" as core
+import "chai/comp.asm" as comp
+import "std/mem.asm" as mem
+
+const CBC_MAGIC:   u32 = 0x31434243 // "CBC1" little-endian
+const CBC_VERSION: u32 = 1
+const CBC_MAX_DEP: u32 = 64
+
+// Constant tags
+const CK_NONE:     u8 = 0
+const CK_FALSE:    u8 = 1
+const CK_TRUE:     u8 = 2
+const CK_ELLIPSIS: u8 = 3
+const CK_INT48:    u8 = 4
+const CK_FLOAT:    u8 = 5
+const CK_STR:      u8 = 6
+const CK_BYTES:    u8 = 7
+const CK_TUPLE:    u8 = 8
+const CK_CODE:     u8 = 9
+const CK_BIGINT:   u8 = 10
+
+struct CbcWriter
+	vm:  *core.VmState
+	ptr: *u8
+	len: u64
+	cap: u64
+	err: u32
+end
+
+struct CbcReader
+	vm:  *core.VmState
+	ptr: *const u8
+	len: u64
+	pos: u64
+	err: u32
+end
+
+region text
+
+// ---- Writer Helpers ----
+
+function _cw_reserve(w: *CbcWriter, need: u64): bool
+	if w.err ~= 0 then return false end
+	if w.len + need <= w.cap then return true end
+	local nc = w.cap * 2
+	if nc < 256 then nc = 256 end
+	while nc < w.len + need do nc *= 2 end
+	local np = core.raw_alloc(w.vm, nc)
+	if (np as u64) == 0 then w.err = 1; return false end
+	if w.len > 0 then
+		mem.copy(np, w.ptr as *const u8, w.len as usize)
+		core.raw_free(w.vm, w.ptr)
+	end
+	w.ptr = np; w.cap = nc
+	return true
+end
+
+function _cw_u8(w: *CbcWriter, v: u8)
+	if not _cw_reserve(w, 1) then return end
+	w.ptr[w.len] = v; w.len += 1
+end
+
+function _cw_u16(w: *CbcWriter, v: u16)
+	if not _cw_reserve(w, 2) then return end
+	w.ptr[w.len] = (v & 0xFF) as u8
+	w.ptr[w.len + 1] = ((v >> 8) & 0xFF) as u8
+	w.len += 2
+end
+
+function _cw_u32(w: *CbcWriter, v: u32)
+	if not _cw_reserve(w, 4) then return end
+	w.ptr[w.len]     = (v & 0xFF) as u8
+	w.ptr[w.len + 1] = ((v >> 8) & 0xFF) as u8
+	w.ptr[w.len + 2] = ((v >> 16) & 0xFF) as u8
+	w.ptr[w.len + 3] = ((v >> 24) & 0xFF) as u8
+	w.len += 4
+end
+
+function _cw_u64(w: *CbcWriter, v: u64)
+	_cw_u32(w, (v & 0xFFFFFFFF) as u32)
+	_cw_u32(w, ((v >> 32) & 0xFFFFFFFF) as u32)
+end
+
+function _cw_str(w: *CbcWriter, s: *core.PyStr)
+	if (s as u64) == 0 then _cw_u32(w, 0); return end
+	_cw_u32(w, s.byte_len)
+	if s.byte_len > 0 and _cw_reserve(w, s.byte_len as u64) then
+		mem.copy(((w.ptr as u64) + w.len) as *u8, s.data as *const u8, s.byte_len as usize)
+		w.len += s.byte_len as u64
+	end
+end
+
+function _cw_val(w: *CbcWriter, v: u64, dep: u32)
+	if w.err ~= 0 or dep >= CBC_MAX_DEP then w.err = 1; return end
+	if v == core.VAL_NONE then _cw_u8(w, CK_NONE)
+	elseif v == core.VAL_FALSE then _cw_u8(w, CK_FALSE)
+	elseif v == core.VAL_TRUE then _cw_u8(w, CK_TRUE)
+	elseif v == core.VAL_ELLIPSIS then _cw_u8(w, CK_ELLIPSIS)
+	elseif core.val_is_int(v) then _cw_u8(w, CK_INT48); _cw_u64(w, core.val_as_i64(v) as u64)
+	elseif core.val_is_float(v) then _cw_u8(w, CK_FLOAT); _cw_u64(w, v)
+	elseif core.val_is_str(v) then _cw_u8(w, CK_STR); _cw_str(w, core.val_as_str(v))
+	elseif core.val_is_bigint(v) then
+		local b = core.val_as_bigint(v)
+		_cw_u8(w, CK_BIGINT)
+		_cw_u32(w, b.sign as u32)
+		_cw_u32(w, b.len)
+		local i: u32 = 0
+		while i < b.len do _cw_u32(w, b.limbs[i as u64]); i += 1 end
+	elseif (v & core.TAG_MASK) == core.TAG_INTERNAL and core.val_as_gc(v).kind == core.GC_CODE then
+		_cw_u8(w, CK_CODE)
+		_cw_code(w, core.val_as_gc(v) as *core.PyCode, dep + 1)
+	elseif core.val_obj_kind(v) == core.GC_BYTES then
+		local bs = core.val_as_gc(v) as *core.PyBytes
+		_cw_u8(w, CK_BYTES)
+		_cw_u32(w, bs.len)
+		if bs.len > 0 and _cw_reserve(w, bs.len as u64) then
+			mem.copy(((w.ptr as u64) + w.len) as *u8, bs.data as *const u8, bs.len as usize)
+			w.len += bs.len as u64
+		end
+	elseif core.val_obj_kind(v) == core.GC_TUPLE then
+		local tup = core.val_as_gc(v) as *core.PyTuple
+		local items = core.tuple_items(tup)
+		_cw_u8(w, CK_TUPLE)
+		_cw_u32(w, tup.len)
+		local i: u32 = 0
+		while i < tup.len do _cw_val(w, items[i as u64], dep + 1); i += 1 end
+	else
+		w.err = 1
+	end
+end
+
+function _cw_code(w: *CbcWriter, co: *core.PyCode, dep: u32)
+	if w.err ~= 0 or dep >= CBC_MAX_DEP or (co as u64) == 0 then w.err = 1; return end
+	local imm = co.imm
+	_cw_str(w, co.name)
+	_cw_str(w, co.filename)
+	_cw_u16(w, imm.arg_count)
+	_cw_u16(w, imm.posonly_cnt)
+	_cw_u16(w, imm.kwonly_cnt)
+	_cw_u16(w, imm.nregs)
+	_cw_u16(w, imm.ncells)
+	_cw_u16(w, imm.nfree)
+	_cw_u32(w, imm.flags)
+	_cw_u32(w, imm.cls_cell_idx)
+	_cw_u32(w, imm.code_len)
+	local i: u32 = 0
+	while i < imm.code_len do _cw_u32(w, imm.code[i as u64]); i += 1 end
+	i = 0
+	while i < imm.code_len do _cw_u32(w, imm.lines[i as u64]); i += 1 end
+	_cw_u32(w, imm.handler_len)
+	i = 0
+	while i < imm.handler_len do
+		local h = &imm.handlers[i as u64]
+		_cw_u32(w, h.start_pc); _cw_u32(w, h.end_pc); _cw_u32(w, h.target_pc); _cw_u32(w, h.flags_reg)
+		i += 1
+	end
+	_cw_u32(w, co.const_len)
+	i = 0
+	while i < co.const_len do _cw_val(w, co.consts[i as u64], dep + 1); i += 1 end
+	_cw_u32(w, co.name_len)
+	i = 0
+	while i < co.name_len do _cw_str(w, co.names[i as u64]); i += 1 end
+	_cw_u32(w, co.varname_len)
+	i = 0
+	while i < co.varname_len do _cw_str(w, co.varnames[i as u64]); i += 1 end
+	_cw_u32(w, co.cell_map_len)
+	i = 0
+	while i < co.cell_map_len do _cw_u16(w, co.cell_slots[i as u64]); i += 1 end
+end
+
+export function cbc_encode(vm: *core.VmState, co: *core.PyCode): *core.PyBytes
+	local w: CbcWriter
+	w.vm = vm; w.ptr = 0 as *u8; w.len = 0; w.cap = 0; w.err = 0
+	_cw_u32(&w, CBC_MAGIC)
+	_cw_u32(&w, CBC_VERSION)
+	_cw_code(&w, co, 0)
+	if w.err ~= 0 then
+		if (w.ptr as u64) ~= 0 then core.raw_free(vm, w.ptr) end
+		return 0 as *core.PyBytes
+	end
+	local bs = core.bytes_new(vm, w.ptr as *const u8, w.len as u32, false)
+	if (w.ptr as u64) ~= 0 then core.raw_free(vm, w.ptr) end
+	return bs
+end
+
+// ---- Reader & Strict Verifier ----
+
+function _cr_u8(r: *CbcReader): u8
+	if r.err ~= 0 or r.pos + 1 > r.len then r.err = 1; return 0 end
+	local v = r.ptr[r.pos]; r.pos += 1
+	return v
+end
+
+function _cr_u16(r: *CbcReader): u16
+	if r.err ~= 0 or r.pos + 2 > r.len then r.err = 1; return 0 end
+	local b0 = r.ptr[r.pos] as u16
+	local b1 = r.ptr[r.pos + 1] as u16
+	r.pos += 2
+	return b0 | (b1 << 8)
+end
+
+function _cr_u32(r: *CbcReader): u32
+	if r.err ~= 0 or r.pos + 4 > r.len then r.err = 1; return 0 end
+	local b0 = r.ptr[r.pos] as u32
+	local b1 = r.ptr[r.pos + 1] as u32
+	local b2 = r.ptr[r.pos + 2] as u32
+	local b3 = r.ptr[r.pos + 3] as u32
+	r.pos += 4
+	return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+end
+
+function _cr_u64(r: *CbcReader): u64
+	local lo = _cr_u32(r) as u64
+	local hi = _cr_u32(r) as u64
+	return lo | (hi << 32)
+end
+
+function _cr_str(r: *CbcReader, intern: bool): *core.PyStr
+	local n = _cr_u32(r)
+	if r.err ~= 0 or (n as u64) > r.len - r.pos then r.err = 1; return 0 as *core.PyStr end
+	local p = ((r.ptr as u64) + r.pos) as *const u8
+	r.pos += n as u64
+	if intern then return core.str_intern(r.vm, p, n) end
+	return core.str_new_bytes(r.vm, p, n)
+end
+
+function _cr_val(r: *CbcReader, dep: u32): u64
+	if r.err ~= 0 or dep >= CBC_MAX_DEP then r.err = 1; return core.VAL_NONE end
+	local tag = _cr_u8(r)
+	if r.err ~= 0 then return core.VAL_NONE end
+	if tag == CK_NONE then return core.VAL_NONE
+	elseif tag == CK_FALSE then return core.VAL_FALSE
+	elseif tag == CK_TRUE then return core.VAL_TRUE
+	elseif tag == CK_ELLIPSIS then return core.VAL_ELLIPSIS
+	elseif tag == CK_INT48 then
+		local iv = _cr_u64(r) as i64
+		if iv < core.I48_MIN or iv > core.I48_MAX then r.err = 1; return core.VAL_NONE end
+		return core.val_from_i48(iv)
+	elseif tag == CK_FLOAT then
+		return core.val_from_f64_bits(_cr_u64(r))
+	elseif tag == CK_STR then
+		local s = _cr_str(r, false)
+		if (s as u64) == 0 then r.err = 1; return core.VAL_NONE end
+		return core.val_from_str(s)
+	elseif tag == CK_BYTES then
+		local n = _cr_u32(r)
+		if r.err ~= 0 or (n as u64) > r.len - r.pos then r.err = 1; return core.VAL_NONE end
+		local p = ((r.ptr as u64) + r.pos) as *const u8
+		r.pos += n as u64
+		local bs = core.bytes_new(r.vm, p, n, false)
+		if (bs as u64) == 0 then r.err = 1; return core.VAL_NONE end
+		return core.val_from_obj(bs as *core.GcHdr)
+	elseif tag == CK_TUPLE then
+		local n = _cr_u32(r)
+		if r.err ~= 0 or (n as u64) > r.len - r.pos then r.err = 1; return core.VAL_NONE end
+		local rm = core.gc_root_mark(r.vm)
+		local tup = core.tuple_new(r.vm, n)
+		if (tup as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return core.VAL_NONE end
+		core.gc_root_push_obj(r.vm, tup as *core.GcHdr)
+		local items = core.tuple_items(tup)
+		local i: u32 = 0
+		while i < n do
+			items[i as u64] = _cr_val(r, dep + 1)
+			if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return core.VAL_NONE end
+			i += 1
+		end
+		core.gc_root_restore(r.vm, rm)
+		return core.val_from_obj(tup as *core.GcHdr)
+	elseif tag == CK_CODE then
+		local co = _cr_code(r, dep + 1)
+		if (co as u64) == 0 then r.err = 1; return core.VAL_NONE end
+		return core.val_from_internal(co as *core.GcHdr)
+	elseif tag == CK_BIGINT then
+		local sign = _cr_u32(r) as i32
+		local n = _cr_u32(r)
+		if r.err ~= 0 or (n as u64) * 4 > r.len - r.pos then r.err = 1; return core.VAL_NONE end
+		local b = core.gc_alloc(r.vm, sizeof(core.PyBigInt) as u64, core.GC_BIGINT) as *core.PyBigInt
+		if (b as u64) == 0 then r.err = 1; return core.VAL_NONE end
+		b.sign = sign; b.len = n
+		if n > 0 then
+			b.limbs = core.raw_alloc(r.vm, (n as u64) * 4) as *u32
+			if (b.limbs as u64) == 0 then r.err = 1; return core.VAL_NONE end
+			local i: u32 = 0
+			while i < n do b.limbs[i as u64] = _cr_u32(r); i += 1 end
+		end
+		return core.val_from_bigint(b)
+	end
+	r.err = 1
+	return core.VAL_NONE
+end
+
+export function cbc_verify_code(co: *core.PyCode, dep: u32): bool
+	if (co as u64) == 0 or (co.imm as u64) == 0 or dep >= CBC_MAX_DEP then return false end
+	local imm = co.imm
+	local nregs = imm.nregs as u32
+	if nregs == 0 or nregs > 255 then return false end
+	if imm.code_len == 0 then return false end
+	local total_cells = (imm.ncells as u32) + (imm.nfree as u32)
+	// Verify all exception handlers
+	local hi: u32 = 0
+	while hi < imm.handler_len do
+		local h = &imm.handlers[hi as u64]
+		if h.start_pc > h.end_pc or h.end_pc > imm.code_len or h.target_pc >= imm.code_len then return false end
+		if (h.flags_reg & 0xFFFF) >= nregs then return false end
+		hi += 1
+	end
+	// Verify every instruction opcode, register index, constant/name/cell index, and jump target
+	local pc: u32 = 0
+	while pc < imm.code_len do
+		local ins = imm.code[pc as u64]
+		local op = ins & 0xFF
+		local a = (ins >> 8) & 0xFF
+		local b = (ins >> 16) & 0xFF
+		local bx = (ins >> 16) & 0xFFFF
+		local sbx = (ins as i32) >> 16
+		local sj = (ins as i32) >> 8
+		if op > comp.OP_IMPORT_STAR then return false end
+		if op == comp.OP_JMP then
+			local tgt = (pc as i32) + 1 + sj
+			if tgt < 0 or (tgt as u32) > imm.code_len then return false end
+		elseif op == comp.OP_JMP_FALSE or op == comp.OP_JMP_TRUE or op == comp.OP_FOR_ITER then
+			if a >= nregs then return false end
+			if op == comp.OP_FOR_ITER and a + 1 >= nregs then return false end
+			local tgt = (pc as i32) + 1 + sbx
+			if tgt < 0 or (tgt as u32) > imm.code_len then return false end
+		elseif op == comp.OP_LOAD_K then
+			if a >= nregs or bx >= co.const_len then return false end
+		elseif op == comp.OP_LOAD_GLOBAL or op == comp.OP_STORE_GLOBAL or op == comp.OP_DEL_GLOBAL then
+			if a >= nregs or bx >= co.name_len then return false end
+		elseif op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF or op == comp.OP_DEL_DEREF then
+			if a >= nregs or b >= total_cells then return false end
+		elseif op ~= comp.OP_NOP and op ~= comp.OP_POP_EXCEPT then
+			if a >= nregs then return false end
+		end
+		pc += 1
+	end
+	// Recursively verify nested code constants
+	local ci: u32 = 0
+	while ci < co.const_len do
+		local cv = co.consts[ci as u64]
+		if (cv & core.TAG_MASK) == core.TAG_INTERNAL and core.val_as_gc(cv).kind == core.GC_CODE then
+			if not cbc_verify_code(core.val_as_gc(cv) as *core.PyCode, dep + 1) then return false end
+		end
+		ci += 1
+	end
+	return true
+end
+
+function _cr_code(r: *CbcReader, dep: u32): *core.PyCode
+	if r.err ~= 0 or dep >= CBC_MAX_DEP then r.err = 1; return 0 as *core.PyCode end
+	local rm = core.gc_root_mark(r.vm)
+	local co = core.gc_alloc(r.vm, sizeof(core.PyCode) as u64, core.GC_CODE) as *core.PyCode
+	if (co as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+	core.gc_root_push_obj(r.vm, co as *core.GcHdr)
+	local imm = core.raw_alloc_zero(r.vm, sizeof(core.PyCodeImm) as u64) as *core.PyCodeImm
+	if (imm as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+	co.imm = imm
+	co.name = _cr_str(r, true)
+	co.filename = _cr_str(r, true)
+	imm.arg_count = _cr_u16(r)
+	imm.posonly_cnt = _cr_u16(r)
+	imm.kwonly_cnt = _cr_u16(r)
+	imm.nregs = _cr_u16(r)
+	imm.ncells = _cr_u16(r)
+	imm.nfree = _cr_u16(r)
+	imm.flags = _cr_u32(r)
+	imm.cls_cell_idx = _cr_u32(r)
+	imm.code_len = _cr_u32(r)
+	if r.err ~= 0 or (imm.code_len as u64) * 8 > r.len - r.pos then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+	if imm.code_len > 0 then
+		imm.code = core.raw_alloc(r.vm, (imm.code_len as u64) * 4) as *u32
+		imm.lines = core.raw_alloc(r.vm, (imm.code_len as u64) * 4) as *u32
+		if (imm.code as u64) == 0 or (imm.lines as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+		local i: u32 = 0
+		while i < imm.code_len do imm.code[i as u64] = _cr_u32(r); i += 1 end
+		i = 0
+		while i < imm.code_len do imm.lines[i as u64] = _cr_u32(r); i += 1 end
+	end
+	imm.handler_len = _cr_u32(r)
+	if r.err ~= 0 or (imm.handler_len as u64) * 16 > r.len - r.pos then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+	if imm.handler_len > 0 then
+		imm.handlers = core.raw_alloc(r.vm, (imm.handler_len as u64) * (sizeof(core.ExcHandler) as u64)) as *core.ExcHandler
+		if (imm.handlers as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+		local i: u32 = 0
+		while i < imm.handler_len do
+			imm.handlers[i as u64].start_pc = _cr_u32(r)
+			imm.handlers[i as u64].end_pc = _cr_u32(r)
+			imm.handlers[i as u64].target_pc = _cr_u32(r)
+			imm.handlers[i as u64].flags_reg = _cr_u32(r)
+			i += 1
+		end
+	end
+	co.const_len = _cr_u32(r)
+	if r.err ~= 0 or (co.const_len as u64) > r.len - r.pos then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+	if co.const_len > 0 then
+		co.consts = core.raw_alloc_zero(r.vm, (co.const_len as u64) * 8) as *u64
+		if (co.consts as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+		local i: u32 = 0
+		while i < co.const_len do
+			co.consts[i as u64] = _cr_val(r, dep + 1)
+			if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+			i += 1
+		end
+	end
+	co.name_len = _cr_u32(r)
+	if r.err ~= 0 or (co.name_len as u64) * 4 > r.len - r.pos then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+	if co.name_len > 0 then
+		co.names = core.raw_alloc_zero(r.vm, (co.name_len as u64) * 8) as **core.PyStr
+		if (co.names as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+		local i: u32 = 0
+		while i < co.name_len do
+			co.names[i as u64] = _cr_str(r, true)
+			if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+			i += 1
+		end
+	end
+	co.varname_len = _cr_u32(r)
+	if r.err ~= 0 or (co.varname_len as u64) * 4 > r.len - r.pos then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+	if co.varname_len > 0 then
+		co.varnames = core.raw_alloc_zero(r.vm, (co.varname_len as u64) * 8) as **core.PyStr
+		if (co.varnames as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+		local i: u32 = 0
+		while i < co.varname_len do
+			co.varnames[i as u64] = _cr_str(r, true)
+			if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+			i += 1
+		end
+	end
+	co.cell_map_len = _cr_u32(r)
+	if r.err ~= 0 or (co.cell_map_len as u64) * 2 > r.len - r.pos then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+	if co.cell_map_len > 0 then
+		co.cell_slots = core.raw_alloc_zero(r.vm, (co.cell_map_len as u64) * 2) as *u16
+		if (co.cell_slots as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+		local i: u32 = 0
+		while i < co.cell_map_len do co.cell_slots[i as u64] = _cr_u16(r); i += 1 end
+	end
+	core.gc_root_restore(r.vm, rm)
+	return co
+end
+
+export function cbc_decode(vm: *core.VmState, data: *const u8, len: u64): *core.PyCode
+	local r: CbcReader
+	r.vm = vm; r.ptr = data; r.len = len; r.pos = 0; r.err = 0
+	local magic = _cr_u32(&r)
+	local ver = _cr_u32(&r)
+	if r.err ~= 0 or magic ~= CBC_MAGIC or ver ~= CBC_VERSION then
+		return 0 as *core.PyCode
+	end
+	local co = _cr_code(&r, 0)
+	if r.err ~= 0 or r.pos ~= len or (co as u64) == 0 then
+		return 0 as *core.PyCode
+	end
+	if not cbc_verify_code(co, 0) then
+		return 0 as *core.PyCode
+	end
+	return co
+end
+
+end

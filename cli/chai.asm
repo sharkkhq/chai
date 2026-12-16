@@ -12,6 +12,7 @@ import "std/host_exe.asm" as host
 import "std/os/io.asm" as osio
 import "std/os/fs.asm" as osfs
 import "std/os/vm.asm" as osvm
+import "std/os/time.asm" as ostime
 import "std/crypto/random.asm" as osrand
 import "chai/lib.asm" as chai
 
@@ -49,6 +50,27 @@ end
 contract host_write_stderr
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+
+contract host_now_ms
+	inputs    abi.arg0
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+
+contract host_mono_ns
+	inputs    abi.arg0
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+
+contract host_read_file
+	inputs    abi.arg0, abi.arg1, abi.arg2
+	outputs   abi.ret0, abi.ret1
 	clobbers  abi.volatile_gp, flags
 	stack_net 0
 end
@@ -119,6 +141,110 @@ host_free_pages:
 			a0 := a1
 			a1 := a2
 			invoke osvm.free
+		end
+		ret
+	end
+
+align 4
+host_mono_ns:
+	do
+		frame save abi.lr, align 16
+			invoke ostime.clock_monotonic_ns
+		end
+		ret
+	end
+
+align 4
+host_now_ms:
+	do
+		let r0 @ abi.ret0, t0 @ abi.t0
+		frame save abi.lr, align 16
+			invoke ostime.clock_realtime_ns
+			if_arch aarch64
+				movi @t0, 1000000
+				udiv @r0, @r0, @t0
+			elseif_arch x86
+				xor edx, edx
+				mov @t0, 1000000
+				div @t0
+			end
+		end
+		ret
+	end
+
+// host_read_file(vm_ptr, path_cstr, path_len) -> (raw_alloc_buf, len) or (0, -1)
+// Includes EMFILE (-24) retry after GC collect!
+align 4
+host_read_file:
+	do
+		let vm_p @ abi.s0, path_p @ abi.s1, fd @ abi.s2, tmp_buf @ abi.s3, flen @ abi.s4
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+		let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
+			vm_p := a0
+			path_p := a1
+			a0 := path_p
+			invoke osfs.open_ro
+			t0 = 0
+			t0 -= 24
+			if r0 == t0 then
+				// EMFILE: run GC to reclaim finalizable handles and retry once
+				a0 := vm_p
+				invoke chai.chai_gc_collect
+				a0 := path_p
+				invoke osfs.open_ro
+			end
+			if r0 <s 0 then
+				r0 = 0
+				r1 = -1
+				goto .done
+			end
+			fd := r0
+			a0 := fd
+			invoke read_all_fd
+			tmp_buf := r0
+			flen := r1
+			a0 := fd
+			invoke osfs.close
+			if tmp_buf == 0 then
+				r0 = 0
+				r1 = -1
+				goto .done
+			end
+			a0 := vm_p
+			a1 := flen
+			a1 += 1
+			invoke chai.chai_raw_alloc
+			if r0 == 0 then
+				r0 = 0
+				r1 = -1
+				goto .done
+			end
+			// Copy flen bytes from tmp_buf to r0
+			t0 = 0
+			while t0 <u flen do
+				t1 = mem8[tmp_buf + t0]
+				mem8[r0 + t0] = t1
+				t0 += 1
+			end
+			t1 = 0
+			mem8[r0 + flen] = t1
+			// Free temporary osvm buffer allocated by read_all_fd
+			fd := r0 // preserve returned raw_alloc buf in fd
+			movi @a1, 65536
+			repeat
+				t0 := a1
+				t0 -= flen
+				if t0 >=u 4095 then
+					break
+				end
+				a1 <<= 1
+			until a1 == 0
+			a0 := tmp_buf
+			invoke osvm.free
+			r0 := fd
+			r1 := flen
+		.done:
 		end
 		ret
 	end
@@ -451,6 +577,53 @@ main:
 				t0 := arg_i
 				t0 <<= 3
 				a0 = mem64[argv + t0]
+				addr @a1, s_flag_m
+				invoke cstr_eq
+				if r0 ~= 0 then
+					arg_i += 1
+					if arg_i >=u argc then
+						movi @a0, STDERR_FD
+						addr @a1, msg_usage
+						movi @a2, 60
+						invoke _write_fd
+						r0 = 2
+						goto .exit
+					end
+					t0 := arg_i
+					t0 <<= 3
+					a0 = mem64[argv + t0]
+					// Build "import <mod>" into cli_err_buf
+					addr @src_ptr, cli_err_buf
+					t0 = 105
+					mem8[src_ptr + 0] = t0
+					t0 = 109
+					mem8[src_ptr + 1] = t0
+					t0 = 112
+					mem8[src_ptr + 2] = t0
+					t0 = 111
+					mem8[src_ptr + 3] = t0
+					t0 = 114
+					mem8[src_ptr + 4] = t0
+					t0 = 116
+					mem8[src_ptr + 5] = t0
+					t0 = 32
+					mem8[src_ptr + 6] = t0
+					src_len = 7
+					while src_len <u 4090 do
+						r1 = mem8[a0]
+						if r1 == 0 then
+							break
+						end
+						mem8[src_ptr + src_len] = r1
+						a0 += 1
+						src_len += 1
+					end
+					break
+				end
+
+				t0 := arg_i
+				t0 <<= 3
+				a0 = mem64[argv + t0]
 				addr @a1, s_flag_dash
 				invoke cstr_eq
 				if r0 ~= 0 then
@@ -543,6 +716,15 @@ main:
 			addr @a2, host_write_stderr
 			invoke chai.chai_set_write_hooks
 
+			addr @a0, cli_vm
+			addr @a1, host_now_ms
+			addr @a2, host_mono_ns
+			invoke chai.chai_set_time_hooks
+
+			addr @a0, cli_vm
+			addr @a1, host_read_file
+			invoke chai.chai_set_read_file_hook
+
 			// Seed SipHash-1-3 with OS CSPRNG
 			addr_stack @a0, frame.seed0
 			movi @a1, 16
@@ -612,6 +794,7 @@ emit chai.text
 emit osio.text
 emit osfs.text
 emit osvm.text
+emit ostime.text
 emit osrand.text
 
 align 8
@@ -620,6 +803,7 @@ s_flag_disasm: byte "--disasm", 0
 s_flag_fuel:   byte "--fuel", 0
 s_flag_maxmem: byte "--max-memory", 0
 s_flag_c:      byte "-c", 0
+s_flag_m:      byte "-m", 0
 s_flag_dash:   byte "-", 0
 msg_version:   byte "chai 0.1.0\n", 0
 msg_usage:     byte "usage: chai [--disasm] [--fuel N] [-c code | - | script.py]\n", 0

@@ -35,6 +35,7 @@ import "chai/bigint.asm" as bi
 import "chai/lexer.asm" as lex
 import "chai/parser.asm" as par
 import "chai/comp.asm" as comp
+import "chai/cbc.asm" as cbc
 import "chai/vm.asm" as vm
 import "chai/stdlib.asm" as stdlib
 
@@ -111,6 +112,7 @@ chai_init:
 
 	emit stdlib.text
 	emit vm.text
+	emit cbc.text
 	emit comp.text
 	emit par.text
 	emit lex.text

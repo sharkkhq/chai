@@ -1279,6 +1279,56 @@ async def main():
     return await asyncio.gather(worker("a", 5), worker("b", 7), worker("c", 9))
 print(asyncio.run(main()))
 """),
+
+    ("pep442_del_weakref_time", r"""
+import gc, weakref, time
+
+# 1. PEP 442 __del__ finalizer runs at most once even on resurrection!
+del_log = []
+resurrected = []
+class Resource:
+    def __init__(self, name):
+        self.name = name
+    def __del__(self):
+        del_log.append(self.name)
+        if self.name == "phoenix":
+            resurrected.append(self)
+
+def make_and_drop():
+    r1 = Resource("alpha")
+    r2 = Resource("phoenix")
+    return None
+
+make_and_drop()
+gc.collect()
+print("del_log:", sorted(del_log), len(resurrected))
+resurrected.clear()
+gc.collect()
+# PEP 442: phoenix must NOT be finalized a second time!
+print("del_log_after_drop:", sorted(del_log))
+
+# 2. weakref.ref + dead callback + WeakValueDictionary
+cb_log = []
+class Box:
+    def __init__(self, v): self.v = v
+
+wvd = weakref.WeakValueDictionary()
+def test_weak():
+    b = Box(77)
+    r = weakref.ref(b, lambda ref: cb_log.append(ref() is None))
+    wvd["k"] = b
+    print("alive:", r().v, wvd["k"].v, "k" in wvd)
+    return r
+
+wr = test_weak()
+gc.collect()
+print("dead:", wr() is None, cb_log, "k" in wvd)
+
+# 3. Real OS clocks via time module
+t0 = time.monotonic()
+t1 = time.monotonic()
+print(t0 > 0, t1 >= t0, time.time() > 1700000000)
+"""),
 ]
 
 

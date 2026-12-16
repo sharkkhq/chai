@@ -114,6 +114,7 @@ export const GC_STATICMETHOD: u8 = 23
 export const GC_SUPER:        u8 = 24
 export const GC_GENERATOR:    u8 = 25
 export const GC_MODULE:       u8 = 26
+export const GC_WEAKREF:      u8 = 27
 
 export const GEN_CREATED:     u32 = 0
 export const GEN_SUSPENDED:   u32 = 1
@@ -130,6 +131,8 @@ export const TP_FLAG_HAS_SETATTR:   u16 = 16
 export const TP_FLAG_HAS_DELATTR:   u16 = 32
 export const TP_FLAG_DATA_DESC:     u16 = 64
 export const TP_FLAG_NONDATA_DESC:  u16 = 128
+export const TP_FLAG_HAS_DEL:       u16 = 256
+export const GC_FLAG_FINALIZED:     u16 = 512
 
 // ---- GC Mark States ----
 export const GC_WHITE: u8 = 0
@@ -460,6 +463,13 @@ export struct PyModule
 	dict: *PyDict
 end
 
+export struct PyWeakRef
+	hdr:       GcHdr
+	target:    u64
+	callback:  u64
+	next_weak: *PyWeakRef
+end
+
 export struct StdCallArgs
 	args: *u64
 	argc: u32
@@ -566,6 +576,10 @@ export struct VmState
 	custom_eq_fn:    u64
 	stdlib_load_fn:  u64
 	stdlib_call_fn:  u64
+	weak_list:       *PyWeakRef
+	fin_queue:       *u64
+	fin_len:         u32
+	fin_cap:         u32
 	rng_s0:          u64
 	rng_s1:          u64
 
@@ -1467,6 +1481,10 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 		local m = h as *PyModule
 		_gc_mark_obj(vm, m.name as *GcHdr)
 		_gc_mark_obj(vm, m.dict as *GcHdr)
+	elseif k == GC_WEAKREF then
+		// Trace callback ONLY — never trace wr.target!
+		local wr = h as *PyWeakRef
+		_gc_mark_val(vm, wr.callback)
 	end
 end
 
@@ -1605,6 +1623,50 @@ function _gc_free_obj(vm: *VmState, h: *GcHdr)
 	raw_free(vm, h as *u8)
 end
 
+function _fin_push(vm: *VmState, v: u64)
+	if vm.fin_len >= vm.fin_cap then
+		local ncap = vm.fin_cap * 2
+		if ncap < 16 then ncap = 16 end
+		local nb = raw_alloc(vm, (ncap as u64) * 8) as *u64
+		if (nb as u64) == 0 then return end
+		if vm.fin_len > 0 then
+			mem.copy(nb as *u8, vm.fin_queue as *const u8, ((vm.fin_len as u64) * 8) as usize)
+			raw_free(vm, vm.fin_queue as *u8)
+		end
+		vm.fin_queue = nb
+		vm.fin_cap = ncap
+	end
+	vm.fin_queue[vm.fin_len as u64] = v
+	vm.fin_len += 1
+end
+
+export function core_pop_finalizer(vm: *VmState): u64
+	if vm.fin_len == 0 then return VAL_UNBOUND end
+	local v = vm.fin_queue[0]
+	local i: u32 = 1
+	while i < vm.fin_len do
+		vm.fin_queue[(i - 1) as u64] = vm.fin_queue[i as u64]
+		i += 1
+	end
+	vm.fin_len -= 1
+	return v
+end
+
+export function weakref_new(vm: *VmState, target: u64, callback: u64): *PyWeakRef
+	local rm = gc_root_mark(vm)
+	gc_root_push(vm, target)
+	gc_root_push(vm, callback)
+	local h = gc_alloc(vm, sizeof(PyWeakRef) as u64, GC_WEAKREF)
+	gc_root_restore(vm, rm)
+	if (h as u64) == 0 then return 0 as *PyWeakRef end
+	local wr = h as *PyWeakRef
+	wr.target = target
+	wr.callback = callback
+	wr.next_weak = vm.weak_list
+	vm.weak_list = wr
+	return wr
+end
+
 export function gc_collect(vm: *VmState)
 	if vm.in_gc ~= 0 then
 		return
@@ -1671,6 +1733,54 @@ export function gc_collect(vm: *VmState)
 	end
 
 	_gc_drain_gray(vm)
+
+	// Mark already-queued finalizable objects so they stay alive until safepoint drains them
+	i = 0
+	while i < vm.fin_len do
+		_gc_mark_val(vm, vm.fin_queue[i as u64])
+		i += 1
+	end
+	_gc_drain_gray(vm)
+
+	// PEP 442 finalizer rescue: find unmarked GC_INSTANCEs with __del__ not yet finalized
+	local rescued = false
+	local fcur = vm.gc_objects
+	while (fcur as u64) ~= 0 do
+		if fcur.mark == GC_WHITE and fcur.kind == GC_INSTANCE and (fcur.flags & GC_FLAG_FINALIZED) == 0 then
+			local inst = fcur as *PyInstance
+			if (inst.cls as u64) ~= 0 and (inst.cls.hdr.flags & TP_FLAG_HAS_DEL) ~= 0 then
+				fcur.flags = fcur.flags | GC_FLAG_FINALIZED
+				_fin_push(vm, val_from_obj(fcur))
+				_gc_mark_obj(vm, fcur)
+				rescued = true
+			end
+		end
+		fcur = fcur.next
+	end
+	if rescued then
+		_gc_drain_gray(vm)
+	end
+
+	// Weakref clearing pass (O(live weakrefs), never scans full heap)
+	local wprev = 0 as *PyWeakRef
+	local wcur = vm.weak_list
+	while (wcur as u64) ~= 0 do
+		local wnxt = wcur.next_weak
+		if wcur.hdr.mark == GC_WHITE then
+			// Weakref itself is unreachable: unlink from weak_list
+			if (wprev as u64) == 0 then vm.weak_list = wnxt else wprev.next_weak = wnxt end
+		else
+			if val_is_obj(wcur.target) and val_as_gc(wcur.target).mark == GC_WHITE then
+				wcur.target = VAL_NONE
+				if wcur.callback ~= VAL_NONE then
+					_fin_push(vm, val_from_obj(wcur as *GcHdr))
+				end
+			end
+			wprev = wcur
+		end
+		wcur = wnxt
+	end
+
 	_gc_sweep_intern(vm)
 
 	// Sweep unreachable objects
@@ -2358,7 +2468,7 @@ export function val_hash(vm: *VmState, v: u64): (i64, bool)
 			local ptr_h = ((v & PTR_MASK) >> 4) as i64
 			if ptr_h == -1 then ptr_h = -2 end
 			return ptr_h, true
-		elseif h.kind == GC_FUNC or h.kind == GC_NATIVE or h.kind == GC_CODE or h.kind == GC_TYPE or h.kind == GC_BOUND_METHOD or h.kind == GC_PROPERTY or h.kind == GC_CLASSMETHOD or h.kind == GC_STATICMETHOD or h.kind == GC_SUPER or h.kind == GC_EXC or h.kind == GC_GENERATOR or h.kind == GC_MODULE then
+		elseif h.kind == GC_FUNC or h.kind == GC_NATIVE or h.kind == GC_CODE or h.kind == GC_TYPE or h.kind == GC_BOUND_METHOD or h.kind == GC_PROPERTY or h.kind == GC_CLASSMETHOD or h.kind == GC_STATICMETHOD or h.kind == GC_SUPER or h.kind == GC_EXC or h.kind == GC_GENERATOR or h.kind == GC_MODULE or h.kind == GC_WEAKREF then
 			local ptr_h = ((v & PTR_MASK) >> 4) as i64
 			if ptr_h == -1 then ptr_h = -2 end
 			return ptr_h, true
@@ -3295,6 +3405,8 @@ function _type_refresh_one(vm: *VmState, cls: *PyType)
 			if h5 or h6 then flags = flags | TP_FLAG_DATA_DESC end
 			local _, h7 = dict_get_str(vm, t.dict, str_intern(vm, "__get__" as *const u8, 7))
 			if h7 then flags = flags | TP_FLAG_NONDATA_DESC end
+			local _, h8 = dict_get_str(vm, t.dict, str_intern(vm, "__del__" as *const u8, 7))
+			if h8 then flags = flags | TP_FLAG_HAS_DEL end
 		end
 		i += 1
 	end
