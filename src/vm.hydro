@@ -86,6 +86,9 @@ const NAT_GEN_ITER:      u32 = 323
 const NAT_GEN_NEXT:      u32 = 324
 const NAT_SLICE:         u32 = 325
 const NAT_STR_RFIND:     u32 = 326
+const NAT_OPEN:          u32 = 327
+const NAT_STR_LSTRIP:    u32 = 328
+const NAT_STR_RSTRIP:    u32 = 329
 
 // Builtin Exception Types (100 + EXC_*)
 const NAT_EXC_BASE:   u32 = 100
@@ -2754,6 +2757,7 @@ export function vm_init_builtins(vm: *core.VmState)
 	_reg_builtin(vm, "iter" as *const u8, NAT_ITER)
 	_reg_builtin(vm, "next" as *const u8, NAT_NEXT)
 	_reg_builtin(vm, "slice" as *const u8, NAT_SLICE)
+	_reg_builtin(vm, "open" as *const u8, NAT_OPEN)
 	_reg_builtin(vm, "set" as *const u8, NAT_SET)
 	_reg_builtin(vm, "frozenset" as *const u8, NAT_FROZENSET)
 	_reg_builtin(vm, "bytes" as *const u8, NAT_BYTES)
@@ -3125,6 +3129,8 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 		if core.str_eq_bytes(attr, "upper" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_UPPER, obj) end
 		if core.str_eq_bytes(attr, "lower" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_LOWER, obj) end
 		if core.str_eq_bytes(attr, "strip" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_STRIP, obj) end
+		if core.str_eq_bytes(attr, "lstrip" as *const u8, 6) then return _make_native(vm, attr, NAT_STR_LSTRIP, obj) end
+		if core.str_eq_bytes(attr, "rstrip" as *const u8, 6) then return _make_native(vm, attr, NAT_STR_RSTRIP, obj) end
 		if core.str_eq_bytes(attr, "split" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_SPLIT, obj) end
 		if core.str_eq_bytes(attr, "join" as *const u8, 4) then return _make_native(vm, attr, NAT_STR_JOIN, obj) end
 		if core.str_eq_bytes(attr, "replace" as *const u8, 7) then return _make_native(vm, attr, NAT_STR_REPLACE, obj) end
@@ -4472,17 +4478,40 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local ns = _sb_finish(&sb)
 		if (ns as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(ns)
-	elseif id == NAT_STR_STRIP then
+	elseif id == NAT_STR_STRIP or id == NAT_STR_LSTRIP or id == NAT_STR_RSTRIP then
 		local s = core.val_as_str(nat.self_val)
+		local chars = 0 as *core.PyStr
+		if argc >= 1 and args[0] ~= core.VAL_NONE then
+			if not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "strip arg must be None or str" as *const u8, line) end
+			chars = core.val_as_str(args[0])
+		end
 		local lo: u32 = 0
 		local hi: u32 = s.byte_len
-		while lo < hi do
-			local c = s.data[lo as u64]
-			if c == 32 or c == 9 or c == 10 or c == 13 then lo += 1 else break end
+		if id == NAT_STR_STRIP or id == NAT_STR_LSTRIP then
+			while lo < hi do
+				local c = s.data[lo as u64]
+				local hit = false
+				if (chars as u64) == 0 then
+					hit = (c == 32 or c == 9 or c == 10 or c == 13 or c == 11 or c == 12)
+				else
+					local ci: u32 = 0
+					while ci < chars.byte_len do if chars.data[ci as u64] == c then hit = true; break end; ci += 1 end
+				end
+				if hit then lo += 1 else break end
+			end
 		end
-		while hi > lo do
-			local c = s.data[(hi - 1) as u64]
-			if c == 32 or c == 9 or c == 10 or c == 13 then hi -= 1 else break end
+		if id == NAT_STR_STRIP or id == NAT_STR_RSTRIP then
+			while hi > lo do
+				local c = s.data[(hi - 1) as u64]
+				local hit = false
+				if (chars as u64) == 0 then
+					hit = (c == 32 or c == 9 or c == 10 or c == 13 or c == 11 or c == 12)
+				else
+					local ci: u32 = 0
+					while ci < chars.byte_len do if chars.data[ci as u64] == c then hit = true; break end; ci += 1 end
+				end
+				if hit then hi -= 1 else break end
+			end
 		end
 		local ns = core.str_new_bytes(vm, ((s.data as u64) + (lo as u64)) as *const u8, hi - lo)
 		if (ns as u64) == 0 then return core.VAL_EXC end
@@ -5265,6 +5294,16 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		if (sl as u64) == 0 then return core.VAL_EXC end
 		sl.start = st; sl.stop = sp; sl.step = step
 		return core.val_from_obj(sl as *core.GcHdr)
+	elseif id == NAT_OPEN then
+		local io_m = _import_single(vm, core.str_intern(vm, "io" as *const u8, 2), line)
+		if io_m == core.VAL_EXC then return core.VAL_EXC end
+		local open_fn = _do_get_attr(vm, io_m, core.str_intern(vm, "open" as *const u8, 4), line)
+		if open_fn == core.VAL_EXC then return core.VAL_EXC end
+		local cs: CallSpec
+		cs.pos_args = args; cs.pos_argc = argc
+		cs.kw_names = 0 as *u64; cs.kw_vals = 0 as *u64; cs.kw_dict = 0 as *core.PyDict; cs.kw_cnt = 0
+		cs.ret_reg = 0; cs.line = line
+		return _vm_call_sync(vm, open_fn, &cs)
 	elseif id == NAT_GEN_SEND then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "send() takes exactly 1 argument" as *const u8, line) end
 		return _gen_resume(vm, core.val_as_gc(nat.self_val) as *core.PyGenerator, args[0], 0, line)
@@ -5667,6 +5706,12 @@ function _call_native_kw(vm: *core.VmState, nat: *core.PyNative, cs: *CallSpec):
 
 	elseif id == NAT_STR_FORMAT then
 		return _str_format_impl(vm, core.val_as_str(nat.self_val), cs)
+	elseif id == NAT_OPEN then
+		local io_m = _import_single(vm, core.str_intern(vm, "io" as *const u8, 2), line)
+		if io_m == core.VAL_EXC then return core.VAL_EXC end
+		local open_fn = _do_get_attr(vm, io_m, core.str_intern(vm, "open" as *const u8, 4), line)
+		if open_fn == core.VAL_EXC then return core.VAL_EXC end
+		return _vm_call_sync(vm, open_fn, cs)
 	end
 
 	return core.vm_raise(vm, core.EXC_TYPE, "builtin function takes no keyword arguments" as *const u8, line)
@@ -6978,6 +7023,11 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				if (ns as u64) == 0 then core.gc_root_restore(vm, rm); exc_hit = true
 				else
 					core.gc_root_push_obj(vm, ns as *core.GcHdr)
+					// Pre-populate class body's __annotations__ dict (PEP 526)
+					local anns = core.dict_new(vm)
+					if (anns as u64) ~= 0 then
+						core.dict_set_str(vm, ns, core.str_intern(vm, "__annotations__" as *const u8, 15), core.val_from_obj(anns as *core.GcHdr))
+					end
 					// Run class body frame with fr.locals = ns and capture its `__class__` cell (cells[0])
 					local stop_d = vm.frame_top
 					local cs0: CallSpec

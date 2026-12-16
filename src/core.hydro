@@ -577,6 +577,8 @@ export struct VmState
 	globals:         *PyDict
 	modules:         *PyDict
 	sys_path:        *PyList
+	sys_argv:        *PyList
+	os_environ:      *PyDict
 	empty_str:       *PyStr
 	empty_tuple:     *PyTuple
 
@@ -619,6 +621,7 @@ export struct VmState
 	mono_ns_fn:      u64
 	random_fn:       u64
 	read_file_fn:    u64
+	write_file_fn:   u64
 	jit_alloc_fn:    u64
 	jit_write_fn:    u64
 	jit_seal_fn:     u64
@@ -1711,6 +1714,8 @@ export function gc_collect(vm: *VmState)
 	_gc_mark_obj(vm, vm.globals as *GcHdr)
 	_gc_mark_obj(vm, vm.modules as *GcHdr)
 	_gc_mark_obj(vm, vm.sys_path as *GcHdr)
+	_gc_mark_obj(vm, vm.sys_argv as *GcHdr)
+	_gc_mark_obj(vm, vm.os_environ as *GcHdr)
 	_gc_mark_obj(vm, vm.empty_str as *GcHdr)
 	_gc_mark_obj(vm, vm.empty_tuple as *GcHdr)
 	_gc_mark_obj(vm, vm.type_object as *GcHdr)
@@ -3813,7 +3818,9 @@ export function core_init(vm: *VmState, heap_ptr: *u8, heap_bytes: u64): i32
 	vm.globals = dict_new(vm)
 	vm.modules = dict_new(vm)
 	vm.sys_path = list_new(vm, 4)
-	if (vm.builtins as u64) == 0 or (vm.globals as u64) == 0 or (vm.modules as u64) == 0 or (vm.sys_path as u64) == 0 then
+	vm.sys_argv = list_new(vm, 4)
+	vm.os_environ = dict_new(vm)
+	if (vm.builtins as u64) == 0 or (vm.globals as u64) == 0 or (vm.modules as u64) == 0 or (vm.sys_path as u64) == 0 or (vm.sys_argv as u64) == 0 or (vm.os_environ as u64) == 0 then
 		return STATUS_OOM
 	end
 	// Default sys.path = ["."]
@@ -3926,6 +3933,61 @@ end
 
 export function core_set_read_file_hook(vm: *VmState, read_file_fn: u64)
 	vm.read_file_fn = read_file_fn
+end
+
+export function core_set_write_file_hook(vm: *VmState, write_file_fn: u64)
+	vm.write_file_fn = write_file_fn
+end
+
+export function core_push_argv(vm: *VmState, ptr: *const u8, len: u64)
+	if (vm.sys_argv as u64) == 0 then return end
+	local s = str_new_bytes(vm, ptr, len as u32)
+	if (s as u64) ~= 0 then list_push(vm, vm.sys_argv, val_from_str(s)) end
+end
+
+export function core_set_env_entry(vm: *VmState, ptr: *const u8, len: u64)
+	if (vm.os_environ as u64) == 0 then return end
+	// Split "KEY=VAL" on first '='
+	local eq: u64 = 0
+	while eq < len and ptr[eq] ~= 61 do eq += 1 end
+	if eq == 0 or eq >= len then return end
+	local rm = gc_root_mark(vm)
+	local ks = str_new_bytes(vm, ptr, eq as u32)
+	if (ks as u64) == 0 then gc_root_restore(vm, rm); return end
+	gc_root_push_obj(vm, ks as *GcHdr)
+	local vptr = ((ptr as u64) + eq + 1) as *const u8
+	local vlen = len - eq - 1
+	local vs = str_new_bytes(vm, vptr, vlen as u32)
+	if (vs as u64) == 0 then gc_root_restore(vm, rm); return end
+	gc_root_push_obj(vm, vs as *GcHdr)
+	dict_set_str(vm, vm.os_environ, ks, val_from_str(vs))
+	// Automatic PYTHONPATH & VIRTUAL_ENV (venv ergonomics!) integration into sys.path
+	if str_eq_bytes(ks, "PYTHONPATH" as *const u8, 10) and vlen > 0 then
+		local seg_s: u64 = 0
+		local i: u64 = 0
+		while i <= vlen do
+			if i == vlen or vptr[i] == 58 then // ':'
+				if i > seg_s then
+					local ps = str_new_bytes(vm, ((vptr as u64) + seg_s) as *const u8, (i - seg_s) as u32)
+					if (ps as u64) ~= 0 then list_push(vm, vm.sys_path, val_from_str(ps)) end
+				end
+				seg_s = i + 1
+			end
+			i += 1
+		end
+	elseif str_eq_bytes(ks, "VIRTUAL_ENV" as *const u8, 11) and vlen > 0 then
+		local suf = "/lib/python3.12/site-packages" as *const u8
+		local slen: u64 = 29
+		local buf = raw_alloc(vm, vlen + slen + 1)
+		if (buf as u64) ~= 0 then
+			mem.copy(buf, vptr, vlen as usize)
+			mem.copy(((buf as u64) + vlen) as *u8, suf, slen as usize)
+			local ps = str_new_bytes(vm, buf as *const u8, (vlen + slen) as u32)
+			raw_free(vm, buf)
+			if (ps as u64) ~= 0 then list_push(vm, vm.sys_path, val_from_str(ps)) end
+		end
+	end
+	gc_root_restore(vm, rm)
 end
 
 export function core_set_jit_hooks(vm: *VmState, alloc_fn: u64, write_fn: u64, seal_fn: u64, free_fn: u64)

@@ -75,6 +75,13 @@ contract host_read_file
 	stack_net 0
 end
 
+contract host_write_file
+	inputs    abi.arg0, abi.arg1, abi.arg2
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+
 contract host_jit_alloc
 	inputs    abi.arg0
 	outputs   abi.ret0
@@ -236,6 +243,16 @@ host_now_ms:
 				mov @t0, 1000000
 				div @t0
 			end
+		end
+		ret
+	end
+
+// host_write_file(path_cstr, data_ptr, data_len) -> 0 or -errno
+align 4
+host_write_file:
+	do
+		frame save abi.lr, align 16
+			invoke osfs.write_file_all
 		end
 		ret
 	end
@@ -511,9 +528,10 @@ main:
 		let src_ptr @ abi.s3, src_len @ abi.s4
 		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4
 		let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0
-		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(disasm: u64, fuel: u64, max_mem: u64, from_stdin: u64, file_path: u64, mod_name: u64, heap_ptr: u64, seed0: u64, seed1: u64), align 16
+		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(disasm: u64, fuel: u64, max_mem: u64, from_stdin: u64, file_path: u64, mod_name: u64, envp_p: u64, argv_start: u64, heap_ptr: u64, seed0: u64, seed1: u64), align 16
 			argc := a0
 			argv := a1
+			mem64[stack + frame.envp_p] = a2
 			t0 = 0
 			mem64[stack + frame.disasm] = t0
 			mem64[stack + frame.fuel] = t0
@@ -521,6 +539,7 @@ main:
 			mem64[stack + frame.from_stdin] = t0
 			mem64[stack + frame.file_path] = t0
 			mem64[stack + frame.mod_name] = t0
+			mem64[stack + frame.argv_start] = t0
 			mem64[stack + frame.heap_ptr] = t0
 			src_ptr = 0
 			src_len = 0
@@ -677,7 +696,8 @@ main:
 					continue
 				end
 
-				// Script path
+				// Script path (also record argv_start = arg_i for sys.argv!)
+				mem64[stack + frame.argv_start] = arg_i
 				t0 := arg_i
 				t0 <<= 3
 				t0 = mem64[argv + t0]
@@ -771,6 +791,48 @@ main:
 			addr @a0, cli_vm
 			addr @a1, host_read_file
 			invoke chai.chai_set_read_file_hook
+
+			addr @a0, cli_vm
+			addr @a1, host_write_file
+			invoke chai.chai_set_write_file_hook
+
+			// Populate sys.argv (script path + script args, or ["-c"] / ["-m"])
+			arg_i = mem64[stack + frame.argv_start]
+			if arg_i >u 0 then
+				while arg_i <u argc do
+					t0 := arg_i
+					t0 <<= 3
+					a0 = mem64[argv + t0]
+					invoke cstr_len
+					a2 := r0
+					t0 := arg_i
+					t0 <<= 3
+					a1 = mem64[argv + t0]
+					addr @a0, cli_vm
+					invoke chai.chai_push_argv
+					arg_i += 1
+				end
+			else
+				addr @a0, cli_vm
+				addr @a1, s_flag_c
+				movi @a2, 2
+				invoke chai.chai_push_argv
+			end
+
+			// Populate os.environ (+ automatic PYTHONPATH & VIRTUAL_ENV -> sys.path!)
+			arg_i = mem64[stack + frame.envp_p]
+			while arg_i ~= 0 do
+				a0 = mem64[arg_i]
+				if a0 == 0 then
+					break
+				end
+				invoke cstr_len
+				a2 := r0
+				a1 = mem64[arg_i]
+				addr @a0, cli_vm
+				invoke chai.chai_set_env_entry
+				arg_i += 8
+			end
 
 			// Wire cross-OS W^X JIT slab hooks (osvm.jit_alloc / jit_write_begin / jit_seal / jit_free)
 			addr @a0, cli_vm

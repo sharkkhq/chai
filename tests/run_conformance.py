@@ -1525,6 +1525,81 @@ for _ in range(25):
     rd = jit_delitem(DelMap())
 print("jit_dunders:", ri, rd)
 """),
+
+    ("stdlib_m5_gamut_io_env", r"""
+import sys, os, io, csv, textwrap, fnmatch, argparse, datetime, unittest, pathlib
+from dataclasses import dataclass, field, asdict, astuple, replace
+from typing import List, Dict, Optional, Any
+from abc import ABC, abstractmethod
+
+# 1. dataclasses + typing + abc
+@dataclass
+class Config:
+    host: str = "localhost"
+    port: int = 8080
+    tags: list = field(default_factory=list)
+
+c1 = Config("example.com", 443)
+c1.tags.append("prod")
+c2 = replace(c1, port=8443)
+print("dc:", c1, asdict(c1), astuple(c2), c1 == c2, c1 == Config("example.com", 443, ["prod"]))
+
+class Shape(ABC):
+    @abstractmethod
+    def area(self): pass
+print("typing:", List[int] is not None, Optional[str] is not None, hasattr(Shape.area, "__isabstractmethod__"))
+
+# 2. pathlib + real open() file I/O (text & binary)
+p = pathlib.Path("/tmp/opencode/chai_m5_io_test.txt")
+p.write_text("alpha\nbeta\ngamma\n")
+print("pathlib:", p.name, p.stem, p.suffix, p.with_suffix(".md").name)
+with open(str(p), "r") as f:
+    lines = [ln.strip() for ln in f]
+with open(str(p), "a") as f:
+    f.write("delta\n")
+print("open_io:", lines, p.read_text().strip().split("\n"))
+pb = pathlib.Path("/tmp/opencode/chai_m5_io_test.bin")
+pb.write_bytes(b"\x00\x01\xfe\xff")
+print("bin_io:", pb.read_bytes())
+
+# 3. csv
+sio = io.StringIO()
+w = csv.writer(sio)
+w.writerow(["name", "note"])
+w.writerow(["chai", 'fast, "lean"'])
+sio.seek(0)
+print("csv:", list(csv.reader(sio)))
+sio.seek(0)
+print("csv_dict:", list(csv.DictReader(sio)))
+
+# 4. textwrap + fnmatch
+print("dedent:", repr(textwrap.dedent("    a\n      b\n    c")))
+print("wrap:", textwrap.wrap("one two three four five", width=10))
+print("fnmatch:", fnmatch.filter(["a.py", "b.c", "test_1.py", "readme.md"], "*.py"))
+
+# 5. argparse
+ap = argparse.ArgumentParser()
+ap.add_argument("--count", type=int, default=1)
+ap.add_argument("-v", "--verbose", action="store_true")
+ap.add_argument("target")
+ns = ap.parse_args(["--count=5", "-v", "hello.py"])
+print("argparse:", ns.count, ns.verbose, ns.target)
+
+# 6. datetime
+d1 = datetime.date(2024, 2, 28)
+d2 = d1 + datetime.timedelta(days=2)
+print("datetime:", str(d1), str(d2), (d2 - d1).days, str(datetime.datetime(2026, 12, 16, 9, 5, 3)))
+
+# 7. unittest
+class MathTest(unittest.TestCase):
+    def run_all(self):
+        self.assertEqual(2 + 2, 4)
+        self.assertAlmostEqual(0.1 + 0.2, 0.3)
+        with self.assertRaises(ZeroDivisionError):
+            _ = 1 / 0
+MathTest().run_all()
+print("unittest_ok:", isinstance(sys.argv, list), "PATH" in os.environ, os.getenv("PATH") is not None)
+"""),
 ]
 
 

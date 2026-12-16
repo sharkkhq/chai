@@ -89,6 +89,7 @@ export const AST_AWAIT:       u32 = 80
 export const AST_IMPORT:      u32 = 81
 export const AST_IMPORT_FROM: u32 = 82
 export const AST_IMPORT_ALIAS: u32 = 83
+export const AST_ANN_ASSIGN:  u32 = 84
 
 export const PARAM_NORMAL:    u32 = 0
 export const PARAM_STAR:      u32 = 1
@@ -1686,9 +1687,26 @@ function _parse_small_stmt(p: *Parser): u32
 		return id
 	end
 
-	// Expression, Assignment (chained a = b = c), or Augmented Assignment (a += b)
+	// Expression, Annotated Assignment (x: T = v), Assignment (a = b = c), or Augmented Assignment (a += b)
 	local lhs = _parse_expr_list(p)
 	if p.err ~= 0 then return 0 end
+
+	if p.cur.kind == lex.TOK_COLON then
+		_advance(p)
+		local ann = _parse_expr(p)
+		local rhs: u32 = 0
+		if p.cur.kind == lex.TOK_ASSIGN then
+			_advance(p)
+			rhs = _parse_expr_list(p)
+		end
+		local id = _ast_new(p.arena, AST_ANN_ASSIGN, line)
+		if id ~= 0 then
+			p.arena.nodes[id as u64].a = lhs
+			p.arena.nodes[id as u64].b = ann
+			p.arena.nodes[id as u64].c = rhs
+		end
+		return id
+	end
 
 	if p.cur.kind == lex.TOK_ASSIGN then
 		local mark = p.arena.scr_len

@@ -5985,7 +5985,7 @@ _emit_call:
             a0 := r_s0
             a1 = 11
             a2 = 3
-            t0 = 328
+            t0 = 344
             t0 = sext32(t0)
             a3 := t0
             invoke _ldr32z
@@ -5998,7 +5998,7 @@ _emit_call:
             a0 := r_s0
             a1 = 11
             a2 = 3
-            t0 = 328
+            t0 = 344
             t0 = sext32(t0)
             a3 := t0
             invoke _str32
@@ -6077,7 +6077,7 @@ _emit_call:
             a0 := r_s0
             a1 = 11
             a2 = 3
-            t0 = 328
+            t0 = 344
             t0 = sext32(t0)
             a3 := t0
             invoke _ldr32z
@@ -6090,7 +6090,7 @@ _emit_call:
             a0 := r_s0
             a1 = 11
             a2 = 3
-            t0 = 328
+            t0 = 344
             t0 = sext32(t0)
             a3 := t0
             invoke _str32
@@ -6490,10 +6490,10 @@ _alloc_slab_block:
             goto .ret
             end
         // @loc jit_x64.hydro:866
-            t0 = mem64[r_s0 + 552]
+            t0 = mem64[r_s0 + 576]
             if t0 == 0 then
         // @loc jit_x64.hydro:867
-            t0 = mem64[r_s0 + 520]
+            t0 = mem64[r_s0 + 544]
             a0 := t0
             movi @a1, 2097152
             invoke jrt.jit_host_alloc
@@ -6508,24 +6508,24 @@ _alloc_slab_block:
             end
         // @loc jit_x64.hydro:869
             t0 := r_s2
-            mem64[r_s0 + 552] = t0
+            mem64[r_s0 + 576] = t0
         // @loc jit_x64.hydro:870
             movi @t0, 2097152
-            mem64[r_s0 + 560] = t0
+            mem64[r_s0 + 584] = t0
         // @loc jit_x64.hydro:871
             t0 = 0
-            mem64[r_s0 + 568] = t0
+            mem64[r_s0 + 592] = t0
             end
         // @loc jit_x64.hydro:873
-            t0 = mem64[r_s0 + 568]
+            t0 = mem64[r_s0 + 592]
             t0 += r_s1
             mem64[stack + frame.e0] = t0
-            t0 = mem64[r_s0 + 560]
+            t0 = mem64[r_s0 + 584]
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 >u t1 then
         // @loc jit_x64.hydro:875
-            t0 = mem32[r_s0 + 332]
+            t0 = mem32[r_s0 + 348]
             if t0 >u 0 then
             t0 = 0
             r0 := t0
@@ -6536,19 +6536,19 @@ _alloc_slab_block:
             invoke core.core_jit_invalidate_all
         // @loc jit_x64.hydro:877
             t0 = 0
-            mem64[r_s0 + 568] = t0
+            mem64[r_s0 + 592] = t0
             end
         // @loc jit_x64.hydro:879
-            t0 = mem64[r_s0 + 552]
+            t0 = mem64[r_s0 + 576]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[r_s0 + 568]
+            t0 = mem64[r_s0 + 592]
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 += t1
             r_s4 := t0
         // @loc jit_x64.hydro:880
             t0 := r_s0
-            t0 += 568
+            t0 += 592
             mem64[stack + frame.e0] = t0
             t0 = mem64[t0]
             t1 := r_s1
@@ -6637,22 +6637,22 @@ jit_compile_x64:
             mem64[stack + frame.l1] = a1
         // @loc jit_x64.hydro:885
             t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 520]
+            t0 = mem64[t0 + 544]
             if t0 == 0 then
                 goto .L50
             end
             t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 528]
+            t0 = mem64[t0 + 552]
             if t0 == 0 then
                 goto .L50
             end
             t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 536]
+            t0 = mem64[t0 + 560]
             if t0 == 0 then
                 goto .L50
             end
             t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 584]
+            t0 = mem64[t0 + 608]
             if t0 ~= 0 then
                 goto .L49
             end
@@ -7003,7 +7003,7 @@ jit_compile_x64:
             a0 := t0
             a1 = 2
             a2 = 3
-            t0 = 328
+            t0 = 344
             t0 = sext32(t0)
             a3 := t0
             invoke _ldr32z
@@ -7133,7 +7133,7 @@ jit_compile_x64:
             a0 := t0
             a1 = 0
             a2 = 3
-            t0 = 584
+            t0 = 608
             t0 = sext32(t0)
             a3 := t0
             invoke _ldr64
@@ -9268,13 +9268,13 @@ jit_compile_x64:
             if t0 ~= 0 then
         // @loc jit_x64.hydro:1265
             t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 528]
+            t0 = mem64[t0 + 552]
             a0 := t0
             t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 552]
+            t0 = mem64[t0 + 576]
             a1 := t0
             t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 560]
+            t0 = mem64[t0 + 584]
             a2 := t0
             invoke jrt.jit_host_write_begin
             t0 := r0
@@ -9290,13 +9290,13 @@ jit_compile_x64:
             t0 := r0
         // @loc jit_x64.hydro:1267
             t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 536]
+            t0 = mem64[t0 + 560]
             a0 := t0
             t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 552]
+            t0 = mem64[t0 + 576]
             a1 := t0
             t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 560]
+            t0 = mem64[t0 + 584]
             a2 := t0
             invoke jrt.jit_host_seal
             t0 := r0
@@ -9351,7 +9351,7 @@ jit_compile_x64:
                 goto .L86
             end
             t0 = mem64[stack + frame.l0]
-            t0 = mem32[t0 + 332]
+            t0 = mem32[t0 + 348]
             if t0 ~= 0 then
                 goto .L86
             end
@@ -9374,12 +9374,12 @@ end
 
 // @hydro-provenance v1
 // @hydro-tool ver=0.1.0 commit=dev blake3=8dc0dee7316021414150b68abb0265486bd4df9cac86bce0f15b1c8bb2003fba target=portable
-// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=04398898119361f1e5fe59ae135682ab349c2b1518577e97e468e60103588190
-// @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=239e9af8970837cf8361504a336ebf2ed1f9bbdd788e8ca27b8263256e491dae
-// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=be8549232937212e4ec6059541e7a1d485d1dc176eaf6196daf6f4edaf241c06
+// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=426cfe123f9a3dd5982e1be3c6a76700ca717f52be982a8fe004cd3565b65e6b
+// @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=66583a824655dc4d6c1b060f779e68de9c2febdabcbcffae91ee97fb22d6aec7
+// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=2a432a076e019dfb9dd885f3a19523bf6fc681e6f219fa8b434a3bcf23f9d096
 // @hydro-input kind=asm path=chai/jit_rt.asm ver=1.0.0 blake3=68610e392a3af1a3b6667de327412f181a51de25dcf76c785a2ad7f53500c1a7
-// @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=eb66fb873802ab1c5e4f1b4437037873a767d4d564e576fe11f77cfb2b57fbfa
-// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=b21198b218d355d9c5df75795a1528954b3cfc78fdd26d8e05f5cd449915ad7c
+// @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=9a1684b7aafd83024b1e85b5c72b644328966bdc96c643d4e80835f51764e00e
+// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=739e34558d3854e024b0de5becb49cdc51bd314996f1f06fa28462381c459a9a
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
 // @hydro-input kind=hydro path=jit_x64.hydro ver=1.0.0 blake3=e1ec9395d41bf8ee38adb08eeff55a80e9f731e35444d4ec64d439082b31b988
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43

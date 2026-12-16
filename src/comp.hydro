@@ -644,6 +644,11 @@ function _scan_locals(c: *Compiler, node_id: u32)
 		end
 	elseif k == par.AST_AUG_ASSIGN then
 		_scan_target_binds(c, n.a)
+	elseif k == par.AST_ANN_ASSIGN then
+		if c.arena.nodes[n.a as u64].kind == par.AST_NAME or n.c ~= 0 then
+			_scan_target_binds(c, n.a)
+		end
+		if n.c ~= 0 then _scan_expr_walrus(c, n.c) end
 	elseif k == par.AST_FOR then
 		_scan_target_binds(c, n.a)
 		_scan_locals(c, n.c)
@@ -2387,6 +2392,27 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 		while i < n.b do
 			_compile_store_target(c, c.arena.items[(n.a + i) as u64], rhs_r, line)
 			i += 1
+		end
+		c.reg_top = saved
+	elseif k == par.AST_ANN_ASSIGN then
+		local saved = c.reg_top
+		if n.c ~= 0 then
+			local rhs_r = _alloc_reg(c)
+			_compile_expr(c, n.c, rhs_r)
+			_compile_store_target(c, n.a, rhs_r, line)
+		end
+		if c.is_class ~= 0 and c.arena.nodes[n.a as u64].kind == par.AST_NAME then
+			// Record annotation in class body's __annotations__ dict!
+			local ann_dict_r = _alloc_reg(c)
+			local key_r = _alloc_reg(c)
+			local val_r = _alloc_reg(c)
+			local aname = core.str_intern(c.vm, "__annotations__" as *const u8, 15)
+			local nidx = _add_name(c, aname)
+			_emit(c, enc_abx(OP_LOAD_NAME, ann_dict_r, nidx), line)
+			local kidx = _add_const(c, core.val_from_str(c.arena.nodes[n.a as u64].str_val))
+			_emit(c, enc_abx(OP_LOAD_K, key_r, kidx), line)
+			_compile_expr(c, n.b, val_r)
+			_emit(c, enc_abc(OP_SET_SUBSCR, ann_dict_r, key_r, val_r), line)
 		end
 		c.reg_top = saved
 	elseif k == par.AST_AUG_ASSIGN then
