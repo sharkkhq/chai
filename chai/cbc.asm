@@ -4668,7 +4668,7 @@ end
 // @hydro-input kind=hydro path=bigint.hydro ver=1.0.0 blake3=81a52e5c36d9117aad570503aba2b23836cc6edda3856aaab67dc91f0350ac62
 // @hydro-input kind=hydro path=cbc.hydro ver=1.0.0 blake3=09c642ef4641f52d720b68c2913e8bd03aca066a464bec2f8e3db7796d69c09f
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
-// @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=2279d3d54d7af18ed308a7897a686db8a31f88f92541825ecd0bb1930649a2c6
+// @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=327bf4e716cbca5e0ddf4297f8d388ae1f348af6d908b7755de5650faebabb62
 // @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=88244791e32e333361f1f26a3a5c4aa2b78a5af274e6bf8cafaa6049de3efdfb
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=737723091d1626f6b67828db9ca6d0984c6e4ac778531ec3e18d15be1198b827
 // @hydro-input kind=hydro path=parser.hydro ver=1.0.0 blake3=a8fcc58ba4290da1b0f65eeeeba6246e13821b8d84babd474ee343102f33f3eb

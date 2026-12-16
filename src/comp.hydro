@@ -231,6 +231,7 @@ struct Compiler
 	cls_cell_ix: u32
 	has_del:     u32
 	has_walrus:  u32
+	future_ann:  u32
 	bound_mask:  u64
 end
 
@@ -264,6 +265,7 @@ function _comp_init(c: *Compiler, vm: *core.VmState, arena: *par.AstArena, paren
 	c.parent = parent
 	c.is_module = is_module
 	c.cls_cell_ix = 0xFFFF
+	if (parent as u64) ~= 0 then c.future_ann = parent.future_ann end
 end
 
 function _comp_free(c: *Compiler)
@@ -2785,6 +2787,9 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 				local bind_name = an.str_val
 				if an.a ~= 0 then bind_name = c.arena.nodes[an.a as u64].str_val end
 				_compile_store_name(c, bind_name, val_r, an.line)
+				if n.flags == 0 and core.str_eq_bytes(n.str_val, "__future__" as *const u8, 10) and core.str_eq_bytes(an.str_val, "annotations" as *const u8, 11) then
+					c.future_ann = 1
+				end
 				i += 1
 			end
 		end
@@ -2840,7 +2845,20 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			_emit(c, enc_abx(OP_LOAD_NAME, ann_dict_r, nidx), line)
 			local kidx = _add_const(c, core.val_from_str(c.arena.nodes[n.a as u64].str_val))
 			_emit(c, enc_abx(OP_LOAD_K, key_r, kidx), line)
-			_compile_expr(c, n.b, val_r)
+			if c.future_ann ~= 0 then
+				// PEP 563: stringify annotation instead of evaluating eagerly!
+				local ann_n = &c.arena.nodes[n.b as u64]
+				local ann_s = c.vm.empty_str
+				if ann_n.kind == par.AST_NAME and (ann_n.str_val as u64) ~= 0 then
+					ann_s = ann_n.str_val
+				elseif ann_n.kind == par.AST_STR_LIT and (ann_n.str_val as u64) ~= 0 then
+					ann_s = ann_n.str_val
+				end
+				local ak = _add_const(c, core.val_from_str(ann_s))
+				_emit(c, enc_abx(OP_LOAD_K, val_r, ak), line)
+			else
+				_compile_expr(c, n.b, val_r)
+			end
 			_emit(c, enc_abc(OP_SET_SUBSCR, ann_dict_r, key_r, val_r), line)
 		end
 		c.reg_top = saved
