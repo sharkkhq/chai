@@ -5833,7 +5833,13 @@ lexer_next:
             if r_s2 == 102 then
                 goto .L183
             end
-            if r_s2 ~= 70 then
+            if r_s2 == 70 then
+                goto .L183
+            end
+            if r_s2 == 117 then
+                goto .L183
+            end
+            if r_s2 ~= 85 then
                 goto .L182
             end
             .L183:
@@ -7167,7 +7173,7 @@ lexer_next:
             t0 = mem64[r_s0]
             a0 := t0
             a1 = 1
-            addr.near @t0, _hstr_6318
+            addr.near @t0, _hstr_6326
             a2 := t0
             t0 = mem32[r_s0 + 32]
             a3 := t0
@@ -7305,7 +7311,7 @@ _hstr_4800:
     byte "unindent does not match any outer indentation level", 0
 _hstr_4923:
     byte "unexpected character after line continuation", 0
-_hstr_6318:
+_hstr_6326:
     byte "unexpected character in input", 0
 end
 // @hydro-provenance v1
@@ -7313,7 +7319,7 @@ end
 // @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=81549f4b668632c66cfdebb6e8f08ca384e4aaf20223d207bc17be865cefa226
 // @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=87bbd01418f29c8d194a85612ff9fa67cca04b15722c873657b23b9e0e9f9715
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
-// @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=5a585a0421eedc4eb2c489fb8883a20dc5e35c2c3be71fbbba3357e6e1335386
+// @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=5e55dd5907e0162cc6901c25aefe41d007fdd4a3e2ec2602ceb31940fe9483bd
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43
 // @hydro-input kind=asm path=std/math_f64.asm ver=1.0.0 blake3=7ba7e1bf3485eec78f467e8b45172b84264f8a0948fe7a03bac9b788eac79ace
 // @hydro-input kind=asm path=std/mem.asm ver=1.0.0 blake3=fd1f6813a4ebc53f61a3d3b344443c6f9a4699fafd712cd1757ffbb641b735e3

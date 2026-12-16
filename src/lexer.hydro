@@ -1034,8 +1034,8 @@ export function lexer_next(lex: *Lexer, tok: *Token): bool
 		lex.emitted_nl = 0
 		tok.line = lex.line
 
-		// Raw/Bytes/F-string prefixes: r"...", b"...", f"...", rb"...", br"...", rf"...", fr"..."
-		if (c == 114 or c == 82 or c == 98 or c == 66 or c == 102 or c == 70) and lex.pos + 1 < lex.len then
+		// Raw/Bytes/F-string/Unicode prefixes: r"...", b"...", f"...", u"...", rb"...", br"...", rf"...", fr"..."
+		if (c == 114 or c == 82 or c == 98 or c == 66 or c == 102 or c == 70 or c == 117 or c == 85) and lex.pos + 1 < lex.len then
 			local n1 = lex.src[lex.pos + 1]
 			local is_r = (c == 114 or c == 82)
 			local is_b = (c == 98 or c == 66)

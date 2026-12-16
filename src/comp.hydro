@@ -1871,7 +1871,7 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 			si += 1
 		end
 		local saved = c.reg_top
-		if has_star then
+		if has_star or cnt > 16 then
 			local acc_r = dst
 			if k == par.AST_SET then
 				_emit(c, enc_abc(OP_BUILD_SET, acc_r, 0, 0), line)
@@ -1919,7 +1919,7 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 			di += 1
 		end
 		local saved = c.reg_top
-		if has_dstar then
+		if has_dstar or pairs > 16 then
 			_emit(c, enc_abc(OP_BUILD_DICT, dst, 0, 0), line)
 			local kr = _alloc_reg(c)
 			local vr = _alloc_reg(c)

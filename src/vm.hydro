@@ -2375,6 +2375,21 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 			end
 		end
 	end
+	// PEP 604 union types: type | type or type | None (e.g. int | str, int | None)
+	if op == comp.OP_BITOR and ((core.val_obj_kind(a) == core.GC_TYPE and (core.val_obj_kind(b) == core.GC_TYPE or b == core.VAL_NONE)) or (a == core.VAL_NONE and core.val_obj_kind(b) == core.GC_TYPE)) then
+		local tmod = _import_single(vm, core.str_intern(vm, "types" as *const u8, 5), line)
+		if tmod ~= core.VAL_EXC and core.val_obj_kind(tmod) == core.GC_MODULE then
+			local ut, ok_u = core.dict_get_str(vm, (core.val_as_gc(tmod) as *core.PyModule).dict, core.str_intern(vm, "UnionType" as *const u8, 9))
+			if ok_u then
+				local tup = core.tuple_new(vm, 2)
+				if (tup as u64) == 0 then return core.VAL_EXC end
+				local ti = core.tuple_items(tup)
+				if a == core.VAL_NONE then ti[0] = core.val_from_obj(vm.btypes.tp_none as *core.GcHdr) else ti[0] = a end
+				if b == core.VAL_NONE then ti[1] = core.val_from_obj(vm.btypes.tp_none as *core.GcHdr) else ti[1] = b end
+				return _vm_call_sync_1(vm, ut, core.val_from_obj(tup as *core.GcHdr), line)
+			end
+		end
+	end
 	// Subclass of builtin type fallback: unwrap inst.base_val if no custom dunder handled the op!
 	if core.val_obj_kind(a) == core.GC_INSTANCE or core.val_obj_kind(b) == core.GC_INSTANCE then
 		local ua = a; local ub = b; local unwrapped = false
@@ -3270,21 +3285,34 @@ export function vm_init_builtins(vm: *core.VmState)
 
 	// Real PyType Exception Hierarchy (supports user subclasses like `class MyError(ValueError):`)
 	local base_exc = _reg_exc_type(vm, "BaseException" as *const u8, vm.type_object, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "SystemExit" as *const u8, base_exc, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "KeyboardInterrupt" as *const u8, base_exc, core.EXC_EXCEPTION)
 	_reg_exc_type(vm, "GeneratorExit" as *const u8, base_exc, core.EXC_GEN_EXIT)
 	local exc_base = _reg_exc_type(vm, "Exception" as *const u8, base_exc, core.EXC_EXCEPTION)
-	_reg_exc_type(vm, "SyntaxError" as *const u8, exc_base, core.EXC_SYNTAX)
+	local syn_err = _reg_exc_type(vm, "SyntaxError" as *const u8, exc_base, core.EXC_SYNTAX)
+	local ind_err = _reg_exc_type(vm, "IndentationError" as *const u8, syn_err, core.EXC_SYNTAX)
+	_reg_exc_type(vm, "TabError" as *const u8, ind_err, core.EXC_SYNTAX)
 	local name_err = _reg_exc_type(vm, "NameError" as *const u8, exc_base, core.EXC_NAME)
 	_reg_exc_type(vm, "UnboundLocalError" as *const u8, name_err, core.EXC_UNBOUND_LOCAL)
 	_reg_exc_type(vm, "TypeError" as *const u8, exc_base, core.EXC_TYPE)
-	_reg_exc_type(vm, "ValueError" as *const u8, exc_base, core.EXC_VALUE)
+	local val_err = _reg_exc_type(vm, "ValueError" as *const u8, exc_base, core.EXC_VALUE)
+	local uni_err = _reg_exc_type(vm, "UnicodeError" as *const u8, val_err, core.EXC_VALUE)
+	_reg_exc_type(vm, "UnicodeDecodeError" as *const u8, uni_err, core.EXC_VALUE)
+	_reg_exc_type(vm, "UnicodeEncodeError" as *const u8, uni_err, core.EXC_VALUE)
+	_reg_exc_type(vm, "UnicodeTranslateError" as *const u8, uni_err, core.EXC_VALUE)
 	local lookup_err = _reg_exc_type(vm, "LookupError" as *const u8, exc_base, core.EXC_EXCEPTION)
 	_reg_exc_type(vm, "IndexError" as *const u8, lookup_err, core.EXC_INDEX)
 	_reg_exc_type(vm, "KeyError" as *const u8, lookup_err, core.EXC_KEY)
 	local arith_err = _reg_exc_type(vm, "ArithmeticError" as *const u8, exc_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "FloatingPointError" as *const u8, arith_err, core.EXC_EXCEPTION)
 	_reg_exc_type(vm, "ZeroDivisionError" as *const u8, arith_err, core.EXC_ZERO_DIV)
 	_reg_exc_type(vm, "OverflowError" as *const u8, arith_err, core.EXC_OVERFLOW)
 	_reg_exc_type(vm, "AttributeError" as *const u8, exc_base, core.EXC_ATTR)
 	_reg_exc_type(vm, "AssertionError" as *const u8, exc_base, core.EXC_ASSERTION)
+	_reg_exc_type(vm, "BufferError" as *const u8, exc_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "EOFError" as *const u8, exc_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "ReferenceError" as *const u8, exc_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "SystemError" as *const u8, exc_base, core.EXC_RUNTIME)
 	local rt_err = _reg_exc_type(vm, "RuntimeError" as *const u8, exc_base, core.EXC_RUNTIME)
 	_reg_exc_type(vm, "RecursionError" as *const u8, rt_err, core.EXC_RECURSION)
 	_reg_exc_type(vm, "NotImplementedError" as *const u8, rt_err, core.EXC_NOT_IMPL)
@@ -3296,7 +3324,35 @@ export function vm_init_builtins(vm: *core.VmState)
 	local imp_err = _reg_exc_type(vm, "ImportError" as *const u8, exc_base, core.EXC_IMPORT)
 	_reg_exc_type(vm, "ModuleNotFoundError" as *const u8, imp_err, core.EXC_MODULE_NOT_FOUND)
 	local os_err = _reg_exc_type(vm, "OSError" as *const u8, exc_base, core.EXC_OS)
+	core.dict_set_str(vm, vm.builtins, core.str_intern(vm, "IOError" as *const u8, 7), core.val_from_obj(os_err as *core.GcHdr))
+	core.dict_set_str(vm, vm.builtins, core.str_intern(vm, "EnvironmentError" as *const u8, 16), core.val_from_obj(os_err as *core.GcHdr))
+	_reg_exc_type(vm, "BlockingIOError" as *const u8, os_err, core.EXC_OS)
+	_reg_exc_type(vm, "ChildProcessError" as *const u8, os_err, core.EXC_OS)
+	local conn_err = _reg_exc_type(vm, "ConnectionError" as *const u8, os_err, core.EXC_OS)
+	_reg_exc_type(vm, "BrokenPipeError" as *const u8, conn_err, core.EXC_OS)
+	_reg_exc_type(vm, "ConnectionAbortedError" as *const u8, conn_err, core.EXC_OS)
+	_reg_exc_type(vm, "ConnectionRefusedError" as *const u8, conn_err, core.EXC_OS)
+	_reg_exc_type(vm, "ConnectionResetError" as *const u8, conn_err, core.EXC_OS)
+	_reg_exc_type(vm, "FileExistsError" as *const u8, os_err, core.EXC_OS)
 	_reg_exc_type(vm, "FileNotFoundError" as *const u8, os_err, core.EXC_FILE_NOT_FOUND)
+	_reg_exc_type(vm, "InterruptedError" as *const u8, os_err, core.EXC_OS)
+	_reg_exc_type(vm, "IsADirectoryError" as *const u8, os_err, core.EXC_OS)
+	_reg_exc_type(vm, "NotADirectoryError" as *const u8, os_err, core.EXC_OS)
+	_reg_exc_type(vm, "PermissionError" as *const u8, os_err, core.EXC_OS)
+	_reg_exc_type(vm, "ProcessLookupError" as *const u8, os_err, core.EXC_OS)
+	_reg_exc_type(vm, "TimeoutError" as *const u8, os_err, core.EXC_OS)
+	local warn_base = _reg_exc_type(vm, "Warning" as *const u8, exc_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "UserWarning" as *const u8, warn_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "DeprecationWarning" as *const u8, warn_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "PendingDeprecationWarning" as *const u8, warn_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "SyntaxWarning" as *const u8, warn_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "RuntimeWarning" as *const u8, warn_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "FutureWarning" as *const u8, warn_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "ImportWarning" as *const u8, warn_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "UnicodeWarning" as *const u8, warn_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "BytesWarning" as *const u8, warn_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "EncodingWarning" as *const u8, warn_base, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "ResourceWarning" as *const u8, warn_base, core.EXC_EXCEPTION)
 end
 
 // Parse arbitrary-length integer string in base 0 or 2..36 -> (val, ok)
@@ -3606,6 +3662,7 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 		if h.kind == core.GC_TYPE then
 			local tp = h as *core.PyType
 			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) then return core.val_from_str(tp.name) end
+			if core.str_eq_bytes(attr, "__qualname__" as *const u8, 12) then return core.val_from_str(tp.name) end
 			if core.str_eq_bytes(attr, "__bases__" as *const u8, 9) then return core.val_from_obj(tp.bases as *core.GcHdr) end
 			if core.str_eq_bytes(attr, "__mro__" as *const u8, 7) then return core.val_from_obj(tp.mro as *core.GcHdr) end
 			if core.str_eq_bytes(attr, "__dict__" as *const u8, 8) then return core.val_from_obj(tp.dict as *core.GcHdr) end
@@ -3617,6 +3674,8 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			if found then
 				return _bind_descr_get(vm, descr, core.VAL_UNBOUND, tp, line)
 			end
+			if core.str_eq_bytes(attr, "__doc__" as *const u8, 7) then return core.VAL_NONE end
+			if core.str_eq_bytes(attr, "__module__" as *const u8, 10) then return core.val_from_str(core.str_intern(vm, "builtins" as *const u8, 8)) end
 			// Fallback: consult metaclass MRO for custom metaclass attributes/methods!
 			if (tp.metaclass as u64) ~= 0 and tp.metaclass ~= vm.type_type then
 				local md, mfound = core.type_lookup_mro(vm, tp.metaclass, attr)
@@ -3682,6 +3741,8 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			local mv, mf = core.dict_get_str(vm, md.dict, attr)
 			if mf then return mv end
 			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) then return core.val_from_str(md.name) end
+			if core.str_eq_bytes(attr, "__doc__" as *const u8, 7) then return core.VAL_NONE end
+			if core.str_eq_bytes(attr, "__package__" as *const u8, 11) then return core.val_from_str(vm.empty_str) end
 			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_COMPLEX then
 			local z = h as *core.PyComplex
@@ -3697,16 +3758,51 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_FUNC then
 			local fn = h as *core.PyFunc
-			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) then return core.val_from_str(fn.name) end
+			if (fn.dict as u64) ~= 0 then
+				local fv, ff = core.dict_get_str(vm, fn.dict, attr)
+				if ff then return fv end
+			end
+			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) or core.str_eq_bytes(attr, "__qualname__" as *const u8, 12) then return core.val_from_str(fn.name) end
+			if core.str_eq_bytes(attr, "__doc__" as *const u8, 7) then return core.VAL_NONE end
+			if core.str_eq_bytes(attr, "__module__" as *const u8, 10) then
+				if (fn.globals as u64) ~= 0 then
+					local mn, hf = core.dict_get_str(vm, fn.globals, core.str_intern(vm, "__name__" as *const u8, 8))
+					if hf then return mn end
+				end
+				return core.val_from_str(core.str_intern(vm, "__main__" as *const u8, 8))
+			end
+			if core.str_eq_bytes(attr, "__annotations__" as *const u8, 15) then
+				if (fn.dict as u64) == 0 then fn.dict = core.dict_new(vm) end
+				local ad = core.dict_new(vm)
+				if (ad as u64) == 0 then return core.VAL_EXC end
+				core.dict_set_str(vm, fn.dict, attr, core.val_from_obj(ad as *core.GcHdr))
+				return core.val_from_obj(ad as *core.GcHdr)
+			end
+			if core.str_eq_bytes(attr, "__defaults__" as *const u8, 12) then
+				if (fn.defaults as u64) ~= 0 then return core.val_from_obj(fn.defaults as *core.GcHdr) end
+				return core.VAL_NONE
+			end
+			if core.str_eq_bytes(attr, "__kwdefaults__" as *const u8, 14) then
+				if (fn.kwdefaults as u64) ~= 0 then return core.val_from_obj(fn.kwdefaults as *core.GcHdr) end
+				return core.VAL_NONE
+			end
+			if core.str_eq_bytes(attr, "__globals__" as *const u8, 11) and (fn.globals as u64) ~= 0 then
+				return core.val_from_obj(fn.globals as *core.GcHdr)
+			end
+			if core.str_eq_bytes(attr, "__code__" as *const u8, 8) and (fn.code as u64) ~= 0 then
+				return core.val_from_internal(fn.code as *core.GcHdr)
+			end
 			if core.str_eq_bytes(attr, "__dict__" as *const u8, 8) then
 				if (fn.dict as u64) == 0 then fn.dict = core.dict_new(vm) end
 				if (fn.dict as u64) == 0 then return core.VAL_EXC end
 				return core.val_from_obj(fn.dict as *core.GcHdr)
 			end
-			if (fn.dict as u64) ~= 0 then
-				local fv, ff = core.dict_get_str(vm, fn.dict, attr)
-				if ff then return fv end
-			end
+			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
+		elseif h.kind == core.GC_NATIVE then
+			local nat = h as *core.PyNative
+			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) or core.str_eq_bytes(attr, "__qualname__" as *const u8, 12) then return core.val_from_str(nat.name) end
+			if core.str_eq_bytes(attr, "__doc__" as *const u8, 7) then return core.VAL_NONE end
+			if core.str_eq_bytes(attr, "__module__" as *const u8, 10) then return core.val_from_str(core.str_intern(vm, "builtins" as *const u8, 8)) end
 			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_EXC then
 			local ex = h as *core.PyExc
@@ -8914,9 +9010,19 @@ function _do_import_from(vm: *core.VmState, mod_val: u64, attr: *core.PyStr, lin
 				core.dict_set_str(vm, md.dict, attr, sm)
 				return sm
 			end
-			// ONLY swallow ModuleNotFoundError; propagate SyntaxError/ZeroDivisionError/FUEL/OOM!
+			// ONLY swallow ModuleNotFoundError for THIS exact sub_name; propagate transitive ModuleNotFoundError!
 			if vm.status == core.STATUS_FUEL or vm.status == core.STATUS_OOM then return core.VAL_EXC end
-			if core.val_obj_kind(vm.cur_exc) ~= core.GC_EXC or (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind ~= core.EXC_MODULE_NOT_FOUND then
+			if core.val_obj_kind(vm.cur_exc) ~= core.GC_EXC then return core.VAL_EXC end
+			local ex = core.val_as_gc(vm.cur_exc) as *core.PyExc
+			if ex.kind ~= core.EXC_MODULE_NOT_FOUND then return core.VAL_EXC end
+			// Verify ex.msg matches "No module named '<sub_name>'"
+			local exp_sb: StrBuf
+			_sb_init(&exp_sb, vm)
+			_sb_cstr(&exp_sb, "No module named '" as *const u8)
+			_sb_append(&exp_sb, sub_name.data as *const u8, sub_name.byte_len as u64)
+			_sb_push(&exp_sb, 39)
+			local exp_ms = _sb_finish(&exp_sb)
+			if (ex.msg as u64) == 0 or (exp_ms as u64) == 0 or not core.str_eq(ex.msg, exp_ms) then
 				return core.VAL_EXC
 			end
 			vm.cur_exc = core.VAL_NONE

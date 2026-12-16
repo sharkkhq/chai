@@ -401,24 +401,64 @@ function _parse_lambda(p: *Parser): u32
 	local mark = p.arena.scr_len
 	if p.cur.kind ~= lex.TOK_COLON then
 		while true do
-			if p.cur.kind ~= lex.TOK_IDENT then
-				_syntax_err(p, "expected parameter name in lambda" as *const u8)
-				return 0
-			end
-			local pname = p.cur.str_val
 			local pline = p.cur.line
-			_advance(p)
-			local def_expr: u32 = 0
-			if p.cur.kind == lex.TOK_ASSIGN then
+			local pflags: u32 = PARAM_NORMAL
+			if p.cur.kind == lex.TOK_SLASH then
 				_advance(p)
-				def_expr = _parse_expr(p)
+				local pid = _ast_new(p.arena, AST_PARAM, pline)
+				if pid ~= 0 then p.arena.nodes[pid as u64].flags = PARAM_POSONLY_SEP end
+				_scr_push(p.arena, pid)
+			elseif p.cur.kind == lex.TOK_STAR then
+				_advance(p)
+				if p.cur.kind == lex.TOK_IDENT then
+					pflags = PARAM_STAR
+					local pname = p.cur.str_val
+					_advance(p)
+					local pid = _ast_new(p.arena, AST_PARAM, pline)
+					if pid ~= 0 then
+						p.arena.nodes[pid as u64].str_val = pname
+						p.arena.nodes[pid as u64].flags = pflags
+					end
+					_scr_push(p.arena, pid)
+				else
+					local pid = _ast_new(p.arena, AST_PARAM, pline)
+					if pid ~= 0 then p.arena.nodes[pid as u64].flags = PARAM_STAR_SEP end
+					_scr_push(p.arena, pid)
+				end
+			elseif p.cur.kind == lex.TOK_DSTAR then
+				_advance(p)
+				if p.cur.kind ~= lex.TOK_IDENT then
+					_syntax_err(p, "expected parameter name after ** in lambda" as *const u8)
+					return 0
+				end
+				local pname = p.cur.str_val
+				_advance(p)
+				local pid = _ast_new(p.arena, AST_PARAM, pline)
+				if pid ~= 0 then
+					p.arena.nodes[pid as u64].str_val = pname
+					p.arena.nodes[pid as u64].flags = PARAM_DSTAR
+				end
+				_scr_push(p.arena, pid)
+			else
+				if p.cur.kind ~= lex.TOK_IDENT then
+					_syntax_err(p, "expected parameter name in lambda" as *const u8)
+					return 0
+				end
+				local pname = p.cur.str_val
+				_advance(p)
+				local def_expr: u32 = 0
+				if p.cur.kind == lex.TOK_ASSIGN then
+					_advance(p)
+					def_expr = _parse_expr(p)
+				end
+				local pid = _ast_new(p.arena, AST_PARAM, pline)
+				if pid ~= 0 then
+					p.arena.nodes[pid as u64].str_val = pname
+					p.arena.nodes[pid as u64].a = def_expr
+					p.arena.nodes[pid as u64].flags = PARAM_NORMAL
+				end
+				_scr_push(p.arena, pid)
 			end
-			local pid = _ast_new(p.arena, AST_PARAM, pline)
-			if pid ~= 0 then
-				p.arena.nodes[pid as u64].str_val = pname
-				p.arena.nodes[pid as u64].a = def_expr
-			end
-			_scr_push(p.arena, pid)
 			if p.cur.kind == lex.TOK_COMMA then
 				_advance(p)
 				if p.cur.kind == lex.TOK_COLON then break end
