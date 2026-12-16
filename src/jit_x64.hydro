@@ -661,37 +661,90 @@ function _emit_for_iter(e: *X64Emit, a: u32, target_pc: u32)
 end
 
 function _emit_get_subscr(e: *X64Emit, a: u32, b: u32, c: u32)
+	// Inline GC_LIST[i48], GC_TUPLE[i48], and ASCII TAG_STR[i48] fast paths; fallback to vm_jit_get_subscr!
 	_ldr64(e, X_R8, X_R12, (b * 8) as i32)
 	_ldr64(e, X_R9, X_R12, (c * 8) as i32)
-	_mov_rr(e, X_RAX, X_R8); _shr_imm(e, X_RAX, 48); _cmp_imm(e, X_RAX, 0xFFFD)
-	local js1 = _jcc_ph(e, CC_NE)
+	// Check idx is i48
 	_mov_rr(e, X_RAX, X_R9); _xor_rr(e, X_RAX, X_R14); _shr_imm(e, X_RAX, 48); _test_rr(e, X_RAX, X_RAX)
-	local js2 = _jcc_ph(e, CC_NE)
+	local js_idx = _jcc_ph(e, CC_NE)
+	_shl_imm(e, X_R9, 16); _sar_imm(e, X_R9, 16) // X_R9 = signed i64 index
+
+	_mov_rr(e, X_RAX, X_R8); _shr_imm(e, X_RAX, 48)
+	_cmp_imm(e, X_RAX, 0xFFFD)
+	local j_not_obj = _jcc_ph(e, CC_NE)
+
 	_shl_imm(e, X_R8, 16); _shr_imm(e, X_R8, 16)
 	_ldrbz(e, X_RAX, X_R8, offsetof(core.GcHdr, kind) as i32)
 	_cmp_imm(e, X_RAX, core.GC_LIST as i32)
-	local js3 = _jcc_ph(e, CC_NE)
-	_shl_imm(e, X_R9, 16); _sar_imm(e, X_R9, 16)
+	local j_not_lst = _jcc_ph(e, CC_NE)
+	// GC_LIST[i48]
 	_ldr32z(e, X_R10, X_R8, offsetof(core.PyList, len) as i32)
 	_cmp_imm(e, X_R9, 0)
-	local jpos = _jcc_ph(e, CC_GE)
+	local jpos1 = _jcc_ph(e, CC_GE)
 	_add_rr(e, X_R9, X_R10)
-	_patch_rel32_here(e, jpos)
+	_patch_rel32_here(e, jpos1)
 	_cmp_rr(e, X_R9, X_R10)
-	local js4 = _jcc_ph(e, CC_AE)
+	local js_loob = _jcc_ph(e, CC_AE)
 	_ldr64(e, X_R11, X_R8, offsetof(core.PyList, items) as i32)
 	_ldr64_idx8(e, X_RAX, X_R11, X_R9)
 	_str64(e, X_RAX, X_R12, (a * 8) as i32)
-	local jd = _jmp_ph(e)
+	local jd1 = _jmp_ph(e)
 
-	_patch_rel32_here(e, js1); _patch_rel32_here(e, js2); _patch_rel32_here(e, js3); _patch_rel32_here(e, js4)
+	// GC_TUPLE[i48]
+	_patch_rel32_here(e, j_not_lst)
+	_cmp_imm(e, X_RAX, core.GC_TUPLE as i32)
+	local js_not_tup = _jcc_ph(e, CC_NE)
+	_ldr32z(e, X_R10, X_R8, offsetof(core.PyTuple, len) as i32)
+	_cmp_imm(e, X_R9, 0)
+	local jpos2 = _jcc_ph(e, CC_GE)
+	_add_rr(e, X_R9, X_R10)
+	_patch_rel32_here(e, jpos2)
+	_cmp_rr(e, X_R9, X_R10)
+	local js_toob = _jcc_ph(e, CC_AE)
+	_lea_disp(e, X_R11, X_R8, sizeof(core.PyTuple) as i32)
+	_ldr64_idx8(e, X_RAX, X_R11, X_R9)
+	_str64(e, X_RAX, X_R12, (a * 8) as i32)
+	local jd2 = _jmp_ph(e)
+
+	// TAG_STR (0xFFFB): ASCII 1-char fast path via vm.btypes.ascii_chars[byte]
+	_patch_rel32_here(e, j_not_obj)
+	_cmp_imm(e, X_RAX, 0xFFFB)
+	local js_not_str = _jcc_ph(e, CC_NE)
+	_shl_imm(e, X_R8, 16); _shr_imm(e, X_R8, 16) // X_R8 = *PyStr
+	_ldr32z(e, X_RAX, X_R8, offsetof(core.GcHdr, aux) as i32)
+	_cmp_imm(e, X_RAX, core.STR_KIND_ASCII as i32)
+	local js_not_asc = _jcc_ph(e, CC_NE)
+	_ldr32z(e, X_R10, X_R8, offsetof(core.PyStr, len) as i32)
+	_cmp_imm(e, X_R9, 0)
+	local jpos3 = _jcc_ph(e, CC_GE)
+	_add_rr(e, X_R9, X_R10)
+	_patch_rel32_here(e, jpos3)
+	_cmp_rr(e, X_R9, X_R10)
+	local js_soob = _jcc_ph(e, CC_AE)
+	_ldr64(e, X_R11, X_R8, offsetof(core.PyStr, data) as i32)
+	_add_rr(e, X_R11, X_R9)
+	_ldrbz(e, X_R9, X_R11, 0)
+	_ldr64(e, X_R11, X_RBX, offsetof(core.VmState, btypes) as i32)
+	_lea_disp(e, X_R11, X_R11, offsetof(core.BuiltinTypes, ascii_chars) as i32)
+	_ldr64_idx8(e, X_RAX, X_R11, X_R9)
+	_test_rr(e, X_RAX, X_RAX)
+	local js_null_ch = _jcc_ph(e, CC_E)
+	_mov_imm64(e, X_R10, core.TAG_STR)
+	_or_rr(e, X_RAX, X_R10)
+	_str64(e, X_RAX, X_R12, (a * 8) as i32)
+	local jd3 = _jmp_ph(e)
+
+	_patch_rel32_here(e, js_idx); _patch_rel32_here(e, js_loob); _patch_rel32_here(e, js_not_tup); _patch_rel32_here(e, js_toob)
+	_patch_rel32_here(e, js_not_str); _patch_rel32_here(e, js_not_asc); _patch_rel32_here(e, js_soob); _patch_rel32_here(e, js_null_ch)
 	_mov_rr(e, X_RDI, X_RBX)
 	_ldr64(e, X_RSI, X_R12, (b * 8) as i32)
 	_ldr64(e, X_RDX, X_R12, (c * 8) as i32)
 	_call_helper(e, offsetof(core.JitHelpers, get_subscr) as i32)
 	_emit_check_exc(e)
 	_str64(e, X_RAX, X_R12, (a * 8) as i32)
-	_patch_rel32_here(e, jd)
+	_patch_rel32_here(e, jd1)
+	_patch_rel32_here(e, jd2)
+	_patch_rel32_here(e, jd3)
 end
 
 function _emit_set_subscr(e: *X64Emit, a: u32, b: u32, c: u32)
@@ -861,6 +914,47 @@ function _emit_load_global(e: *X64Emit, a: u32, bx: u32)
 		_emit_check_exc(e)
 		_str64(e, X_RAX, X_R12, (a * 8) as i32)
 		_patch_rel32_here(e, jhit)
+		return
+	end
+	// Probe vm.builtins for version-guarded builtin inline cache (len, ord, str, range, etc.)!
+	local bslot: i32 = -1
+	if (e.vm.globals as u64) ~= 0 and (e.vm.builtins as u64) ~= 0 and e.vm.globals.hdr.aux < 0x7FFFFFFF then
+		local bd = e.vm.builtins
+		local bi: u32 = 0
+		while bi < bd.ent_len do
+			if bd.entries[bi as u64].key == key_val then bslot = bi as i32; break end
+			bi += 1
+		end
+	end
+	if bslot >= 0 then
+		_ldr64(e, X_R8, X_RBP, -48) // globals_ptr
+		_mov_imm64(e, X_R9, e.vm.globals as u64)
+		_cmp_rr(e, X_R8, X_R9)
+		local jb1 = _jcc_ph(e, CC_NE)
+		_ldr32z(e, X_R9, X_R8, offsetof(core.GcHdr, aux) as i32)
+		_cmp_imm(e, X_R9, e.vm.globals.hdr.aux as i32)
+		local jb2 = _jcc_ph(e, CC_NE)
+		_ldr64(e, X_R8, X_RBX, offsetof(core.VmState, builtins) as i32)
+		_ldr32z(e, X_R9, X_R8, offsetof(core.PyDict, ent_len) as i32)
+		_cmp_imm(e, X_R9, bslot)
+		local jb3 = _jcc_ph(e, CC_BE)
+		_ldr64(e, X_R8, X_R8, offsetof(core.PyDict, entries) as i32)
+		local bent_off = (bslot as i32) * (sizeof(core.PyDictEntry) as i32)
+		_ldr64(e, X_R9, X_R8, bent_off + (offsetof(core.PyDictEntry, key) as i32))
+		_mov_imm64(e, X_R10, key_val)
+		_cmp_rr(e, X_R9, X_R10)
+		local jb4 = _jcc_ph(e, CC_NE)
+		_ldr64(e, X_R9, X_R8, bent_off + (offsetof(core.PyDictEntry, val) as i32))
+		_str64(e, X_R9, X_R12, (a * 8) as i32)
+		local jbhit = _jmp_ph(e)
+		_patch_rel32_here(e, jb1); _patch_rel32_here(e, jb2); _patch_rel32_here(e, jb3); _patch_rel32_here(e, jb4)
+		_mov_rr(e, X_RDI, X_RBX)
+		_ldr64(e, X_RSI, X_RBP, -48)
+		_mov_imm64(e, X_RDX, name as u64)
+		_call_helper(e, offsetof(core.JitHelpers, load_global) as i32)
+		_emit_check_exc(e)
+		_str64(e, X_RAX, X_R12, (a * 8) as i32)
+		_patch_rel32_here(e, jbhit)
 		return
 	end
 	_mov_rr(e, X_RDI, X_RBX)
@@ -1329,6 +1423,34 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 		elseif op == comp.OP_LOAD_UNBOUND then
 			_lea_disp(&e, X_RAX, X_R15, 5) // VAL_UNBOUND
 			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
+		elseif op == comp.OP_UNPACK_SEQ and c <= 4 then
+			_ldr64(&e, X_R8, X_R12, (b * 8) as i32)
+			_mov_rr(&e, X_RAX, X_R8); _shr_imm(&e, X_RAX, 48); _cmp_imm(&e, X_RAX, 0xFFFD)
+			local ju1 = _jcc_ph(&e, CC_NE)
+			_shl_imm(&e, X_R8, 16); _shr_imm(&e, X_R8, 16)
+			_ldrbz(&e, X_RAX, X_R8, offsetof(core.GcHdr, kind) as i32)
+			_cmp_imm(&e, X_RAX, core.GC_TUPLE as i32)
+			local ju2 = _jcc_ph(&e, CC_NE)
+			_ldr32z(&e, X_RAX, X_R8, offsetof(core.PyTuple, len) as i32)
+			_cmp_imm(&e, X_RAX, c as i32)
+			local ju3 = _jcc_ph(&e, CC_NE)
+			local ui: u32 = 0
+			while ui < c do
+				_ldr64(&e, X_R9, X_R8, ((sizeof(core.PyTuple) as u32) + ui * 8) as i32)
+				_str64(&e, X_R9, X_R12, ((a + ui) * 8) as i32)
+				ui += 1
+			end
+			local jud = _jmp_ph(&e)
+			_patch_rel32_here(&e, ju1); _patch_rel32_here(&e, ju2); _patch_rel32_here(&e, ju3)
+			_mov_rr(&e, X_RDI, X_RBX)
+			_mov_rr(&e, X_RSI, X_R12)
+			_mov_imm64(&e, X_RDX, co as u64)
+			_mov_imm32(&e, X_RCX, pc)
+			_call_helper(&e, offsetof(core.JitHelpers, slow_op) as i32)
+			_test_rr(&e, X_RAX, X_RAX)
+			local jex = _jcc_ph(&e, CC_NE)
+			_add_patch(&e, jex, 0xFFFFFFFE)
+			_patch_rel32_here(&e, jud)
 		elseif _is_jit_slow_op(op) then
 			_mov_rr(&e, X_RDI, X_RBX)
 			_mov_rr(&e, X_RSI, X_R12)

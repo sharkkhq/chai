@@ -5468,6 +5468,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		local d = core.val_as_gc(nat.self_val) as *core.PyDict
 		d.count = 0
 		d.ent_len = 0
+		if d.hdr.aux < 0xFFFFFFFF then d.hdr.aux += 1 end
 		local i: u32 = 0
 		while i < d.idx_cap do d.indices[i as u64] = -1; i += 1 end
 		return core.VAL_NONE

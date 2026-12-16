@@ -2038,6 +2038,23 @@ export function gc_alloc(vm: *VmState, bytes: u64, kind: u8): *GcHdr
 	return h
 end
 
+export function gc_alloc_uninit(vm: *VmState, bytes: u64, kind: u8): *GcHdr
+	if vm.in_gc == 0 and vm.bytes_used >= vm.gc_threshold then
+		gc_collect(vm)
+	end
+	local h = raw_alloc(vm, bytes) as *GcHdr
+	if (h as u64) == 0 then
+		return 0 as *GcHdr
+	end
+	h.kind = kind
+	h.mark = GC_WHITE
+	h.flags = 0
+	h.aux = 0
+	h.next = vm.gc_objects
+	vm.gc_objects = h
+	return h
+end
+
 // ============================================================================
 // 7. PEP 393 / UTF-8 Compact Strings & Weak Interning
 // ============================================================================
@@ -2189,31 +2206,34 @@ export function str_alloc_raw(vm: *VmState, byte_len: u32, cp_len: u32, is_ascii
 	local kind = STR_KIND_LATIN1
 	if is_ascii then kind = STR_KIND_ASCII end
 	if byte_len <= 48 then
-		local h = gc_alloc(vm, (sizeof(PyStr) as u64) + (byte_len as u64) + 1, GC_STR)
+		local h = gc_alloc_uninit(vm, (sizeof(PyStr) as u64) + (byte_len as u64) + 1, GC_STR)
 		if (h as u64) == 0 then return 0 as *PyStr end
 		local s = h as *PyStr
 		s.hdr.aux = kind
 		s.hdr.flags = STR_FLAG_INLINE
 		s.len = cp_len
 		s.byte_len = byte_len
+		s.hash = 0
 		local dst = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
 		dst[byte_len as u64] = 0
 		s.data = dst
 		return s
 	end
-	local h = gc_alloc(vm, sizeof(PyStr) as u64, GC_STR)
+	local h = gc_alloc_uninit(vm, sizeof(PyStr) as u64, GC_STR)
 	if (h as u64) == 0 then return 0 as *PyStr end
+	local s = h as *PyStr
+	s.hdr.aux = kind
+	s.hdr.flags = 0
+	s.len = cp_len
+	s.byte_len = byte_len
+	s.hash = 0
+	s.data = 0 as *u8
 	local rm = gc_root_mark(vm)
 	gc_root_push_obj(vm, h)
 	local buf = raw_alloc(vm, (byte_len as u64) + 1)
 	gc_root_restore(vm, rm)
 	if (buf as u64) == 0 then return 0 as *PyStr end
 	buf[byte_len as u64] = 0
-	local s = h as *PyStr
-	s.hdr.aux = kind
-	s.hdr.flags = 0
-	s.len = cp_len
-	s.byte_len = byte_len
 	s.data = buf
 	return s
 end
@@ -2368,21 +2388,24 @@ export function str_concat(vm: *VmState, a: *PyStr, b: *PyStr): *PyStr
 	gc_root_push_obj(vm, b as *GcHdr)
 	local s: *PyStr = 0 as *PyStr
 	if total <= 48 then
-		local h = gc_alloc(vm, (sizeof(PyStr) as u64) + (total as u64) + 1, GC_STR)
+		local h = gc_alloc_uninit(vm, (sizeof(PyStr) as u64) + (total as u64) + 1, GC_STR)
 		if (h as u64) == 0 then
 			gc_root_restore(vm, rm)
 			return 0 as *PyStr
 		end
 		s = h as *PyStr
 		s.hdr.flags = STR_FLAG_INLINE
+		s.hash = 0
 		s.data = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
 	else
-		local h = gc_alloc(vm, sizeof(PyStr) as u64, GC_STR)
+		local h = gc_alloc_uninit(vm, sizeof(PyStr) as u64, GC_STR)
 		if (h as u64) == 0 then
 			gc_root_restore(vm, rm)
 			return 0 as *PyStr
 		end
 		s = h as *PyStr
+		s.hash = 0
+		s.data = 0 as *u8
 		gc_root_push_obj(vm, h)
 		local buf = raw_alloc(vm, (total as u64) + 1)
 		if (buf as u64) == 0 then
@@ -2499,7 +2522,7 @@ export function slice_new(vm: *VmState, start: u64, stop: u64, step: u64): *PySl
 	gc_root_push(vm, start)
 	gc_root_push(vm, stop)
 	gc_root_push(vm, step)
-	local h = gc_alloc(vm, sizeof(PySlice) as u64, GC_SLICE)
+	local h = gc_alloc_uninit(vm, sizeof(PySlice) as u64, GC_SLICE)
 	gc_root_restore(vm, rm)
 	if (h as u64) == 0 then
 		return 0 as *PySlice
@@ -3082,6 +3105,7 @@ export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h:
 			d.indices[ins_slot as u64] = ei as i32
 			d.ent_len += 1
 			d.count += 1
+			if d.hdr.aux < 0xFFFFFFFF then d.hdr.aux += 1 end
 			gc_root_restore(vm, rm)
 			return true
 		end
@@ -3146,6 +3170,7 @@ export function dict_del(vm: *VmState, d: *PyDict, key: u64): bool
 				ent.key = VAL_UNBOUND
 				ent.val = VAL_NONE
 				d.count -= 1
+				if d.hdr.aux < 0xFFFFFFFF then d.hdr.aux += 1 end
 				return true
 			end
 		end
