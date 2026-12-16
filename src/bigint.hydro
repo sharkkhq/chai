@@ -1236,143 +1236,28 @@ function _mont_mul(dst: *u32, a: *const u32, b: *const u32, m: *const u32, nm: u
 	end
 end
 
-// Dedicated Montgomery squaring: dst = a^2 * R^-1 mod m (nearly 2x fewer limb multiplies than _mont_mul!)
-// Scratch `t` must have at least 2*n + 2 u32 words.
-function _mont_sqr(dst: *u32, a: *const u32, m: *const u32, nm: u64, t: *u32)
-	local n = (nm & 0xFFFFFFFF) as u32
-	local m0_inv = (nm >> 32) as u32
-	local n2 = n * 2
-	local k: u32 = 0
-	while k <= n2 do t[k as u64] = 0; k += 1 end
-	// 1. Upper-triangle off-diagonal products: sum_{i < j} a[i]*a[j]*B^(i+j)
-	local i: u32 = 0
-	while i < n do
-		local ai = a[i as u64] as u64
-		local carry: u64 = 0
-		local j = i + 1
-		while j < n do
-			local cur = (t[(i + j) as u64] as u64) + ai * (a[j as u64] as u64) + carry
-			t[(i + j) as u64] = (cur & 0xFFFFFFFF) as u32
-			carry = cur >> 32
-			j += 1
-		end
-		local p = i + n
-		while carry ~= 0 do
-			local cur = (t[p as u64] as u64) + carry
-			t[p as u64] = (cur & 0xFFFFFFFF) as u32
-			carry = cur >> 32
-			p += 1
-		end
-		i += 1
-	end
-	// 2. Double off-diagonal sum (<< 1)
-	local sh_c: u32 = 0
-	k = 0
-	while k < n2 do
-		local w = t[k as u64]
-		t[k as u64] = (w << 1) | sh_c
-		sh_c = w >> 31
-		k += 1
-	end
-	t[n2 as u64] = sh_c
-	// 3. Add diagonal squares a[i]^2
-	i = 0
-	local dc: u64 = 0
-	while i < n do
-		local ai = a[i as u64] as u64
-		local sq = ai * ai
-		local s0 = (t[(2 * i) as u64] as u64) + (sq & 0xFFFFFFFF) + dc
-		t[(2 * i) as u64] = (s0 & 0xFFFFFFFF) as u32
-		local s1 = (t[(2 * i + 1) as u64] as u64) + (sq >> 32) + (s0 >> 32)
-		t[(2 * i + 1) as u64] = (s1 & 0xFFFFFFFF) as u32
-		dc = s1 >> 32
-		i += 1
-	end
-	t[n2 as u64] += dc as u32
-	// 4. Montgomery reduction (REDC) in place on t[0..2n]
-	i = 0
-	while i < n do
-		local u = (t[i as u64] * m0_inv) as u64
-		local carry: u64 = 0
-		local j: u32 = 0
-		while j < n do
-			local cur = (t[(i + j) as u64] as u64) + u * (m[j as u64] as u64) + carry
-			t[(i + j) as u64] = (cur & 0xFFFFFFFF) as u32
-			carry = cur >> 32
-			j += 1
-		end
-		local p = i + n
-		while carry ~= 0 do
-			local cur = (t[p as u64] as u64) + carry
-			t[p as u64] = (cur & 0xFFFFFFFF) as u32
-			carry = cur >> 32
-			p += 1
-		end
-		i += 1
-	end
-	// 5. Final conditional subtraction: if t[n..2n] >= m then dst = t[n..] - m else dst = t[n..]
-	local ge = (t[n2 as u64] ~= 0)
-	if not ge then
-		local ci = n
-		while ci > 0 do
-			ci -= 1
-			if t[(n + ci) as u64] ~= m[ci as u64] then
-				ge = (t[(n + ci) as u64] > m[ci as u64])
-				break
-			end
-			if ci == 0 then ge = true end
-		end
-	end
-	if ge then
-		local borrow: i64 = 0
-		local ci: u32 = 0
-		while ci < n do
-			local diff = (t[(n + ci) as u64] as i64) - (m[ci as u64] as i64) - borrow
-			if diff < 0 then dst[ci as u64] = (diff + 0x100000000) as u32; borrow = 1
-			else dst[ci as u64] = diff as u32; borrow = 0 end
-			ci += 1
-		end
-	else
-		local ci: u32 = 0
-		while ci < n do dst[ci as u64] = t[(n + ci) as u64]; ci += 1 end
-	end
-end
-
 export function bi_pow_mod_val(vm: *core.VmState, a: *core.PyBigInt, e: *core.PyBigInt, m: *core.PyBigInt): u64
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, a as *core.GcHdr)
 	core.gc_root_push_obj(vm, e as *core.GcHdr)
 	core.gc_root_push_obj(vm, m as *core.GcHdr)
-	local one = bi_from_u64_signed(vm, 1, 1)
-	if (one as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-	core.gc_root_push_obj(vm, one as *core.GcHdr)
-	local _, base = bi_divmod_floor(vm, a, m)
-	if (base as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-	core.gc_root_push_obj(vm, base as *core.GcHdr)
 
 	// Fast zero-alloc CIOS Montgomery exponentiation for odd positive modulus m >= 2^32!
 	if m.sign > 0 and m.len >= 2 and (m.limbs[0] & 1) ~= 0 then
+		local base = a
+		if a.sign < 0 or _cmp_mag(a, m) >= 0 then
+			local _, bmod = bi_divmod_floor(vm, a, m)
+			if (bmod as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			core.gc_root_push_obj(vm, bmod as *core.GcHdr)
+			base = bmod
+		end
 		local n = m.len
 		local inv: u32 = 1
 		local ni: u32 = 0
 		while ni < 5 do inv = inv * (2 - m.limbs[0] * inv); ni += 1 end
 		local m0_inv: u32 = 0 - inv
-		// Compute R = 2^(32*n) mod m and R^2 mod m
-		local r_bi = bi_shl_raw(vm, one, (n as u64) * 32)
-		if (r_bi as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-		core.gc_root_push_obj(vm, r_bi as *core.GcHdr)
-		local _, r_mod = bi_divmod_floor(vm, r_bi, m)
-		if (r_mod as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-		core.gc_root_push_obj(vm, r_mod as *core.GcHdr)
-		local r2_bi = bi_shl_raw(vm, r_mod, (n as u64) * 32)
-		if (r2_bi as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-		core.gc_root_push_obj(vm, r2_bi as *core.GcHdr)
-		local _, r2_mod = bi_divmod_floor(vm, r2_bi, m)
-		if (r2_mod as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-		core.gc_root_push_obj(vm, r2_mod as *core.GcHdr)
-
-		// Allocate ONE combined scratch slab: res_l[n] | base_l[n] | r2_l[n] | one_l[n] | tmp_l[2n+2]
-		local total_u32 = (n * 6 + 2) as u64
+		// Allocate ONE combined scratch slab: res_l[n] | base_l[n] | r2_l[n] | one_l[n] | tmp_l[n+2]
+		local total_u32 = (n * 5 + 2) as u64
 		local slab = core.raw_alloc_zero(vm, total_u32 * 4) as *u32
 		if (slab as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		local res_l = slab
@@ -1380,18 +1265,83 @@ export function bi_pow_mod_val(vm: *core.VmState, a: *core.PyBigInt, e: *core.Py
 		local r2_l = ((slab as u64) + (n as u64) * 8) as *u32
 		local one_l = ((slab as u64) + (n as u64) * 12) as *u32
 		local tmp_l = ((slab as u64) + (n as u64) * 16) as *u32
+
+		// Compute res_l = R mod m (where R = 2^(32*n)):
+		// If m >= 2^(32*n - 1), then R - m < m directly (ZERO division, ZERO BigInt alloc!)
+		if (m.limbs[(n - 1) as u64] & 0x80000000) ~= 0 then
+			local borrow: i64 = 0
+			local ci: u32 = 0
+			while ci < n do
+				local diff = (0 as i64) - (m.limbs[ci as u64] as i64) - borrow
+				if diff < 0 then res_l[ci as u64] = (diff + 0x100000000) as u32; borrow = 1
+				else res_l[ci as u64] = diff as u32; borrow = 0 end
+				ci += 1
+			end
+		else
+			local one_t = bi_from_u64_signed(vm, 1, 1)
+			if (one_t as u64) == 0 then core.raw_free(vm, slab as *u8); core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			core.gc_root_push_obj(vm, one_t as *core.GcHdr)
+			local r_bi = bi_shl_raw(vm, one_t, (n as u64) * 32)
+			if (r_bi as u64) == 0 then core.raw_free(vm, slab as *u8); core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			core.gc_root_push_obj(vm, r_bi as *core.GcHdr)
+			local _, r_mod = bi_divmod_floor(vm, r_bi, m)
+			if (r_mod as u64) == 0 then core.raw_free(vm, slab as *u8); core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			local ci: u32 = 0
+			while ci < r_mod.len do res_l[ci as u64] = r_mod.limbs[ci as u64]; ci += 1 end
+		end
+
+		local nm: u64 = ((m0_inv as u64) << 32) | (n as u64)
+		// Compute r2_l = R^2 mod m = (2^(32*n) * R) mod m via ~log2(32*n) Montgomery squarings (ZERO divisions!)
 		local ci: u32 = 0
-		while ci < r_mod.len do res_l[ci as u64] = r_mod.limbs[ci as u64]; ci += 1 end
+		while ci < n do r2_l[ci as u64] = res_l[ci as u64]; ci += 1 end
+		local kexp: u32 = n * 32
+		local msb: u32 = 31
+		while msb > 0 and (kexp & (1 << msb)) == 0 do msb -= 1 end
+		local bit_k: i32 = msb as i32
+		while bit_k >= 0 do
+			if (bit_k as u32) < msb then
+				_mont_mul(r2_l, r2_l as *const u32, r2_l as *const u32, m.limbs as *const u32, nm, tmp_l)
+			end
+			if (kexp & (1 << (bit_k as u32))) ~= 0 then
+				// r2_l = (r2_l << 1) mod m
+				local sc: u32 = 0
+				ci = 0
+				while ci < n do
+					local w = r2_l[ci as u64]
+					r2_l[ci as u64] = (w << 1) | sc
+					sc = w >> 31
+					ci += 1
+				end
+				local ge = (sc ~= 0)
+				if not ge then
+					local cj = n
+					while cj > 0 do
+						cj -= 1
+						if r2_l[cj as u64] ~= m.limbs[cj as u64] then ge = (r2_l[cj as u64] > m.limbs[cj as u64]); break end
+						if cj == 0 then ge = true end
+					end
+				end
+				if ge then
+					local br: i64 = 0
+					ci = 0
+					while ci < n do
+						local df = (r2_l[ci as u64] as i64) - (m.limbs[ci as u64] as i64) - br
+						if df < 0 then r2_l[ci as u64] = (df + 0x100000000) as u32; br = 1
+						else r2_l[ci as u64] = df as u32; br = 0 end
+						ci += 1
+					end
+				end
+			end
+			bit_k -= 1
+		end
+
 		ci = 0
 		while ci < base.len do base_l[ci as u64] = base.limbs[ci as u64]; ci += 1 end
-		ci = 0
-		while ci < r2_mod.len do r2_l[ci as u64] = r2_mod.limbs[ci as u64]; ci += 1 end
 		one_l[0] = 1
-		local nm: u64 = ((m0_inv as u64) << 32) | (n as u64)
 		// Convert base to Montgomery form: base_l = base * R mod m
 		_mont_mul(base_l, base_l as *const u32, r2_l as *const u32, m.limbs as *const u32, nm, tmp_l)
 
-		// Zero-allocation binary exponentiation loop with dedicated Montgomery squaring!
+		// Zero-allocation binary exponentiation loop using single-cache-line CIOS _mont_mul!
 		local nbits = bi_bit_length(e)
 		local bit_i: u64 = 0
 		while bit_i < nbits do
@@ -1401,13 +1351,13 @@ export function bi_pow_mod_val(vm: *core.VmState, a: *core.PyBigInt, e: *core.Py
 				_mont_mul(res_l, res_l as *const u32, base_l as *const u32, m.limbs as *const u32, nm, tmp_l)
 			end
 			if bit_i + 1 < nbits then
-				_mont_sqr(base_l, base_l as *const u32, m.limbs as *const u32, nm, tmp_l)
+				_mont_mul(base_l, base_l as *const u32, base_l as *const u32, m.limbs as *const u32, nm, tmp_l)
 			end
 			bit_i += 1
 		end
 		// Convert result out of Montgomery form: res_l = res_l * 1 * R^-1 mod m
 		_mont_mul(res_l, res_l as *const u32, one_l as *const u32, m.limbs as *const u32, nm, tmp_l)
-		local out_bi = _bi_alloc(vm, n, 1)
+		local out_bi = _bi_alloc_uninit(vm, n, 1)
 		if (out_bi as u64) == 0 then core.raw_free(vm, slab as *u8); core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		ci = 0
 		while ci < n do out_bi.limbs[ci as u64] = res_l[ci as u64]; ci += 1 end
@@ -1416,6 +1366,13 @@ export function bi_pow_mod_val(vm: *core.VmState, a: *core.PyBigInt, e: *core.Py
 		core.gc_root_restore(vm, rm)
 		return bi_to_val(out_bi)
 	end
+
+	local one = bi_from_u64_signed(vm, 1, 1)
+	if (one as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, one as *core.GcHdr)
+	local _, base = bi_divmod_floor(vm, a, m)
+	if (base as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, base as *core.GcHdr)
 
 	local _, res = bi_divmod_floor(vm, one, m)
 	if (res as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end

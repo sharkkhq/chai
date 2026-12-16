@@ -1872,7 +1872,11 @@ function _norm_slice(vm: *core.VmState, sl: *core.PySlice, n: i64, line: u32, ou
 		end
 	end
 	local slen: i64 = 0
-	if step > 0 and start < stop then
+	if step == 1 then
+		if start < stop then slen = stop - start end
+	elseif step == -1 then
+		if start > stop then slen = start - stop end
+	elseif step > 0 and start < stop then
 		slen = ((stop - start - 1) / step) + 1
 	elseif step < 0 and start > stop then
 		slen = ((start - stop - 1) / (-step)) + 1
@@ -1884,18 +1888,6 @@ function _norm_slice(vm: *core.VmState, sl: *core.PySlice, n: i64, line: u32, ou
 end
 
 function _do_get_subscr(vm: *core.VmState, obj: u64, idx: u64, line: u32): u64
-	if core.val_obj_kind(obj) == core.GC_TYPE then
-		local tp = core.val_as_gc(obj) as *core.PyType
-		local cgf, ok = _lookup_dunder(vm, tp, "__class_getitem__" as *const u8, 17)
-		if ok then
-			local bound = _bind_descr_get(vm, cgf, core.VAL_UNBOUND, tp, line)
-			if bound == core.VAL_EXC then return core.VAL_EXC end
-			return _vm_call_sync_1(vm, bound, idx, line)
-		end
-		// Builtin generic aliases: list[int], dict[str, int], tuple[int, ...], set[str], type[T]
-		if (tp.hdr.flags & core.TP_FLAG_BUILTIN_TYPE) ~= 0 then return obj end
-		return core.vm_raise(vm, core.EXC_TYPE, "'type' object is not subscriptable" as *const u8, line)
-	end
 	if core.val_is_str(obj) then
 		local s = core.val_as_str(obj)
 		local n = s.len as i64
@@ -1954,6 +1946,18 @@ function _do_get_subscr(vm: *core.VmState, obj: u64, idx: u64, line: u32): u64
 		local cs = core.str_new_bytes(vm, ((s.data as u64) + (off as u64)) as *const u8, cl)
 		if (cs as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(cs)
+	end
+	if core.val_obj_kind(obj) == core.GC_TYPE then
+		local tp = core.val_as_gc(obj) as *core.PyType
+		local cgf, ok = _lookup_dunder(vm, tp, "__class_getitem__" as *const u8, 17)
+		if ok then
+			local bound = _bind_descr_get(vm, cgf, core.VAL_UNBOUND, tp, line)
+			if bound == core.VAL_EXC then return core.VAL_EXC end
+			return _vm_call_sync_1(vm, bound, idx, line)
+		end
+		// Builtin generic aliases: list[int], dict[str, int], tuple[int, ...], set[str], type[T]
+		if (tp.hdr.flags & core.TP_FLAG_BUILTIN_TYPE) ~= 0 then return obj end
+		return core.vm_raise(vm, core.EXC_TYPE, "'type' object is not subscriptable" as *const u8, line)
 	end
 	if core.val_is_obj(obj) then
 		local h = core.val_as_gc(obj)
@@ -4254,15 +4258,15 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 		if core.str_eq_bytes(attr, "imag" as *const u8, 4) then return core.val_from_i48(0) end
 	end
 	if core.val_is_str(obj) then
-		if core.str_eq_bytes(attr, "upper" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_UPPER, obj) end
-		if core.str_eq_bytes(attr, "lower" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_LOWER, obj) end
-		if core.str_eq_bytes(attr, "strip" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_STRIP, obj) end
-		if core.str_eq_bytes(attr, "lstrip" as *const u8, 6) then return _make_native(vm, attr, NAT_STR_LSTRIP, obj) end
-		if core.str_eq_bytes(attr, "rstrip" as *const u8, 6) then return _make_native(vm, attr, NAT_STR_RSTRIP, obj) end
 		if core.str_eq_bytes(attr, "split" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_SPLIT, obj) end
-		if core.str_eq_bytes(attr, "rsplit" as *const u8, 6) then return _make_native(vm, attr, NAT_STR_RSPLIT, obj) end
 		if core.str_eq_bytes(attr, "join" as *const u8, 4) then return _make_native(vm, attr, NAT_STR_JOIN, obj) end
 		if core.str_eq_bytes(attr, "replace" as *const u8, 7) then return _make_native(vm, attr, NAT_STR_REPLACE, obj) end
+		if core.str_eq_bytes(attr, "strip" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_STRIP, obj) end
+		if core.str_eq_bytes(attr, "upper" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_UPPER, obj) end
+		if core.str_eq_bytes(attr, "lower" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_LOWER, obj) end
+		if core.str_eq_bytes(attr, "lstrip" as *const u8, 6) then return _make_native(vm, attr, NAT_STR_LSTRIP, obj) end
+		if core.str_eq_bytes(attr, "rstrip" as *const u8, 6) then return _make_native(vm, attr, NAT_STR_RSTRIP, obj) end
+		if core.str_eq_bytes(attr, "rsplit" as *const u8, 6) then return _make_native(vm, attr, NAT_STR_RSPLIT, obj) end
 		if core.str_eq_bytes(attr, "startswith" as *const u8, 10) then return _make_native(vm, attr, NAT_STR_STARTSWITH, obj) end
 		if core.str_eq_bytes(attr, "endswith" as *const u8, 8) then return _make_native(vm, attr, NAT_STR_ENDSWITH, obj) end
 		if core.str_eq_bytes(attr, "find" as *const u8, 4) then return _make_native(vm, attr, NAT_STR_FIND, obj) end
@@ -4668,6 +4672,11 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		sca.argc = argc
 		sca.line = line
 		return rt.call3(vm.stdlib_call_fn, vm as u64, nat as u64, &sca as u64)
+	end
+
+	// Fast O(1) range jump for bound str/set/bytes/ext methods (id >= 240), skipping 120+ builtin branches!
+	if id >= 240 then
+		return _call_native_methods(vm, nat, args, argc, line)
 	end
 
 	// Builtin exception constructors: e.g. ValueError("msg")
@@ -5222,8 +5231,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			local mod = core.val_as_i64(args[2])
 			if mod == 0 then return core.vm_raise(vm, core.EXC_VALUE, "pow() 3rd argument cannot be 0" as *const u8, line) end
 			if exp < 0 then return core.vm_raise(vm, core.EXC_VALUE, "negative exponent with modulus not supported" as *const u8, line) end
-			local res: i64 = 1 % mod
-			if res < 0 then res += mod end
+			local res, _ = core.i48_mod(1, mod)
 			local b, _ = core.i48_mod(base, mod)
 			while exp > 0 do
 				if (exp & 1) ~= 0 then
@@ -6566,8 +6574,8 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			i = 0
 			while i < nitems do
 				if i > 0 and sep.byte_len > 0 then
-					mem.copy(((ns.data as u64) + pos) as *u8, sep.data as *const u8, sep.byte_len as usize)
-					pos += sep.byte_len as u64
+					if sep.byte_len == 1 then ns.data[pos] = sep.data[0]; pos += 1
+					else mem.copy(((ns.data as u64) + pos) as *u8, sep.data as *const u8, sep.byte_len as usize); pos += sep.byte_len as u64 end
 				end
 				local ps = core.val_as_str(arr[i as u64])
 				if ps.byte_len > 0 then
@@ -10498,8 +10506,38 @@ export function vm_jit_get_iter(vm: *core.VmState, target: u64): u64
 	return _make_iter(vm, target, 0)
 end
 
-export function vm_jit_for_iter(vm: *core.VmState, it: u64): u64
-	return _iter_next(vm, it, 0)
+export function vm_jit_for_iter(vm: *core.VmState, it_val: u64): u64
+	// Fast paths for the hottest non-range/non-list iterators (ITER_ENUMERATE and ITER_SET)
+	if core.val_obj_kind(it_val) == core.GC_ITER then
+		local it = core.val_as_gc(it_val) as *core.PyIter
+		local k = it.hdr.aux
+		if k == core.ITER_ENUMERATE then
+			local inner_v = it.target
+			if core.val_obj_kind(inner_v) == core.GC_ITER then
+				local iit = core.val_as_gc(inner_v) as *core.PyIter
+				if iit.hdr.aux == core.ITER_LIST then
+					local lst = core.val_as_gc(iit.target) as *core.PyList
+					if (iit.index as u32) >= lst.len then return core.VAL_STOP_ITER end
+					local v = lst.items[iit.index as u64]
+					iit.index += 1
+					local idx_val = core.val_from_i48(it.index)
+					it.index += 1
+					local tup = core.tuple_new_2(vm, idx_val, v)
+					if (tup as u64) == 0 then return core.VAL_EXC end
+					return core.val_from_obj(tup as *core.GcHdr)
+				end
+			end
+		elseif k == core.ITER_SET then
+			local st = core.val_as_gc(it.target) as *core.PySet
+			while (it.index as u32) < st.ent_len do
+				local ent = &st.entries[it.index as u64]
+				it.index += 1
+				if ent.key ~= core.VAL_UNBOUND then return ent.key end
+			end
+			return core.VAL_STOP_ITER
+		end
+	end
+	return _iter_next(vm, it_val, 0)
 end
 
 export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u64
@@ -10820,7 +10858,38 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 	local a = (ins >> 8) & 0xFF
 	local b = (ins >> 16) & 0xFF
 	local c = (ins >> 24) & 0xFF
-	if op == comp.OP_BUILD_SLICE then
+	// Hottest slow ops first: OP_STR_JOIN, OP_SET_ADD, OP_DICT_SET!
+	if op == comp.OP_STR_JOIN then
+		local res = _do_str_join(vm, base, b, c)
+		if (res as u64) == 0 then return 1 end
+		vm.stack[(base + a) as u64] = core.val_from_str(res)
+		return 0
+	elseif op == comp.OP_SET_ADD then
+		local st = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PySet
+		local kv = vm.stack[(base + b) as u64]
+		if core.val_is_str(kv) then
+			local h = core.str_hash(vm, core.val_as_str(kv))
+			if not core.set_add_hashed(vm, st, kv, h) then return 1 end
+			return 0
+		end
+		local ok_a, h_ok = core.set_add(vm, st, kv)
+		if not h_ok then core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line); return 1 end
+		if not ok_a then return 1 end
+		return 0
+	elseif op == comp.OP_DICT_SET then
+		local d = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyDict
+		local kv = vm.stack[(base + b) as u64]
+		local vv = vm.stack[(base + c) as u64]
+		if core.val_is_str(kv) then
+			local hk = core.str_hash(vm, core.val_as_str(kv))
+			if not core.dict_set_hashed(vm, d, kv, vv, hk) then return 1 end
+			return 0
+		end
+		local hk, hok = core.val_hash(vm, kv)
+		if not hok then core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line); return 1 end
+		if not core.dict_set_hashed(vm, d, kv, vv, hk) then return 1 end
+		return 0
+	elseif op == comp.OP_BUILD_SLICE then
 		local sl = core.slice_new(vm, vm.stack[(base + b) as u64], vm.stack[(base + b + 1) as u64], vm.stack[(base + b + 2) as u64])
 		if (sl as u64) == 0 then return 1 end
 		vm.stack[(base + a) as u64] = core.val_from_obj(sl as *core.GcHdr)
@@ -10840,20 +10909,6 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 		core.gc_root_restore(vm, rm)
 		vm.stack[(base + a) as u64] = core.val_from_obj(st as *core.GcHdr)
 		return 0
-	elseif op == comp.OP_SET_ADD then
-		local st = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PySet
-		local ok_a, h_ok = core.set_add(vm, st, vm.stack[(base + b) as u64])
-		if not h_ok then core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line); return 1 end
-		if not ok_a then return 1 end
-		return 0
-	elseif op == comp.OP_DICT_SET then
-		local d = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyDict
-		local kv = vm.stack[(base + b) as u64]
-		local vv = vm.stack[(base + c) as u64]
-		local hk, hok = core.val_hash(vm, kv)
-		if not hok then core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line); return 1 end
-		if not core.dict_set_hashed(vm, d, kv, vv, hk) then return 1 end
-		return 0
 	elseif op == comp.OP_FORMAT_VAL then
 		local val = vm.stack[(base + b) as u64]
 		local spec_v = vm.stack[(base + c) as u64]
@@ -10870,11 +10925,6 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 		end
 		if (out_s as u64) == 0 then return 1 end
 		vm.stack[(base + a) as u64] = core.val_from_str(out_s)
-		return 0
-	elseif op == comp.OP_STR_JOIN then
-		local res = _do_str_join(vm, base, b, c)
-		if (res as u64) == 0 then return 1 end
-		vm.stack[(base + a) as u64] = core.val_from_str(res)
 		return 0
 	elseif op == comp.OP_UNPACK_SEQ then
 		local src_v = vm.stack[(base + b) as u64]

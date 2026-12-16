@@ -1928,6 +1928,154 @@ mm = rx.search("v3.12")
 print("re_v:", mm.group("maj"), mm.group("min"), mm.groupdict())
 print("url:", urllib.parse.quote("a b/c"), urllib.parse.unquote("a%20b/c"), struct.Struct("<HH").unpack(struct.Struct("<HH").pack(7, 9)))
 """),
+
+    ("jit_ic_fstr_pow_edge", r"""
+# 1. Builtins IC soundness: shadow, delete, mutate, exec, alias
+def hot_len_ord(xs):
+    t = 0
+    for x in xs:
+        t += len(x) + ord(x[0])
+    return t
+
+xs = ["abc", "def", "ghi"] * 10
+r1 = hot_len_ord(xs)
+globals()["len"] = lambda s: 1000
+globals()["ord"] = lambda c: 500
+r2 = hot_len_ord(xs)
+del globals()["len"]
+del globals()["ord"]
+r3 = hot_len_ord(xs)
+print("IC1:", r1, r2, r3)
+
+ns = {"len": lambda s: 42}
+exec("def f(a):\n  t = 0\n  for i in range(40): t += len(a)\n  return t\nres = f([1,2,3])", ns)
+print("IC2:", ns["res"])
+
+def call1(fn, arg):
+    s = 0
+    for _ in range(30):
+        s += fn(arg)
+    return s
+print("IC3:", call1(len, "hé🔥"), call1(ord, "é"), call1(ord, "🔥"), call1(lambda x: 99, "abc"))
+
+class MyLen:
+    def __len__(self): return 77
+class MyList(list): pass
+ml = MyList([1, 2, 3, 4])
+def test_lens(objs):
+    out = []
+    for _ in range(25):
+        out = [len(o) for o in objs]
+    return out
+print("IC4:", test_lens(["a🔥b", [1, 2], (1, 2, 3), {1, 2, 3, 4}, {"a": 1}, MyLen(), ml, range(1 << 46)]))
+
+def test_ord_err(v):
+    for _ in range(20):
+        try:
+            return ord(v)
+        except Exception as e:
+            return type(e).__name__
+print("IC5:", test_ord_err(""), test_ord_err("ab"), test_ord_err(123))
+
+# 2. Inline subscr & unpack edge cases (ASCII, UTF-8, negative, wrong unpack)
+def test_subscr():
+    s1 = "abcdef"
+    s2 = "hé🔥z"
+    t = (10, 20, 30)
+    res = []
+    for _ in range(25):
+        res = [s1[0], s1[-1], s2[0], s2[1], s2[2], s2[-1], t[0], t[-1]]
+    return res
+print("SUB1:", test_subscr())
+
+def test_unpack_errs():
+    out = []
+    for seq in [(1, 2), [3, 4], (1,), (1, 2, 3), "ab", (x for x in [5, 6])]:
+        try:
+            a, b = seq
+            out.append((a, b))
+        except ValueError:
+            out.append("VE")
+    return out
+for _ in range(25):
+    u_res = test_unpack_errs()
+print("UNP1:", u_res)
+
+# 3. Zero-alloc f-strings edge cases
+class CustomStr:
+    def __str__(self): return "CS"
+    def __repr__(self): return "CR"
+def test_fstr():
+    cs = CustomStr()
+    out = ""
+    for i in range(25):
+        out = f"{True}:{False}:{None}:{0}:{-1}:{-140737488355328}:{140737488355327}:{1<<70}:{cs}:{cs!r}:{i:03d}:hé🔥"
+    return out
+print("FSTR1:", test_fstr())
+
+# 4. Constant slice folding edge cases
+def test_slices():
+    s = "abcdefghij"
+    u = "αβγδεζ"
+    out = []
+    for _ in range(25):
+        out = [s[1:-1], s[::-1], s[:0], s[::2], s[100:200], s[-100:-50], s[-(1<<46):], u[1:-1], u[::-1]]
+    return out
+print("SL1:", test_slices())
+
+try:
+    _ = "abc"[::0]
+    print("SL_ZERO: FAIL")
+except ValueError:
+    print("SL_ZERO: VE")
+
+# 5. Deep recursion + stack realloc inside OP_CALL_KW & JIT-to-JIT closures + generator closures
+def make_c(x):
+    def inner(y, *, k=1):
+        if y <= 0: return x + k
+        return inner(y - 1, k=k + 1)
+    return inner
+c_fn = make_c(10)
+print("REC_KW:", c_fn(120, k=5))
+
+def make_gen_c(n):
+    def gen():
+        for i in range(n):
+            yield i * n
+    return gen
+gs = [list(make_gen_c(i)()) for i in range(1, 25)]
+print("GEN_C:", sum(sum(g) for g in gs))
+
+def boom(n):
+    if n == 0: return 1 // 0
+    return boom(n - 1) + 1
+for _ in range(20):
+    try:
+        boom(5)
+    except ZeroDivisionError:
+        pass
+print("EXC_JIT: OK")
+
+# 6. Montgomery pow(a, e, m) across all modulus shapes (MSB=1, MSB=0, even, negative, 1)
+mods = [
+    (1 << 256) - 189,
+    (1 << 384) - 317,
+    (1 << 255) - 19,
+    (1 << 64) + 1,
+    (1 << 96) + 3,
+    (1 << 130) + 5,
+    (1 << 64) - 59,
+    (1 << 128),
+    1,
+    -97,
+]
+pout = []
+for m in mods:
+    for a in [0, 1, 2, -5, (1 << 200) + 12345]:
+        for e in [0, 1, 2, 17, 65537]:
+            pout.append(pow(a, e, m))
+print("POW:", sum(pout) & ((1 << 64) - 1))
+"""),
 ]
 
 

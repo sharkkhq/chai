@@ -19,20 +19,20 @@ Chai synthesizes the strongest architectural ideas from [Espresso](../espresso) 
 
 ## Benchmarks vs CPython 3.12
 
-Measured on Linux AArch64 (`./build/chai_a64`, **800 KiB** standalone zero-libc binary) against host `/usr/bin/python3` (Python 3.12.16) using our freestanding `bench/measure.asm` wrapper for true kernel peak RSS (`wait4` `ru_maxrss`) and `CLOCK_MONOTONIC` timing. Every workload is verified byte-for-byte against CPython stdout.
+Measured on Linux AArch64 (`./build/chai_a64`, **828 KiB** standalone zero-libc binary) against host `/usr/bin/python3` (Python 3.12.16) using our freestanding `bench/measure.asm` wrapper for true kernel peak RSS (`wait4` `ru_maxrss`) and `CLOCK_MONOTONIC` timing (9-run median). Every workload is verified byte-for-byte against CPython stdout.
 
 | Workload | Chai (ms) | CPython 3.12 (ms) | Speed Ratio | Chai RSS (KiB) | CPython RSS (KiB) | RSS Ratio |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `01_startup` | **0.90** | 8.91 | **0.10× (9.9× faster)** | **896** | 7,952 | **0.11× (8.9× less)** |
-| `02_int_loop` | **5.30** | 55.05 | **0.10× (10.4× faster)** | **896** | 7,952 | **0.11× (8.9× less)** |
-| `03_fib28` | **11.89** | 43.97 | **0.27× (3.7× faster)** | **896** | 7,948 | **0.11× (8.9× less)** |
-| `04_list_dict` | **8.37** | 13.15 | **0.64× (1.6× faster)** | **1,792** | 8,460 | **0.21× (4.7× less)** |
-| `05_strings_comp` | 33.33 | 14.42 | 2.31× | **1,792** | 8,204 | **0.22× (4.6× less)** |
-| `06_closures` | **18.25** | 17.85 | **1.02× (parity)** | **1,792** | 8,080 | **0.22× (4.5× less)** |
-| `07_bigint_crypto` | **22.58** | 17.09 | **1.32×** | **1,792** | 8,204 | **0.22× (4.6× less)** |
-| `08_sets_fstrings` | 44.97 | 16.48 | 2.73× | **1,792** | 8,336 | **0.21× (4.7× less)** |
-| `09_oop_shapes` | **28.59** | 17.37 | **1.65×** | **1,792** | 8,332 | **0.22× (4.7× less)** |
-| `10_generators_json_hash` | **5.08** | 18.22 | **0.28× (3.6× faster)** | **1,792** | 13,240 | **0.14× (7.4× less)** |
+| `01_startup` | **0.94** | 8.64 | **0.11× (9.2× faster)** | **896** | 7,952 | **0.11× (8.9× less)** |
+| `02_int_loop` | **5.39** | 51.36 | **0.10× (9.5× faster)** | **896** | 7,952 | **0.11× (8.9× less)** |
+| `03_fib28` | **10.11** | 36.56 | **0.28× (3.6× faster)** | **896** | 7,952 | **0.11× (8.9× less)** |
+| `04_list_dict` | **7.66** | 13.08 | **0.59× (1.7× faster)** | **1,792** | 8,464 | **0.21× (4.7× less)** |
+| `05_strings_comp` | **12.63** | 12.13 | **1.04× (parity)** | **2,816** | 8,208 | **0.34× (2.9× less)** |
+| `06_closures` | **7.11** | 14.84 | **0.48× (2.1× faster)** | **1,792** | 8,080 | **0.22× (4.5× less)** |
+| `07_bigint_crypto` | **16.45** | 18.17 | **0.91× (1.1× faster)** | **2,816** | 8,208 | **0.34× (2.9× less)** |
+| `08_sets_fstrings` | **15.42** | 16.96 | **0.91× (1.1× faster)** | **2,816** | 8,336 | **0.34× (3.0× less)** |
+| `09_oop_shapes` | **14.96** | 14.96 | **1.00× (parity)** | **2,560** | 8,336 | **0.31× (3.3× less)** |
+| `10_generators_json_hash` | **6.27** | 18.89 | **0.33× (3.0× faster)** | **1,792** | 13,244 | **0.14× (7.4× less)** |
 
 ---
 
