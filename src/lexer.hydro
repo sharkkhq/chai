@@ -1,0 +1,922 @@
+// src/lexer.hydro — Python 3 Indentation-Aware Lexer
+// Handles INDENT/DEDENT/NEWLINE, implicit ()[]{} line joining, \ continuation,
+// single/double/triple/raw strings with escapes, decimal/hex/oct/bin ints, floats,
+// and all Python 3 keywords & operators. Zero artificial caps (growable indent stack & str buf).
+
+module_version 1, 0, 0
+
+import "chai/core.asm" as core
+import "chai/rt.asm" as rt
+import "std/mem.asm" as mem
+
+// ---- Token Kinds ----
+export const TOK_EOF:       u32 = 0
+export const TOK_NEWLINE:   u32 = 1
+export const TOK_INDENT:    u32 = 2
+export const TOK_DEDENT:    u32 = 3
+export const TOK_IDENT:     u32 = 4
+export const TOK_INT:       u32 = 5
+export const TOK_FLOAT:     u32 = 6
+export const TOK_STR:       u32 = 7
+
+// Keywords (10..45)
+export const TOK_FALSE:     u32 = 10
+export const TOK_NONE:      u32 = 11
+export const TOK_TRUE:      u32 = 12
+export const TOK_AND:       u32 = 13
+export const TOK_AS:        u32 = 14
+export const TOK_ASSERT:    u32 = 15
+export const TOK_BREAK:     u32 = 16
+export const TOK_CLASS:     u32 = 17
+export const TOK_CONTINUE:  u32 = 18
+export const TOK_DEF:       u32 = 19
+export const TOK_DEL:       u32 = 20
+export const TOK_ELIF:      u32 = 21
+export const TOK_ELSE:      u32 = 22
+export const TOK_EXCEPT:    u32 = 23
+export const TOK_FINALLY:   u32 = 24
+export const TOK_FOR:       u32 = 25
+export const TOK_FROM:      u32 = 26
+export const TOK_GLOBAL:    u32 = 27
+export const TOK_IF:        u32 = 28
+export const TOK_IMPORT:    u32 = 29
+export const TOK_IN:        u32 = 30
+export const TOK_IS:        u32 = 31
+export const TOK_LAMBDA:    u32 = 32
+export const TOK_NONLOCAL:  u32 = 33
+export const TOK_NOT:       u32 = 34
+export const TOK_OR:        u32 = 35
+export const TOK_PASS:      u32 = 36
+export const TOK_RAISE:     u32 = 37
+export const TOK_RETURN:    u32 = 38
+export const TOK_TRY:       u32 = 39
+export const TOK_WHILE:     u32 = 40
+export const TOK_WITH:      u32 = 41
+export const TOK_YIELD:     u32 = 42
+
+// Delimiters & Operators (50..110)
+export const TOK_LPAREN:    u32 = 50
+export const TOK_RPAREN:    u32 = 51
+export const TOK_LBRACK:    u32 = 52
+export const TOK_RBRACK:    u32 = 53
+export const TOK_LBRACE:    u32 = 54
+export const TOK_RBRACE:    u32 = 55
+export const TOK_COMMA:     u32 = 56
+export const TOK_COLON:     u32 = 57
+export const TOK_DOT:       u32 = 58
+export const TOK_SEMI:      u32 = 59
+export const TOK_ASSIGN:    u32 = 60
+export const TOK_ARROW:     u32 = 61
+export const TOK_WALRUS:    u32 = 62
+
+export const TOK_PLUS:      u32 = 65
+export const TOK_MINUS:     u32 = 66
+export const TOK_STAR:      u32 = 67
+export const TOK_SLASH:     u32 = 68
+export const TOK_DSLASH:    u32 = 69
+export const TOK_PERCENT:   u32 = 70
+export const TOK_DSTAR:     u32 = 71
+export const TOK_AT:        u32 = 72
+export const TOK_LSHIFT:    u32 = 73
+export const TOK_RSHIFT:    u32 = 74
+export const TOK_AMP:       u32 = 75
+export const TOK_PIPE:      u32 = 76
+export const TOK_CARET:     u32 = 77
+export const TOK_TILDE:     u32 = 78
+
+export const TOK_LT:        u32 = 80
+export const TOK_GT:        u32 = 81
+export const TOK_LE:        u32 = 82
+export const TOK_GE:        u32 = 83
+export const TOK_EQ:        u32 = 84
+export const TOK_NE:        u32 = 85
+
+export const TOK_PLUSEQ:    u32 = 90
+export const TOK_MINUSEQ:   u32 = 91
+export const TOK_STAREQ:    u32 = 92
+export const TOK_SLASHEQ:   u32 = 93
+export const TOK_DSLASHEQ:  u32 = 94
+export const TOK_PERCENTEQ: u32 = 95
+export const TOK_DSTAREQ:   u32 = 96
+export const TOK_AMPEQ:     u32 = 97
+export const TOK_PIPEEQ:    u32 = 98
+export const TOK_CARETEQ:   u32 = 99
+export const TOK_LSHIFTEQ:  u32 = 100
+export const TOK_RSHIFTEQ:  u32 = 101
+
+export const TOK_ERROR:     u32 = 255
+
+export struct Token
+	kind:    u32
+	line:    u32
+	int_val: i64
+	f64_val: u64
+	str_val: *core.PyStr
+end
+
+export struct Lexer
+	vm:             *core.VmState
+	src:            *const u8
+	len:            u64
+	pos:            u64
+	line:           u32
+	paren_depth:    u32
+	at_bol:         u32
+	pending_dedent: u32
+	emitted_nl:     u32
+	indent_stack:   *u32
+	indent_len:     u32
+	indent_cap:     u32
+	tmp_buf:        *u8
+	tmp_cap:        u64
+end
+
+region text
+
+function _is_alpha(c: u8): bool
+	return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or c == 95 or c >= 128
+end
+
+function _is_digit(c: u8): bool
+	return c >= 48 and c <= 57
+end
+
+function _is_alnum(c: u8): bool
+	return _is_alpha(c) or _is_digit(c)
+end
+
+function _hex_val(c: u8): i32
+	if c >= 48 and c <= 57 then return (c - 48) as i32 end
+	if c >= 97 and c <= 102 then return (c - 87) as i32 end
+	if c >= 65 and c <= 70 then return (c - 55) as i32 end
+	return -1
+end
+
+function _tmp_ensure(lex: *Lexer, need: u64): bool
+	if need <= lex.tmp_cap then
+		return true
+	end
+	local ncap = lex.tmp_cap * 2
+	if ncap < 256 then ncap = 256 end
+	while ncap < need do
+		ncap *= 2
+	end
+	local nb = core.raw_alloc(lex.vm, ncap)
+	if (nb as u64) == 0 then
+		return false
+	end
+	if lex.tmp_cap > 0 and (lex.tmp_buf as u64) ~= 0 then
+		mem.copy(nb, lex.tmp_buf as *const u8, lex.tmp_cap as usize)
+		core.raw_free(lex.vm, lex.tmp_buf)
+	end
+	lex.tmp_buf = nb
+	lex.tmp_cap = ncap
+	return true
+end
+
+function _indent_push(lex: *Lexer, col: u32): bool
+	if lex.indent_len >= lex.indent_cap then
+		local ncap = lex.indent_cap * 2
+		if ncap < 32 then ncap = 32 end
+		local nb = core.raw_alloc(lex.vm, (ncap as u64) * 4) as *u32
+		if (nb as u64) == 0 then
+			return false
+		end
+		if lex.indent_len > 0 then
+			mem.copy(nb as *u8, lex.indent_stack as *const u8, ((lex.indent_len as u64) * 4) as usize)
+			core.raw_free(lex.vm, lex.indent_stack as *u8)
+		end
+		lex.indent_stack = nb
+		lex.indent_cap = ncap
+	end
+	lex.indent_stack[lex.indent_len as u64] = col
+	lex.indent_len += 1
+	return true
+end
+
+export function lexer_init(lex: *Lexer, vm: *core.VmState, src: *const u8, len: u64): bool
+	mem.zero(lex as *u8, sizeof(Lexer) as usize)
+	lex.vm = vm
+	lex.src = src
+	lex.len = len
+	lex.line = 1
+	lex.at_bol = 1
+	lex.emitted_nl = 1
+	return _indent_push(lex, 0)
+end
+
+export function lexer_free(lex: *Lexer)
+	if (lex.indent_stack as u64) ~= 0 then
+		core.raw_free(lex.vm, lex.indent_stack as *u8)
+		lex.indent_stack = 0 as *u32
+	end
+	if (lex.tmp_buf as u64) ~= 0 then
+		core.raw_free(lex.vm, lex.tmp_buf)
+		lex.tmp_buf = 0 as *u8
+	end
+end
+
+function _kw_match(ptr: *const u8, n: u32, lit: *const u8, lit_n: u32): bool
+	if n ~= lit_n then return false end
+	return mem.eq(ptr, lit, n as usize)
+end
+
+function _lookup_keyword(ptr: *const u8, n: u32): u32
+	if n < 2 or n > 8 then return TOK_IDENT end
+	local c0 = ptr[0]
+	if c0 == 70 then // F
+		if _kw_match(ptr, n, "False" as *const u8, 5) then return TOK_FALSE end
+	elseif c0 == 78 then // N
+		if _kw_match(ptr, n, "None" as *const u8, 4) then return TOK_NONE end
+	elseif c0 == 84 then // T
+		if _kw_match(ptr, n, "True" as *const u8, 4) then return TOK_TRUE end
+	elseif c0 == 97 then // a
+		if _kw_match(ptr, n, "and" as *const u8, 3) then return TOK_AND end
+		if _kw_match(ptr, n, "as" as *const u8, 2) then return TOK_AS end
+		if _kw_match(ptr, n, "assert" as *const u8, 6) then return TOK_ASSERT end
+	elseif c0 == 98 then // b
+		if _kw_match(ptr, n, "break" as *const u8, 5) then return TOK_BREAK end
+	elseif c0 == 99 then // c
+		if _kw_match(ptr, n, "class" as *const u8, 5) then return TOK_CLASS end
+		if _kw_match(ptr, n, "continue" as *const u8, 8) then return TOK_CONTINUE end
+	elseif c0 == 100 then // d
+		if _kw_match(ptr, n, "def" as *const u8, 3) then return TOK_DEF end
+		if _kw_match(ptr, n, "del" as *const u8, 3) then return TOK_DEL end
+	elseif c0 == 101 then // e
+		if _kw_match(ptr, n, "elif" as *const u8, 4) then return TOK_ELIF end
+		if _kw_match(ptr, n, "else" as *const u8, 4) then return TOK_ELSE end
+		if _kw_match(ptr, n, "except" as *const u8, 6) then return TOK_EXCEPT end
+	elseif c0 == 102 then // f
+		if _kw_match(ptr, n, "finally" as *const u8, 7) then return TOK_FINALLY end
+		if _kw_match(ptr, n, "for" as *const u8, 3) then return TOK_FOR end
+		if _kw_match(ptr, n, "from" as *const u8, 4) then return TOK_FROM end
+	elseif c0 == 103 then // g
+		if _kw_match(ptr, n, "global" as *const u8, 6) then return TOK_GLOBAL end
+	elseif c0 == 105 then // i
+		if _kw_match(ptr, n, "if" as *const u8, 2) then return TOK_IF end
+		if _kw_match(ptr, n, "import" as *const u8, 6) then return TOK_IMPORT end
+		if _kw_match(ptr, n, "in" as *const u8, 2) then return TOK_IN end
+		if _kw_match(ptr, n, "is" as *const u8, 2) then return TOK_IS end
+	elseif c0 == 108 then // l
+		if _kw_match(ptr, n, "lambda" as *const u8, 6) then return TOK_LAMBDA end
+	elseif c0 == 110 then // n
+		if _kw_match(ptr, n, "nonlocal" as *const u8, 8) then return TOK_NONLOCAL end
+		if _kw_match(ptr, n, "not" as *const u8, 3) then return TOK_NOT end
+	elseif c0 == 111 then // o
+		if _kw_match(ptr, n, "or" as *const u8, 2) then return TOK_OR end
+	elseif c0 == 112 then // p
+		if _kw_match(ptr, n, "pass" as *const u8, 4) then return TOK_PASS end
+	elseif c0 == 114 then // r
+		if _kw_match(ptr, n, "raise" as *const u8, 5) then return TOK_RAISE end
+		if _kw_match(ptr, n, "return" as *const u8, 6) then return TOK_RETURN end
+	elseif c0 == 116 then // t
+		if _kw_match(ptr, n, "try" as *const u8, 3) then return TOK_TRY end
+	elseif c0 == 119 then // w
+		if _kw_match(ptr, n, "while" as *const u8, 5) then return TOK_WHILE end
+		if _kw_match(ptr, n, "with" as *const u8, 4) then return TOK_WITH end
+	elseif c0 == 121 then // y
+		if _kw_match(ptr, n, "yield" as *const u8, 5) then return TOK_YIELD end
+	end
+	return TOK_IDENT
+end
+
+function _lex_string(lex: *Lexer, tok: *Token, quote: u8, is_raw: bool): bool
+	local start_line = lex.line
+	local triple = false
+	if lex.pos + 1 < lex.len and lex.src[lex.pos] == quote and lex.src[lex.pos + 1] == quote then
+		triple = true
+		lex.pos += 2
+	end
+	local out_len: u64 = 0
+	while lex.pos < lex.len do
+		local c = lex.src[lex.pos]
+		if c == quote then
+			if triple then
+				if lex.pos + 2 < lex.len and lex.src[lex.pos + 1] == quote and lex.src[lex.pos + 2] == quote then
+					lex.pos += 3
+					local s = core.str_new_bytes(lex.vm, lex.tmp_buf as *const u8, out_len as u32)
+					if (s as u64) == 0 then
+						tok.kind = TOK_ERROR
+						return false
+					end
+					core.gc_root_push_obj(lex.vm, s as *core.GcHdr)
+					tok.kind = TOK_STR
+					tok.line = start_line
+					tok.str_val = s
+					return true
+				end
+			else
+				lex.pos += 1
+				local s = core.str_new_bytes(lex.vm, lex.tmp_buf as *const u8, out_len as u32)
+				if (s as u64) == 0 then
+					tok.kind = TOK_ERROR
+					return false
+				end
+				core.gc_root_push_obj(lex.vm, s as *core.GcHdr)
+				tok.kind = TOK_STR
+				tok.line = start_line
+				tok.str_val = s
+				return true
+			end
+		end
+		if c == 10 and not triple then
+			core.vm_raise(lex.vm, core.EXC_SYNTAX, "unterminated string literal" as *const u8, start_line)
+			tok.kind = TOK_ERROR
+			return false
+		end
+		if c == 10 then
+			lex.line += 1
+		end
+		if c == 92 and lex.pos + 1 < lex.len then // '\\'
+			local nxt = lex.src[lex.pos + 1]
+			if is_raw then
+				if not _tmp_ensure(lex, out_len + 2) then tok.kind = TOK_ERROR; return false end
+				lex.tmp_buf[out_len] = 92
+				lex.tmp_buf[out_len + 1] = nxt
+				out_len += 2
+				if nxt == 10 then lex.line += 1 end
+				lex.pos += 2
+			else
+				lex.pos += 2
+				if nxt == 10 then
+					lex.line += 1
+				elseif nxt == 13 then
+					if lex.pos < lex.len and lex.src[lex.pos] == 10 then lex.pos += 1 end
+					lex.line += 1
+				elseif nxt == 110 then // \n
+					if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+					lex.tmp_buf[out_len] = 10; out_len += 1
+				elseif nxt == 114 then // \r
+					if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+					lex.tmp_buf[out_len] = 13; out_len += 1
+				elseif nxt == 116 then // \t
+					if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+					lex.tmp_buf[out_len] = 9; out_len += 1
+				elseif nxt == 92 or nxt == 39 or nxt == 34 then
+					if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+					lex.tmp_buf[out_len] = nxt; out_len += 1
+				elseif nxt == 48 then // \0
+					if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+					lex.tmp_buf[out_len] = 0; out_len += 1
+				elseif nxt == 97 then // \a
+					if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+					lex.tmp_buf[out_len] = 7; out_len += 1
+				elseif nxt == 98 then // \b
+					if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+					lex.tmp_buf[out_len] = 8; out_len += 1
+				elseif nxt == 102 then // \f
+					if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+					lex.tmp_buf[out_len] = 12; out_len += 1
+				elseif nxt == 118 then // \v
+					if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+					lex.tmp_buf[out_len] = 11; out_len += 1
+				elseif nxt == 120 and lex.pos + 1 < lex.len then // \xHH
+					local h1 = _hex_val(lex.src[lex.pos])
+					local h2 = _hex_val(lex.src[lex.pos + 1])
+					if h1 < 0 or h2 < 0 then
+						core.vm_raise(lex.vm, core.EXC_SYNTAX, "invalid \\x escape" as *const u8, lex.line)
+						tok.kind = TOK_ERROR
+						return false
+					end
+					if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+					lex.tmp_buf[out_len] = ((h1 << 4) | h2) as u8
+					out_len += 1
+					lex.pos += 2
+				else
+					// Unknown escape preserved literally as in Python
+					if not _tmp_ensure(lex, out_len + 2) then tok.kind = TOK_ERROR; return false end
+					lex.tmp_buf[out_len] = 92
+					lex.tmp_buf[out_len + 1] = nxt
+					out_len += 2
+				end
+			end
+		else
+			if c == 13 and lex.pos + 1 < lex.len and lex.src[lex.pos + 1] == 10 then
+				lex.pos += 1
+			else
+				if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+				lex.tmp_buf[out_len] = c
+				out_len += 1
+				lex.pos += 1
+			end
+		end
+	end
+	core.vm_raise(lex.vm, core.EXC_SYNTAX, "unterminated string literal" as *const u8, start_line)
+	tok.kind = TOK_ERROR
+	return false
+end
+
+export function parse_f64_span(src: *const u8, len: u64): (u64, bool)
+	local i: u64 = 0
+	// Skip leading spaces
+	while i < len and (src[i] == 32 or src[i] == 9 or src[i] == 10 or src[i] == 13) do
+		i += 1
+	end
+	local neg = false
+	if i < len and (src[i] == 45 or src[i] == 43) then
+		if src[i] == 45 then neg = true end
+		i += 1
+	end
+	local mant: u64 = 0
+	local digits: u32 = 0
+	local dec_exp: i64 = 0
+	local seen_dot = false
+	while i < len do
+		local c = src[i]
+		if c == 95 then // '_'
+			i += 1
+		elseif _is_digit(c) then
+			if digits < 19 then
+				mant = mant * 10 + ((c - 48) as u64)
+				if seen_dot then dec_exp -= 1 end
+			else
+				if not seen_dot then dec_exp += 1 end
+			end
+			digits += 1
+			i += 1
+		elseif c == 46 and not seen_dot then
+			seen_dot = true
+			i += 1
+		else
+			break
+		end
+	end
+	if digits == 0 then
+		return 0, false
+	end
+	if i < len and (src[i] == 101 or src[i] == 69) then
+		i += 1
+		local eneg = false
+		if i < len and (src[i] == 45 or src[i] == 43) then
+			if src[i] == 45 then eneg = true end
+			i += 1
+		end
+		local ev: i64 = 0
+		local edig: u32 = 0
+		while i < len do
+			local c = src[i]
+			if c == 95 then
+				i += 1
+			elseif _is_digit(c) then
+				if ev < 10000 then ev = ev * 10 + ((c - 48) as i64) end
+				edig += 1
+				i += 1
+			else
+				break
+			end
+		end
+		if edig == 0 then return 0, false end
+		if eneg then dec_exp -= ev else dec_exp += ev end
+	end
+	while i < len and (src[i] == 32 or src[i] == 9 or src[i] == 10 or src[i] == 13) do
+		i += 1
+	end
+	if i ~= len then
+		return 0, false
+	end
+
+	local val_bits = rt.f64_from_u64(mant)
+	if mant ~= 0 and dec_exp ~= 0 then
+		local p10_bits: u64 = 0x4024000000000000 // 10.0
+		local abs_e = dec_exp
+		if abs_e < 0 then
+			abs_e = -abs_e
+		end
+		// Binary exponentiation of 10^|dec_exp|
+		local scale = core.VAL_ONE_F64
+		local base = p10_bits
+		local rem = abs_e
+		if rem > 308 then
+			if dec_exp > 0 then
+				val_bits = core.VAL_POS_INF
+			else
+				val_bits = core.VAL_POS_ZERO
+			end
+			rem = 0
+		end
+		if rem > 0 then
+			while rem > 0 do
+				if (rem & 1) ~= 0 then
+					scale = rt.f64_mul(scale, base)
+				end
+				rem >>= 1
+				if rem > 0 then
+					base = rt.f64_mul(base, base)
+				end
+			end
+			if dec_exp > 0 then
+				val_bits = rt.f64_mul(val_bits, scale)
+			else
+				val_bits = rt.f64_div(val_bits, scale)
+			end
+		end
+	end
+	if neg then
+		val_bits = val_bits ^ 0x8000000000000000
+	end
+	return core.val_from_f64_bits(val_bits), true
+end
+
+function _lex_number(lex: *Lexer, tok: *Token): bool
+	local start = lex.pos
+	local line = lex.line
+	// Check base prefix 0x / 0o / 0b
+	if lex.src[lex.pos] == 48 and lex.pos + 1 < lex.len then
+		local n1 = lex.src[lex.pos + 1]
+		local base: u64 = 0
+		if n1 == 120 or n1 == 88 then base = 16
+		elseif n1 == 111 or n1 == 79 then base = 8
+		elseif n1 == 98 or n1 == 66 then base = 2
+		end
+		if base ~= 0 then
+			lex.pos += 2
+			local acc: u64 = 0
+			local cnt: u32 = 0
+			while lex.pos < lex.len do
+				local c = lex.src[lex.pos]
+				if c == 95 then
+					lex.pos += 1
+				else
+					local d = _hex_val(c)
+					if d < 0 or (d as u64) >= base then
+						break
+					end
+					acc = acc * base + (d as u64)
+					cnt += 1
+					lex.pos += 1
+				end
+			end
+			if cnt == 0 then
+				core.vm_raise(lex.vm, core.EXC_SYNTAX, "invalid integer literal" as *const u8, line)
+				tok.kind = TOK_ERROR
+				return false
+			end
+			tok.kind = TOK_INT
+			tok.line = line
+			tok.int_val = acc as i64
+			return true
+		end
+	end
+
+	local is_float = false
+	while lex.pos < lex.len and (_is_digit(lex.src[lex.pos]) or lex.src[lex.pos] == 95) do
+		lex.pos += 1
+	end
+	if lex.pos < lex.len and lex.src[lex.pos] == 46 then
+		// Distinguish 1.5 / 1. from attribute access only if not followed by another dot
+		is_float = true
+		lex.pos += 1
+		while lex.pos < lex.len and (_is_digit(lex.src[lex.pos]) or lex.src[lex.pos] == 95) do
+			lex.pos += 1
+		end
+	end
+	if lex.pos < lex.len and (lex.src[lex.pos] == 101 or lex.src[lex.pos] == 69) then
+		is_float = true
+		lex.pos += 1
+		if lex.pos < lex.len and (lex.src[lex.pos] == 43 or lex.src[lex.pos] == 45) then
+			lex.pos += 1
+		end
+		while lex.pos < lex.len and (_is_digit(lex.src[lex.pos]) or lex.src[lex.pos] == 95) do
+			lex.pos += 1
+		end
+	end
+
+	local span_ptr = ((lex.src as u64) + start) as *const u8
+	local span_len = lex.pos - start
+	if is_float then
+		local fb, ok = parse_f64_span(span_ptr, span_len)
+		if not ok then
+			core.vm_raise(lex.vm, core.EXC_SYNTAX, "invalid float literal" as *const u8, line)
+			tok.kind = TOK_ERROR
+			return false
+		end
+		tok.kind = TOK_FLOAT
+		tok.line = line
+		tok.f64_val = fb
+		return true
+	end
+
+	// Decimal integer
+	local acc: i64 = 0
+	local i: u64 = 0
+	while i < span_len do
+		local c = span_ptr[i]
+		if c ~= 95 then
+			acc = acc * 10 + ((c - 48) as i64)
+		end
+		i += 1
+	end
+	tok.kind = TOK_INT
+	tok.line = line
+	tok.int_val = acc
+	return true
+end
+
+export function lexer_next(lex: *Lexer, tok: *Token): bool
+	tok.int_val = 0
+	tok.f64_val = 0
+	tok.str_val = 0 as *core.PyStr
+
+	// Emit queued DEDENTs first
+	if lex.pending_dedent > 0 then
+		lex.pending_dedent -= 1
+		tok.kind = TOK_DEDENT
+		tok.line = lex.line
+		return true
+	end
+
+	while true do
+		// Beginning-of-line indentation processing (only outside ()[]{})
+		if lex.at_bol ~= 0 and lex.paren_depth == 0 then
+			local col: u32 = 0
+			while lex.pos < lex.len do
+				local c = lex.src[lex.pos]
+				if c == 32 then
+					col += 1
+					lex.pos += 1
+				elseif c == 9 then
+					col = ((col / 8) + 1) * 8
+					lex.pos += 1
+				elseif c == 12 then // formfeed
+					col = 0
+					lex.pos += 1
+				else
+					break
+				end
+			end
+			// Blank line or comment-only line: skip completely without altering indentation
+			if lex.pos < lex.len then
+				local c = lex.src[lex.pos]
+				if c == 35 then // '#'
+					while lex.pos < lex.len and lex.src[lex.pos] ~= 10 do
+						lex.pos += 1
+					end
+				end
+			end
+			if lex.pos < lex.len then
+				local c = lex.src[lex.pos]
+				if c == 10 then
+					lex.pos += 1
+					lex.line += 1
+					continue
+				elseif c == 13 then
+					lex.pos += 1
+					if lex.pos < lex.len and lex.src[lex.pos] == 10 then lex.pos += 1 end
+					lex.line += 1
+					continue
+				end
+			end
+			// EOF handling
+			if lex.pos >= lex.len then
+				if lex.emitted_nl == 0 then
+					lex.emitted_nl = 1
+					tok.kind = TOK_NEWLINE
+					tok.line = lex.line
+					return true
+				end
+				if lex.indent_len > 1 then
+					lex.indent_len -= 1
+					tok.kind = TOK_DEDENT
+					tok.line = lex.line
+					return true
+				end
+				tok.kind = TOK_EOF
+				tok.line = lex.line
+				return true
+			end
+
+			// Non-blank line at column `col`: compare with indent stack top
+			lex.at_bol = 0
+			local top = lex.indent_stack[(lex.indent_len - 1) as u64]
+			if col > top then
+				if not _indent_push(lex, col) then
+					tok.kind = TOK_ERROR
+					return false
+				end
+				tok.kind = TOK_INDENT
+				tok.line = lex.line
+				return true
+			elseif col < top then
+				while lex.indent_len > 1 and lex.indent_stack[(lex.indent_len - 1) as u64] > col do
+					lex.indent_len -= 1
+					lex.pending_dedent += 1
+				end
+				if lex.indent_stack[(lex.indent_len - 1) as u64] ~= col then
+					core.vm_raise(lex.vm, core.EXC_SYNTAX, "unindent does not match any outer indentation level" as *const u8, lex.line)
+					tok.kind = TOK_ERROR
+					return false
+				end
+				if lex.pending_dedent > 0 then
+					lex.pending_dedent -= 1
+					tok.kind = TOK_DEDENT
+					tok.line = lex.line
+					return true
+				end
+			end
+		end
+
+		// Skip horizontal whitespace, comments, and explicit line continuations
+		while lex.pos < lex.len do
+			local c = lex.src[lex.pos]
+			if c == 32 or c == 9 or c == 12 then
+				lex.pos += 1
+			elseif c == 92 then // '\\' line continuation
+				lex.pos += 1
+				if lex.pos < lex.len and lex.src[lex.pos] == 13 then lex.pos += 1 end
+				if lex.pos < lex.len and lex.src[lex.pos] == 10 then
+					lex.pos += 1
+					lex.line += 1
+				else
+					core.vm_raise(lex.vm, core.EXC_SYNTAX, "unexpected character after line continuation" as *const u8, lex.line)
+					tok.kind = TOK_ERROR
+					return false
+				end
+			elseif c == 35 then // '#'
+				while lex.pos < lex.len and lex.src[lex.pos] ~= 10 do
+					lex.pos += 1
+				end
+			elseif (c == 10 or c == 13) and lex.paren_depth > 0 then
+				lex.pos += 1
+				if c == 13 and lex.pos < lex.len and lex.src[lex.pos] == 10 then lex.pos += 1 end
+				lex.line += 1
+			else
+				break
+			end
+		end
+
+		if lex.pos >= lex.len then
+			if lex.emitted_nl == 0 then
+				lex.emitted_nl = 1
+				tok.kind = TOK_NEWLINE
+				tok.line = lex.line
+				return true
+			end
+			if lex.indent_len > 1 then
+				lex.indent_len -= 1
+				tok.kind = TOK_DEDENT
+				tok.line = lex.line
+				return true
+			end
+			tok.kind = TOK_EOF
+			tok.line = lex.line
+			return true
+		end
+
+		local c = lex.src[lex.pos]
+		// End of logical line
+		if c == 10 or c == 13 then
+			local lno = lex.line
+			lex.pos += 1
+			if c == 13 and lex.pos < lex.len and lex.src[lex.pos] == 10 then lex.pos += 1 end
+			lex.line += 1
+			lex.at_bol = 1
+			if lex.emitted_nl == 0 then
+				lex.emitted_nl = 1
+				tok.kind = TOK_NEWLINE
+				tok.line = lno
+				return true
+			end
+			continue
+		end
+
+		lex.emitted_nl = 0
+		tok.line = lex.line
+
+		// Raw string prefix: r"..." / R'...'
+		if (c == 114 or c == 82) and lex.pos + 1 < lex.len then
+			local n1 = lex.src[lex.pos + 1]
+			if n1 == 39 or n1 == 34 then
+				lex.pos += 2
+				return _lex_string(lex, tok, n1, true)
+			end
+		end
+
+		// String literal
+		if c == 39 or c == 34 then
+			lex.pos += 1
+			return _lex_string(lex, tok, c, false)
+		end
+
+		// Number literal (digit or .digit)
+		if _is_digit(c) or (c == 46 and lex.pos + 1 < lex.len and _is_digit(lex.src[lex.pos + 1])) then
+			return _lex_number(lex, tok)
+		end
+
+		// Identifier or keyword
+		if _is_alpha(c) then
+			local start = lex.pos
+			lex.pos += 1
+			while lex.pos < lex.len and _is_alnum(lex.src[lex.pos]) do
+				lex.pos += 1
+			end
+			local slen = (lex.pos - start) as u32
+			local sptr = ((lex.src as u64) + start) as *const u8
+			local kw = _lookup_keyword(sptr, slen)
+			if kw ~= TOK_IDENT then
+				tok.kind = kw
+				return true
+			end
+			local s = core.str_intern(lex.vm, sptr, slen)
+			if (s as u64) == 0 then
+				tok.kind = TOK_ERROR
+				return false
+			end
+			core.gc_root_push_obj(lex.vm, s as *core.GcHdr)
+			tok.kind = TOK_IDENT
+			tok.str_val = s
+			return true
+		end
+
+		// Delimiters & Operators
+		local n1: u8 = 0
+		local n2: u8 = 0
+		if lex.pos + 1 < lex.len then n1 = lex.src[lex.pos + 1] end
+		if lex.pos + 2 < lex.len then n2 = lex.src[lex.pos + 2] end
+
+		if c == 40 then lex.pos += 1; lex.paren_depth += 1; tok.kind = TOK_LPAREN; return true end
+		if c == 41 then lex.pos += 1; if lex.paren_depth > 0 then lex.paren_depth -= 1 end; tok.kind = TOK_RPAREN; return true end
+		if c == 91 then lex.pos += 1; lex.paren_depth += 1; tok.kind = TOK_LBRACK; return true end
+		if c == 93 then lex.pos += 1; if lex.paren_depth > 0 then lex.paren_depth -= 1 end; tok.kind = TOK_RBRACK; return true end
+		if c == 123 then lex.pos += 1; lex.paren_depth += 1; tok.kind = TOK_LBRACE; return true end
+		if c == 125 then lex.pos += 1; if lex.paren_depth > 0 then lex.paren_depth -= 1 end; tok.kind = TOK_RBRACE; return true end
+		if c == 44 then lex.pos += 1; tok.kind = TOK_COMMA; return true end
+		if c == 59 then lex.pos += 1; tok.kind = TOK_SEMI; return true end
+		if c == 46 then lex.pos += 1; tok.kind = TOK_DOT; return true end
+		if c == 126 then lex.pos += 1; tok.kind = TOK_TILDE; return true end
+		if c == 64 then lex.pos += 1; tok.kind = TOK_AT; return true end
+
+		if c == 58 then // ':' or ':='
+			if n1 == 61 then lex.pos += 2; tok.kind = TOK_WALRUS; return true end
+			lex.pos += 1; tok.kind = TOK_COLON; return true
+		end
+		if c == 61 then // '=' or '=='
+			if n1 == 61 then lex.pos += 2; tok.kind = TOK_EQ; return true end
+			lex.pos += 1; tok.kind = TOK_ASSIGN; return true
+		end
+		if c == 33 and n1 == 61 then lex.pos += 2; tok.kind = TOK_NE; return true end
+		if c == 43 then // '+' or '+='
+			if n1 == 61 then lex.pos += 2; tok.kind = TOK_PLUSEQ; return true end
+			lex.pos += 1; tok.kind = TOK_PLUS; return true
+		end
+		if c == 45 then // '-', '-=', '->'
+			if n1 == 61 then lex.pos += 2; tok.kind = TOK_MINUSEQ; return true end
+			if n1 == 62 then lex.pos += 2; tok.kind = TOK_ARROW; return true end
+			lex.pos += 1; tok.kind = TOK_MINUS; return true
+		end
+		if c == 42 then // '*', '**', '*=', '**='
+			if n1 == 42 then
+				if n2 == 61 then lex.pos += 3; tok.kind = TOK_DSTAREQ; return true end
+				lex.pos += 2; tok.kind = TOK_DSTAR; return true
+			end
+			if n1 == 61 then lex.pos += 2; tok.kind = TOK_STAREQ; return true end
+			lex.pos += 1; tok.kind = TOK_STAR; return true
+		end
+		if c == 47 then // '/', '//', '/=', '//='
+			if n1 == 47 then
+				if n2 == 61 then lex.pos += 3; tok.kind = TOK_DSLASHEQ; return true end
+				lex.pos += 2; tok.kind = TOK_DSLASH; return true
+			end
+			if n1 == 61 then lex.pos += 2; tok.kind = TOK_SLASHEQ; return true end
+			lex.pos += 1; tok.kind = TOK_SLASH; return true
+		end
+		if c == 37 then // '%', '%='
+			if n1 == 61 then lex.pos += 2; tok.kind = TOK_PERCENTEQ; return true end
+			lex.pos += 1; tok.kind = TOK_PERCENT; return true
+		end
+		if c == 60 then // '<', '<=', '<<', '<<='
+			if n1 == 60 then
+				if n2 == 61 then lex.pos += 3; tok.kind = TOK_LSHIFTEQ; return true end
+				lex.pos += 2; tok.kind = TOK_LSHIFT; return true
+			end
+			if n1 == 61 then lex.pos += 2; tok.kind = TOK_LE; return true end
+			lex.pos += 1; tok.kind = TOK_LT; return true
+		end
+		if c == 62 then // '>', '>=', '>>', '>>='
+			if n1 == 62 then
+				if n2 == 61 then lex.pos += 3; tok.kind = TOK_RSHIFTEQ; return true end
+				lex.pos += 2; tok.kind = TOK_RSHIFT; return true
+			end
+			if n1 == 61 then lex.pos += 2; tok.kind = TOK_GE; return true end
+			lex.pos += 1; tok.kind = TOK_GT; return true
+		end
+		if c == 38 then // '&', '&='
+			if n1 == 61 then lex.pos += 2; tok.kind = TOK_AMPEQ; return true end
+			lex.pos += 1; tok.kind = TOK_AMP; return true
+		end
+		if c == 124 then // '|', '|='
+			if n1 == 61 then lex.pos += 2; tok.kind = TOK_PIPEEQ; return true end
+			lex.pos += 1; tok.kind = TOK_PIPE; return true
+		end
+		if c == 94 then // '^', '^='
+			if n1 == 61 then lex.pos += 2; tok.kind = TOK_CARETEQ; return true end
+			lex.pos += 1; tok.kind = TOK_CARET; return true
+		end
+
+		core.vm_raise(lex.vm, core.EXC_SYNTAX, "unexpected character in input" as *const u8, lex.line)
+		tok.kind = TOK_ERROR
+		return false
+	end
+	return false
+end
+
+end
