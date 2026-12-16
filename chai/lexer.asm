@@ -7315,9 +7315,9 @@ _hstr_6326:
     byte "unexpected character in input", 0
 end
 // @hydro-provenance v1
-// @hydro-tool ver=0.1.0 commit=dev blake3=e2fd94b9bb23d66e4dca7fef99d646556e421ae7c63da8b9ae5be4d861ae1d8b target=portable
-// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=ca87ef208de0d27754c0d071f56f1e27e0d702cb34c57d8d02eaa32429b101c7
-// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=2a7b5f8f9ff24ba7c26156a99ec597ff21357f08d094eb1aede46bb6a1592f81
+// @hydro-tool ver=0.1.0 commit=dev blake3=507a62125483f9916741693c4b59113c9bcb81e34d54ccc31c491a0efbf9df5a target=portable
+// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=024efe99488e96d6e954e51b12a89465090cd17e4cec73dc9d3fb018722be044
+// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=5300a7ecd0e613e0859c256742f96e18a306e37f12997c4fbd2861ce03810c7a
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=5e55dd5907e0162cc6901c25aefe41d007fdd4a3e2ec2602ceb31940fe9483bd
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43

@@ -431,6 +431,14 @@ export struct BuiltinTypes
 	tp_complex:    *PyType
 	tp_memview:    *PyType
 	ascii_chars:   [128]*PyStr
+	d_init:        *PyStr
+	d_new:         *PyStr
+	d_add:         *PyStr
+	d_eq:          *PyStr
+	d_hash:        *PyStr
+	d_str:         *PyStr
+	d_repr:        *PyStr
+	d_match_args:  *PyStr
 end
 
 export struct PyExc
@@ -1871,6 +1879,14 @@ export function gc_collect(vm: *VmState)
 			end
 			aci += 1
 		end
+		_gc_mark_obj(vm, bt.d_init as *GcHdr)
+		_gc_mark_obj(vm, bt.d_new as *GcHdr)
+		_gc_mark_obj(vm, bt.d_add as *GcHdr)
+		_gc_mark_obj(vm, bt.d_eq as *GcHdr)
+		_gc_mark_obj(vm, bt.d_hash as *GcHdr)
+		_gc_mark_obj(vm, bt.d_str as *GcHdr)
+		_gc_mark_obj(vm, bt.d_repr as *GcHdr)
+		_gc_mark_obj(vm, bt.d_match_args as *GcHdr)
 	end
 	_gc_mark_val(vm, vm.cur_exc)
 

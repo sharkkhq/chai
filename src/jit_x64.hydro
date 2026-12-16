@@ -473,6 +473,16 @@ function _emit_binop(e: *X64Emit, op: u32, a: u32, b: u32, c: u32)
 		else _xor_rr(e, X_RAX, X_RCX); _or_rr(e, X_RAX, X_R14) end
 		_str64(e, X_RAX, X_R12, (a * 8) as i32)
 		j_done = _jmp_ph(e)
+	elseif norm_op == comp.OP_RSHIFT then
+		_shl_imm(e, X_RAX, 16); _sar_imm(e, X_RAX, 16)
+		_shl_imm(e, X_RCX, 16); _sar_imm(e, X_RCX, 16)
+		_cmp_imm(e, X_RCX, 48)
+		j_ovf = _jcc_ph(e, CC_AE); has_ovf = true
+		// sar rax, cl (48 D3 F8)
+		_b(e, 0x48); _b(e, 0xD3); _b(e, 0xF8)
+		_shl_imm(e, X_RAX, 16); _shr_imm(e, X_RAX, 16); _or_rr(e, X_RAX, X_R14)
+		_str64(e, X_RAX, X_R12, (a * 8) as i32)
+		j_done = _jmp_ph(e)
 	else
 		j_ovf = _jmp_ph(e); has_ovf = true
 	end

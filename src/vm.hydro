@@ -726,8 +726,14 @@ function _vm_call_sync(vm: *core.VmState, callee: u64, cs: *CallSpec): u64
 		local npos = cs.pos_argc + 1
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, callee)
-		local pbuf = core.raw_alloc(vm, (npos as u64) * 8) as *u64
-		if (pbuf as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		local sbuf: [16]u64
+		local pbuf = &sbuf[0]
+		local heap_p = false
+		if npos > 16 then
+			pbuf = core.raw_alloc(vm, (npos as u64) * 8) as *u64
+			if (pbuf as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			heap_p = true
+		end
 		pbuf[0] = bm.self_val
 		if cs.pos_argc > 0 then
 			mem.copy(&pbuf[1] as *u8, cs.pos_args as *const u8, ((cs.pos_argc as u64) * 8) as usize)
@@ -742,7 +748,7 @@ function _vm_call_sync(vm: *core.VmState, callee: u64, cs: *CallSpec): u64
 		ncs.ret_reg = 0
 		ncs.line = cs.line
 		local res = _vm_call_sync(vm, bm.func, &ncs)
-		core.raw_free(vm, pbuf as *u8)
+		if heap_p then core.raw_free(vm, pbuf as *u8) end
 		core.gc_root_restore(vm, rm)
 		return res
 	elseif ck == core.GC_TYPE then
@@ -860,7 +866,7 @@ function _instantiate_type(vm: *core.VmState, tp: *core.PyType, cs: *CallSpec): 
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, tp as *core.GcHdr)
 	local obj_val = core.VAL_NONE
-	local new_fn, has_new = _lookup_dunder(vm, tp, "__new__" as *const u8, 7)
+	local new_fn, has_new = core.type_lookup_mro(vm, tp, vm.btypes.d_new)
 	local is_obj_new = has_new and core.val_obj_kind(new_fn) == core.GC_NATIVE and (core.val_as_gc(new_fn) as *core.PyNative).native_id == NAT_OBJ_NEW
 	if has_new and not is_obj_new then
 		local npos = cs.pos_argc + 1
@@ -894,22 +900,37 @@ function _instantiate_type(vm: *core.VmState, tp: *core.PyType, cs: *CallSpec): 
 	end
 	core.gc_root_push(vm, obj_val)
 
-	// Call __init__(obj, *args, **kwargs) if obj is an instance of tp (or PyType created by a metaclass)
+	// Call __init__(obj, *args, **kwargs) if obj is an instance of tp (zero-alloc stack fast path!)
 	if core.val_obj_kind(obj_val) == core.GC_INSTANCE then
 		local inst = core.val_as_gc(obj_val) as *core.PyInstance
 		if core.type_issubclass(inst.cls, tp) then
-			local init_fn, has_init = _lookup_dunder(vm, inst.cls, "__init__" as *const u8, 8)
-			if has_init then
-				local bm = _make_bound_method(vm, init_fn, obj_val)
-				if bm == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-				local init_ret = _vm_call_sync(vm, bm, cs)
+			local init_fn, has_init = core.type_lookup_mro(vm, inst.cls, vm.btypes.d_init)
+			local is_noop = has_init and core.val_obj_kind(init_fn) == core.GC_NATIVE and (core.val_as_gc(init_fn) as *core.PyNative).native_id == NAT_NOOP_INIT
+			if has_init and not is_noop then
+				local npos = cs.pos_argc + 1
+				local sbuf: [16]u64
+				local pbuf = &sbuf[0]
+				local heap_p = false
+				if npos > 16 then
+					pbuf = core.raw_alloc(vm, (npos as u64) * 8) as *u64
+					if (pbuf as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+					heap_p = true
+				end
+				pbuf[0] = obj_val
+				if cs.pos_argc > 0 then mem.copy(&pbuf[1] as *u8, cs.pos_args as *const u8, ((cs.pos_argc as u64) * 8) as usize) end
+				local ics: CallSpec
+				ics.pos_args = pbuf; ics.pos_argc = npos
+				ics.kw_names = cs.kw_names; ics.kw_vals = cs.kw_vals; ics.kw_dict = cs.kw_dict; ics.kw_cnt = cs.kw_cnt
+				ics.ret_reg = 0; ics.line = line
+				local init_ret = _vm_call_sync(vm, init_fn, &ics)
+				if heap_p then core.raw_free(vm, pbuf as *u8) end
 				if init_ret == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 				if init_ret ~= core.VAL_NONE then
 					core.gc_root_restore(vm, rm)
 					return core.vm_raise(vm, core.EXC_TYPE, "__init__() should return None" as *const u8, line)
 				end
 			elseif cs.pos_argc > 0 or cs.kw_cnt > 0 or ((cs.kw_dict as u64) ~= 0 and cs.kw_dict.count > 0) then
-				if (not has_new or is_obj_new) and tp.builtin_id == 0 then
+				if (not has_new or is_obj_new) and tp.builtin_id == 0 and not is_noop then
 					core.gc_root_restore(vm, rm)
 					return core.vm_raise(vm, core.EXC_TYPE, "object() takes no arguments" as *const u8, line)
 				end
@@ -3354,6 +3375,15 @@ export function vm_init_builtins(vm: *core.VmState)
 	_reg_unbound(vm, bt.tp_set, "add" as *const u8, 3); _reg_unbound(vm, bt.tp_set, "update" as *const u8, 6)
 	// Core protocol dunders on builtin types (type.__init__, object.__init__, __getitem__, __setitem__, __len__, __iter__)
 	local s_init = core.str_intern(vm, "__init__" as *const u8, 8)
+	local s_new = core.str_intern(vm, "__new__" as *const u8, 7)
+	bt.d_init = s_init
+	bt.d_new = s_new
+	bt.d_add = core.str_intern(vm, "__add__" as *const u8, 7)
+	bt.d_eq = core.str_intern(vm, "__eq__" as *const u8, 6)
+	bt.d_hash = core.str_intern(vm, "__hash__" as *const u8, 8)
+	bt.d_str = core.str_intern(vm, "__str__" as *const u8, 7)
+	bt.d_repr = core.str_intern(vm, "__repr__" as *const u8, 8)
+	bt.d_match_args = core.str_intern(vm, "__match_args__" as *const u8, 14)
 	core.dict_set_str(vm, vm.type_type.dict, s_init, _make_native(vm, s_init, NAT_NOOP_INIT, core.VAL_NONE))
 	core.dict_set_str(vm, vm.type_object.dict, s_init, _make_native(vm, s_init, NAT_NOOP_INIT, core.VAL_NONE))
 	local s_repr = core.str_intern(vm, "__repr__" as *const u8, 8)
@@ -9404,7 +9434,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			local out_v = core.VAL_UNBOUND
 			if core.val_obj_kind(sv) == core.GC_INSTANCE then
 				local inst = core.val_as_gc(sv) as *core.PyInstance
-				local ma, has_ma = _lookup_dunder(vm, inst.cls, "__match_args__" as *const u8, 14)
+				local ma, has_ma = core.type_lookup_mro(vm, inst.cls, vm.btypes.d_match_args)
 				if not has_ma or core.val_obj_kind(ma) ~= core.GC_TUPLE then
 					core.vm_raise(vm, core.EXC_TYPE, "class accepts 0 positional sub-patterns" as *const u8, line)
 					exc_hit = true

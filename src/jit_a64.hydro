@@ -447,6 +447,16 @@ function _emit_binop(e: *A64Emit, pc: u32, op: u32, a: u32, b: u32, c: u32)
 		else _eor_rr(e, 11, 9, 10); _orr_rr(e, 11, 11, 22) end
 		_str64(e, 11, 20, a * 8)
 		j_done = _b_placeholder(e)
+	elseif norm_op == comp.OP_RSHIFT then
+		_sbfx48(e, 11, 9)
+		_sbfx48(e, 12, 10)
+		_cmp_imm(e, 12, 48)
+		j_ovf = _bcond_placeholder(e, CC_HS); has_ovf = true
+		_emit(e, 0x9AC02800 | (12 << 16) | (11 << 5) | 13) // asrv x13, x11, x12
+		_ubfx48(e, 13, 13)
+		_orr_rr(e, 13, 13, 22)
+		_str64(e, 13, 20, a * 8)
+		j_done = _b_placeholder(e)
 	else
 		j_ovf = _b_placeholder(e); has_ovf = true
 	end

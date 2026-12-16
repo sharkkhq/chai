@@ -13,24 +13,26 @@ Chai synthesizes the strongest architectural ideas from [Espresso](../espresso) 
 - **Dual-Arch W^X Tier-1.5 Method + OSR JIT (`src/jit_a64.hydro` + `src/jit_x64.hydro` + `chai/jit_rt.asm`)** — AArch64 & x86-64 (SysV/Darwin/Win64) native machine code on a bounded 2 MiB W^X slab (`std/os/vm.asm`), OSR at loop backedges, inline `i48`/`f64` math & comparisons, inline `range`/`list` iteration, validated global slot caching, **inline `AttrIC` shape-guarded attribute loads & stores**, direct native self-recursion with logical depth tracking, and O(N log N) bottom-up stable merge sort.
 - **58+ Native & Frozen Standard Library Modules + PEP 405 `venv`** — native Sapphire zero-libc `zlib`/`gzip`/`bz2`/`zipfile` (`std/compress/`), `hashlib` (SHA-256/384/512 + BLAKE2b), `unicodedata` (Unicode 16.0.0 via `std/unicode.asm`), `math` (`std/math_f64.asm`), `json`, `struct`, `random`, `time`, `gc`, `weakref`, `_chai_cbc`, cross-OS `os`/`os.path`/`pathlib`/`shutil`/`tempfile`/`secrets`/`subprocess`/`socket`/`http.client`/`urllib.request`/`threading`/`ctypes`, plus `venv` (`chai -m venv <dir>`), `site` (`.pth`), `importlib.metadata`, `builtins`, `types`, `inspect`, `traceback`, `posixpath`, `warnings`, `binascii`, `stat`, `itertools`, `functools`, `collections`, `heapq`, `bisect`, `operator`, `base64`, `copy`, `string`, `io`, `contextlib`, `asyncio`, `statistics`, `fractions`, `re`, `dataclasses`, `enum`, `abc`, `typing`, `csv`, `textwrap`, `fnmatch`, `pprint`, `argparse`, `datetime`, `unittest`. Runs unmodified upstream CPython 3.12 stdlib `.py` modules (`colorsys`, `bisect`, `heapq`, `fnmatch`, `textwrap`, `difflib`, `shlex`, `quopri`, `keyword`, `operator`, `stat`, `genericpath`).
 
+- **Real-World Python Ecosystem Compatibility** — executes unmodified upstream PyPI packages directly (`jinja2`, `markupsafe`, `PyYAML`, `packaging`, `jsonpointer`, `jsonpatch`, `iniparse`, `configobj`, `distro`, `ninja_syntax`, `idna`), 47+ unmodified upstream CPython 3.12 stdlib `.py` modules, `ctypes` against system shared libraries (`libm.so.6`, `libz.so.1`, `libsqlite3.so.0`), and unmodified CPython 3.12 Stable ABI (`.abi3.so`) C-extensions.
+
 ---
 
 ## Benchmarks vs CPython 3.12
 
-Measured on Linux AArch64 (`./build/chai_a64`, **736 KiB** standalone zero-libc binary) against host `/usr/bin/python3` (Python 3.12.16) using our freestanding `bench/measure.asm` wrapper for true kernel peak RSS (`wait4` `ru_maxrss`) and `CLOCK_MONOTONIC` timing. Every workload is verified byte-for-byte against CPython stdout.
+Measured on Linux AArch64 (`./build/chai_a64`, **800 KiB** standalone zero-libc binary) against host `/usr/bin/python3` (Python 3.12.16) using our freestanding `bench/measure.asm` wrapper for true kernel peak RSS (`wait4` `ru_maxrss`) and `CLOCK_MONOTONIC` timing. Every workload is verified byte-for-byte against CPython stdout.
 
 | Workload | Chai (ms) | CPython 3.12 (ms) | Speed Ratio | Chai RSS (KiB) | CPython RSS (KiB) | RSS Ratio |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `01_startup` | **0.76** | 9.27 | **0.08× (12.2× faster)** | **768** | 7,952 | **0.10× (10.4× less)** |
-| `02_int_loop` | **12.62** | 51.20 | **0.25× (4.1× faster)** | **768** | 7,952 | **0.10× (10.4× less)** |
-| `03_fib28` | **11.79** | 40.88 | **0.29× (3.5× faster)** | **768** | 7,952 | **0.10× (10.4× less)** |
-| `04_list_dict` | **7.63** | 13.47 | **0.57× (1.8× faster)** | **1,664** | 8,460 | **0.20× (5.1× less)** |
-| `05_strings_comp` | 31.69 | 12.60 | 2.52× | **1,664** | 8,208 | **0.20× (4.9× less)** |
-| `06_closures` | **16.36** | 16.15 | **1.01× (parity)** | **1,664** | 8,080 | **0.21× (4.9× less)** |
-| `07_bigint_crypto` | 41.76 | 16.42 | 2.54× | **1,664** | 8,208 | **0.20× (4.9× less)** |
-| `08_sets_fstrings` | 50.54 | 17.11 | 2.95× | **1,664** | 8,332 | **0.20× (5.0× less)** |
-| `09_oop_shapes` | 39.08 | 16.23 | 2.41× | **1,664** | 8,336 | **0.20× (5.0× less)** |
-| `10_generators_json_hash` | **5.32** | 18.38 | **0.29× (3.5× faster)** | **1,536** | 13,240 | **0.12× (8.6× less)** |
+| `01_startup` | **0.90** | 8.91 | **0.10× (9.9× faster)** | **896** | 7,952 | **0.11× (8.9× less)** |
+| `02_int_loop` | **5.30** | 55.05 | **0.10× (10.4× faster)** | **896** | 7,952 | **0.11× (8.9× less)** |
+| `03_fib28` | **11.89** | 43.97 | **0.27× (3.7× faster)** | **896** | 7,948 | **0.11× (8.9× less)** |
+| `04_list_dict` | **8.37** | 13.15 | **0.64× (1.6× faster)** | **1,792** | 8,460 | **0.21× (4.7× less)** |
+| `05_strings_comp` | 33.33 | 14.42 | 2.31× | **1,792** | 8,204 | **0.22× (4.6× less)** |
+| `06_closures` | **18.25** | 17.85 | **1.02× (parity)** | **1,792** | 8,080 | **0.22× (4.5× less)** |
+| `07_bigint_crypto` | **22.58** | 17.09 | **1.32×** | **1,792** | 8,204 | **0.22× (4.6× less)** |
+| `08_sets_fstrings` | 44.97 | 16.48 | 2.73× | **1,792** | 8,336 | **0.21× (4.7× less)** |
+| `09_oop_shapes` | **28.59** | 17.37 | **1.65×** | **1,792** | 8,332 | **0.22× (4.7× less)** |
+| `10_generators_json_hash` | **5.08** | 18.22 | **0.28× (3.6× faster)** | **1,792** | 13,240 | **0.14× (7.4× less)** |
 
 ---
 
