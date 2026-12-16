@@ -40,6 +40,7 @@ import "chai/cbc.asm" as cbc
 import "chai/vm.asm" as vm
 import "chai/stdlib.asm" as stdlib
 import "chai/jit_a64.asm" as jita64
+import "chai/jit_x64.asm" as jitx64
 
 CHAI_VM_SIZE            = 768
 CHAI_STATUS_OK          = 0
@@ -66,6 +67,13 @@ alias chai_set_jit_hooks    = core.core_set_jit_hooks
 alias chai_raw_alloc        = core.raw_alloc
 alias chai_gc_collect       = core.gc_collect
 
+contract _chai_bind_jit
+	inputs    abi.arg0
+	outputs   none
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+
 contract chai_init
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0
@@ -86,6 +94,28 @@ region rodata
 end
 
 region text
+
+align 4
+_chai_bind_jit:
+if_arch aarch64
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1
+		frame save abi.lr, align 16
+			addr @a1, jita64.jit_compile_a64
+			invoke core.core_set_jit_compiler
+		end
+		ret
+	end
+elseif_arch x86
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1
+		frame save abi.lr, align 16
+			addr @a1, jitx64.jit_compile_x64
+			invoke core.core_set_jit_compiler
+		end
+		ret
+	end
+end
 
 align 4
 chai_init:
@@ -157,19 +187,19 @@ chai_init:
 			a1 = 11
 			addr @a2, vm.vm_jit_list_append
 			invoke core.core_set_jit_helper
-			invoke jrt.jit_arch_id
-			if r0 == 1 then
-				a0 := vm_p
-				addr @a1, jita64.jit_compile_a64
-				invoke core.core_set_jit_compiler
-			end
+			a0 := vm_p
+			invoke _chai_bind_jit
 			r0 = 0
 		.done:
 		end
 		ret
 	end
 
-	emit jita64.text
+	if_arch aarch64
+		emit jita64.text
+	elseif_arch x86
+		emit jitx64.text
+	end
 	emit jrt.text
 	emit stdlib.text
 	emit vm.text

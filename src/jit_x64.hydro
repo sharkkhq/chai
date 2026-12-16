@@ -1,0 +1,1231 @@
+// src/jit_x64.hydro — x86-64 Tier-1 Method + OSR Native JIT Compiler
+// Supports sysv_x64, darwin_x64, and win64_x64 (via jit_rt.jit_abi_is_win64()).
+// Zero hardcoded struct offsets: uses Hydro offsetof(T, field) for all runtime accesses.
+//
+// Entry ABI (called by jit_rt.jit_invoke):
+//   SysV/Darwin: rdi=vm, rsi=base_ptr, rdx=consts_ptr, rcx=entry_pc
+//   Win64:       rcx=vm, rdx=base_ptr, r8=consts_ptr,  r9=entry_pc
+// Returns:
+//   rax = 0  -> normal OP_RETURN, rdx = return value
+//   rax > 0  -> deopt at bytecode PC = (rax - 1)
+//   rax = -1 -> exception active on vm.cur_exc / vm.status
+//
+// Pinned callee-saved registers:
+//   rbx = vm (*VmState)
+//   r12 = base_ptr (&vm.stack[base])
+//   r13 = consts_ptr (co.consts)
+//   r14 = TAG_SMALLINT (0xFFFA_0000_0000_0000)
+//   r15 = TAG_BASE     (0xFFF9_0000_0000_0000 == VAL_NONE)
+// Frame slots (below rbp, 16-byte aligned):
+//   [rbp - 48] = globals_ptr
+//   [rbp - 56] = stack_limit_ptr
+//   [rbp - 64] = rec_depth
+//   [rbp - 72] = jit_helpers_ptr
+//   [rbp - 80] = saved_base_byte_off (across helper calls)
+
+module_version 1, 0, 0
+
+import "chai/core.asm" as core
+import "chai/comp.asm" as comp
+import "chai/jit_rt.asm" as jrt
+import "std/mem.asm" as mem
+
+const JIT_SLAB_BYTES: u64 = 2097152
+
+// x86-64 register numbers
+const X_RAX: u32 = 0
+const X_RCX: u32 = 1
+const X_RDX: u32 = 2
+const X_RBX: u32 = 3
+const X_RSP: u32 = 4
+const X_RBP: u32 = 5
+const X_RSI: u32 = 6
+const X_RDI: u32 = 7
+const X_R8:  u32 = 8
+const X_R9:  u32 = 9
+const X_R10: u32 = 10
+const X_R11: u32 = 11
+const X_R12: u32 = 12
+const X_R13: u32 = 13
+const X_R14: u32 = 14
+const X_R15: u32 = 15
+
+// x86-64 Jcc condition codes (for 0F 8x rel32 and 0F 9x SETcc)
+const CC_O:  u32 = 0x0
+const CC_B:  u32 = 0x2 // unsigned <
+const CC_AE: u32 = 0x3 // unsigned >=
+const CC_E:  u32 = 0x4 // ==
+const CC_NE: u32 = 0x5 // !=
+const CC_BE: u32 = 0x6 // unsigned <=
+const CC_A:  u32 = 0x7 // unsigned >
+const CC_P:  u32 = 0xA // parity (NaN after ucomisd)
+const CC_L:  u32 = 0xC // signed <
+const CC_GE: u32 = 0xD // signed >=
+const CC_LE: u32 = 0xE // signed <=
+const CC_G:  u32 = 0xF // signed >
+
+struct X64Patch
+	disp_off:  u32 // byte offset of rel32 displacement
+	target_pc: u32 // bytecode PC, or special sentinel
+end
+
+struct X64Emit
+	vm:           *core.VmState
+	co:           *core.PyCode
+	buf:          *u8
+	len:          u32
+	cap:          u32
+	pc_off:       *u32
+	patches:      *X64Patch
+	patch_len:    u32
+	patch_cap:    u32
+	epilogue_off: u32
+	inner_ret:    u32
+	exc_ret:      u32
+	self_fast:    u32
+	can_self_rec: u32
+	is_win64:     u32
+	nregs:        u32
+	err:          u32
+end
+
+region text
+
+function _b(e: *X64Emit, v: u8)
+	if e.err ~= 0 then return end
+	if e.len >= e.cap then
+		local nc = e.cap * 2
+		if nc < 512 then nc = 512 end
+		local nb = core.raw_alloc(e.vm, nc as u64)
+		if (nb as u64) == 0 then e.err = 1; return end
+		if e.len > 0 then
+			mem.copy(nb, e.buf as *const u8, e.len as usize)
+			core.raw_free(e.vm, e.buf)
+		end
+		e.buf = nb; e.cap = nc
+	end
+	e.buf[e.len as u64] = v
+	e.len += 1
+end
+
+function _u32(e: *X64Emit, v: u32)
+	_b(e, (v & 0xFF) as u8)
+	_b(e, ((v >> 8) & 0xFF) as u8)
+	_b(e, ((v >> 16) & 0xFF) as u8)
+	_b(e, ((v >> 24) & 0xFF) as u8)
+end
+
+function _u64(e: *X64Emit, v: u64)
+	_u32(e, (v & 0xFFFFFFFF) as u32)
+	_u32(e, ((v >> 32) & 0xFFFFFFFF) as u32)
+end
+
+function _patch_rel32_here(e: *X64Emit, disp_off: u32)
+	local rel = ((e.len as i32) - ((disp_off + 4) as i32)) as u32
+	e.buf[disp_off as u64]     = (rel & 0xFF) as u8
+	e.buf[(disp_off + 1) as u64] = ((rel >> 8) & 0xFF) as u8
+	e.buf[(disp_off + 2) as u64] = ((rel >> 16) & 0xFF) as u8
+	e.buf[(disp_off + 3) as u64] = ((rel >> 24) & 0xFF) as u8
+end
+
+function _add_patch(e: *X64Emit, disp_off: u32, target_pc: u32)
+	if e.err ~= 0 then return end
+	if e.patch_len >= e.patch_cap then
+		local nc = e.patch_cap * 2
+		if nc < 64 then nc = 64 end
+		local nb = core.raw_alloc(e.vm, (nc as u64) * (sizeof(X64Patch) as u64)) as *X64Patch
+		if (nb as u64) == 0 then e.err = 1; return end
+		if e.patch_len > 0 then
+			mem.copy(nb as *u8, e.patches as *const u8, ((e.patch_len as u64) * (sizeof(X64Patch) as u64)) as usize)
+			core.raw_free(e.vm, e.patches as *u8)
+		end
+		e.patches = nb; e.patch_cap = nc
+	end
+	e.patches[e.patch_len as u64].disp_off = disp_off
+	e.patches[e.patch_len as u64].target_pc = target_pc
+	e.patch_len += 1
+end
+
+function _rex(e: *X64Emit, w: u32, reg: u32, idx: u32, rm: u32)
+	local v: u32 = 0x40 | ((w & 1) << 3) | (((reg >> 3) & 1) << 2) | (((idx >> 3) & 1) << 1) | ((rm >> 3) & 1)
+	_b(e, v as u8)
+end
+
+// ModRM + SIB for [base + disp32] (always handles X_RSP/X_R12 and X_RBP/X_R13 safely!)
+function _modrm_disp(e: *X64Emit, reg: u32, base: u32, disp: i32)
+	local r = reg & 7
+	local b = base & 7
+	if disp == 0 and b ~= 5 then
+		_b(e, ((r << 3) | b) as u8)
+		if b == 4 then _b(e, 0x24) end
+	elseif disp >= -128 and disp <= 127 then
+		_b(e, (0x40 | (r << 3) | b) as u8)
+		if b == 4 then _b(e, 0x24) end
+		_b(e, (disp & 0xFF) as u8)
+	else
+		_b(e, (0x80 | (r << 3) | b) as u8)
+		if b == 4 then _b(e, 0x24) end
+		_u32(e, disp as u32)
+	end
+end
+
+function _push(e: *X64Emit, r: u32)
+	if r >= 8 then _b(e, 0x41) end
+	_b(e, (0x50 + (r & 7)) as u8)
+end
+
+function _pop(e: *X64Emit, r: u32)
+	if r >= 8 then _b(e, 0x41) end
+	_b(e, (0x58 + (r & 7)) as u8)
+end
+
+function _mov_rr(e: *X64Emit, dst: u32, src: u32)
+	_rex(e, 1, src, 0, dst)
+	_b(e, 0x89)
+	_b(e, (0xC0 | ((src & 7) << 3) | (dst & 7)) as u8)
+end
+
+function _mov_imm64(e: *X64Emit, dst: u32, v: u64)
+	_rex(e, 1, 0, 0, dst)
+	_b(e, (0xB8 + (dst & 7)) as u8)
+	_u64(e, v)
+end
+
+function _mov_imm32(e: *X64Emit, dst: u32, v: u32)
+	if dst >= 8 then _b(e, 0x41) end
+	_b(e, (0xB8 + (dst & 7)) as u8)
+	_u32(e, v)
+end
+
+function _ldr64(e: *X64Emit, dst: u32, base: u32, disp: i32)
+	_rex(e, 1, dst, 0, base)
+	_b(e, 0x8B)
+	_modrm_disp(e, dst, base, disp)
+end
+
+function _str64(e: *X64Emit, src: u32, base: u32, disp: i32)
+	_rex(e, 1, src, 0, base)
+	_b(e, 0x89)
+	_modrm_disp(e, src, base, disp)
+end
+
+function _ldr32z(e: *X64Emit, dst: u32, base: u32, disp: i32)
+	if dst >= 8 or base >= 8 then _rex(e, 0, dst, 0, base) end
+	_b(e, 0x8B)
+	_modrm_disp(e, dst, base, disp)
+end
+
+function _str32(e: *X64Emit, src: u32, base: u32, disp: i32)
+	if src >= 8 or base >= 8 then _rex(e, 0, src, 0, base) end
+	_b(e, 0x89)
+	_modrm_disp(e, src, base, disp)
+end
+
+function _ldrbz(e: *X64Emit, dst: u32, base: u32, disp: i32)
+	if dst >= 8 or base >= 8 then _rex(e, 0, dst, 0, base) end
+	_b(e, 0x0F); _b(e, 0xB6)
+	_modrm_disp(e, dst, base, disp)
+end
+
+// MOV dst, [base + idx*8] (idx must not be X_RSP)
+function _ldr64_idx8(e: *X64Emit, dst: u32, base: u32, idx: u32)
+	_rex(e, 1, dst, idx, base)
+	_b(e, 0x8B)
+	if (base & 7) == 5 then
+		_b(e, (0x44 | ((dst & 7) << 3)) as u8)
+		_b(e, (0xC0 | ((idx & 7) << 3) | (base & 7)) as u8)
+		_b(e, 0)
+	else
+		_b(e, (0x04 | ((dst & 7) << 3)) as u8)
+		_b(e, (0xC0 | ((idx & 7) << 3) | (base & 7)) as u8)
+	end
+end
+
+// MOV [base + idx*8], src
+function _str64_idx8(e: *X64Emit, src: u32, base: u32, idx: u32)
+	_rex(e, 1, src, idx, base)
+	_b(e, 0x89)
+	if (base & 7) == 5 then
+		_b(e, (0x44 | ((src & 7) << 3)) as u8)
+		_b(e, (0xC0 | ((idx & 7) << 3) | (base & 7)) as u8)
+		_b(e, 0)
+	else
+		_b(e, (0x04 | ((src & 7) << 3)) as u8)
+		_b(e, (0xC0 | ((idx & 7) << 3) | (base & 7)) as u8)
+	end
+end
+
+function _lea_disp(e: *X64Emit, dst: u32, base: u32, disp: i32)
+	_rex(e, 1, dst, 0, base)
+	_b(e, 0x8D)
+	_modrm_disp(e, dst, base, disp)
+end
+
+function _alu_rr(e: *X64Emit, opc: u8, dst: u32, src: u32)
+	_rex(e, 1, src, 0, dst)
+	_b(e, opc)
+	_b(e, (0xC0 | ((src & 7) << 3) | (dst & 7)) as u8)
+end
+
+function _add_rr(e: *X64Emit, dst: u32, src: u32) _alu_rr(e, 0x01, dst, src) end
+function _sub_rr(e: *X64Emit, dst: u32, src: u32) _alu_rr(e, 0x29, dst, src) end
+function _and_rr(e: *X64Emit, dst: u32, src: u32) _alu_rr(e, 0x21, dst, src) end
+function _or_rr(e: *X64Emit, dst: u32, src: u32)  _alu_rr(e, 0x09, dst, src) end
+function _xor_rr(e: *X64Emit, dst: u32, src: u32) _alu_rr(e, 0x31, dst, src) end
+function _cmp_rr(e: *X64Emit, a: u32, b: u32)     _alu_rr(e, 0x39, a, b) end
+
+function _alu_imm(e: *X64Emit, ext: u32, dst: u32, imm: i32)
+	_rex(e, 1, 0, 0, dst)
+	if imm >= -128 and imm <= 127 then
+		_b(e, 0x83)
+		_b(e, (0xC0 | ((ext & 7) << 3) | (dst & 7)) as u8)
+		_b(e, (imm & 0xFF) as u8)
+	else
+		_b(e, 0x81)
+		_b(e, (0xC0 | ((ext & 7) << 3) | (dst & 7)) as u8)
+		_u32(e, imm as u32)
+	end
+end
+
+function _add_imm(e: *X64Emit, dst: u32, imm: i32) _alu_imm(e, 0, dst, imm) end
+function _sub_imm(e: *X64Emit, dst: u32, imm: i32) _alu_imm(e, 5, dst, imm) end
+function _cmp_imm(e: *X64Emit, dst: u32, imm: i32) _alu_imm(e, 7, dst, imm) end
+
+function _shift_imm(e: *X64Emit, ext: u32, dst: u32, imm: u8)
+	_rex(e, 1, 0, 0, dst)
+	_b(e, 0xC1)
+	_b(e, (0xC0 | ((ext & 7) << 3) | (dst & 7)) as u8)
+	_b(e, imm)
+end
+
+function _shl_imm(e: *X64Emit, dst: u32, imm: u8) _shift_imm(e, 4, dst, imm) end
+function _shr_imm(e: *X64Emit, dst: u32, imm: u8) _shift_imm(e, 5, dst, imm) end
+function _sar_imm(e: *X64Emit, dst: u32, imm: u8) _shift_imm(e, 7, dst, imm) end
+
+function _imul_rr(e: *X64Emit, dst: u32, src: u32)
+	_rex(e, 1, dst, 0, src)
+	_b(e, 0x0F); _b(e, 0xAF)
+	_b(e, (0xC0 | ((dst & 7) << 3) | (src & 7)) as u8)
+end
+
+function _neg_r(e: *X64Emit, dst: u32)
+	_rex(e, 1, 0, 0, dst)
+	_b(e, 0xF7)
+	_b(e, (0xD8 | (dst & 7)) as u8)
+end
+
+function _test_rr(e: *X64Emit, a: u32, b: u32)
+	_rex(e, 1, b, 0, a)
+	_b(e, 0x85)
+	_b(e, (0xC0 | ((b & 7) << 3) | (a & 7)) as u8)
+end
+
+// SETcc al (clears upper bits via xor eax, eax before)
+function _setcc_rax(e: *X64Emit, cc: u32)
+	_b(e, 0x0F); _b(e, (0x90 | (cc & 15)) as u8); _b(e, 0xC0) // setcc al
+	_b(e, 0x0F); _b(e, 0xB6); _b(e, 0xC0)                     // movzx eax, al
+end
+
+function _jmp_ph(e: *X64Emit): u32
+	_b(e, 0xE9)
+	local off = e.len
+	_u32(e, 0)
+	return off
+end
+
+function _jcc_ph(e: *X64Emit, cc: u32): u32
+	_b(e, 0x0F); _b(e, (0x80 | (cc & 15)) as u8)
+	local off = e.len
+	_u32(e, 0)
+	return off
+end
+
+function _call_r(e: *X64Emit, r: u32)
+	if r >= 8 then _b(e, 0x41) end
+	_b(e, 0xFF); _b(e, (0xD0 | (r & 7)) as u8)
+end
+
+// SSE2 helpers (xmm0, xmm1)
+function _movq_xmm_r(e: *X64Emit, xmm: u32, r: u32)
+	_b(e, 0x66); _rex(e, 1, xmm, 0, r); _b(e, 0x0F); _b(e, 0x6E)
+	_b(e, (0xC0 | ((xmm & 7) << 3) | (r & 7)) as u8)
+end
+
+function _movq_r_xmm(e: *X64Emit, r: u32, xmm: u32)
+	_b(e, 0x66); _rex(e, 1, xmm, 0, r); _b(e, 0x0F); _b(e, 0x7E)
+	_b(e, (0xC0 | ((xmm & 7) << 3) | (r & 7)) as u8)
+end
+
+function _sd_op(e: *X64Emit, opc: u8) // xmm0 = xmm0 op xmm1
+	_b(e, 0xF2); _b(e, 0x0F); _b(e, opc); _b(e, 0xC1)
+end
+
+function _ucomisd_01(e: *X64Emit) // ucomisd xmm0, xmm1
+	_b(e, 0x66); _b(e, 0x0F); _b(e, 0x2E); _b(e, 0xC1)
+end
+
+// Helper invocation: expects args in (X_RDI, X_RSI, X_RDX, X_RCX) = SysV convention; adapts on Win64.
+// Re-bases X_R12 and [rbp - 56] afterwards so vm.stack reallocation inside helpers is 100% safe!
+function _call_helper(e: *X64Emit, field_off: i32)
+	// Save byte offset (r12 - vm.stack) into [rbp - 80]
+	_ldr64(e, X_R10, X_RBX, offsetof(core.VmState, stack) as i32)
+	_mov_rr(e, X_R11, X_R12)
+	_sub_rr(e, X_R11, X_R10)
+	_str64(e, X_R11, X_RBP, -80)
+	_ldr64(e, X_R10, X_RBP, -72) // jit_helpers
+	_ldr64(e, X_R10, X_R10, field_off)
+	if e.is_win64 ~= 0 then
+		// Move (X_RDI, X_RSI, X_RDX, X_RCX) -> (X_RCX, X_RDX, X_R8, X_R9)
+		_mov_rr(e, X_R9, X_RCX)
+		_mov_rr(e, X_R8, X_RDX)
+		_mov_rr(e, X_RDX, X_RSI)
+		_mov_rr(e, X_RCX, X_RDI)
+		_sub_imm(e, X_RSP, 32)
+		_call_r(e, X_R10)
+		_add_imm(e, X_RSP, 32)
+	else
+		_call_r(e, X_R10)
+	end
+	// Re-base X_R12 and [rbp - 56] (stack_limit)
+	_ldr64(e, X_R10, X_RBX, offsetof(core.VmState, stack) as i32)
+	_ldr64(e, X_R11, X_RBP, -80)
+	_lea_disp(e, X_R12, X_R10, 0)
+	_add_rr(e, X_R12, X_R11)
+	_ldr32z(e, X_R11, X_RBX, offsetof(core.VmState, stack_cap) as i32)
+	_sub_imm(e, X_R11, (e.nregs + 4) as i32)
+	_shl_imm(e, X_R11, 3)
+	_add_rr(e, X_R10, X_R11)
+	_str64(e, X_R10, X_RBP, -56)
+end
+
+// Check X_RAX == VAL_EXC (r15 + 6) -> jump to exc_ret
+function _emit_check_exc(e: *X64Emit)
+	_lea_disp(e, X_R10, X_R15, 6)
+	_cmp_rr(e, X_RAX, X_R10)
+	local j = _jcc_ph(e, CC_E)
+	_add_patch(e, j, 0xFFFFFFFE)
+end
+
+// ---- Opcode Emitters ----
+
+function _emit_binop(e: *X64Emit, op: u32, a: u32, b: u32, c: u32)
+	local norm_op = op
+	if norm_op >= comp.OP_INPLACE_ADD and norm_op <= comp.OP_INPLACE_OR then
+		norm_op = (norm_op - comp.OP_INPLACE_ADD) + comp.OP_ADD
+	end
+	_ldr64(e, X_RAX, X_R12, (b * 8) as i32)
+	_ldr64(e, X_RCX, X_R12, (c * 8) as i32)
+
+	// Check both i48: ((rax ^ r14) | (rcx ^ r14)) >> 48 == 0
+	_mov_rr(e, X_R8, X_RAX); _xor_rr(e, X_R8, X_R14)
+	_mov_rr(e, X_R9, X_RCX); _xor_rr(e, X_R9, X_R14)
+	_or_rr(e, X_R8, X_R9)
+	_shr_imm(e, X_R8, 48)
+	_test_rr(e, X_R8, X_R8)
+	local j_not_int = _jcc_ph(e, CC_NE)
+
+	local j_ovf: u32 = 0
+	local has_ovf = false
+	local j_done: u32 = 0
+
+	if norm_op == comp.OP_ADD or norm_op == comp.OP_SUB then
+		_mov_rr(e, X_R8, X_RAX); _shl_imm(e, X_R8, 16)
+		_mov_rr(e, X_R9, X_RCX); _shl_imm(e, X_R9, 16)
+		if norm_op == comp.OP_ADD then _add_rr(e, X_R8, X_R9) else _sub_rr(e, X_R8, X_R9) end
+		j_ovf = _jcc_ph(e, CC_O); has_ovf = true
+		_shr_imm(e, X_R8, 16)
+		_or_rr(e, X_R8, X_R14)
+		_str64(e, X_R8, X_R12, (a * 8) as i32)
+		j_done = _jmp_ph(e)
+	elseif norm_op == comp.OP_MUL then
+		// Sign-extend 48->64 into X_R8, X_R9; use X_RAX:X_RDX = imul r9 (checks 128-bit & 48-bit overflow!)
+		_mov_rr(e, X_RAX, X_RAX); _shl_imm(e, X_RAX, 16); _sar_imm(e, X_RAX, 16)
+		_mov_rr(e, X_R9, X_RCX);  _shl_imm(e, X_R9, 16);  _sar_imm(e, X_R9, 16)
+		// IMUL r9 (signed 128-bit X_RDX:X_RAX = X_RAX * X_R9) -> 49 F7 E9
+		_rex(e, 1, 0, 0, X_R9); _b(e, 0xF7); _b(e, (0xE8 | (X_R9 & 7)) as u8)
+		local jo1 = _jcc_ph(e, CC_O)
+		_mov_rr(e, X_R8, X_RAX); _shl_imm(e, X_R8, 16); _sar_imm(e, X_R8, 16)
+		_cmp_rr(e, X_R8, X_RAX)
+		j_ovf = _jcc_ph(e, CC_NE); has_ovf = true
+		_shl_imm(e, X_RAX, 16); _shr_imm(e, X_RAX, 16); _or_rr(e, X_RAX, X_R14)
+		_str64(e, X_RAX, X_R12, (a * 8) as i32)
+		j_done = _jmp_ph(e)
+		_patch_rel32_here(e, jo1)
+	elseif norm_op == comp.OP_FLOORDIV or norm_op == comp.OP_MOD then
+		_shl_imm(e, X_RAX, 16); _sar_imm(e, X_RAX, 16)
+		_shl_imm(e, X_RCX, 16); _sar_imm(e, X_RCX, 16)
+		_cmp_imm(e, X_RAX, 0)
+		local jo1 = _jcc_ph(e, CC_L)
+		_cmp_imm(e, X_RCX, 0)
+		j_ovf = _jcc_ph(e, CC_LE); has_ovf = true
+		// CQO (48 99); IDIV X_RCX (48 F7 F9)
+		_b(e, 0x48); _b(e, 0x99)
+		_b(e, 0x48); _b(e, 0xF7); _b(e, 0xF9)
+		local res_r = X_RAX
+		if norm_op == comp.OP_MOD then res_r = X_RDX end
+		_shl_imm(e, res_r, 16); _shr_imm(e, res_r, 16); _or_rr(e, res_r, X_R14)
+		_str64(e, res_r, X_R12, (a * 8) as i32)
+		j_done = _jmp_ph(e)
+		_patch_rel32_here(e, jo1)
+	elseif norm_op == comp.OP_BITAND or norm_op == comp.OP_BITOR or norm_op == comp.OP_BITXOR then
+		if norm_op == comp.OP_BITAND then _and_rr(e, X_RAX, X_RCX)
+		elseif norm_op == comp.OP_BITOR then _or_rr(e, X_RAX, X_RCX)
+		else _xor_rr(e, X_RAX, X_RCX); _or_rr(e, X_RAX, X_R14) end
+		_str64(e, X_RAX, X_R12, (a * 8) as i32)
+		j_done = _jmp_ph(e)
+	else
+		j_ovf = _jmp_ph(e); has_ovf = true
+	end
+
+	// Try inline f64 fast path for ADD / SUB / MUL / TRUEDIV
+	_patch_rel32_here(e, j_not_int)
+	if norm_op == comp.OP_ADD or norm_op == comp.OP_SUB or norm_op == comp.OP_MUL or norm_op == comp.OP_TRUEDIV then
+		_cmp_rr(e, X_RAX, X_R15)
+		local jf1 = _jcc_ph(e, CC_AE)
+		_cmp_rr(e, X_RCX, X_R15)
+		local jf2 = _jcc_ph(e, CC_AE)
+		_movq_xmm_r(e, 0, X_RAX)
+		_movq_xmm_r(e, 1, X_RCX)
+		local jdiv0: u32 = 0
+		if norm_op == comp.OP_TRUEDIV then
+			// Check xmm1 == 0.0 -> pxor xmm2,xmm2; ucomisd xmm1, xmm2; je slow
+			_b(e, 0x66); _b(e, 0x0F); _b(e, 0xEF); _b(e, 0xD2) // pxor xmm2, xmm2
+			_b(e, 0x66); _b(e, 0x0F); _b(e, 0x2E); _b(e, 0xCA) // ucomisd xmm1, xmm2
+			jdiv0 = _jcc_ph(e, CC_E)
+			_sd_op(e, 0x5E) // divsd
+		elseif norm_op == comp.OP_ADD then _sd_op(e, 0x58) // addsd
+		elseif norm_op == comp.OP_SUB then _sd_op(e, 0x5C) // subsd
+		else _sd_op(e, 0x59) end // mulsd
+		// NaN check: ucomisd xmm0, xmm0; jp slow
+		_b(e, 0x66); _b(e, 0x0F); _b(e, 0x2E); _b(e, 0xC0)
+		local jnan = _jcc_ph(e, CC_P)
+		_movq_r_xmm(e, X_RAX, 0)
+		_str64(e, X_RAX, X_R12, (a * 8) as i32)
+		local jfdone = _jmp_ph(e)
+		_patch_rel32_here(e, jf1)
+		_patch_rel32_here(e, jf2)
+		if norm_op == comp.OP_TRUEDIV then _patch_rel32_here(e, jdiv0) end
+		_patch_rel32_here(e, jnan)
+		if has_ovf then _patch_rel32_here(e, j_ovf) end
+		_mov_rr(e, X_RDI, X_RBX)
+		_mov_imm32(e, X_RSI, op)
+		_ldr64(e, X_RDX, X_R12, (b * 8) as i32)
+		_ldr64(e, X_RCX, X_R12, (c * 8) as i32)
+		_call_helper(e, offsetof(core.JitHelpers, binop) as i32)
+		_emit_check_exc(e)
+		_str64(e, X_RAX, X_R12, (a * 8) as i32)
+		if j_done ~= 0 then _patch_rel32_here(e, j_done) end
+		_patch_rel32_here(e, jfdone)
+		return
+	end
+
+	if has_ovf then _patch_rel32_here(e, j_ovf) end
+	_mov_rr(e, X_RDI, X_RBX)
+	_mov_imm32(e, X_RSI, op)
+	_ldr64(e, X_RDX, X_R12, (b * 8) as i32)
+	_ldr64(e, X_RCX, X_R12, (c * 8) as i32)
+	_call_helper(e, offsetof(core.JitHelpers, binop) as i32)
+	_emit_check_exc(e)
+	_str64(e, X_RAX, X_R12, (a * 8) as i32)
+	if j_done ~= 0 then _patch_rel32_here(e, j_done) end
+end
+
+function _emit_cmp(e: *X64Emit, op: u32, a: u32, b: u32, c: u32)
+	_ldr64(e, X_R8, X_R12, (b * 8) as i32)
+	_ldr64(e, X_R9, X_R12, (c * 8) as i32)
+	if op == comp.OP_CMP_IS or op == comp.OP_CMP_IS_NOT then
+		_cmp_rr(e, X_R8, X_R9)
+		local cc = CC_E
+		if op == comp.OP_CMP_IS_NOT then cc = CC_NE end
+		_setcc_rax(e, cc)
+		_lea_disp(e, X_R10, X_R15, 2)
+		_or_rr(e, X_RAX, X_R10)
+		_str64(e, X_RAX, X_R12, (a * 8) as i32)
+		return
+	end
+	if op == comp.OP_CMP_IN or op == comp.OP_CMP_NOT_IN then
+		_mov_rr(e, X_RDI, X_RBX); _mov_imm32(e, X_RSI, op); _mov_rr(e, X_RDX, X_R8); _mov_rr(e, X_RCX, X_R9)
+		_call_helper(e, offsetof(core.JitHelpers, cmp) as i32)
+		_emit_check_exc(e)
+		_str64(e, X_RAX, X_R12, (a * 8) as i32)
+		return
+	end
+	// Fast i48 compare
+	_mov_rr(e, X_RAX, X_R8); _xor_rr(e, X_RAX, X_R14)
+	_mov_rr(e, X_RCX, X_R9); _xor_rr(e, X_RCX, X_R14)
+	_or_rr(e, X_RAX, X_RCX)
+	_shr_imm(e, X_RAX, 48)
+	_test_rr(e, X_RAX, X_RAX)
+	local j_not_int = _jcc_ph(e, CC_NE)
+	_mov_rr(e, X_RAX, X_R8); _shl_imm(e, X_RAX, 16); _sar_imm(e, X_RAX, 16)
+	_mov_rr(e, X_RCX, X_R9); _shl_imm(e, X_RCX, 16); _sar_imm(e, X_RCX, 16)
+	_cmp_rr(e, X_RAX, X_RCX)
+	local icc = CC_E
+	if op == comp.OP_CMP_LT then icc = CC_L
+	elseif op == comp.OP_CMP_LE then icc = CC_LE
+	elseif op == comp.OP_CMP_GT then icc = CC_G
+	elseif op == comp.OP_CMP_GE then icc = CC_GE
+	elseif op == comp.OP_CMP_NE then icc = CC_NE end
+	_setcc_rax(e, icc)
+	_lea_disp(e, X_R10, X_R15, 2)
+	_or_rr(e, X_RAX, X_R10)
+	_str64(e, X_RAX, X_R12, (a * 8) as i32)
+	local j_done = _jmp_ph(e)
+
+	// Slow path (f64 / strings / custom dunders) via vm_jit_cmp
+	_patch_rel32_here(e, j_not_int)
+	_mov_rr(e, X_RDI, X_RBX); _mov_imm32(e, X_RSI, op)
+	_ldr64(e, X_RDX, X_R12, (b * 8) as i32)
+	_ldr64(e, X_RCX, X_R12, (c * 8) as i32)
+	_call_helper(e, offsetof(core.JitHelpers, cmp) as i32)
+	_emit_check_exc(e)
+	_str64(e, X_RAX, X_R12, (a * 8) as i32)
+	_patch_rel32_here(e, j_done)
+end
+
+function _emit_for_iter(e: *X64Emit, a: u32, target_pc: u32)
+	// Fast inline ITER_RANGE & ITER_LIST; fallback to vm_jit_for_iter!
+	_ldr64(e, X_R8, X_R12, (a * 8) as i32)
+	_mov_rr(e, X_R9, X_R8); _shr_imm(e, X_R9, 48)
+	_cmp_imm(e, X_R9, 0xFFFD)
+	local js1 = _jcc_ph(e, CC_NE)
+	_shl_imm(e, X_R8, 16); _shr_imm(e, X_R8, 16) // X_R8 = *PyIter
+	_ldrbz(e, X_R9, X_R8, offsetof(core.GcHdr, kind) as i32)
+	_cmp_imm(e, X_R9, core.GC_ITER as i32)
+	local js2 = _jcc_ph(e, CC_NE)
+	_ldr32z(e, X_R9, X_R8, offsetof(core.GcHdr, aux) as i32)
+
+	// Case 1: ITER_RANGE
+	_cmp_imm(e, X_R9, core.ITER_RANGE as i32)
+	local j_not_rng = _jcc_ph(e, CC_NE)
+	_ldr64(e, X_RAX, X_R8, offsetof(core.PyIter, index) as i32)
+	_ldr64(e, X_RCX, X_R8, offsetof(core.PyIter, target) as i32)
+	_shl_imm(e, X_RCX, 16); _shr_imm(e, X_RCX, 16) // *PyRange
+	_ldr64(e, X_RDX, X_RCX, offsetof(core.PyRange, len) as i32)
+	_cmp_rr(e, X_RAX, X_RDX)
+	local j_re = _jcc_ph(e, CC_GE)
+	_add_patch(e, j_re, target_pc)
+	_ldr64(e, X_R10, X_RCX, offsetof(core.PyRange, step) as i32)
+	_imul_rr(e, X_R10, X_RAX)
+	_ldr64(e, X_R11, X_RCX, offsetof(core.PyRange, start) as i32)
+	_add_rr(e, X_R10, X_R11)
+	_add_imm(e, X_RAX, 1)
+	_str64(e, X_RAX, X_R8, offsetof(core.PyIter, index) as i32)
+	_shl_imm(e, X_R10, 16); _shr_imm(e, X_R10, 16); _or_rr(e, X_R10, X_R14)
+	_str64(e, X_R10, X_R12, ((a + 1) * 8) as i32)
+	local jd1 = _jmp_ph(e)
+
+	// Case 2: ITER_LIST
+	_patch_rel32_here(e, j_not_rng)
+	_cmp_imm(e, X_R9, core.ITER_LIST as i32)
+	local js3 = _jcc_ph(e, CC_NE)
+	_ldr64(e, X_RAX, X_R8, offsetof(core.PyIter, index) as i32)
+	_ldr64(e, X_RCX, X_R8, offsetof(core.PyIter, target) as i32)
+	_shl_imm(e, X_RCX, 16); _shr_imm(e, X_RCX, 16) // *PyList
+	_ldr32z(e, X_RDX, X_RCX, offsetof(core.PyList, len) as i32)
+	_cmp_rr(e, X_RAX, X_RDX)
+	local j_le = _jcc_ph(e, CC_AE)
+	_add_patch(e, j_le, target_pc)
+	_ldr64(e, X_R10, X_RCX, offsetof(core.PyList, items) as i32)
+	_ldr64_idx8(e, X_R11, X_R10, X_RAX)
+	_add_imm(e, X_RAX, 1)
+	_str64(e, X_RAX, X_R8, offsetof(core.PyIter, index) as i32)
+	_str64(e, X_R11, X_R12, ((a + 1) * 8) as i32)
+	local jd2 = _jmp_ph(e)
+
+	// Slow path
+	_patch_rel32_here(e, js1)
+	_patch_rel32_here(e, js2)
+	_patch_rel32_here(e, js3)
+	_mov_rr(e, X_RDI, X_RBX)
+	_ldr64(e, X_RSI, X_R12, (a * 8) as i32)
+	_call_helper(e, offsetof(core.JitHelpers, for_iter) as i32)
+	_emit_check_exc(e)
+	_lea_disp(e, X_R10, X_R15, 7) // VAL_STOP_ITER
+	_cmp_rr(e, X_RAX, X_R10)
+	local jstop = _jcc_ph(e, CC_E)
+	_add_patch(e, jstop, target_pc)
+	_str64(e, X_RAX, X_R12, ((a + 1) * 8) as i32)
+	_patch_rel32_here(e, jd1)
+	_patch_rel32_here(e, jd2)
+end
+
+function _emit_get_subscr(e: *X64Emit, a: u32, b: u32, c: u32)
+	_ldr64(e, X_R8, X_R12, (b * 8) as i32)
+	_ldr64(e, X_R9, X_R12, (c * 8) as i32)
+	_mov_rr(e, X_RAX, X_R8); _shr_imm(e, X_RAX, 48); _cmp_imm(e, X_RAX, 0xFFFD)
+	local js1 = _jcc_ph(e, CC_NE)
+	_mov_rr(e, X_RAX, X_R9); _xor_rr(e, X_RAX, X_R14); _shr_imm(e, X_RAX, 48); _test_rr(e, X_RAX, X_RAX)
+	local js2 = _jcc_ph(e, CC_NE)
+	_shl_imm(e, X_R8, 16); _shr_imm(e, X_R8, 16)
+	_ldrbz(e, X_RAX, X_R8, offsetof(core.GcHdr, kind) as i32)
+	_cmp_imm(e, X_RAX, core.GC_LIST as i32)
+	local js3 = _jcc_ph(e, CC_NE)
+	_shl_imm(e, X_R9, 16); _sar_imm(e, X_R9, 16)
+	_ldr32z(e, X_R10, X_R8, offsetof(core.PyList, len) as i32)
+	_cmp_imm(e, X_R9, 0)
+	local jpos = _jcc_ph(e, CC_GE)
+	_add_rr(e, X_R9, X_R10)
+	_patch_rel32_here(e, jpos)
+	_cmp_rr(e, X_R9, X_R10)
+	local js4 = _jcc_ph(e, CC_AE)
+	_ldr64(e, X_R11, X_R8, offsetof(core.PyList, items) as i32)
+	_ldr64_idx8(e, X_RAX, X_R11, X_R9)
+	_str64(e, X_RAX, X_R12, (a * 8) as i32)
+	local jd = _jmp_ph(e)
+
+	_patch_rel32_here(e, js1); _patch_rel32_here(e, js2); _patch_rel32_here(e, js3); _patch_rel32_here(e, js4)
+	_mov_rr(e, X_RDI, X_RBX)
+	_ldr64(e, X_RSI, X_R12, (b * 8) as i32)
+	_ldr64(e, X_RDX, X_R12, (c * 8) as i32)
+	_call_helper(e, offsetof(core.JitHelpers, get_subscr) as i32)
+	_emit_check_exc(e)
+	_str64(e, X_RAX, X_R12, (a * 8) as i32)
+	_patch_rel32_here(e, jd)
+end
+
+function _emit_set_subscr(e: *X64Emit, a: u32, b: u32, c: u32)
+	_ldr64(e, X_R8, X_R12, (a * 8) as i32)
+	_ldr64(e, X_R9, X_R12, (b * 8) as i32)
+	_mov_rr(e, X_RAX, X_R8); _shr_imm(e, X_RAX, 48); _cmp_imm(e, X_RAX, 0xFFFD)
+	local js1 = _jcc_ph(e, CC_NE)
+	_mov_rr(e, X_RAX, X_R9); _xor_rr(e, X_RAX, X_R14); _shr_imm(e, X_RAX, 48); _test_rr(e, X_RAX, X_RAX)
+	local js2 = _jcc_ph(e, CC_NE)
+	_shl_imm(e, X_R8, 16); _shr_imm(e, X_R8, 16)
+	_ldrbz(e, X_RAX, X_R8, offsetof(core.GcHdr, kind) as i32)
+	_cmp_imm(e, X_RAX, core.GC_LIST as i32)
+	local js3 = _jcc_ph(e, CC_NE)
+	_shl_imm(e, X_R9, 16); _sar_imm(e, X_R9, 16)
+	_ldr32z(e, X_R10, X_R8, offsetof(core.PyList, len) as i32)
+	_cmp_imm(e, X_R9, 0)
+	local jpos = _jcc_ph(e, CC_GE)
+	_add_rr(e, X_R9, X_R10)
+	_patch_rel32_here(e, jpos)
+	_cmp_rr(e, X_R9, X_R10)
+	local js4 = _jcc_ph(e, CC_AE)
+	_ldr64(e, X_R11, X_R8, offsetof(core.PyList, items) as i32)
+	_ldr64(e, X_RAX, X_R12, (c * 8) as i32)
+	_str64_idx8(e, X_RAX, X_R11, X_R9)
+	local jd = _jmp_ph(e)
+
+	_patch_rel32_here(e, js1); _patch_rel32_here(e, js2); _patch_rel32_here(e, js3); _patch_rel32_here(e, js4)
+	_mov_rr(e, X_RDI, X_RBX)
+	_ldr64(e, X_RSI, X_R12, (a * 8) as i32)
+	_ldr64(e, X_RDX, X_R12, (b * 8) as i32)
+	_ldr64(e, X_RCX, X_R12, (c * 8) as i32)
+	_call_helper(e, offsetof(core.JitHelpers, set_subscr) as i32)
+	_test_rr(e, X_RAX, X_RAX)
+	local jex = _jcc_ph(e, CC_NE)
+	_add_patch(e, jex, 0xFFFFFFFE)
+	_patch_rel32_here(e, jd)
+end
+
+function _emit_load_global(e: *X64Emit, a: u32, bx: u32)
+	local name = e.co.names[bx as u64]
+	local key_val = core.val_from_str(name)
+	local slot: i32 = -1
+	if (e.vm.globals as u64) ~= 0 then
+		local d = e.vm.globals
+		local di: u32 = 0
+		while di < d.ent_len do
+			if d.entries[di as u64].key == key_val then slot = di as i32; break end
+			di += 1
+		end
+	end
+	if slot >= 0 then
+		_ldr64(e, X_R8, X_RBP, -48) // globals_ptr
+		_ldr32z(e, X_R9, X_R8, offsetof(core.PyDict, ent_len) as i32)
+		_cmp_imm(e, X_R9, slot)
+		local jm1 = _jcc_ph(e, CC_BE)
+		_ldr64(e, X_R8, X_R8, offsetof(core.PyDict, entries) as i32)
+		local ent_off = (slot as i32) * (sizeof(core.PyDictEntry) as i32)
+		_ldr64(e, X_R9, X_R8, ent_off + (offsetof(core.PyDictEntry, key) as i32))
+		_mov_imm64(e, X_R10, key_val)
+		_cmp_rr(e, X_R9, X_R10)
+		local jm2 = _jcc_ph(e, CC_NE)
+		_ldr64(e, X_R9, X_R8, ent_off + (offsetof(core.PyDictEntry, val) as i32))
+		_str64(e, X_R9, X_R12, (a * 8) as i32)
+		local jhit = _jmp_ph(e)
+		_patch_rel32_here(e, jm1)
+		_patch_rel32_here(e, jm2)
+		_mov_rr(e, X_RDI, X_RBX)
+		_ldr64(e, X_RSI, X_RBP, -48)
+		_mov_imm64(e, X_RDX, name as u64)
+		_call_helper(e, offsetof(core.JitHelpers, load_global) as i32)
+		_emit_check_exc(e)
+		_str64(e, X_RAX, X_R12, (a * 8) as i32)
+		_patch_rel32_here(e, jhit)
+		return
+	end
+	_mov_rr(e, X_RDI, X_RBX)
+	_ldr64(e, X_RSI, X_RBP, -48)
+	_mov_imm64(e, X_RDX, name as u64)
+	_call_helper(e, offsetof(core.JitHelpers, load_global) as i32)
+	_emit_check_exc(e)
+	_str64(e, X_RAX, X_R12, (a * 8) as i32)
+end
+
+function _emit_call(e: *X64Emit, a: u32, b: u32, c: u32)
+	local fixed = e.co.imm.arg_count as u32
+	if e.can_self_rec ~= 0 and c == fixed then
+		_ldr64(e, X_R8, X_R12, (b * 8) as i32)
+		_mov_rr(e, X_R9, X_R8); _shr_imm(e, X_R9, 48); _cmp_imm(e, X_R9, 0xFFFD)
+		local js1 = _jcc_ph(e, CC_NE)
+		_shl_imm(e, X_R8, 16); _shr_imm(e, X_R8, 16)
+		_ldrbz(e, X_R9, X_R8, offsetof(core.GcHdr, kind) as i32)
+		_cmp_imm(e, X_R9, core.GC_FUNC as i32)
+		local js2 = _jcc_ph(e, CC_NE)
+		_ldr64(e, X_R9, X_R8, offsetof(core.PyFunc, code) as i32)
+		_mov_imm64(e, X_R10, e.co as u64)
+		_cmp_rr(e, X_R9, X_R10)
+		local js3 = _jcc_ph(e, CC_NE)
+		// Check rec_depth < max_call_depth and child_base < stack_limit
+		_ldr64(e, X_R9, X_RBP, -64)
+		_ldr32z(e, X_R10, X_RBX, offsetof(core.VmState, max_call_depth) as i32)
+		_cmp_rr(e, X_R9, X_R10)
+		local js4 = _jcc_ph(e, CC_AE)
+		_lea_disp(e, X_R10, X_R12, (e.nregs * 8) as i32) // child_base
+		_ldr64(e, X_R11, X_RBP, -56) // stack_limit
+		_cmp_rr(e, X_R10, X_R11)
+		local js5 = _jcc_ph(e, CC_AE)
+		// Copy c args and clear remaining slots to VAL_NONE (X_R15)
+		local i: u32 = 0
+		while i < c do
+			_ldr64(e, X_R11, X_R12, ((b + 1 + i) * 8) as i32)
+			_str64(e, X_R11, X_R10, (i * 8) as i32)
+			i += 1
+		end
+		while i < e.nregs do
+			_str64(e, X_R15, X_R10, (i * 8) as i32)
+			i += 1
+		end
+		// Advance vm.stack_top += nregs, rec_depth += 1, r12 = child_base
+		_ldr32z(e, X_R11, X_RBX, offsetof(core.VmState, stack_top) as i32)
+		_add_imm(e, X_R11, e.nregs as i32)
+		_str32(e, X_R11, X_RBX, offsetof(core.VmState, stack_top) as i32)
+		_add_imm(e, X_R9, 1)
+		_str64(e, X_R9, X_RBP, -64)
+		_mov_rr(e, X_R12, X_R10)
+		// CALL self_fast (E8 rel32)
+		_b(e, 0xE8)
+		local call_rel = ((e.self_fast as i32) - ((e.len + 4) as i32)) as u32
+		_u32(e, call_rel)
+		// Restore r12 -= nregs*8, rec_depth -= 1, vm.stack_top -= nregs
+		_sub_imm(e, X_R12, (e.nregs * 8) as i32)
+		_ldr64(e, X_R9, X_RBP, -64); _sub_imm(e, X_R9, 1); _str64(e, X_R9, X_RBP, -64)
+		_ldr32z(e, X_R11, X_RBX, offsetof(core.VmState, stack_top) as i32)
+		_sub_imm(e, X_R11, e.nregs as i32)
+		_str32(e, X_R11, X_RBX, offsetof(core.VmState, stack_top) as i32)
+		// If X_RAX ~= 0 (exception/deopt), unwind inner frame cleanly!
+		_test_rr(e, X_RAX, X_RAX)
+		local jprop = _jcc_ph(e, CC_NE)
+		_add_patch(e, jprop, 0xFFFFFFFD)
+		_str64(e, X_RDX, X_R12, (a * 8) as i32)
+		local jd = _jmp_ph(e)
+
+		_patch_rel32_here(e, js1); _patch_rel32_here(e, js2); _patch_rel32_here(e, js3); _patch_rel32_here(e, js4); _patch_rel32_here(e, js5)
+		_mov_rr(e, X_RDI, X_RBX)
+		_ldr64(e, X_RSI, X_R12, (b * 8) as i32)
+		_lea_disp(e, X_RDX, X_R12, ((b + 1) * 8) as i32)
+		_mov_imm32(e, X_RCX, c)
+		_call_helper(e, offsetof(core.JitHelpers, call_gen) as i32)
+		_emit_check_exc(e)
+		_str64(e, X_RAX, X_R12, (a * 8) as i32)
+		_patch_rel32_here(e, jd)
+		return
+	end
+	_mov_rr(e, X_RDI, X_RBX)
+	_ldr64(e, X_RSI, X_R12, (b * 8) as i32)
+	_lea_disp(e, X_RDX, X_R12, ((b + 1) * 8) as i32)
+	_mov_imm32(e, X_RCX, c)
+	_call_helper(e, offsetof(core.JitHelpers, call_gen) as i32)
+	_emit_check_exc(e)
+	_str64(e, X_RAX, X_R12, (a * 8) as i32)
+end
+
+function _is_jit_supported_op(op: u32): bool
+	if op == comp.OP_NOP or op == comp.OP_MOVE or op == comp.OP_LOAD_K or op == comp.OP_LOAD_INT or op == comp.OP_LOAD_NONE or op == comp.OP_LOAD_BOOL or op == comp.OP_LOAD_ELLIPSIS or op == comp.OP_CHECK_LOCAL then return true end
+	if op == comp.OP_LOAD_GLOBAL or op == comp.OP_STORE_GLOBAL or op == comp.OP_RETURN then return true end
+	if (op >= comp.OP_ADD and op <= comp.OP_BITOR) or (op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR) then return true end
+	if op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_NOT or op == comp.OP_UNARY_INV then return true end
+	if op >= comp.OP_CMP_LT and op <= comp.OP_CMP_IS_NOT then return true end
+	if op == comp.OP_JMP or op == comp.OP_JMP_FALSE or op == comp.OP_JMP_TRUE or op == comp.OP_GET_ITER or op == comp.OP_FOR_ITER then return true end
+	if op == comp.OP_GET_SUBSCR or op == comp.OP_SET_SUBSCR or op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_LIST_APPEND or op == comp.OP_CALL then return true end
+	return false
+end
+
+function _alloc_slab_block(vm: *core.VmState, nbytes: u64): *u8
+	local aligned = (nbytes + 15) & ~15
+	if aligned > JIT_SLAB_BYTES then return 0 as *u8 end
+	if vm.jit_slab_ptr == 0 then
+		local p = jrt.jit_host_alloc(vm.jit_alloc_fn, JIT_SLAB_BYTES)
+		if (p as u64) == 0 then return 0 as *u8 end
+		vm.jit_slab_ptr = p as u64
+		vm.jit_slab_bytes = JIT_SLAB_BYTES
+		vm.jit_slab_used = 0
+	end
+	if vm.jit_slab_used + aligned > vm.jit_slab_bytes then
+		core.core_jit_invalidate_all(vm)
+		vm.jit_slab_used = 0
+	end
+	local dst = (vm.jit_slab_ptr + vm.jit_slab_used) as *u8
+	vm.jit_slab_used += aligned
+	return dst
+end
+
+export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
+	if vm.jit_alloc_fn == 0 or vm.jit_write_fn == 0 or vm.jit_seal_fn == 0 or (vm.jit_helpers as u64) == 0 then
+		return 0
+	end
+	local imm = co.imm
+	if imm.code_len == 0 or imm.code_len > 2048 or imm.nregs == 0 or imm.nregs > 200 then
+		co.jit_code = 1; return 0
+	end
+	if imm.handler_len > 0 or (imm.flags & (core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE | core.CODE_FLAG_CLASS_BODY)) ~= 0 then
+		co.jit_code = 1; return 0
+	end
+	local all_supported = true
+	local any_osr = false
+	local pc: u32 = 0
+	while pc < imm.code_len do
+		local ins = imm.code[pc as u64]
+		local op = ins & 0xFF
+		if not _is_jit_supported_op(op) then all_supported = false end
+		if op == comp.OP_JMP and ((ins as i32) >> 8) < 0 then any_osr = true end
+		pc += 1
+	end
+
+	local e: X64Emit
+	mem.zero(&e as *u8, sizeof(X64Emit) as usize)
+	e.vm = vm; e.co = co; e.nregs = imm.nregs as u32
+	e.is_win64 = jrt.jit_abi_is_win64()
+	if all_supported and imm.kwonly_cnt == 0 and imm.ncells == 0 and imm.nfree == 0 and (imm.flags & (core.CODE_FLAG_VARARGS | core.CODE_FLAG_VARKEYWORDS)) == 0 then
+		e.can_self_rec = 1
+	end
+	e.pc_off = core.raw_alloc_zero(vm, ((imm.code_len + 1) as u64) * 4) as *u32
+	if (e.pc_off as u64) == 0 then return 0 end
+
+	// ---- Prologue: push rbp; mov rbp, rsp; push rbx,r12..r15 (5 regs = 40B); sub rsp, 48 -> rsp%16 == 0! ----
+	_push(&e, X_RBP)
+	_mov_rr(&e, X_RBP, X_RSP)
+	_push(&e, X_RBX); _push(&e, X_R12); _push(&e, X_R13); _push(&e, X_R14); _push(&e, X_R15)
+	_sub_imm(&e, X_RSP, 48)
+	// Note: [rbp-40] is X_R15; [rbp-48..rbp-88] are our 5 local qwords (rsp = rbp - 88, 88+8=96 % 16 == 0)!
+	// Wait: after push rbp (rsp=rbp, rsp%16==0), 5 pushes = 40B (rsp=rbp-40, rsp%16==8), sub rsp, 40 -> rsp=rbp-80, rsp%16==0!
+	// Let's fix `sub rsp, 48` -> `sub rsp, 40` so rsp%16 == 0 AND slots are [rbp-48..-80]!
+	e.len -= 4 // undo `sub rsp, 48`
+	_sub_imm(&e, X_RSP, 40)
+
+	// Normalize entry args into (X_RBX=vm, X_R12=base_ptr, X_R13=consts_ptr, X_RCX=entry_pc)
+	if e.is_win64 ~= 0 then
+		_mov_rr(&e, X_RBX, X_RCX)
+		_mov_rr(&e, X_R12, X_RDX)
+		_mov_rr(&e, X_R13, X_R8)
+		_mov_rr(&e, X_RCX, X_R9)
+	else
+		_mov_rr(&e, X_RBX, X_RDI)
+		_mov_rr(&e, X_R12, X_RSI)
+		_mov_rr(&e, X_R13, X_RDX)
+		// X_RCX already holds entry_pc!
+	end
+	_mov_imm64(&e, X_R14, 0xFFFA000000000000)
+	_mov_imm64(&e, X_R15, 0xFFF9000000000000)
+
+	// [rbp - 48] = fr.globals, [rbp - 64] = rec_depth = vm.frame_top
+	_ldr32z(&e, X_RAX, X_RBX, offsetof(core.VmState, frame_top) as i32)
+	_str64(&e, X_RAX, X_RBP, -64)
+	_sub_imm(&e, X_RAX, 1)
+	_mov_imm32(&e, X_RDX, sizeof(core.CallFrame) as u32)
+	_imul_rr(&e, X_RAX, X_RDX)
+	_ldr64(&e, X_RDX, X_RBX, offsetof(core.VmState, frames) as i32)
+	_add_rr(&e, X_RAX, X_RDX)
+	_ldr64(&e, X_RAX, X_RAX, offsetof(core.CallFrame, globals) as i32)
+	_str64(&e, X_RAX, X_RBP, -48)
+
+	// [rbp - 56] = stack_limit = &vm.stack[vm.stack_cap - nregs - 4]
+	_ldr64(&e, X_RAX, X_RBX, offsetof(core.VmState, stack) as i32)
+	_ldr32z(&e, X_RDX, X_RBX, offsetof(core.VmState, stack_cap) as i32)
+	_sub_imm(&e, X_RDX, (e.nregs + 4) as i32)
+	_shl_imm(&e, X_RDX, 3)
+	_add_rr(&e, X_RAX, X_RDX)
+	_str64(&e, X_RAX, X_RBP, -56)
+
+	// [rbp - 72] = vm.jit_helpers
+	_ldr64(&e, X_RAX, X_RBX, offsetof(core.VmState, jit_helpers) as i32)
+	_str64(&e, X_RAX, X_RBP, -72)
+
+	// If entry_pc (X_RCX) ~= 0 -> jump to osr_tramp; else CALL self_fast and fall into epilogue!
+	_test_rr(&e, X_RCX, X_RCX)
+	local j_osr = _jcc_ph(&e, CC_NE)
+	_b(&e, 0xE8)
+	local call_main_disp = e.len
+	_u32(&e, 0)
+
+	// Epilogue
+	e.epilogue_off = e.len
+	_add_imm(&e, X_RSP, 40)
+	_pop(&e, X_R15); _pop(&e, X_R14); _pop(&e, X_R13); _pop(&e, X_R12); _pop(&e, X_RBX)
+	_pop(&e, X_RBP)
+	_b(&e, 0xC3) // ret
+
+	// Inner return trampoline (unwinds 8B alignment slot + ret to caller/epilogue)
+	e.inner_ret = e.len
+	_add_imm(&e, X_RSP, 8)
+	_b(&e, 0xC3)
+
+	// Inner exception return (X_RAX = -1, X_RDX = 0)
+	e.exc_ret = e.len
+	_mov_imm64(&e, X_RAX, 0xFFFFFFFFFFFFFFFF)
+	_mov_imm32(&e, X_RDX, 0)
+	_add_imm(&e, X_RSP, 8)
+	_b(&e, 0xC3)
+
+	// OSR Entry Trampoline: push &epilogue, sub rsp, 8 (so inner_ret lands on epilogue!)
+	_patch_rel32_here(&e, j_osr)
+	// LEA X_RAX, [RIP + disp32] -> 48 8D 05 disp32
+	_b(&e, 0x48); _b(&e, 0x8D); _b(&e, 0x05)
+	local epi_rel = ((e.epilogue_off as i32) - ((e.len + 4) as i32)) as u32
+	_u32(&e, epi_rel)
+	_push(&e, X_RAX)
+	_sub_imm(&e, X_RSP, 8)
+	if any_osr then
+		pc = 0
+		while pc < imm.code_len do
+			local ins = imm.code[pc as u64]
+			if (ins & 0xFF) == comp.OP_JMP and ((ins as i32) >> 8) < 0 then
+				local tgt = ((pc as i32) + 1 + ((ins as i32) >> 8)) as u32
+				if tgt < imm.code_len then
+					_cmp_imm(&e, X_RCX, tgt as i32)
+					local jo = _jcc_ph(&e, CC_E)
+					_add_patch(&e, jo, tgt)
+				end
+			end
+			pc += 1
+		end
+	end
+	_lea_disp(&e, X_RAX, X_RCX, 1)
+	local jb = _jmp_ph(&e)
+	_add_patch(&e, jb, 0xFFFFFFFD)
+
+	// ---- Self-Recursive Fast Entry (PC 0) ----
+	e.self_fast = e.len
+	_patch_rel32_here(&e, call_main_disp)
+	_sub_imm(&e, X_RSP, 8) // keep 16-byte stack alignment inside inner frame!
+
+	pc = 0
+	while pc < imm.code_len do
+		e.pc_off[pc as u64] = e.len
+		local ins = imm.code[pc as u64]
+		local op = ins & 0xFF
+		local a = (ins >> 8) & 0xFF
+		local b = (ins >> 16) & 0xFF
+		local c = (ins >> 24) & 0xFF
+		local bx = (ins >> 16) & 0xFFFF
+		local sbx = (ins as i32) >> 16
+		local sj = (ins as i32) >> 8
+
+		if op == comp.OP_NOP then
+		elseif op == comp.OP_MOVE then
+			_ldr64(&e, X_RAX, X_R12, (b * 8) as i32)
+			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
+		elseif op == comp.OP_LOAD_K then
+			_ldr64(&e, X_RAX, X_R13, (bx * 8) as i32)
+			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
+		elseif op == comp.OP_LOAD_INT then
+			local tagged = core.val_from_i48(sbx as i64)
+			_mov_imm64(&e, X_RAX, tagged)
+			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
+		elseif op == comp.OP_LOAD_NONE then
+			_str64(&e, X_R15, X_R12, (a * 8) as i32)
+		elseif op == comp.OP_LOAD_BOOL then
+			if b == 0 then _lea_disp(&e, X_RAX, X_R15, 2) else _lea_disp(&e, X_RAX, X_R15, 3) end
+			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
+		elseif op == comp.OP_LOAD_ELLIPSIS then
+			_lea_disp(&e, X_RAX, X_R15, 4)
+			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
+		elseif op == comp.OP_CHECK_LOCAL then
+			_ldr64(&e, X_RAX, X_R12, (a * 8) as i32)
+			_lea_disp(&e, X_RCX, X_R15, 5) // VAL_UNBOUND
+			_cmp_rr(&e, X_RAX, X_RCX)
+			local jok = _jcc_ph(&e, CC_NE)
+			_mov_imm32(&e, X_RAX, pc + 1)
+			local jd = _jmp_ph(&e)
+			_add_patch(&e, jd, 0xFFFFFFFD)
+			_patch_rel32_here(&e, jok)
+		elseif op == comp.OP_LOAD_GLOBAL then
+			_emit_load_global(&e, a, bx)
+		elseif op == comp.OP_STORE_GLOBAL then
+			local name = co.names[bx as u64]
+			_mov_rr(&e, X_RDI, X_RBX)
+			_ldr64(&e, X_RSI, X_RBP, -48)
+			_mov_imm64(&e, X_RDX, name as u64)
+			_ldr64(&e, X_RCX, X_R12, (a * 8) as i32)
+			_call_helper(&e, offsetof(core.JitHelpers, store_global) as i32)
+			_test_rr(&e, X_RAX, X_RAX)
+			local jex = _jcc_ph(&e, CC_NE)
+			_add_patch(&e, jex, 0xFFFFFFFE)
+		elseif (op >= comp.OP_ADD and op <= comp.OP_BITOR) or (op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR) then
+			_emit_binop(&e, op, a, b, c)
+		elseif op == comp.OP_UNARY_NEG then
+			_ldr64(&e, X_RAX, X_R12, (b * 8) as i32)
+			_mov_rr(&e, X_RCX, X_RAX); _xor_rr(&e, X_RCX, X_R14); _shr_imm(&e, X_RCX, 48); _test_rr(&e, X_RCX, X_RCX)
+			local jni = _jcc_ph(&e, CC_NE)
+			_shl_imm(&e, X_RAX, 16)
+			_neg_r(&e, X_RAX)
+			local jov = _jcc_ph(&e, CC_O)
+			_shr_imm(&e, X_RAX, 16); _or_rr(&e, X_RAX, X_R14)
+			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
+			local jd = _jmp_ph(&e)
+			_patch_rel32_here(&e, jni); _patch_rel32_here(&e, jov)
+			_mov_rr(&e, X_RDI, X_RBX); _mov_imm32(&e, X_RSI, op)
+			_ldr64(&e, X_RDX, X_R12, (b * 8) as i32); _mov_imm32(&e, X_RCX, 0)
+			_call_helper(&e, offsetof(core.JitHelpers, binop) as i32)
+			_emit_check_exc(&e)
+			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
+			_patch_rel32_here(&e, jd)
+		elseif op == comp.OP_UNARY_NOT or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_INV then
+			_mov_rr(&e, X_RDI, X_RBX); _mov_imm32(&e, X_RSI, op)
+			_ldr64(&e, X_RDX, X_R12, (b * 8) as i32); _mov_imm32(&e, X_RCX, 0)
+			_call_helper(&e, offsetof(core.JitHelpers, binop) as i32)
+			_emit_check_exc(&e)
+			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
+		elseif op >= comp.OP_CMP_LT and op <= comp.OP_CMP_IS_NOT then
+			_emit_cmp(&e, op, a, b, c)
+		elseif op == comp.OP_JMP then
+			local tgt = ((pc as i32) + 1 + sj) as u32
+			local j = _jmp_ph(&e)
+			_add_patch(&e, j, tgt)
+		elseif op == comp.OP_JMP_FALSE or op == comp.OP_JMP_TRUE then
+			local tgt = ((pc as i32) + 1 + sbx) as u32
+			_ldr64(&e, X_RAX, X_R12, (a * 8) as i32)
+			_lea_disp(&e, X_RCX, X_R15, 2) // VAL_FALSE
+			_cmp_rr(&e, X_RAX, X_RCX)
+			local j_is_f = _jcc_ph(&e, CC_E)
+			_lea_disp(&e, X_RCX, X_R15, 3) // VAL_TRUE
+			_cmp_rr(&e, X_RAX, X_RCX)
+			local j_is_t = _jcc_ph(&e, CC_E)
+			_cmp_rr(&e, X_RAX, X_R15) // VAL_NONE
+			local j_is_n = _jcc_ph(&e, CC_E)
+			_mov_rr(&e, X_RCX, X_RAX); _xor_rr(&e, X_RCX, X_R14); _shr_imm(&e, X_RCX, 48); _test_rr(&e, X_RCX, X_RCX)
+			local j_slow = _jcc_ph(&e, CC_NE)
+			_shl_imm(&e, X_RAX, 16); _test_rr(&e, X_RAX, X_RAX)
+			local j_iz = _jcc_ph(&e, CC_E)
+			local j_inz = _jmp_ph(&e)
+
+			_patch_rel32_here(&e, j_slow)
+			_mov_rr(&e, X_RDI, X_RBX); _mov_imm32(&e, X_RSI, comp.OP_UNARY_NOT)
+			_ldr64(&e, X_RDX, X_R12, (a * 8) as i32); _mov_imm32(&e, X_RCX, 0)
+			_call_helper(&e, offsetof(core.JitHelpers, binop) as i32)
+			_emit_check_exc(&e)
+			_lea_disp(&e, X_RCX, X_R15, 2) // VAL_FALSE means truthy!
+			_cmp_rr(&e, X_RAX, X_RCX)
+			local j_st = _jcc_ph(&e, CC_E)
+
+			_patch_rel32_here(&e, j_is_f); _patch_rel32_here(&e, j_is_n); _patch_rel32_here(&e, j_iz)
+			if op == comp.OP_JMP_FALSE then
+				local jt = _jmp_ph(&e); _add_patch(&e, jt, tgt)
+				_patch_rel32_here(&e, j_is_t); _patch_rel32_here(&e, j_inz); _patch_rel32_here(&e, j_st)
+			else
+				local jskip = _jmp_ph(&e)
+				_patch_rel32_here(&e, j_is_t); _patch_rel32_here(&e, j_inz); _patch_rel32_here(&e, j_st)
+				local jt = _jmp_ph(&e); _add_patch(&e, jt, tgt)
+				_patch_rel32_here(&e, jskip)
+			end
+		elseif op == comp.OP_GET_ITER then
+			_mov_rr(&e, X_RDI, X_RBX)
+			_ldr64(&e, X_RSI, X_R12, (b * 8) as i32)
+			_call_helper(&e, offsetof(core.JitHelpers, get_iter) as i32)
+			_emit_check_exc(&e)
+			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
+		elseif op == comp.OP_FOR_ITER then
+			local tgt = ((pc as i32) + 1 + sbx) as u32
+			_emit_for_iter(&e, a, tgt)
+		elseif op == comp.OP_GET_SUBSCR then
+			_emit_get_subscr(&e, a, b, c)
+		elseif op == comp.OP_SET_SUBSCR then
+			_emit_set_subscr(&e, a, b, c)
+		elseif op == comp.OP_GET_ATTR then
+			_mov_rr(&e, X_RDI, X_RBX)
+			_ldr64(&e, X_RSI, X_R12, (b * 8) as i32)
+			_ldr64(&e, X_RDX, X_R12, (c * 8) as i32)
+			_call_helper(&e, offsetof(core.JitHelpers, get_attr) as i32)
+			_emit_check_exc(&e)
+			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
+		elseif op == comp.OP_SET_ATTR then
+			_mov_rr(&e, X_RDI, X_RBX)
+			_ldr64(&e, X_RSI, X_R12, (a * 8) as i32)
+			_ldr64(&e, X_RDX, X_R12, (c * 8) as i32)
+			_ldr64(&e, X_RCX, X_R12, (b * 8) as i32)
+			_call_helper(&e, offsetof(core.JitHelpers, set_attr) as i32)
+			_test_rr(&e, X_RAX, X_RAX)
+			local jex = _jcc_ph(&e, CC_NE)
+			_add_patch(&e, jex, 0xFFFFFFFE)
+		elseif op == comp.OP_LIST_APPEND then
+			_mov_rr(&e, X_RDI, X_RBX)
+			_ldr64(&e, X_RSI, X_R12, (a * 8) as i32)
+			_ldr64(&e, X_RDX, X_R12, (b * 8) as i32)
+			_call_helper(&e, offsetof(core.JitHelpers, list_append) as i32)
+			_test_rr(&e, X_RAX, X_RAX)
+			local jex = _jcc_ph(&e, CC_NE)
+			_add_patch(&e, jex, 0xFFFFFFFE)
+		elseif op == comp.OP_CALL then
+			_emit_call(&e, a, b, c)
+		elseif op == comp.OP_RETURN then
+			_ldr64(&e, X_RDX, X_R12, (a * 8) as i32)
+			_mov_imm32(&e, X_RAX, 0)
+			local jr = _jmp_ph(&e)
+			_add_patch(&e, jr, 0xFFFFFFFD)
+		else
+			_mov_imm32(&e, X_RAX, pc + 1)
+			local jr = _jmp_ph(&e)
+			_add_patch(&e, jr, 0xFFFFFFFD)
+		end
+
+		pc += 1
+	end
+	e.pc_off[imm.code_len as u64] = e.len
+	_mov_imm32(&e, X_RAX, 0)
+	_mov_rr(&e, X_RDX, X_R15)
+	_add_imm(&e, X_RSP, 8)
+	_b(&e, 0xC3)
+
+	// ---- Resolve All Patches ----
+	local pi: u32 = 0
+	while pi < e.patch_len do
+		local p = &e.patches[pi as u64]
+		local toff: u32 = 0
+		if p.target_pc == 0xFFFFFFFF then toff = e.epilogue_off
+		elseif p.target_pc == 0xFFFFFFFE then toff = e.exc_ret
+		elseif p.target_pc == 0xFFFFFFFD then toff = e.inner_ret
+		else toff = e.pc_off[p.target_pc as u64] end
+		local rel = ((toff as i32) - ((p.disp_off + 4) as i32)) as u32
+		e.buf[p.disp_off as u64]       = (rel & 0xFF) as u8
+		e.buf[(p.disp_off + 1) as u64] = ((rel >> 8) & 0xFF) as u8
+		e.buf[(p.disp_off + 2) as u64] = ((rel >> 16) & 0xFF) as u8
+		e.buf[(p.disp_off + 3) as u64] = ((rel >> 24) & 0xFF) as u8
+		pi += 1
+	end
+
+	local code_ptr: u64 = 0
+	if e.err == 0 and e.len > 0 then
+		local nbytes = e.len as u64
+		local dst = _alloc_slab_block(vm, nbytes)
+		if (dst as u64) ~= 0 then
+			if jrt.jit_host_write_begin(vm.jit_write_fn, vm.jit_slab_ptr as *u8, vm.jit_slab_bytes) == 0 then
+				mem.copy(dst, e.buf as *const u8, nbytes as usize)
+				if jrt.jit_host_seal(vm.jit_seal_fn, vm.jit_slab_ptr as *u8, vm.jit_slab_bytes) == 0 then
+					code_ptr = dst as u64
+					co.jit_code = code_ptr
+				end
+			end
+		end
+	end
+
+	if (e.buf as u64) ~= 0 then core.raw_free(vm, e.buf) end
+	if (e.pc_off as u64) ~= 0 then core.raw_free(vm, e.pc_off as *u8) end
+	if (e.patches as u64) ~= 0 then core.raw_free(vm, e.patches as *u8) end
+	if code_ptr == 0 then co.jit_code = 1 end
+	return code_ptr
+end
+
+end

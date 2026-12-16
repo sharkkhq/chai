@@ -31,7 +31,8 @@ CHAI_HYDRO_ASM := \
 	chai/cbc.asm \
 	chai/vm.asm \
 	chai/stdlib.asm \
-	chai/jit_a64.asm
+	chai/jit_a64.asm \
+	chai/jit_x64.asm
 
 CHAI_DEPS := chai/lib.asm chai/rt.asm chai/jit_rt.asm $(CHAI_HYDRO_ASM)
 
@@ -69,6 +70,9 @@ chai/stdlib.asm: src/stdlib.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai
 	$(HYDRO) compile -t portable $< -o $@
 
 chai/jit_a64.asm: src/jit_a64.hydro chai/core.asm chai/comp.asm chai/jit_rt.asm
+	$(HYDRO) compile -t portable $< -o $@
+
+chai/jit_x64.asm: src/jit_x64.hydro chai/core.asm chai/comp.asm chai/jit_rt.asm
 	$(HYDRO) compile -t portable $< -o $@
 
 tests/m0_core_test.asm: tests/m0_core_test.hydro chai/core.asm chai/rt.asm
