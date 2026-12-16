@@ -10683,13 +10683,18 @@ export function vm_jit_get_attr(vm: *core.VmState, obj: u64, attr_v: u64, ic_ptr
 	local res = _do_get_attr(vm, obj, attr, 0)
 	if res ~= core.VAL_EXC and ic_ptr ~= 0 and core.val_obj_kind(obj) == core.GC_INSTANCE then
 		local inst = core.val_as_gc(obj) as *core.PyInstance
-		if inst.shape_id ~= 0 and (inst.dict as u64) == 0 and (inst.cls.hdr.flags & (core.TP_FLAG_HAS_GETATTRIB | core.TP_FLAG_DATA_DESC)) == 0 then
-			local sl = core.shape_lookup_slot(vm, inst.shape_id, attr)
-			if sl >= 0 and (sl as u32) < core.INLINE_SLOTS then
-				local ic = ic_ptr as *core.AttrIC
-				ic.shape_id = inst.shape_id
-				ic.slot_off = (sizeof(core.PyInstance) as u32) + ((sl as u32) * 8)
-				ic.key_val = attr_v
+		if inst.shape_id ~= 0 and (inst.dict as u64) == 0 and (inst.cls.hdr.flags & core.TP_FLAG_HAS_GETATTRIB) == 0 then
+			local descr, has_d = core.type_lookup_mro(vm, inst.cls, attr)
+			if not (has_d and _is_data_descriptor(descr)) then
+				local sl = core.shape_lookup_slot(vm, inst.shape_id, attr)
+				if sl >= 0 and (sl as u32) < core.INLINE_SLOTS then
+					local ic = ic_ptr as *core.AttrIC
+					ic.shape_id = inst.shape_id
+					ic.slot_off = (sizeof(core.PyInstance) as u32) + ((sl as u32) * 8)
+					ic.next_shape = inst.shape_id
+					ic.type_epoch = vm.type_epoch
+					ic.key_val = attr_v
+				end
 			end
 		end
 	end
@@ -10700,19 +10705,27 @@ export function vm_jit_set_attr(vm: *core.VmState, obj: u64, val: u64, ic_ptr: u
 	local ic = ic_ptr as *core.AttrIC
 	local attr_v = ic.req_key
 	local pre_shape: u32 = 0
+	local had_no_dict = false
 	if core.val_obj_kind(obj) == core.GC_INSTANCE then
-		pre_shape = (core.val_as_gc(obj) as *core.PyInstance).shape_id
+		local pinst = core.val_as_gc(obj) as *core.PyInstance
+		pre_shape = pinst.shape_id
+		had_no_dict = ((pinst.dict as u64) == 0)
 	end
 	local attr = core.val_as_str(attr_v)
 	if _do_set_attr(vm, obj, attr, val, 0) then
-		if pre_shape ~= 0 and core.val_obj_kind(obj) == core.GC_INSTANCE then
+		if pre_shape ~= 0 and had_no_dict and core.val_obj_kind(obj) == core.GC_INSTANCE then
 			local inst = core.val_as_gc(obj) as *core.PyInstance
-			if inst.shape_id == pre_shape and (inst.dict as u64) == 0 and (inst.cls.hdr.flags & (core.TP_FLAG_HAS_SETATTR | core.TP_FLAG_DATA_DESC)) == 0 then
-				local sl = core.shape_lookup_slot(vm, inst.shape_id, attr)
-				if sl >= 0 and (sl as u32) < core.INLINE_SLOTS then
-					ic.shape_id = inst.shape_id
-					ic.slot_off = (sizeof(core.PyInstance) as u32) + ((sl as u32) * 8)
-					ic.key_val = attr_v
+			if (inst.dict as u64) == 0 and (inst.cls.hdr.flags & core.TP_FLAG_HAS_SETATTR) == 0 then
+				local descr, has_d = core.type_lookup_mro(vm, inst.cls, attr)
+				if not (has_d and _is_data_descriptor(descr)) then
+					local sl = core.shape_lookup_slot(vm, inst.shape_id, attr)
+					if sl >= 0 and (sl as u32) < core.INLINE_SLOTS then
+						ic.shape_id = pre_shape
+						ic.slot_off = (sizeof(core.PyInstance) as u32) + ((sl as u32) * 8)
+						ic.next_shape = inst.shape_id
+						ic.type_epoch = vm.type_epoch
+						ic.key_val = attr_v
+					end
 				end
 			end
 		end
@@ -11051,9 +11064,20 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 		return 0
 	elseif op == comp.OP_MATCH_CLASS then
 		local cls_v = vm.stack[(base + c) as u64]
+		local sv = vm.stack[(base + b) as u64]
 		local ck = core.val_obj_kind(cls_v)
-		local is_valid_cls = (ck == core.GC_TYPE)
-		if not is_valid_cls and ck == core.GC_NATIVE then
+		if ck == core.GC_TYPE then
+			if core.val_obj_kind(sv) == core.GC_INSTANCE then
+				local icls = (core.val_as_gc(sv) as *core.PyInstance).cls
+				local tcls = core.val_as_gc(cls_v) as *core.PyType
+				vm.stack[(base + a) as u64] = core.val_from_bool(icls == tcls or core.type_issubclass(icls, tcls))
+				return 0
+			end
+			vm.stack[(base + a) as u64] = core.val_from_bool(_check_isinstance(sv, cls_v, vm))
+			return 0
+		end
+		local is_valid_cls = false
+		if ck == core.GC_NATIVE then
 			local nid = (core.val_as_gc(cls_v) as *core.PyNative).native_id
 			if nid == NAT_INT or nid == NAT_BOOL or nid == NAT_FLOAT or nid == NAT_STR or nid == NAT_LIST or nid == NAT_TUPLE or nid == NAT_DICT or nid == NAT_SET or nid == NAT_FROZENSET or nid == NAT_BYTES or nid == NAT_BYTEARRAY or nid == NAT_RANGE or nid == NAT_TYPE then
 				is_valid_cls = true
@@ -11063,13 +11087,23 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 			core.vm_raise(vm, core.EXC_TYPE, "called match pattern must be a type" as *const u8, line)
 			return 1
 		end
-		vm.stack[(base + a) as u64] = core.val_from_bool(_check_isinstance(vm.stack[(base + b) as u64], cls_v, vm))
+		vm.stack[(base + a) as u64] = core.val_from_bool(_check_isinstance(sv, cls_v, vm))
 		return 0
 	elseif op == comp.OP_MATCH_POS_ATTR then
 		local sv = vm.stack[(base + b) as u64]
 		local out_v = core.VAL_UNBOUND
 		if core.val_obj_kind(sv) == core.GC_INSTANCE then
 			local inst = core.val_as_gc(sv) as *core.PyInstance
+			if (co.attr_ic as u64) ~= 0 and (inst.dict as u64) == 0 then
+				local ic = &co.attr_ic[pc as u64]
+				if ic.shape_id == inst.shape_id and ic.shape_id ~= 0 and ic.type_epoch == vm.type_epoch then
+					local pv = (((inst as u64) + (ic.slot_off as u64)) as *u64)[0]
+					if pv ~= core.VAL_UNBOUND then
+						vm.stack[(base + a) as u64] = pv
+						return 0
+					end
+				end
+			end
 			core.type_ensure_cache(vm, inst.cls)
 			local ma = inst.cls.cached_match_args
 			if ma == core.VAL_UNBOUND or core.val_obj_kind(ma) ~= core.GC_TUPLE then
@@ -11077,10 +11111,28 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 			end
 			local mt = core.val_as_gc(ma) as *core.PyTuple
 			if c >= mt.len then core.vm_raise(vm, core.EXC_TYPE, "too many positional sub-patterns for class" as *const u8, line); return 1 end
-			if core.val_is_str(core.tuple_items(mt)[c as u64]) then
-				local av = _do_get_attr(vm, sv, core.val_as_str(core.tuple_items(mt)[c as u64]), line)
+			local kv = core.tuple_items(mt)[c as u64]
+			if core.val_is_str(kv) then
+				local aname = core.val_as_str(kv)
+				local av = _do_get_attr(vm, sv, aname, line)
 				if av == core.VAL_EXC then vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
-				else out_v = av end
+				else
+					out_v = av
+					if (co.attr_ic as u64) ~= 0 and inst.shape_id ~= 0 and (inst.dict as u64) == 0 and (inst.cls.hdr.flags & core.TP_FLAG_HAS_GETATTRIB) == 0 then
+						local descr, has_d = core.type_lookup_mro(vm, inst.cls, aname)
+						if not (has_d and _is_data_descriptor(descr)) then
+							local sl = core.shape_lookup_slot(vm, inst.shape_id, aname)
+							if sl >= 0 and (sl as u32) < core.INLINE_SLOTS then
+								local ic = &co.attr_ic[pc as u64]
+								ic.shape_id = inst.shape_id
+								ic.slot_off = (sizeof(core.PyInstance) as u32) + ((sl as u32) * 8)
+								ic.next_shape = inst.shape_id
+								ic.type_epoch = vm.type_epoch
+								ic.key_val = kv
+							end
+						end
+					end
+				end
 			end
 		elseif c == 0 then
 			out_v = sv

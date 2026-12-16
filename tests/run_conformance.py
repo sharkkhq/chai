@@ -2075,6 +2075,35 @@ for m in mods:
         for e in [0, 1, 2, 17, 65537]:
             pout.append(pow(a, e, m))
 print("POW:", sum(pout) & ((1 << 64) - 1))
+
+# 7. Transitioning AttrIC + PyType dunder cache + OP_MATCH_POS_ATTR invalidation under dynamic patching
+class DynBox:
+    __match_args__ = ("x", "y")
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+def mk_and_match(a, b):
+    o = DynBox(a, b)
+    match o:
+        case DynBox(u, v):
+            return (u, v, o.x)
+    return None
+
+# Warm up JIT transitioning SET_ATTR IC, GET_ATTR IC, PyType cache, and OP_MATCH_POS_ATTR IC
+res_before = [mk_and_match(i, i + 10) for i in range(30)][-1]
+# Dynamically replace __match_args__ and add a @property overriding `x` and a new __init__!
+DynBox.__match_args__ = ("y", "x")
+class _PropX:
+    def __get__(self, obj, tp=None):
+        return obj._hidden + 100
+    def __set__(self, obj, val):
+        obj._hidden = val * 2
+DynBox.x = _PropX()
+res_after_prop = mk_and_match(3, 7)
+DynBox.__init__ = lambda self, x, y: (setattr(self, "x", x + 1), setattr(self, "y", y + 1)) and None
+res_after_init = mk_and_match(3, 7)
+print("DYN_IC:", res_before, res_after_prop, res_after_init)
 """),
 ]
 
