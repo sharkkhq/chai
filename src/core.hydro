@@ -94,8 +94,12 @@ export const GC_ITER:    u8 = 8
 export const GC_CELL:    u8 = 9
 export const GC_CODE:    u8 = 10
 export const GC_FUNC:    u8 = 11
-export const GC_NATIVE:  u8 = 12
-export const GC_EXC:     u8 = 13
+export const GC_NATIVE:    u8 = 12
+export const GC_EXC:       u8 = 13
+export const GC_SET:       u8 = 14
+export const GC_FROZENSET: u8 = 15
+export const GC_BYTES:     u8 = 16
+export const GC_BYTEARRAY: u8 = 17
 
 // ---- GC Mark States ----
 export const GC_WHITE: u8 = 0
@@ -127,6 +131,8 @@ export const ITER_REV_TUPLE: u32 = 9
 export const ITER_REV_RANGE: u32 = 10
 export const ITER_ENUMERATE: u32 = 11
 export const ITER_ZIP:       u32 = 12
+export const ITER_SET:       u32 = 13
+export const ITER_BYTES:     u32 = 14
 
 // ---- Code Flags ----
 export const CODE_FLAG_MODULE:  u32 = 1
@@ -220,6 +226,30 @@ export struct PyDict
 	ent_len: u32
 	ent_cap: u32
 	count:   u32
+end
+
+export struct PySetEntry
+	hash: i64
+	key:  u64
+end
+
+export struct PySet
+	hdr:         GcHdr
+	indices:     *i32
+	entries:     *PySetEntry
+	idx_cap:     u32
+	ent_len:     u32
+	ent_cap:     u32
+	count:       u32
+	cached_hash: i64
+end
+
+export struct PyBytes
+	hdr:  GcHdr
+	hash: i64
+	len:  u32
+	cap:  u32
+	data: *u8
 end
 
 export struct PyRange
@@ -1161,6 +1191,16 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 			end
 			i += 1
 		end
+	elseif k == GC_SET or k == GC_FROZENSET then
+		local st = h as *PySet
+		local i: u32 = 0
+		while i < st.ent_len do
+			local ent = &st.entries[i as u64]
+			if ent.key ~= VAL_UNBOUND then
+				_gc_mark_val(vm, ent.key)
+			end
+			i += 1
+		end
 	elseif k == GC_SLICE then
 		local sl = h as *PySlice
 		_gc_mark_val(vm, sl.start)
@@ -1318,6 +1358,13 @@ function _gc_free_obj(vm: *VmState, h: *GcHdr)
 		if (d.entries as u64) ~= 0 then
 			raw_free(vm, d.entries as *u8)
 		end
+	elseif k == GC_SET or k == GC_FROZENSET then
+		local st = h as *PySet
+		if (st.indices as u64) ~= 0 then raw_free(vm, st.indices as *u8) end
+		if (st.entries as u64) ~= 0 then raw_free(vm, st.entries as *u8) end
+	elseif k == GC_BYTES or k == GC_BYTEARRAY then
+		local bs = h as *PyBytes
+		if (bs.data as u64) ~= 0 then raw_free(vm, bs.data) end
 	elseif k == GC_CODE then
 		local co = h as *PyCode
 		if (co.imm as u64) ~= 0 and (co.imm.flags & CODE_FLAG_IMM_RO) == 0 then
@@ -1834,6 +1881,10 @@ export function val_truthy(v: u64): bool
 			return (h as *PyTuple).len ~= 0
 		elseif h.kind == GC_DICT then
 			return (h as *PyDict).count ~= 0
+		elseif h.kind == GC_SET or h.kind == GC_FROZENSET then
+			return (h as *PySet).count ~= 0
+		elseif h.kind == GC_BYTES or h.kind == GC_BYTEARRAY then
+			return (h as *PyBytes).len ~= 0
 		elseif h.kind == GC_RANGE then
 			return (h as *PyRange).len ~= 0
 		end
@@ -1950,6 +2001,39 @@ export function val_hash(vm: *VmState, v: u64): (i64, bool)
 			tup.hash = res
 			tup.hash_cached = 1
 			return res, true
+		elseif h.kind == GC_BYTES then
+			local bs = h as *PyBytes
+			if (bs.hdr.flags & STR_FLAG_HASHED) ~= 0 then
+				return bs.hash, true
+			end
+			local bh = siphash13(vm.hash_k0, vm.hash_k1, bs.data as *const u8, bs.len as u64) as i64
+			if bh == -1 then bh = -2 end
+			bs.hash = bh
+			bs.hdr.flags = bs.hdr.flags | STR_FLAG_HASHED
+			return bh, true
+		elseif h.kind == GC_FROZENSET then
+			local st = h as *PySet
+			if (st.hdr.flags & STR_FLAG_HASHED) ~= 0 then
+				return st.cached_hash, true
+			end
+			local acc: u64 = 1927868237
+			acc *= ((st.count as u64) + 1)
+			local i: u32 = 0
+			while i < st.ent_len do
+				local ent = &st.entries[i as u64]
+				if ent.key ~= VAL_UNBOUND then
+					local x = ent.hash as u64
+					x = ((x ^ (x >> 16)) ^ 89869747) * 3644798167
+					acc ^= x
+				end
+				i += 1
+			end
+			acc = (acc * 69069) + 907133923
+			local res = acc as i64
+			if res == -1 then res = -2 end
+			st.cached_hash = res
+			st.hdr.flags = st.hdr.flags | STR_FLAG_HASHED
+			return res, true
 		elseif h.kind == GC_RANGE then
 			local r = h as *PyRange
 			local acc: u64 = (r.len as u64) * 14029467366897019727
@@ -2007,6 +2091,28 @@ export function val_eq(vm: *VmState, a: u64, b: u64): bool
 	if val_is_obj(a) and val_is_obj(b) then
 		local ha = val_as_gc(a)
 		local hb = val_as_gc(b)
+		// Cross-type Python equalities: set == frozenset, bytes == bytearray
+		if (ha.kind == GC_SET or ha.kind == GC_FROZENSET) and (hb.kind == GC_SET or hb.kind == GC_FROZENSET) then
+			local sa = ha as *PySet
+			local sb = hb as *PySet
+			if sa.count ~= sb.count then return false end
+			local i: u32 = 0
+			while i < sa.ent_len do
+				local ent = &sa.entries[i as u64]
+				if ent.key ~= VAL_UNBOUND then
+					if not set_contains_hashed(vm, sb, ent.key, ent.hash) then return false end
+				end
+				i += 1
+			end
+			return true
+		end
+		if (ha.kind == GC_BYTES or ha.kind == GC_BYTEARRAY) and (hb.kind == GC_BYTES or hb.kind == GC_BYTEARRAY) then
+			local ba = ha as *PyBytes
+			local bb = hb as *PyBytes
+			if ba.len ~= bb.len then return false end
+			if ba.len == 0 then return true end
+			return mem.eq(ba.data as *const u8, bb.data as *const u8, ba.len as usize)
+		end
 		if ha.kind ~= hb.kind then
 			return false
 		end
@@ -2298,6 +2404,220 @@ export function dict_del(vm: *VmState, d: *PyDict, key: u64): bool
 		slot = ((slot * 5) + 1 + (perturb as u32)) & mask
 	end
 	return false
+end
+
+// ============================================================================
+// 10b. Compact PySet / PyFrozenSet & PyBytes / PyByteArray
+// ============================================================================
+
+export function set_new(vm: *VmState, frozen: bool): *PySet
+	local k = GC_SET
+	if frozen then k = GC_FROZENSET end
+	local h = gc_alloc(vm, sizeof(PySet) as u64, k)
+	return h as *PySet
+end
+
+function _set_resize(vm: *VmState, st: *PySet, min_idx_cap: u32): bool
+	local nidx: u32 = 8
+	while nidx < min_idx_cap do nidx *= 2 end
+	local nent = (nidx * 2) / 3
+	if nent < 5 then nent = 5 end
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, st as *GcHdr)
+	local new_idx = raw_alloc(vm, (nidx as u64) * 4) as *i32
+	if (new_idx as u64) == 0 then gc_root_restore(vm, rm); return false end
+	local new_ent = raw_alloc(vm, (nent as u64) * (sizeof(PySetEntry) as u64)) as *PySetEntry
+	if (new_ent as u64) == 0 then
+		raw_free(vm, new_idx as *u8)
+		gc_root_restore(vm, rm)
+		return false
+	end
+	local i: u32 = 0
+	while i < nidx do new_idx[i as u64] = DICT_EMPTY; i += 1 end
+	local mask = nidx - 1
+	local out_n: u32 = 0
+	i = 0
+	while i < st.ent_len do
+		local ent = &st.entries[i as u64]
+		if ent.key ~= VAL_UNBOUND then
+			new_ent[out_n as u64].hash = ent.hash
+			new_ent[out_n as u64].key = ent.key
+			local slot = (ent.hash as u32) & mask
+			local perturb = ent.hash as u64
+			while new_idx[slot as u64] ~= DICT_EMPTY do
+				perturb >>= 5
+				slot = ((slot * 5) + 1 + (perturb as u32)) & mask
+			end
+			new_idx[slot as u64] = out_n as i32
+			out_n += 1
+		end
+		i += 1
+	end
+	if (st.indices as u64) ~= 0 then raw_free(vm, st.indices as *u8) end
+	if (st.entries as u64) ~= 0 then raw_free(vm, st.entries as *u8) end
+	st.indices = new_idx
+	st.entries = new_ent
+	st.idx_cap = nidx
+	st.ent_len = out_n
+	st.ent_cap = nent
+	st.count = out_n
+	gc_root_restore(vm, rm)
+	return true
+end
+
+export function set_contains_hashed(vm: *VmState, st: *PySet, key: u64, h: i64): bool
+	if st.count == 0 or st.idx_cap == 0 then return false end
+	local mask = st.idx_cap - 1
+	local slot = (h as u32) & mask
+	local perturb = h as u64
+	while true do
+		local idx = st.indices[slot as u64]
+		if idx == DICT_EMPTY then return false end
+		if idx >= 0 then
+			local ent = &st.entries[idx as u64]
+			if ent.hash == h and val_key_eq(vm, ent.key, key) then return true end
+		end
+		perturb >>= 5
+		slot = ((slot * 5) + 1 + (perturb as u32)) & mask
+	end
+	return false
+end
+
+export function set_contains(vm: *VmState, st: *PySet, key: u64): (bool, bool)
+	local h, ok = val_hash(vm, key)
+	if not ok then return false, false end
+	return set_contains_hashed(vm, st, key, h), true
+end
+
+export function set_add_hashed(vm: *VmState, st: *PySet, key: u64, h: i64): bool
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, st as *GcHdr)
+	gc_root_push(vm, key)
+	if st.idx_cap == 0 then
+		if not _set_resize(vm, st, 8) then gc_root_restore(vm, rm); return false end
+	end
+	local mask = st.idx_cap - 1
+	local slot = (h as u32) & mask
+	local perturb = h as u64
+	local first_dummy: i64 = -1
+	while true do
+		local idx = st.indices[slot as u64]
+		if idx == DICT_EMPTY then
+			local ins_slot: u32 = slot
+			if first_dummy >= 0 then ins_slot = first_dummy as u32 end
+			if st.ent_len >= st.ent_cap then
+				local target_cap = st.count * 3
+				if target_cap < 8 then target_cap = 8 end
+				if not _set_resize(vm, st, target_cap) then gc_root_restore(vm, rm); return false end
+				mask = st.idx_cap - 1
+				ins_slot = (h as u32) & mask
+				perturb = h as u64
+				while st.indices[ins_slot as u64] ~= DICT_EMPTY do
+					perturb >>= 5
+					ins_slot = ((ins_slot * 5) + 1 + (perturb as u32)) & mask
+				end
+			end
+			local ei = st.ent_len
+			st.entries[ei as u64].hash = h
+			st.entries[ei as u64].key = key
+			st.indices[ins_slot as u64] = ei as i32
+			st.ent_len += 1
+			st.count += 1
+			gc_root_restore(vm, rm)
+			return true
+		end
+		if idx == DICT_DUMMY then
+			if first_dummy < 0 then first_dummy = slot as i64 end
+		else
+			local ent = &st.entries[idx as u64]
+			if ent.hash == h and val_key_eq(vm, ent.key, key) then
+				gc_root_restore(vm, rm)
+				return true
+			end
+		end
+		perturb >>= 5
+		slot = ((slot * 5) + 1 + (perturb as u32)) & mask
+	end
+	gc_root_restore(vm, rm)
+	return false
+end
+
+export function set_add(vm: *VmState, st: *PySet, key: u64): (bool, bool)
+	local h, ok = val_hash(vm, key)
+	if not ok then return false, false end
+	return set_add_hashed(vm, st, key, h), true
+end
+
+export function set_remove(vm: *VmState, st: *PySet, key: u64): (bool, bool)
+	local h, ok = val_hash(vm, key)
+	if not ok then return false, false end
+	if st.count == 0 or st.idx_cap == 0 then return false, true end
+	local mask = st.idx_cap - 1
+	local slot = (h as u32) & mask
+	local perturb = h as u64
+	while true do
+		local idx = st.indices[slot as u64]
+		if idx == DICT_EMPTY then return false, true end
+		if idx >= 0 then
+			local ent = &st.entries[idx as u64]
+			if ent.hash == h and val_key_eq(vm, ent.key, key) then
+				st.indices[slot as u64] = DICT_DUMMY
+				ent.key = VAL_UNBOUND
+				st.count -= 1
+				return true, true
+			end
+		end
+		perturb >>= 5
+		slot = ((slot * 5) + 1 + (perturb as u32)) & mask
+	end
+	return false, true
+end
+
+export function bytes_new(vm: *VmState, ptr: *const u8, len: u32, is_mut: bool): *PyBytes
+	local k = GC_BYTES
+	if is_mut then k = GC_BYTEARRAY end
+	local h = gc_alloc(vm, sizeof(PyBytes) as u64, k)
+	if (h as u64) == 0 then return 0 as *PyBytes end
+	local bs = h as *PyBytes
+	bs.len = len
+	bs.cap = len
+	if len > 0 then
+		local rm = gc_root_mark(vm)
+		gc_root_push_obj(vm, h)
+		local buf = raw_alloc(vm, (len as u64) + 1)
+		gc_root_restore(vm, rm)
+		if (buf as u64) == 0 then return 0 as *PyBytes end
+		if (ptr as u64) ~= 0 then
+			mem.copy(buf, ptr, len as usize)
+		else
+			mem.zero(buf, len as usize)
+		end
+		buf[len as u64] = 0
+		bs.data = buf
+	end
+	return bs
+end
+
+export function bytes_push(vm: *VmState, bs: *PyBytes, byte_val: u8): bool
+	if bs.len >= bs.cap then
+		local ncap = bs.cap * 2
+		if ncap < 16 then ncap = 16 end
+		local rm = gc_root_mark(vm)
+		gc_root_push_obj(vm, bs as *GcHdr)
+		local nb = raw_alloc(vm, (ncap as u64) + 1)
+		gc_root_restore(vm, rm)
+		if (nb as u64) == 0 then return false end
+		if bs.len > 0 then
+			mem.copy(nb, bs.data as *const u8, bs.len as usize)
+		end
+		if (bs.data as u64) ~= 0 then raw_free(vm, bs.data) end
+		bs.data = nb
+		bs.cap = ncap
+	end
+	bs.data[bs.len as u64] = byte_val
+	bs.len += 1
+	bs.data[bs.len as u64] = 0
+	return true
 end
 
 // ============================================================================
@@ -2615,7 +2935,7 @@ export function core_set_hash_seed(vm: *VmState, k0: u64, k1: u64)
 	// Invalidate cached string hashes on all live PyStr objects
 	local cur = vm.gc_objects
 	while (cur as u64) ~= 0 do
-		if cur.kind == GC_STR then
+		if cur.kind == GC_STR or cur.kind == GC_BYTES or cur.kind == GC_FROZENSET then
 			cur.flags = cur.flags & (~STR_FLAG_HASHED)
 		elseif cur.kind == GC_TUPLE then
 			(cur as *PyTuple).hash_cached = 0
@@ -2645,7 +2965,7 @@ export function core_set_hash_seed(vm: *VmState, k0: u64, k1: u64)
 			vm.intern_buckets = nb
 		end
 	end
-	// Rehash all live PyDicts under new key
+	// Rehash all live PyDicts and PySets under new key
 	cur = vm.gc_objects
 	while (cur as u64) ~= 0 do
 		if cur.kind == GC_DICT then
@@ -2661,6 +2981,20 @@ export function core_set_hash_seed(vm: *VmState, k0: u64, k1: u64)
 					i += 1
 				end
 				_dict_resize(vm, d, d.idx_cap)
+			end
+		elseif cur.kind == GC_SET or cur.kind == GC_FROZENSET then
+			local st = cur as *PySet
+			if st.count > 0 and st.idx_cap > 0 then
+				local i: u32 = 0
+				while i < st.ent_len do
+					local ent = &st.entries[i as u64]
+					if ent.key ~= VAL_UNBOUND then
+						local nh, _ = val_hash(vm, ent.key)
+						ent.hash = nh
+					end
+					i += 1
+				end
+				_set_resize(vm, st, st.idx_cap)
 			end
 		end
 		cur = cur.next

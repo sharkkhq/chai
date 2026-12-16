@@ -473,6 +473,47 @@ print(pow(3, 123456, 10 ** 30 + 7))
 print(hex(1 << 80), oct(-(1 << 65)), bin((1 << 70) + 5))
 print(int(1e40), float(10 ** 30), isinstance(p100, int), type(p100))
 """),
+
+    ("sets_frozensets_and_comps", """
+s = {1, 2, 3, 2, 1}
+print(len(s), 2 in s, 9 not in s, sorted(s))
+s.add(4)
+s.discard(99)
+s.remove(1)
+print(sorted(s))
+a = {1, 2, 3}
+b = {2, 3, 4}
+print(sorted(a | b), sorted(a & b), sorted(a - b), sorted(a ^ b))
+print(a <= a, a < a, {1, 2} < a, a >= {2, 3}, a > {2, 3}, a.isdisjoint({5, 6}), a.isdisjoint({3, 6}))
+fs1 = frozenset([1, 2, 3])
+fs2 = frozenset([3, 2, 1])
+print(fs1 == fs2, fs1 == a, hash(fs1) == hash(fs2), type(s), type(fs1))
+d = {fs1: "frozen_key"}
+print(d[fs2])
+
+# Set & dict comprehensions with PEP 709 isolation
+k = "outer"
+sc = {x % 4 for x in range(10) if x != 5}
+dc = {k: k * k for k in range(5) if k % 2 == 1}
+print(sorted(sc), dc, k)
+"""),
+
+    ("bytes_and_bytearray", """
+b = b"hello" b" world"
+print(b, len(b), b[0], b[-1], b[0:5], b[::-1], 104 in b, b"wor" in b, b"xyz" not in b)
+print(b.upper(), b.lower(), b.startswith(b"hel"), b.endswith(b"rld"), b.find(b"lo"))
+print(b.split(), b",".join([b"a", b"b", b"c"]), b.hex(), b.decode())
+print("caf".encode(), bytes(3), bytes([65, 66, 67]), b"ab" * 3, b"x" + b"y")
+print(b"abc" == bytearray(b"abc"), b"abc" == "abc", b"abc" < b"abd")
+bd = {b"k1": 100, b"k2": 200}
+print(bd[b"k1"], bd[b"k2"])
+
+ba = bytearray(b"abc")
+ba[0] = 65
+ba.append(100)
+ba.extend([101, 102])
+print(ba, ba.pop(), ba.pop(1), list(ba), type(b), type(ba))
+"""),
 ]
 
 

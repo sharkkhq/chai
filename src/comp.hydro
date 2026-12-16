@@ -86,6 +86,9 @@ export const OP_RAISE:        u32 = 60  // iABC:  raise R[A] (B=1 -> bare re-rai
 export const OP_ASSERT:       u32 = 61  // iABC:  if not truthy(R[A]) raise AssertionError(R[B] if C=1)
 export const OP_EXC_MATCH:    u32 = 62  // iABC:  R[A] = exc_matches(R[B], R[C])
 export const OP_POP_EXCEPT:   u32 = 63  // iABC:  pop active exception on frame
+export const OP_BUILD_SET:    u32 = 64  // iABC:  R[A] = set(R[B..B+C-1])
+export const OP_SET_ADD:      u32 = 65  // iABC:  R[A].add(R[B])
+export const OP_DICT_SET:     u32 = 66  // iABC:  R[A][R[B]] = R[C] (for dict comp)
 
 // ---- Scope Variable Kinds ----
 const VAR_LOCAL:    u32 = 1
@@ -592,7 +595,7 @@ function _scan_nested_captures(c: *Compiler, node_id: u32, inside_nested: bool)
 			end
 		end
 		return
-	elseif k == par.AST_MODULE or k == par.AST_BLOCK or k == par.AST_LIST or k == par.AST_TUPLE or k == par.AST_DEL then
+	elseif k == par.AST_MODULE or k == par.AST_BLOCK or k == par.AST_LIST or k == par.AST_TUPLE or k == par.AST_SET or k == par.AST_DEL then
 		local i: u32 = 0
 		while i < n.b do
 			_scan_nested_captures(c, c.arena.items[(n.a + i) as u64], inside_nested)
@@ -649,11 +652,17 @@ function _scan_nested_captures(c: *Compiler, node_id: u32, inside_nested: bool)
 			_scan_nested_captures(c, n.a, inside_nested)
 			_scan_nested_captures(c, n.b, inside_nested)
 			_scan_nested_captures(c, n.c, inside_nested)
-		elseif k == par.AST_FOR or k == par.AST_LISTCOMP then
+		elseif k == par.AST_FOR or k == par.AST_LISTCOMP or k == par.AST_SETCOMP then
 			_scan_nested_captures(c, n.a, inside_nested)
 			_scan_nested_captures(c, n.b, inside_nested)
 			_scan_nested_captures(c, n.c, inside_nested)
 			_scan_nested_captures(c, n.d, inside_nested)
+		elseif k == par.AST_DICTCOMP then
+			_scan_nested_captures(c, n.a, inside_nested)
+			_scan_nested_captures(c, n.b, inside_nested)
+			_scan_nested_captures(c, n.c, inside_nested)
+			_scan_nested_captures(c, n.d, inside_nested)
+			_scan_nested_captures(c, n.flags, inside_nested)
 		end
 	end
 end
@@ -1018,7 +1027,7 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 			local kidx = _add_const(c, v)
 			_emit(c, enc_abx(OP_LOAD_K, dst, kidx), line)
 		end
-	elseif k == par.AST_BIGINT_LIT then
+	elseif k == par.AST_BIGINT_LIT or k == par.AST_BYTES_LIT then
 		local kidx = _add_const(c, n.num_val)
 		_emit(c, enc_abx(OP_LOAD_K, dst, kidx), line)
 	elseif k == par.AST_FLOAT_LIT then
@@ -1114,7 +1123,7 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 			end
 		end
 		c.reg_top = saved
-	elseif k == par.AST_LIST or k == par.AST_TUPLE then
+	elseif k == par.AST_LIST or k == par.AST_TUPLE or k == par.AST_SET then
 		local cnt = n.b
 		local saved = c.reg_top
 		local base = _alloc_regs(c, cnt)
@@ -1125,6 +1134,7 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 		end
 		local op = OP_BUILD_LIST
 		if k == par.AST_TUPLE then op = OP_BUILD_TUPLE end
+		if k == par.AST_SET then op = OP_BUILD_SET end
 		_emit(c, enc_abc(op, dst, base, cnt), line)
 		c.reg_top = saved
 	elseif k == par.AST_DICT then
@@ -1178,14 +1188,16 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 	elseif k == par.AST_LAMBDA then
 		local lname = core.str_intern(c.vm, "<lambda>" as *const u8, 8)
 		_compile_func_obj(c, lname, node_id, true, dst)
-	elseif k == par.AST_LISTCOMP then
-		// PEP 709 Inlined List Comprehension with isolated comprehension loop variables!
+	elseif k == par.AST_LISTCOMP or k == par.AST_SETCOMP then
+		// PEP 709 Inlined List/Set Comprehension with isolated comprehension loop variables!
 		local saved = c.reg_top
-		_emit(c, enc_abc(OP_BUILD_LIST, dst, 0, 0), line)
+		local build_op = OP_BUILD_LIST
+		local add_op = OP_LIST_APPEND
+		if k == par.AST_SETCOMP then build_op = OP_BUILD_SET; add_op = OP_SET_ADD end
+		_emit(c, enc_abc(build_op, dst, 0, 0), line)
 		local iter_r = _alloc_reg(c)
 		local item_r = _alloc_reg(c)
 		local elt_r = _alloc_reg(c)
-		// Evaluate iterable in enclosing scope BEFORE binding comprehension target vars
 		_compile_expr(c, n.c, iter_r)
 		_emit(c, enc_abc(OP_GET_ITER, iter_r, iter_r, 0), line)
 		local saved_comp = c.comp_len
@@ -1198,11 +1210,44 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 			_compile_expr(c, n.d, cond_r)
 			local jskip = _emit(c, enc_asbx(OP_JMP_FALSE, cond_r, 0), line)
 			_compile_expr(c, n.a, elt_r)
-			_emit(c, enc_abc(OP_LIST_APPEND, dst, elt_r, 0), line)
+			_emit(c, enc_abc(add_op, dst, elt_r, 0), line)
 			_patch_jmp(c, jskip, c.code_len)
 		else
 			_compile_expr(c, n.a, elt_r)
-			_emit(c, enc_abc(OP_LIST_APPEND, dst, elt_r, 0), line)
+			_emit(c, enc_abc(add_op, dst, elt_r, 0), line)
+		end
+		local back_rel = (loop_pc as i32) - ((c.code_len + 1) as i32)
+		_emit(c, enc_sj(OP_JMP, back_rel), line)
+		_patch_jmp(c, jexit, c.code_len)
+		c.comp_len = saved_comp
+		c.reg_top = saved
+	elseif k == par.AST_DICTCOMP then
+		// PEP 709 Inlined Dict Comprehension: {k: v for target in iter (if cond)?}
+		local saved = c.reg_top
+		_emit(c, enc_abc(OP_BUILD_DICT, dst, 0, 0), line)
+		local iter_r = _alloc_reg(c)
+		local item_r = _alloc_reg(c)
+		local k_r = _alloc_reg(c)
+		local v_r = _alloc_reg(c)
+		_compile_expr(c, n.d, iter_r)
+		_emit(c, enc_abc(OP_GET_ITER, iter_r, iter_r, 0), line)
+		local saved_comp = c.comp_len
+		_comp_bind_target_vars(c, n.c)
+		local loop_pc = c.code_len
+		local jexit = _emit(c, enc_asbx(OP_FOR_ITER, iter_r, 0), line)
+		_compile_store_target(c, n.c, item_r, line)
+		if n.flags ~= 0 then
+			local cond_r = _alloc_reg(c)
+			_compile_expr(c, n.flags, cond_r)
+			local jskip = _emit(c, enc_asbx(OP_JMP_FALSE, cond_r, 0), line)
+			_compile_expr(c, n.a, k_r)
+			_compile_expr(c, n.b, v_r)
+			_emit(c, enc_abc(OP_DICT_SET, dst, k_r, v_r), line)
+			_patch_jmp(c, jskip, c.code_len)
+		else
+			_compile_expr(c, n.a, k_r)
+			_compile_expr(c, n.b, v_r)
+			_emit(c, enc_abc(OP_DICT_SET, dst, k_r, v_r), line)
 		end
 		local back_rel = (loop_pc as i32) - ((c.code_len + 1) as i32)
 		_emit(c, enc_sj(OP_JMP, back_rel), line)
@@ -1782,6 +1827,9 @@ function _op_name(op: u32): *const u8
 	if op == OP_ASSERT then return "ASSERT" as *const u8 end
 	if op == OP_EXC_MATCH then return "EXC_MATCH" as *const u8 end
 	if op == OP_POP_EXCEPT then return "POP_EXCEPT" as *const u8 end
+	if op == OP_BUILD_SET then return "BUILD_SET" as *const u8 end
+	if op == OP_SET_ADD then return "SET_ADD" as *const u8 end
+	if op == OP_DICT_SET then return "DICT_SET" as *const u8 end
 	return "UNKNOWN" as *const u8
 end
 

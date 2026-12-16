@@ -57,6 +57,10 @@ export const AST_TUPLE:      u32 = 47
 export const AST_DICT:       u32 = 48
 export const AST_LAMBDA:     u32 = 49
 export const AST_LISTCOMP:   u32 = 50
+export const AST_BYTES_LIT:  u32 = 52
+export const AST_SET:        u32 = 53
+export const AST_SETCOMP:    u32 = 54
+export const AST_DICTCOMP:   u32 = 55
 
 // ---- Unary Ops ----
 export const UN_POS: u32 = 1
@@ -728,6 +732,24 @@ function _parse_atom(p: *Parser): u32
 		local id = _ast_new(p.arena, AST_STR_LIT, line)
 		if id ~= 0 then p.arena.nodes[id as u64].str_val = s end
 		return id
+	elseif k == lex.TOK_BYTES then
+		local bv = p.cur.f64_val
+		_advance(p)
+		// Adjacent bytes literal concatenation
+		while p.err == 0 and p.cur.kind == lex.TOK_BYTES do
+			local ba = core.val_as_gc(bv) as *core.PyBytes
+			local bb = core.val_as_gc(p.cur.f64_val) as *core.PyBytes
+			local nb = core.bytes_new(p.vm, 0 as *const u8, ba.len + bb.len, false)
+			if (nb as u64) == 0 then p.err = 1; return 0 end
+			if ba.len > 0 then mem.copy(nb.data, ba.data as *const u8, ba.len as usize) end
+			if bb.len > 0 then mem.copy(((nb.data as u64) + (ba.len as u64)) as *u8, bb.data as *const u8, bb.len as usize) end
+			core.gc_root_push_obj(p.vm, nb as *core.GcHdr)
+			bv = core.val_from_obj(nb as *core.GcHdr)
+			_advance(p)
+		end
+		local id = _ast_new(p.arena, AST_BYTES_LIT, line)
+		if id ~= 0 then p.arena.nodes[id as u64].num_val = bv end
+		return id
 	elseif k == lex.TOK_NONE then
 		_advance(p)
 		return _ast_new(p.arena, AST_NONE_LIT, line)
@@ -809,29 +831,90 @@ function _parse_atom(p: *Parser): u32
 		return id
 	elseif k == lex.TOK_LBRACE then
 		_advance(p)
-		local mark = p.arena.scr_len
-		local pairs: u32 = 0
-		if p.cur.kind ~= lex.TOK_RBRACE then
-			while true do
+		if p.cur.kind == lex.TOK_RBRACE then
+			_advance(p)
+			return _ast_new(p.arena, AST_DICT, line)
+		end
+		local first = _parse_expr(p)
+		if p.cur.kind == lex.TOK_COLON then
+			// Dict literal or dict comprehension `{k: v for ...}`
+			_advance(p)
+			local first_v = _parse_expr(p)
+			if p.cur.kind == lex.TOK_FOR then
+				_advance(p)
+				local target = _parse_target_list(p)
+				_expect(p, lex.TOK_IN, "expected 'in' in dict comprehension" as *const u8)
+				local iter_e = _parse_or(p)
+				local cond_e: u32 = 0
+				if p.cur.kind == lex.TOK_IF then
+					_advance(p)
+					cond_e = _parse_or(p)
+				end
+				_expect(p, lex.TOK_RBRACE, "expected '}' after dict comprehension" as *const u8)
+				local id = _ast_new(p.arena, AST_DICTCOMP, line)
+				if id ~= 0 then
+					p.arena.nodes[id as u64].a = first
+					p.arena.nodes[id as u64].b = first_v
+					p.arena.nodes[id as u64].c = target
+					p.arena.nodes[id as u64].d = iter_e
+					p.arena.nodes[id as u64].flags = cond_e
+				end
+				return id
+			end
+			local mark = p.arena.scr_len
+			_scr_push(p.arena, first)
+			_scr_push(p.arena, first_v)
+			local pairs: u32 = 1
+			while p.cur.kind == lex.TOK_COMMA do
+				_advance(p)
+				if p.cur.kind == lex.TOK_RBRACE then break end
 				local key = _parse_expr(p)
 				_expect(p, lex.TOK_COLON, "expected ':' in dict literal" as *const u8)
 				local val = _parse_expr(p)
 				_scr_push(p.arena, key)
 				_scr_push(p.arena, val)
 				pairs += 1
-				if p.cur.kind == lex.TOK_COMMA then
-					_advance(p)
-					if p.cur.kind == lex.TOK_RBRACE then break end
-				else
-					break
-				end
 			end
+			_expect(p, lex.TOK_RBRACE, "expected '}'" as *const u8)
+			local st, _ = _commit_items(p.arena, mark)
+			local id = _ast_new(p.arena, AST_DICT, line)
+			if id ~= 0 then p.arena.nodes[id as u64].a = st; p.arena.nodes[id as u64].b = pairs end
+			return id
+		elseif p.cur.kind == lex.TOK_FOR then
+			// Set comprehension `{x for x in iter (if cond)?}`
+			_advance(p)
+			local target = _parse_target_list(p)
+			_expect(p, lex.TOK_IN, "expected 'in' in set comprehension" as *const u8)
+			local iter_e = _parse_or(p)
+			local cond_e: u32 = 0
+			if p.cur.kind == lex.TOK_IF then
+				_advance(p)
+				cond_e = _parse_or(p)
+			end
+			_expect(p, lex.TOK_RBRACE, "expected '}' after set comprehension" as *const u8)
+			local id = _ast_new(p.arena, AST_SETCOMP, line)
+			if id ~= 0 then
+				p.arena.nodes[id as u64].a = first
+				p.arena.nodes[id as u64].b = target
+				p.arena.nodes[id as u64].c = iter_e
+				p.arena.nodes[id as u64].d = cond_e
+			end
+			return id
+		else
+			// Set literal `{a, b, c}`
+			local mark = p.arena.scr_len
+			_scr_push(p.arena, first)
+			while p.cur.kind == lex.TOK_COMMA do
+				_advance(p)
+				if p.cur.kind == lex.TOK_RBRACE then break end
+				_scr_push(p.arena, _parse_expr(p))
+			end
+			_expect(p, lex.TOK_RBRACE, "expected '}'" as *const u8)
+			local st, cnt = _commit_items(p.arena, mark)
+			local id = _ast_new(p.arena, AST_SET, line)
+			if id ~= 0 then p.arena.nodes[id as u64].a = st; p.arena.nodes[id as u64].b = cnt end
+			return id
 		end
-		_expect(p, lex.TOK_RBRACE, "expected '}'" as *const u8)
-		local st, _ = _commit_items(p.arena, mark)
-		local id = _ast_new(p.arena, AST_DICT, line)
-		if id ~= 0 then p.arena.nodes[id as u64].a = st; p.arena.nodes[id as u64].b = pairs end
-		return id
 	end
 	_syntax_err(p, "unexpected token in expression" as *const u8)
 	return 0

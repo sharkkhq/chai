@@ -20,6 +20,7 @@ export const TOK_INT:       u32 = 5
 export const TOK_FLOAT:     u32 = 6
 export const TOK_STR:       u32 = 7
 export const TOK_BIGINT:    u32 = 8
+export const TOK_BYTES:     u32 = 9
 
 // Keywords (10..45)
 export const TOK_FALSE:     u32 = 10
@@ -282,7 +283,7 @@ function _lookup_keyword(ptr: *const u8, n: u32): u32
 	return TOK_IDENT
 end
 
-function _lex_string(lex: *Lexer, tok: *Token, quote: u8, is_raw: bool): bool
+function _lex_string(lex: *Lexer, tok: *Token, quote: u8, is_raw: bool, is_bytes: bool): bool
 	local start_line = lex.line
 	local triple = false
 	if lex.pos + 1 < lex.len and lex.src[lex.pos] == quote and lex.src[lex.pos + 1] == quote then
@@ -293,33 +294,39 @@ function _lex_string(lex: *Lexer, tok: *Token, quote: u8, is_raw: bool): bool
 	while lex.pos < lex.len do
 		local c = lex.src[lex.pos]
 		if c == quote then
+			local done = false
 			if triple then
 				if lex.pos + 2 < lex.len and lex.src[lex.pos + 1] == quote and lex.src[lex.pos + 2] == quote then
 					lex.pos += 3
-					local s = core.str_new_bytes(lex.vm, lex.tmp_buf as *const u8, out_len as u32)
-					if (s as u64) == 0 then
-						tok.kind = TOK_ERROR
-						return false
-					end
-					core.gc_root_push_obj(lex.vm, s as *core.GcHdr)
-					tok.kind = TOK_STR
-					tok.line = start_line
-					tok.str_val = s
-					return true
+					done = true
 				end
 			else
 				lex.pos += 1
-				local s = core.str_new_bytes(lex.vm, lex.tmp_buf as *const u8, out_len as u32)
-				if (s as u64) == 0 then
-					tok.kind = TOK_ERROR
-					return false
+				done = true
+			end
+			if done then
+				if is_bytes then
+					local bs = core.bytes_new(lex.vm, lex.tmp_buf as *const u8, out_len as u32, false)
+					if (bs as u64) == 0 then tok.kind = TOK_ERROR; return false end
+					core.gc_root_push_obj(lex.vm, bs as *core.GcHdr)
+					tok.kind = TOK_BYTES
+					tok.line = start_line
+					tok.f64_val = core.val_from_obj(bs as *core.GcHdr)
+					return true
 				end
+				local s = core.str_new_bytes(lex.vm, lex.tmp_buf as *const u8, out_len as u32)
+				if (s as u64) == 0 then tok.kind = TOK_ERROR; return false end
 				core.gc_root_push_obj(lex.vm, s as *core.GcHdr)
 				tok.kind = TOK_STR
 				tok.line = start_line
 				tok.str_val = s
 				return true
 			end
+		end
+		if is_bytes and c >= 128 then
+			core.vm_raise(lex.vm, core.EXC_SYNTAX, "bytes can only contain ASCII literal characters" as *const u8, lex.line)
+			tok.kind = TOK_ERROR
+			return false
 		end
 		if c == 10 and not triple then
 			core.vm_raise(lex.vm, core.EXC_SYNTAX, "unterminated string literal" as *const u8, start_line)
@@ -888,19 +895,28 @@ export function lexer_next(lex: *Lexer, tok: *Token): bool
 		lex.emitted_nl = 0
 		tok.line = lex.line
 
-		// Raw string prefix: r"..." / R'...'
-		if (c == 114 or c == 82) and lex.pos + 1 < lex.len then
+		// Raw/Bytes string prefixes: r"...", b"...", rb"...", br"..."
+		if (c == 114 or c == 82 or c == 98 or c == 66) and lex.pos + 1 < lex.len then
 			local n1 = lex.src[lex.pos + 1]
+			local is_r = (c == 114 or c == 82)
+			local is_b = (c == 98 or c == 66)
 			if n1 == 39 or n1 == 34 then
 				lex.pos += 2
-				return _lex_string(lex, tok, n1, true)
+				return _lex_string(lex, tok, n1, is_r, is_b)
+			end
+			if lex.pos + 2 < lex.len then
+				local n2 = lex.src[lex.pos + 2]
+				if (n2 == 39 or n2 == 34) and ((is_r and (n1 == 98 or n1 == 66)) or (is_b and (n1 == 114 or n1 == 82))) then
+					lex.pos += 3
+					return _lex_string(lex, tok, n2, true, true)
+				end
 			end
 		end
 
 		// String literal
 		if c == 39 or c == 34 then
 			lex.pos += 1
-			return _lex_string(lex, tok, c, false)
+			return _lex_string(lex, tok, c, false, false)
 		end
 
 		// Number literal (digit or .digit)
