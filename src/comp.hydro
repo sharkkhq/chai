@@ -563,6 +563,29 @@ function _scan_expr_walrus(c: *Compiler, node_id: u32)
 	elseif k == par.AST_LIST or k == par.AST_TUPLE or k == par.AST_SET then
 		local i: u32 = 0
 		while i < n.b do _scan_expr_walrus(c, c.arena.items[(n.a + i) as u64]); i += 1 end
+	elseif k == par.AST_DICT then
+		local i: u32 = 0
+		while i < n.b * 2 do _scan_expr_walrus(c, c.arena.items[(n.a + i) as u64]); i += 1 end
+	elseif k == par.AST_GENEXPR or k == par.AST_LISTCOMP or k == par.AST_SETCOMP then
+		_scan_expr_walrus(c, n.a)
+		local ci: u32 = 0
+		while ci < n.c do
+			local cl = &c.arena.nodes[c.arena.items[(n.b + ci) as u64] as u64]
+			_scan_expr_walrus(c, cl.b)
+			local fi: u32 = 0
+			while fi < cl.d do _scan_expr_walrus(c, c.arena.items[(cl.c + fi) as u64]); fi += 1 end
+			ci += 1
+		end
+	elseif k == par.AST_DICTCOMP then
+		_scan_expr_walrus(c, n.a); _scan_expr_walrus(c, n.b)
+		local ci: u32 = 0
+		while ci < n.d do
+			local cl = &c.arena.nodes[c.arena.items[(n.c + ci) as u64] as u64]
+			_scan_expr_walrus(c, cl.b)
+			local fi: u32 = 0
+			while fi < cl.d do _scan_expr_walrus(c, c.arena.items[(cl.c + fi) as u64]); fi += 1 end
+			ci += 1
+		end
 	elseif k == par.AST_COMPARE then
 		_scan_expr_walrus(c, n.a)
 		local i: u32 = 0
@@ -879,7 +902,15 @@ function _scan_nested_captures(c: *Compiler, node_id: u32, inside_nested: bool)
 		_scan_nested_captures(c, n.d, inside_nested)
 	else
 		// Generic children a, b, c, d for expressions & statements
-		if k == par.AST_EXPR_STMT or k == par.AST_RETURN or k == par.AST_RAISE or k == par.AST_UNARY or k == par.AST_ATTR or k == par.AST_KWARG or k == par.AST_STAR_ARG or k == par.AST_YIELD or k == par.AST_YIELD_FROM or k == par.AST_AWAIT then
+		if k == par.AST_NAMED_EXPR then
+			if inside_nested then
+				local idx = _sym_find(c, n.str_val)
+				if idx >= 0 and c.syms[idx as u64].kind == VAR_LOCAL then
+					c.syms[idx as u64].kind = VAR_CELL
+				end
+			end
+			_scan_nested_captures(c, n.a, inside_nested)
+		elseif k == par.AST_EXPR_STMT or k == par.AST_RETURN or k == par.AST_RAISE or k == par.AST_UNARY or k == par.AST_ATTR or k == par.AST_KWARG or k == par.AST_STAR_ARG or k == par.AST_YIELD or k == par.AST_YIELD_FROM or k == par.AST_AWAIT then
 			_scan_nested_captures(c, n.a, inside_nested)
 		elseif k == par.AST_GENEXPR then
 			_scan_nested_captures(c, n.a, true)
@@ -1189,6 +1220,12 @@ function _compile_store_name(c: *Compiler, name: *core.PyStr, src: u32, line: u3
 				return
 			elseif s.kind == VAR_CELL or s.kind == VAR_FREE then
 				_emit(c, enc_abc(OP_STORE_DEREF, src, s.slot, 0), line)
+				return
+			end
+		else
+			local fslot = _resolve_free(c, name)
+			if fslot >= 0 then
+				_emit(c, enc_abc(OP_STORE_DEREF, src, fslot as u32, 0), line)
 				return
 			end
 		end

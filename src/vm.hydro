@@ -1910,6 +1910,7 @@ function _do_get_subscr(vm: *core.VmState, obj: u64, idx: u64, line: u32): u64
 			local sp: SliceSpan
 			if not _norm_slice(vm, core.val_as_gc(idx) as *core.PySlice, n, line, &sp) then return core.VAL_EXC end
 			if sp.len == 0 then return core.val_from_str(vm.empty_str) end
+			if sp.step == 1 and sp.start == 0 and sp.len == n then return obj end
 			if is_ascii then
 				local rm = core.gc_root_mark(vm)
 				core.gc_root_push(vm, obj)
@@ -1925,6 +1926,25 @@ function _do_get_subscr(vm: *core.VmState, obj: u64, idx: u64, line: u32): u64
 					local di: i64 = 0; local cur = sp.start
 					while di < sp.len do ns.data[di as u64] = s.data[cur as u64]; di += 1; cur += sp.step end
 				end
+				return core.val_from_str(ns)
+			end
+			// O(N) contiguous UTF-8 slice for step == 1!
+			if sp.step == 1 then
+				local b_start = core.utf8_cp_offset(s.data as *const u8, s.byte_len, sp.start as u32)
+				local b_end = b_start
+				local rem = sp.len as u32
+				while rem > 0 and b_end < s.byte_len do
+					local _, cl = core.utf8_decode_at(s.data as *const u8, s.byte_len, b_end)
+					b_end += cl
+					rem -= 1
+				end
+				local blen = b_end - b_start
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push(vm, obj)
+				local ns = core.str_alloc_raw(vm, blen, sp.len as u32, blen == (sp.len as u32))
+				core.gc_root_restore(vm, rm)
+				if (ns as u64) == 0 then return core.VAL_EXC end
+				if blen > 0 then mem.copy(ns.data, ((s.data as u64) + (b_start as u64)) as *const u8, blen as usize) end
 				return core.val_from_str(ns)
 			end
 			local sb: StrBuf
@@ -8715,6 +8735,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 		local pc = fr.pc
 		if pc == 0 and vm.jit_compile_fn ~= 0 and vm.fuel_limit == 0 and (fr.gen as u64) == 0 and (fr.locals as u64) == 0 and co_cur.jit_code ~= 1 then
 			local jst, jrv = _vm_try_jit(vm, fr, 0)
+			fr = &vm.frames[(vm.frame_top - 1) as u64]
 			if jst == 0 then
 				while fr.exc_depth > 0 do core.core_exc_pop(vm); fr.exc_depth -= 1 end
 				if (fr.cells as u64) ~= 0 then _free_frame_cells(vm, fr) end
@@ -8981,6 +9002,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			fr.pc = tgt_pc
 			if sj < 0 and vm.jit_compile_fn ~= 0 and vm.fuel_limit == 0 and (fr.gen as u64) == 0 and (fr.locals as u64) == 0 and co_cur.jit_code ~= 1 then
 				local jst, jrv = _vm_try_jit(vm, fr, tgt_pc)
+				fr = &vm.frames[(vm.frame_top - 1) as u64]
 				if jst == 0 then
 					while fr.exc_depth > 0 do core.core_exc_pop(vm); fr.exc_depth -= 1 end
 					if (fr.cells as u64) ~= 0 then _free_frame_cells(vm, fr) end
@@ -8998,11 +9020,17 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 		elseif op == comp.OP_JMP_FALSE then
 			local tr, ok = _val_truthy_vm(vm, vm.stack[(base + a) as u64], line)
 			if not ok then exc_hit = true
-			elseif not tr then fr.pc = ((fr.pc as i32) + sbx) as u32 end
+			elseif not tr then
+				local cfr = &vm.frames[(vm.frame_top - 1) as u64]
+				cfr.pc = ((cfr.pc as i32) + sbx) as u32
+			end
 		elseif op == comp.OP_JMP_TRUE then
 			local tr, ok = _val_truthy_vm(vm, vm.stack[(base + a) as u64], line)
 			if not ok then exc_hit = true
-			elseif tr then fr.pc = ((fr.pc as i32) + sbx) as u32 end
+			elseif tr then
+				local cfr = &vm.frames[(vm.frame_top - 1) as u64]
+				cfr.pc = ((cfr.pc as i32) + sbx) as u32
+			end
 		elseif op == comp.OP_GET_ITER then
 			local it = _make_iter(vm, vm.stack[(base + b) as u64], line)
 			if it == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = it end
@@ -9011,7 +9039,8 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			if nv == core.VAL_EXC then
 				exc_hit = true
 			elseif nv == core.VAL_STOP_ITER then
-				fr.pc = ((fr.pc as i32) + sbx) as u32
+				local cfr = &vm.frames[(vm.frame_top - 1) as u64]
+				cfr.pc = ((cfr.pc as i32) + sbx) as u32
 			else
 				vm.stack[(base + a + 1) as u64] = nv
 			end
@@ -9020,7 +9049,8 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			if v0 == core.VAL_EXC then
 				exc_hit = true
 			elseif v0 == core.VAL_STOP_ITER then
-				fr.pc = ((fr.pc as i32) + sbx) as u32
+				local cfr = &vm.frames[(vm.frame_top - 1) as u64]
+				cfr.pc = ((cfr.pc as i32) + sbx) as u32
 			else
 				vm.stack[(base + a + 1) as u64] = v0
 				vm.stack[(base + a + 2) as u64] = v1
@@ -9530,8 +9560,9 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 						end
 					else
 						// Re-execute OP_YIELD_FROM on next resume with sent value written into R[c]!
-						fr.pc -= 1
-						_gen_suspend(vm, fr, c)
+						local cfr = &vm.frames[(vm.frame_top - 1) as u64]
+						cfr.pc -= 1
+						_gen_suspend(vm, cfr, c)
 						ret_val = yv
 						break
 					end
@@ -9561,8 +9592,9 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 									exc_hit = true
 								end
 							else
-								fr.pc -= 1
-								_gen_suspend(vm, fr, c)
+								local cfr = &vm.frames[(vm.frame_top - 1) as u64]
+								cfr.pc -= 1
+								_gen_suspend(vm, cfr, c)
 								ret_val = yv
 								break
 							end
@@ -9574,8 +9606,9 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 						elseif yv == core.VAL_EXC then
 							exc_hit = true
 						else
-							fr.pc -= 1
-							_gen_suspend(vm, fr, c)
+							local cfr = &vm.frames[(vm.frame_top - 1) as u64]
+							cfr.pc -= 1
+							_gen_suspend(vm, cfr, c)
 							ret_val = yv
 							break
 						end
@@ -11441,7 +11474,8 @@ function _vm_try_jit(vm: *core.VmState, fr: *core.CallFrame, entry_pc: u32): (i6
 	local jst, jrv = jrt.jit_invoke(co.jit_code, vm as *u8, &vm.stack[fr.base as u64], co.consts, entry_pc as u64)
 	vm.jit_active -= 1
 	if jst > 0 then
-		fr.pc = (jst - 1) as u32
+		local cfr = &vm.frames[(vm.frame_top - 1) as u64]
+		cfr.pc = (jst - 1) as u32
 		co.deopt_count += 1
 		if co.deopt_count >= 3 then co.jit_code = 1 end
 	end
