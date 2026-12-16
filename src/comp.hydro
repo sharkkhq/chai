@@ -123,6 +123,9 @@ export const OP_INPLACE_RSH:   u32 = 97
 export const OP_INPLACE_AND:   u32 = 98
 export const OP_INPLACE_XOR:   u32 = 99
 export const OP_INPLACE_OR:    u32 = 100
+export const OP_YIELD_VAL:     u32 = 101 // iABC:  R[A] = yield R[B]
+export const OP_YIELD_FROM:    u32 = 102 // iABC:  R[A] = yield from R[B] (sent slot R[C])
+export const OP_GET_AWAITABLE: u32 = 103 // iABC:  R[A] = get_awaitable(R[B])
 
 // ---- Scope Variable Kinds ----
 const VAR_LOCAL:    u32 = 1
@@ -818,8 +821,23 @@ function _scan_nested_captures(c: *Compiler, node_id: u32, inside_nested: bool)
 		_scan_nested_captures(c, n.d, inside_nested)
 	else
 		// Generic children a, b, c, d for expressions & statements
-		if k == par.AST_EXPR_STMT or k == par.AST_RETURN or k == par.AST_RAISE or k == par.AST_UNARY or k == par.AST_ATTR or k == par.AST_KWARG or k == par.AST_STAR_ARG then
+		if k == par.AST_EXPR_STMT or k == par.AST_RETURN or k == par.AST_RAISE or k == par.AST_UNARY or k == par.AST_ATTR or k == par.AST_KWARG or k == par.AST_STAR_ARG or k == par.AST_YIELD or k == par.AST_YIELD_FROM or k == par.AST_AWAIT then
 			_scan_nested_captures(c, n.a, inside_nested)
+		elseif k == par.AST_GENEXPR then
+			_scan_nested_captures(c, n.a, true)
+			local ci: u32 = 0
+			while ci < n.c do
+				local cl = &c.arena.nodes[c.arena.items[(n.b + ci) as u64] as u64]
+				local iter_nested = inside_nested
+				if ci > 0 then iter_nested = true end
+				_scan_nested_captures(c, cl.b, iter_nested)
+				local fi: u32 = 0
+				while fi < cl.d do
+					_scan_nested_captures(c, c.arena.items[(cl.c + fi) as u64], true)
+					fi += 1
+				end
+				ci += 1
+			end
 		elseif k == par.AST_AUG_ASSIGN or k == par.AST_ASSERT or k == par.AST_BINARY or k == par.AST_BOOLOP or k == par.AST_SUBSCRIPT or k == par.AST_FORMAT_VAL then
 			_scan_nested_captures(c, n.a, inside_nested)
 			_scan_nested_captures(c, n.b, inside_nested)
@@ -1155,6 +1173,91 @@ function _cmpop_to_opcode(op: u32): u32
 	return OP_CMP_EQ
 end
 
+function _body_has_yield(arena: *const par.AstArena, node_id: u32): bool
+	if node_id == 0 then return false end
+	local n = &arena.nodes[node_id as u64]
+	local k = n.kind
+	if k == par.AST_YIELD or k == par.AST_YIELD_FROM then return true end
+	// Stop at nested function / class / lambda / genexpr scope boundaries
+	if k == par.AST_DEF or k == par.AST_CLASS or k == par.AST_LAMBDA or k == par.AST_GENEXPR then return false end
+	if k == par.AST_MODULE or k == par.AST_BLOCK or k == par.AST_LIST or k == par.AST_TUPLE or k == par.AST_SET or k == par.AST_FSTR or k == par.AST_DEL then
+		local i: u32 = 0
+		while i < n.b do
+			if _body_has_yield(arena, arena.items[(n.a + i) as u64]) then return true end
+			i += 1
+		end
+		return false
+	elseif k == par.AST_DICT then
+		local i: u32 = 0
+		while i < n.b * 2 do
+			if _body_has_yield(arena, arena.items[(n.a + i) as u64]) then return true end
+			i += 1
+		end
+		return false
+	elseif k == par.AST_ASSIGN then
+		if _body_has_yield(arena, n.c) then return true end
+		local i: u32 = 0
+		while i < n.b do
+			if _body_has_yield(arena, arena.items[(n.a + i) as u64]) then return true end
+			i += 1
+		end
+		return false
+	elseif k == par.AST_CALL then
+		if _body_has_yield(arena, n.a) then return true end
+		local i: u32 = 0
+		while i < n.c do
+			if _body_has_yield(arena, arena.items[(n.b + i) as u64]) then return true end
+			i += 1
+		end
+		return false
+	elseif k == par.AST_COMPARE then
+		if _body_has_yield(arena, n.a) then return true end
+		local i: u32 = 0
+		while i < n.c do
+			local pid = arena.items[(n.b + i) as u64]
+			if _body_has_yield(arena, arena.nodes[pid as u64].a) then return true end
+			i += 1
+		end
+		return false
+	elseif k == par.AST_TRY then
+		if _body_has_yield(arena, n.a) or _body_has_yield(arena, n.flags) or _body_has_yield(arena, n.d) then return true end
+		local i: u32 = 0
+		while i < n.c do
+			local hid = arena.items[(n.b + i) as u64]
+			local hn = &arena.nodes[hid as u64]
+			if _body_has_yield(arena, hn.a) or _body_has_yield(arena, hn.b) then return true end
+			i += 1
+		end
+		return false
+	elseif k == par.AST_WITH then
+		local i: u32 = 0
+		while i < n.b do
+			local wi = &arena.nodes[arena.items[(n.a + i) as u64] as u64]
+			if _body_has_yield(arena, wi.a) then return true end
+			i += 1
+		end
+		return _body_has_yield(arena, n.c)
+	elseif k == par.AST_MATCH then
+		if _body_has_yield(arena, n.a) then return true end
+		local i: u32 = 0
+		while i < n.c do
+			local cn = &arena.nodes[arena.items[(n.b + i) as u64] as u64]
+			if _body_has_yield(arena, cn.b) or _body_has_yield(arena, cn.c) then return true end
+			i += 1
+		end
+		return false
+	elseif k == par.AST_EXPR_STMT or k == par.AST_RETURN or k == par.AST_RAISE or k == par.AST_UNARY or k == par.AST_ATTR or k == par.AST_KWARG or k == par.AST_STAR_ARG or k == par.AST_NAMED_EXPR or k == par.AST_AWAIT then
+		return _body_has_yield(arena, n.a)
+	elseif k == par.AST_AUG_ASSIGN or k == par.AST_ASSERT or k == par.AST_BINARY or k == par.AST_BOOLOP or k == par.AST_SUBSCRIPT or k == par.AST_FORMAT_VAL then
+		return _body_has_yield(arena, n.a) or _body_has_yield(arena, n.b)
+	elseif k == par.AST_IF or k == par.AST_WHILE or k == par.AST_IFEXPR or k == par.AST_SLICE then
+		return _body_has_yield(arena, n.a) or _body_has_yield(arena, n.b) or _body_has_yield(arena, n.c)
+	elseif k == par.AST_FOR then
+		return _body_has_yield(arena, n.a) or _body_has_yield(arena, n.b) or _body_has_yield(arena, n.c) or _body_has_yield(arena, n.d)
+	end
+	return false
+end
+
 function _compile_func_obj(c: *Compiler, name: *core.PyStr, node_id: u32, is_expr_body: bool, dst: u32)
 	local fn_node = &c.arena.nodes[node_id as u64]
 	local pstart = fn_node.a
@@ -1279,6 +1382,11 @@ function _compile_func_obj(c: *Compiler, name: *core.PyStr, node_id: u32, is_exp
 	sub.arg_count = pos_cnt
 	sub.kwonly_cnt = kw_cnt
 	sub.total_param = total_p
+	if fn_node.kind == par.AST_DEF and fn_node.op ~= 0 then
+		sub.flags = sub.flags | core.CODE_FLAG_COROUTINE
+	elseif _body_has_yield(c.arena, body_id) then
+		sub.flags = sub.flags | core.CODE_FLAG_GENERATOR
+	end
 
 	_scan_decls(&sub, body_id)
 	_scan_locals(&sub, body_id)
@@ -1400,6 +1508,113 @@ function _compile_comp_body(c: *Compiler, comp_node_id: u32, dst: u32, clause_st
 	c.comp_len = saved_comp
 	c.is_class = saved_is_cls
 	c.in_cls_comp = saved_cls_comp
+	c.reg_top = saved
+end
+
+function _compile_genexpr_body(sub: *Compiler, gen_node_id: u32, clause_start: u32, clause_cnt: u32, ci: u32)
+	local gn = &sub.arena.nodes[gen_node_id as u64]
+	local line = gn.line
+	if ci >= clause_cnt then
+		local saved = sub.reg_top
+		local er = _alloc_reg(sub)
+		local yr = _alloc_reg(sub)
+		_compile_expr(sub, gn.a, er)
+		_emit(sub, enc_abc(OP_YIELD_VAL, yr, er, 0), line)
+		sub.reg_top = saved
+		return
+	end
+	local cl = &sub.arena.nodes[sub.arena.items[(clause_start + ci) as u64] as u64]
+	local saved = sub.reg_top
+	local iter_r = _alloc_reg(sub)
+	local item_r = _alloc_reg(sub)
+	if ci == 0 then
+		// Outer iterator was eagerly evaluated in enclosing scope and passed as parameter 0 (`.0`)
+		_emit(sub, enc_abc(OP_MOVE, iter_r, 0, 0), cl.line)
+	else
+		_compile_expr(sub, cl.b, iter_r)
+		_emit(sub, enc_abc(OP_GET_ITER, iter_r, iter_r, 0), cl.line)
+	end
+	local loop_pc = sub.code_len
+	local jexit = _emit(sub, enc_asbx(OP_FOR_ITER, iter_r, 0), cl.line)
+	_compile_store_target(sub, cl.a, item_r, cl.line)
+
+	local skip_mark = sub.brk_len
+	local fi: u32 = 0
+	while fi < cl.d do
+		local cr = _alloc_reg(sub)
+		_compile_expr(sub, sub.arena.items[(cl.c + fi) as u64], cr)
+		local jskip = _emit(sub, enc_asbx(OP_JMP_FALSE, cr, 0), cl.line)
+		_push_brk(sub, jskip)
+		fi += 1
+	end
+
+	_compile_genexpr_body(sub, gen_node_id, clause_start, clause_cnt, ci + 1)
+
+	local back_pc = sub.code_len
+	while sub.brk_len > skip_mark do
+		sub.brk_len -= 1
+		_patch_jmp(sub, sub.breaks[sub.brk_len as u64], back_pc)
+	end
+	local back_rel = (loop_pc as i32) - ((sub.code_len + 1) as i32)
+	_emit(sub, enc_sj(OP_JMP, back_rel), cl.line)
+	_patch_jmp(sub, jexit, sub.code_len)
+	sub.reg_top = saved
+end
+
+function _compile_genexpr(c: *Compiler, node_id: u32, dst: u32)
+	local gn = &c.arena.nodes[node_id as u64]
+	local line = gn.line
+	local sub: Compiler
+	_comp_init(&sub, c.vm, c.arena, c, 0)
+	sub.flags = core.CODE_FLAG_GENERATOR
+	sub.arg_count = 1
+	sub.kwonly_cnt = 0
+	sub.total_param = 1
+	local p0_name = core.str_intern(c.vm, ".0" as *const u8, 2)
+	sub.varnames = core.raw_alloc_zero(c.vm, 8) as **core.PyStr
+	if (sub.varnames as u64) ~= 0 then sub.varnames[0] = p0_name end
+	_sym_add(&sub, p0_name, VAR_LOCAL, 0)
+
+	// Scan loop target variables as locals of the generator function + nested captures
+	local ci: u32 = 0
+	while ci < gn.c do
+		local cl = &c.arena.nodes[c.arena.items[(gn.b + ci) as u64] as u64]
+		_scan_target_binds(&sub, cl.a)
+		if ci > 0 then _scan_nested_captures(&sub, cl.b, false) end
+		local fi: u32 = 0
+		while fi < cl.d do
+			_scan_nested_captures(&sub, c.arena.items[(cl.c + fi) as u64], false)
+			fi += 1
+		end
+		ci += 1
+	end
+	_scan_nested_captures(&sub, gn.a, false)
+	_assign_slots(&sub)
+
+	_compile_genexpr_body(&sub, node_id, gn.b, gn.c, 0)
+	local r_none = _alloc_reg(&sub)
+	_emit(&sub, enc_abc(OP_LOAD_NONE, r_none, 0, 0), line)
+	_emit(&sub, enc_abc(OP_RETURN, r_none, 0, 0), line)
+
+	if sub.err ~= 0 then c.err = 1; _comp_free(&sub); return end
+	local gname = core.str_intern(c.vm, "<genexpr>" as *const u8, 9)
+	local fn_code = _build_code_obj(&sub, gname)
+	_comp_free(&sub)
+	if (fn_code as u64) == 0 then c.err = 1; return end
+
+	// In enclosing scope: evaluate outermost iterable eagerly, build gen func, call with iter!
+	local saved = c.reg_top
+	local base = _alloc_regs(c, 2)
+	local defs_r = _alloc_reg(c)
+	local code_r = _alloc_reg(c)
+	local kidx = _add_const(c, core.val_from_internal(fn_code as *core.GcHdr))
+	_emit(c, enc_abx(OP_LOAD_K, code_r, kidx), line)
+	_emit(c, enc_abc(OP_LOAD_NONE, defs_r, 0, 0), line)
+	_emit(c, enc_abc(OP_MAKE_FUNC, base, code_r, defs_r), line)
+	local cl0 = &c.arena.nodes[c.arena.items[gn.b as u64] as u64]
+	_compile_expr(c, cl0.b, base + 1)
+	_emit(c, enc_abc(OP_GET_ITER, base + 1, base + 1, 0), cl0.line)
+	_emit(c, enc_abc(OP_CALL, dst, base, 1), line)
 	c.reg_top = saved
 end
 
@@ -1699,6 +1914,32 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 	elseif k == par.AST_DICTCOMP then
 		_emit(c, enc_abc(OP_BUILD_DICT, dst, 0, 0), line)
 		_compile_comp_body(c, node_id, dst, n.c, n.d, 0)
+	elseif k == par.AST_YIELD then
+		local saved = c.reg_top
+		local vr = _alloc_reg(c)
+		if n.a ~= 0 then _compile_expr(c, n.a, vr) else _emit(c, enc_abc(OP_LOAD_NONE, vr, 0, 0), line) end
+		_emit(c, enc_abc(OP_YIELD_VAL, dst, vr, 0), line)
+		c.reg_top = saved
+	elseif k == par.AST_YIELD_FROM then
+		local saved = c.reg_top
+		local iter_r = _alloc_reg(c)
+		local sent_r = _alloc_reg(c)
+		_compile_expr(c, n.a, iter_r)
+		_emit(c, enc_abc(OP_GET_ITER, iter_r, iter_r, 0), line)
+		_emit(c, enc_abc(OP_LOAD_NONE, sent_r, 0, 0), line)
+		_emit(c, enc_abc(OP_YIELD_FROM, dst, iter_r, sent_r), line)
+		c.reg_top = saved
+	elseif k == par.AST_AWAIT then
+		local saved = c.reg_top
+		local iter_r = _alloc_reg(c)
+		local sent_r = _alloc_reg(c)
+		_compile_expr(c, n.a, iter_r)
+		_emit(c, enc_abc(OP_GET_AWAITABLE, iter_r, iter_r, 0), line)
+		_emit(c, enc_abc(OP_LOAD_NONE, sent_r, 0, 0), line)
+		_emit(c, enc_abc(OP_YIELD_FROM, dst, iter_r, sent_r), line)
+		c.reg_top = saved
+	elseif k == par.AST_GENEXPR then
+		_compile_genexpr(c, node_id, dst)
 	elseif k == par.AST_FORMAT_VAL then
 		local saved = c.reg_top
 		local val_r = _alloc_reg(c)
@@ -2706,6 +2947,9 @@ function _op_name(op: u32): *const u8
 	if op == OP_HAS_ATTR then return "HAS_ATTR" as *const u8 end
 	if op == OP_MATCH_POS_ATTR then return "MATCH_POS_ATTR" as *const u8 end
 	if op == OP_DICT_COPY_EX then return "DICT_COPY_EX" as *const u8 end
+	if op == OP_YIELD_VAL then return "YIELD_VAL" as *const u8 end
+	if op == OP_YIELD_FROM then return "YIELD_FROM" as *const u8 end
+	if op == OP_GET_AWAITABLE then return "GET_AWAITABLE" as *const u8 end
 	return "UNKNOWN" as *const u8
 end
 

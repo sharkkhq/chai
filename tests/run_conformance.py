@@ -1053,6 +1053,102 @@ try:
 except NameError:
     print("cls_comp_isolated_ok")
 """),
+
+    ("generators_yield_from_async", r"""
+# 1. Basic generator + lazy iteration + iter(g) is g
+def count_up(n):
+    i = 0
+    while i < n:
+        yield i
+        i += 1
+
+g = count_up(4)
+print(iter(g) is g, list(g), list(g))
+
+# 2. Bidirectional send() + return value via StopIteration.value
+def accumulator(start):
+    total = start
+    while True:
+        x = yield total
+        if x is None:
+            return total * 10
+        total += x
+
+acc = accumulator(5)
+print(next(acc), acc.send(3), acc.send(7))
+try:
+    acc.send(None)
+except StopIteration as e:
+    print("ret_val:", e.value)
+
+# 3. PEP 380 yield from delegation (send + return value + non-gen iterables)
+def subgen(tag):
+    a = yield (tag, 1)
+    b = yield (tag, a)
+    return a + b
+
+def delegator():
+    yield from [10, 20]
+    r = yield from subgen("sub")
+    yield ("got", r)
+
+d = delegator()
+print(next(d), next(d), next(d), d.send(100), d.send(23))
+print(list(d))
+
+# 4. throw() and close() with try/except/finally inside generator & yield from
+log = []
+def catch_gen():
+    try:
+        try:
+            yield 1
+            yield 2
+        except ValueError as e:
+            log.append(("caught", str(e)))
+            yield 99
+    finally:
+        log.append("finally_done")
+
+cg = catch_gen()
+print(next(cg), cg.throw(ValueError, "boom"))
+cg.close()
+print("log:", log)
+
+# 5. Generator expressions (eager outer iterable, lazy inner, single-arg call, closures)
+def make_gen(scale):
+    return (x * scale for x in range(1, 6) if x % 2 == 1)
+print(list(make_gen(10)))
+print(sum(x * x for x in range(1, 6)))
+pairs = [(i, j) for i, j in ((a, b) for a in range(3) for b in range(a + 1))]
+print(pairs)
+
+# 6. async def & await + custom __await__
+class Ready:
+    def __init__(self, v):
+        self.v = v
+    def __await__(self):
+        yield ("wait", self.v)
+        return self.v * 2
+
+async def inner_coro(x):
+    r = await Ready(x)
+    return r + 1
+
+async def outer_coro():
+    a = await inner_coro(10)
+    b = await inner_coro(20)
+    return a + b
+
+def drive_coro(c):
+    steps = []
+    try:
+        while True:
+            steps.append(c.send(None))
+    except StopIteration as e:
+        return steps, e.value
+
+print(drive_coro(outer_coro()))
+"""),
 ]
 
 

@@ -77,6 +77,13 @@ const NAT_OBJ_GETATTRIB: u32 = 316
 const NAT_OBJ_SETATTR:   u32 = 317
 const NAT_OBJ_DELATTR:   u32 = 318
 
+// Generator / Coroutine Methods (320..324)
+const NAT_GEN_SEND:      u32 = 320
+const NAT_GEN_THROW:     u32 = 321
+const NAT_GEN_CLOSE:     u32 = 322
+const NAT_GEN_ITER:      u32 = 323
+const NAT_GEN_NEXT:      u32 = 324
+
 // Builtin Exception Types (100 + EXC_*)
 const NAT_EXC_BASE:   u32 = 100
 
@@ -453,6 +460,24 @@ function _fmt_val_into(sb: *StrBuf, v: u64, is_repr: bool, depth: u32)
 				_sb_append(sb, tp.name.data as *const u8, tp.name.byte_len as u64)
 			end
 			_sb_cstr(sb, "'>" as *const u8)
+		elseif h.kind == core.GC_GENERATOR then
+			local gn = h as *core.PyGenerator
+			if (gn.code.imm.flags & core.CODE_FLAG_COROUTINE) ~= 0 then
+				_sb_cstr(sb, "<coroutine object " as *const u8)
+			else
+				_sb_cstr(sb, "<generator object " as *const u8)
+			end
+			if (gn.code.name as u64) ~= 0 then
+				_sb_append(sb, gn.code.name.data as *const u8, gn.code.name.byte_len as u64)
+			end
+			_sb_push(sb, 62)
+		elseif h.kind == core.GC_MODULE then
+			local md = h as *core.PyModule
+			_sb_cstr(sb, "<module '" as *const u8)
+			if (md.name as u64) ~= 0 then
+				_sb_append(sb, md.name.data as *const u8, md.name.byte_len as u64)
+			end
+			_sb_cstr(sb, "'>" as *const u8)
 		elseif h.kind == core.GC_INSTANCE then
 			local inst = h as *core.PyInstance
 			local vm = sb.vm
@@ -570,9 +595,9 @@ function _vm_call_sync(vm: *core.VmState, callee: u64, cs: *CallSpec): u64
 		return _call_native_kw(vm, core.val_as_gc(callee) as *core.PyNative, cs)
 	elseif ck == core.GC_FUNC then
 		local stop_depth = vm.frame_top
-		if not _push_func_frame_spec(vm, core.val_as_gc(callee) as *core.PyFunc, cs) then
-			return core.VAL_EXC
-		end
+		local gv, ok_p = _push_func_frame_spec(vm, core.val_as_gc(callee) as *core.PyFunc, cs)
+		if not ok_p then return core.VAL_EXC end
+		if gv ~= core.VAL_UNBOUND then return gv end
 		local rv, st = _vm_run_loop(vm, stop_depth)
 		if st ~= core.STATUS_OK then return core.VAL_EXC end
 		return rv
@@ -921,6 +946,7 @@ function _make_iter(vm: *core.VmState, target: u64, line: u32): u64
 			end
 		end
 		local kind: u32 = 0
+		if h.kind == core.GC_GENERATOR then return target end
 		if h.kind == core.GC_LIST then kind = core.ITER_LIST
 		elseif h.kind == core.GC_TUPLE then kind = core.ITER_TUPLE
 		elseif h.kind == core.GC_RANGE then kind = core.ITER_RANGE
@@ -960,6 +986,9 @@ function _iter_next(vm: *core.VmState, it_val: u64, line: u32): u64
 		return core.vm_raise(vm, core.EXC_TYPE, "object is not an iterator" as *const u8, line)
 	end
 	local h = core.val_as_gc(it_val)
+	if h.kind == core.GC_GENERATOR then
+		return _gen_resume(vm, h as *core.PyGenerator, core.VAL_NONE, 1, line)
+	end
 	if h.kind ~= core.GC_ITER then
 		return core.vm_raise(vm, core.EXC_TYPE, "object is not an iterator" as *const u8, line)
 	end
@@ -2727,7 +2756,9 @@ export function vm_init_builtins(vm: *core.VmState)
 	core.dict_set_str(vm, vm.builtins, core.str_intern(vm, "Ellipsis" as *const u8, 8), core.VAL_ELLIPSIS)
 
 	// Real PyType Exception Hierarchy (supports user subclasses like `class MyError(ValueError):`)
-	local exc_base = _reg_exc_type(vm, "Exception" as *const u8, vm.type_object, core.EXC_EXCEPTION)
+	local base_exc = _reg_exc_type(vm, "BaseException" as *const u8, vm.type_object, core.EXC_EXCEPTION)
+	_reg_exc_type(vm, "GeneratorExit" as *const u8, base_exc, core.EXC_GEN_EXIT)
+	local exc_base = _reg_exc_type(vm, "Exception" as *const u8, base_exc, core.EXC_EXCEPTION)
 	_reg_exc_type(vm, "SyntaxError" as *const u8, exc_base, core.EXC_SYNTAX)
 	local name_err = _reg_exc_type(vm, "NameError" as *const u8, exc_base, core.EXC_NAME)
 	_reg_exc_type(vm, "UnboundLocalError" as *const u8, name_err, core.EXC_UNBOUND_LOCAL)
@@ -2746,6 +2777,10 @@ export function vm_init_builtins(vm: *core.VmState)
 	_reg_exc_type(vm, "NotImplementedError" as *const u8, rt_err, core.EXC_NOT_IMPL)
 	_reg_exc_type(vm, "StopIteration" as *const u8, exc_base, core.EXC_STOP_ITERATION)
 	_reg_exc_type(vm, "MemoryError" as *const u8, exc_base, core.EXC_MEMORY)
+	local imp_err = _reg_exc_type(vm, "ImportError" as *const u8, exc_base, core.EXC_IMPORT)
+	_reg_exc_type(vm, "ModuleNotFoundError" as *const u8, imp_err, core.EXC_MODULE_NOT_FOUND)
+	local os_err = _reg_exc_type(vm, "OSError" as *const u8, exc_base, core.EXC_OS)
+	_reg_exc_type(vm, "FileNotFoundError" as *const u8, os_err, core.EXC_FILE_NOT_FOUND)
 end
 
 // Parse arbitrary-length integer string in base 0 or 2..36 -> (val, ok)
@@ -2930,6 +2965,10 @@ function _do_get_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			if core.str_eq_bytes(attr, "__cause__" as *const u8, 9) then return ex.cause end
 			if core.str_eq_bytes(attr, "__context__" as *const u8, 11) then return ex.context end
 			if core.str_eq_bytes(attr, "__suppress_context__" as *const u8, 20) then return core.val_from_bool(ex.cause ~= core.VAL_NONE) end
+			if core.str_eq_bytes(attr, "value" as *const u8, 5) and ex.kind == core.EXC_STOP_ITERATION then
+				if (ex.args as u64) ~= 0 and ex.args.len > 0 then return core.tuple_items(ex.args)[0] end
+				return core.VAL_NONE
+			end
 			if core.str_eq_bytes(attr, "__class__" as *const u8, 9) and (ex.cls as u64) ~= 0 then
 				return core.val_from_obj(ex.cls as *core.GcHdr)
 			end
@@ -3008,6 +3047,26 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			if core.str_eq_bytes(attr, "getter" as *const u8, 6) then return _make_native(vm, attr, NAT_PROP_GETTER, obj) end
 			if core.str_eq_bytes(attr, "setter" as *const u8, 6) then return _make_native(vm, attr, NAT_PROP_SETTER, obj) end
 			if core.str_eq_bytes(attr, "deleter" as *const u8, 7) then return _make_native(vm, attr, NAT_PROP_DELETER, obj) end
+		elseif h.kind == core.GC_GENERATOR then
+			local gn = h as *core.PyGenerator
+			if core.str_eq_bytes(attr, "send" as *const u8, 4) then return _make_native(vm, attr, NAT_GEN_SEND, obj) end
+			if core.str_eq_bytes(attr, "throw" as *const u8, 5) then return _make_native(vm, attr, NAT_GEN_THROW, obj) end
+			if core.str_eq_bytes(attr, "close" as *const u8, 5) then return _make_native(vm, attr, NAT_GEN_CLOSE, obj) end
+			if core.str_eq_bytes(attr, "__iter__" as *const u8, 8) then return _make_native(vm, attr, NAT_GEN_ITER, obj) end
+			if core.str_eq_bytes(attr, "__next__" as *const u8, 8) then return _make_native(vm, attr, NAT_GEN_NEXT, obj) end
+			if core.str_eq_bytes(attr, "__await__" as *const u8, 9) then return _make_native(vm, attr, NAT_GEN_ITER, obj) end
+			if core.str_eq_bytes(attr, "gi_running" as *const u8, 10) or core.str_eq_bytes(attr, "cr_running" as *const u8, 10) then
+				return core.val_from_bool(gn.state == core.GEN_RUNNING)
+			end
+			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) then return core.val_from_str(gn.code.name) end
+			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
+		elseif h.kind == core.GC_MODULE then
+			local md = h as *core.PyModule
+			if core.str_eq_bytes(attr, "__dict__" as *const u8, 8) then return core.val_from_obj(md.dict as *core.GcHdr) end
+			local mv, mf = core.dict_get_str(vm, md.dict, attr)
+			if mf then return mv end
+			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) then return core.val_from_str(md.name) end
+			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_EXC then
 			local ex = h as *core.PyExc
 			if core.str_eq_bytes(attr, "args" as *const u8, 4) then
@@ -3164,6 +3223,9 @@ function _do_set_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, va
 			if not core.dict_set_str(vm, tp.dict, attr, val) then return false end
 			core.type_refresh_flags(vm, tp)
 			return true
+		elseif h.kind == core.GC_MODULE then
+			local md = h as *core.PyModule
+			return core.dict_set_str(vm, md.dict, attr, val)
 		end
 	end
 	core.vm_raise(vm, core.EXC_ATTR, "object has no writable attributes" as *const u8, line)
@@ -3212,6 +3274,13 @@ function _do_del_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 				return false
 			end
 			core.type_refresh_flags(vm, tp)
+			return true
+		elseif h.kind == core.GC_MODULE then
+			local md = h as *core.PyModule
+			if not core.dict_del(vm, md.dict, core.val_from_str(attr)) then
+				core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
+				return false
+			end
 			return true
 		end
 	end
@@ -4033,6 +4102,9 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 
 	elseif id == NAT_NEXT then
 		if argc < 1 or argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "next() takes 1 or 2 arguments" as *const u8, line) end
+		if argc == 1 and core.val_obj_kind(args[0]) == core.GC_GENERATOR then
+			return _gen_resume(vm, core.val_as_gc(args[0]) as *core.PyGenerator, core.VAL_NONE, 0, line)
+		end
 		local v = _iter_next(vm, args[0], line)
 		if v == core.VAL_STOP_ITER then
 			if argc == 2 then return args[1] end
@@ -4284,9 +4356,14 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		core.gc_root_restore(vm, rm)
 		return core.VAL_NONE
+	end
+	return _call_native_methods(vm, nat, args, argc, line)
+end
 
+function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: u32, line: u32): u64
+	local id = nat.native_id
 	// ---- Bound String Methods ----
-	elseif id == NAT_STR_UPPER or id == NAT_STR_LOWER then
+	if id == NAT_STR_UPPER or id == NAT_STR_LOWER then
 		local s = core.val_as_str(nat.self_val)
 		local sb: StrBuf
 		_sb_init(&sb, vm)
@@ -4994,6 +5071,13 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			end
 		elseif core.val_obj_kind(args[0]) == core.GC_TYPE then
 			tp = core.val_as_gc(args[0]) as *core.PyType
+		elseif core.val_obj_kind(args[0]) == core.GC_MODULE then
+			local md = core.val_as_gc(args[0]) as *core.PyModule
+			local di: u32 = 0
+			while di < md.dict.ent_len do
+				if md.dict.entries[di as u64].key ~= core.VAL_UNBOUND then core.set_add(vm, st, md.dict.entries[di as u64].key) end
+				di += 1
+			end
 		end
 		if (tp as u64) ~= 0 and (tp.mro as u64) ~= 0 then
 			local mitems = core.tuple_items(tp.mro)
@@ -5033,6 +5117,75 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		if argc ~= 2 or not core.val_is_str(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "object.__delattr__() requires (self, str)" as *const u8, line) end
 		if not _do_del_attr_default(vm, args[0], core.val_as_str(args[1]), line, true) then return core.VAL_EXC end
 		return core.VAL_NONE
+	elseif id == NAT_GEN_ITER then
+		return nat.self_val
+	elseif id == NAT_GEN_NEXT then
+		return _gen_resume(vm, core.val_as_gc(nat.self_val) as *core.PyGenerator, core.VAL_NONE, 0, line)
+	elseif id == NAT_GEN_SEND then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "send() takes exactly 1 argument" as *const u8, line) end
+		return _gen_resume(vm, core.val_as_gc(nat.self_val) as *core.PyGenerator, args[0], 0, line)
+	elseif id == NAT_GEN_THROW then
+		if argc < 1 or argc > 3 then return core.vm_raise(vm, core.EXC_TYPE, "throw() takes 1 to 3 arguments" as *const u8, line) end
+		local exc_v = args[0]
+		if core.val_obj_kind(exc_v) == core.GC_TYPE then
+			local tp = core.val_as_gc(exc_v) as *core.PyType
+			if (tp.hdr.flags & core.TP_FLAG_IS_EXC) == 0 then
+				return core.vm_raise(vm, core.EXC_TYPE, "exceptions must derive from BaseException" as *const u8, line)
+			end
+			local cs0: CallSpec
+			if argc >= 2 and args[1] ~= core.VAL_NONE then
+				if core.val_obj_kind(args[1]) == core.GC_EXC then
+					exc_v = args[1]
+				else
+					cs0.pos_args = &args[1]; cs0.pos_argc = 1
+					cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
+					cs0.ret_reg = 0; cs0.line = line
+					exc_v = _instantiate_type(vm, tp, &cs0)
+				end
+			else
+				cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
+				cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
+				cs0.ret_reg = 0; cs0.line = line
+				exc_v = _instantiate_type(vm, tp, &cs0)
+			end
+			if exc_v == core.VAL_EXC then return core.VAL_EXC end
+		elseif core.val_obj_kind(exc_v) ~= core.GC_EXC then
+			return core.vm_raise(vm, core.EXC_TYPE, "exceptions must derive from BaseException" as *const u8, line)
+		end
+		return _gen_resume(vm, core.val_as_gc(nat.self_val) as *core.PyGenerator, exc_v, 2, line)
+	elseif id == NAT_GEN_CLOSE then
+		local gn = core.val_as_gc(nat.self_val) as *core.PyGenerator
+		if gn.state == core.GEN_CLOSED then return core.VAL_NONE end
+		if gn.state == core.GEN_CREATED then
+			gn.state = core.GEN_CLOSED
+			if (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8); gn.saved_regs = 0 as *u64 end
+			return core.VAL_NONE
+		end
+		// Throw GeneratorExit into suspended generator!
+		local ge_t, has_ge = core.dict_get_str(vm, vm.builtins, core.str_intern(vm, "GeneratorExit" as *const u8, 13))
+		local ge_v = core.VAL_NONE
+		if has_ge and core.val_obj_kind(ge_t) == core.GC_TYPE then
+			local cs0: CallSpec
+			cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
+			cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
+			cs0.ret_reg = 0; cs0.line = line
+			ge_v = _instantiate_type(vm, core.val_as_gc(ge_t) as *core.PyType, &cs0)
+		end
+		if ge_v == core.VAL_EXC then return core.VAL_EXC end
+		local r = _gen_resume(vm, gn, ge_v, 2, line)
+		if r ~= core.VAL_EXC then
+			// Generator caught GeneratorExit and yielded a value -> RuntimeError!
+			return core.vm_raise(vm, core.EXC_RUNTIME, "generator ignored GeneratorExit" as *const u8, line)
+		end
+		if core.val_obj_kind(vm.cur_exc) == core.GC_EXC then
+			local ek = (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind
+			if ek == core.EXC_GEN_EXIT or ek == core.EXC_STOP_ITERATION then
+				vm.cur_exc = core.VAL_NONE
+				vm.status = core.STATUS_OK
+				return core.VAL_NONE
+			end
+		end
+		return core.VAL_EXC
 	elseif id == NAT_ASCII then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "ascii() takes 1 argument" as *const u8, line) end
 		local s = _val_to_ascii(vm, args[0])
@@ -5421,7 +5574,14 @@ function _unwind_exception(vm: *core.VmState, stop_depth: u32): bool
 			core.core_exc_pop(vm)
 			fr.exc_depth -= 1
 		end
-		if (fr.cells as u64) ~= 0 then
+		if (fr.gen as u64) ~= 0 then
+			local gn = fr.gen
+			gn.state = core.GEN_CLOSED
+			if (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8); gn.saved_regs = 0 as *u64 end
+			fr.cells = 0 as **core.PyCell
+			fr.ncells = 0
+			fr.gen = 0 as *core.PyGenerator
+		elseif (fr.cells as u64) ~= 0 then
 			core.raw_free(vm, fr.cells as *u8)
 			fr.cells = 0 as **core.PyCell
 			fr.ncells = 0
@@ -5432,11 +5592,201 @@ function _unwind_exception(vm: *core.VmState, stop_depth: u32): bool
 	return false
 end
 
-function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpec): bool
+function _raise_stop_iter_val(vm: *core.VmState, rv: u64, line: u32): u64
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push(vm, rv)
+	local tname = core.str_intern(vm, "StopIteration" as *const u8, 13)
+	local mstr = vm.empty_str
+	if rv ~= core.VAL_NONE then mstr = val_to_str(vm, rv, false) end
+	if (mstr as u64) ~= 0 then core.gc_root_push_obj(vm, mstr as *core.GcHdr) end
+	local atup = 0 as *core.PyTuple
+	if rv ~= core.VAL_NONE then
+		atup = core.tuple_new(vm, 1)
+		if (atup as u64) ~= 0 then core.tuple_items(atup)[0] = rv; core.gc_root_push_obj(vm, atup as *core.GcHdr) end
+	else
+		atup = vm.empty_tuple
+	end
+	local h = core.gc_alloc(vm, sizeof(core.PyExc) as u64, core.GC_EXC)
+	core.gc_root_restore(vm, rm)
+	if (h as u64) == 0 then vm.status = core.STATUS_OOM; return core.VAL_EXC end
+	local ex = h as *core.PyExc
+	ex.kind = core.EXC_STOP_ITERATION
+	ex.line = line
+	ex.type_name = tname
+	ex.msg = mstr
+	ex.tb = 0 as *core.PyStr
+	ex.cls = 0 as *core.PyType
+	ex.args = atup
+	ex.dict = 0 as *core.PyDict
+	ex.cause = core.VAL_NONE
+	ex.context = core.VAL_NONE
+	local bt, bf = core.dict_get_str(vm, vm.builtins, tname)
+	if bf and core.val_obj_kind(bt) == core.GC_TYPE then ex.cls = core.val_as_gc(bt) as *core.PyType end
+	vm.cur_exc = core.val_from_obj(h)
+	vm.status = core.STATUS_RUNTIME_ERR
+	return core.VAL_EXC
+end
+
+function _gen_suspend(vm: *core.VmState, fr: *core.CallFrame, yield_reg: u32)
+	local gn = fr.gen
+	local nregs = gn.nregs
+	if (gn.saved_regs as u64) ~= 0 and nregs > 0 then
+		mem.copy(gn.saved_regs as *u8, &vm.stack[fr.base as u64] as *const u8, ((nregs as u64) * 8) as usize)
+	end
+	gn.pc = fr.pc
+	gn.yield_reg = yield_reg
+	gn.active_exc = fr.active_exc
+	gn.state = core.GEN_SUSPENDED
+	while fr.exc_depth > 0 do
+		core.core_exc_pop(vm)
+		fr.exc_depth -= 1
+	end
+	fr.cells = 0 as **core.PyCell
+	fr.ncells = 0
+	fr.gen = 0 as *core.PyGenerator
+	vm.stack_top = fr.base
+	vm.frame_top -= 1
+end
+
+// mode: 0 = send(arg_val), 1 = fast_stop next() (returns VAL_STOP_ITER), 2 = throw(arg_val)
+function _gen_resume(vm: *core.VmState, gn: *core.PyGenerator, arg_val: u64, mode: u32, line: u32): u64
+	local is_throw = (mode == 2)
+	local fast_stop = (mode == 1)
+	local send_val = arg_val
+	local throw_exc = arg_val
+	if is_throw then send_val = core.VAL_NONE else throw_exc = core.VAL_NONE end
+	if gn.state == core.GEN_RUNNING then
+		return core.vm_raise(vm, core.EXC_VALUE, "generator already executing" as *const u8, line)
+	end
+	if gn.state == core.GEN_CLOSED then
+		if is_throw then
+			vm.cur_exc = throw_exc
+			vm.status = core.STATUS_RUNTIME_ERR
+			return core.VAL_EXC
+		end
+		if fast_stop then return core.VAL_STOP_ITER end
+		return _raise_stop_iter_val(vm, core.VAL_NONE, line)
+	end
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, gn as *core.GcHdr)
+	core.gc_root_push(vm, arg_val)
+
+	if gn.state == core.GEN_CREATED then
+		if is_throw then
+			gn.state = core.GEN_CLOSED
+			if (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8); gn.saved_regs = 0 as *u64 end
+			vm.cur_exc = throw_exc
+			vm.status = core.STATUS_RUNTIME_ERR
+			core.gc_root_restore(vm, rm)
+			return core.VAL_EXC
+		end
+		if send_val ~= core.VAL_NONE then
+			core.gc_root_restore(vm, rm)
+			return core.vm_raise(vm, core.EXC_TYPE, "can't send non-None value to a just-started generator" as *const u8, line)
+		end
+	end
+
+	// PEP 380: if suspended at OP_YIELD_FROM with a subgenerator and receiving throw/close, forward to subgenerator!
+	local skip_send_write = false
+	if is_throw and gn.state == core.GEN_SUSPENDED and gn.pc < gn.code.imm.code_len then
+		local ins = gn.code.imm.code[gn.pc as u64]
+		if (ins & 0xFF) == comp.OP_YIELD_FROM then
+			local ya = (ins >> 8) & 0xFF
+			local yb = (ins >> 16) & 0xFF
+			local sub_v = gn.saved_regs[yb as u64]
+			if core.val_obj_kind(sub_v) == core.GC_GENERATOR then
+				gn.state = core.GEN_RUNNING
+				local sr = _gen_resume(vm, core.val_as_gc(sub_v) as *core.PyGenerator, throw_exc, 2, line)
+				if sr ~= core.VAL_EXC then
+					// Subgenerator caught thrown exception and yielded a value!
+					gn.state = core.GEN_SUSPENDED
+					core.gc_root_restore(vm, rm)
+					return sr
+				end
+				if core.val_obj_kind(vm.cur_exc) == core.GC_EXC and (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind == core.EXC_STOP_ITERATION then
+					// Subgenerator finished! Store StopIteration.value and advance past OP_YIELD_FROM
+					local ex = core.val_as_gc(vm.cur_exc) as *core.PyExc
+					local sval = core.VAL_NONE
+					if (ex.args as u64) ~= 0 and ex.args.len > 0 then sval = core.tuple_items(ex.args)[0] end
+					vm.cur_exc = core.VAL_NONE
+					vm.status = core.STATUS_OK
+					gn.saved_regs[ya as u64] = sval
+					gn.pc += 1
+					is_throw = false
+					skip_send_write = true
+					gn.state = core.GEN_SUSPENDED
+				else
+					// Subgenerator raised an exception -> throw THAT into outer generator at OP_YIELD_FROM!
+					throw_exc = vm.cur_exc
+					vm.cur_exc = core.VAL_NONE
+					vm.status = core.STATUS_OK
+					gn.state = core.GEN_SUSPENDED
+				end
+			end
+		end
+	end
+
+	if vm.frame_top >= vm.max_call_depth then
+		core.gc_root_restore(vm, rm)
+		return core.vm_raise(vm, core.EXC_RECURSION, "maximum recursion depth exceeded" as *const u8, line)
+	end
+	if not core.core_ensure_frames(vm, vm.frame_top + 1) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	local new_base = vm.stack_top
+	local nregs = gn.nregs
+	if not core.core_ensure_stack(vm, new_base + nregs + 4) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	if (gn.saved_regs as u64) ~= 0 and nregs > 0 then
+		mem.copy(&vm.stack[new_base as u64] as *u8, gn.saved_regs as *const u8, ((nregs as u64) * 8) as usize)
+	end
+	if gn.state == core.GEN_SUSPENDED and not is_throw and not skip_send_write then
+		vm.stack[(new_base + gn.yield_reg) as u64] = send_val
+	end
+
+	local stop_depth = vm.frame_top
+	local fr = &vm.frames[stop_depth as u64]
+	fr.func = gn.func
+	fr.code = gn.code
+	fr.globals = gn.globals
+	fr.locals = 0 as *core.PyDict
+	fr.cells = gn.cells
+	fr.gen = gn
+	fr.pc = gn.pc
+	fr.base = new_base
+	fr.ret_reg = 0
+	if fast_stop then fr.flags = 1 else fr.flags = 0 end
+	fr.ncells = gn.ncells
+	fr.exc_depth = 0
+	fr.active_exc = gn.active_exc
+	if gn.active_exc ~= core.VAL_NONE then
+		if core.core_exc_push(vm, gn.active_exc) then fr.exc_depth = 1 end
+	end
+	gn.state = core.GEN_RUNNING
+	vm.frame_top += 1
+	vm.stack_top = new_base + nregs
+
+	if is_throw then
+		// Ensure err_pc = fr.pc - 1 points at the suspended instruction (OP_YIELD_FROM had pc decremented)
+		if fr.pc < gn.code.imm.code_len and (gn.code.imm.code[fr.pc as u64] & 0xFF) == comp.OP_YIELD_FROM then
+			fr.pc += 1
+		end
+		vm.cur_exc = throw_exc
+		vm.status = core.STATUS_RUNTIME_ERR
+		if not _unwind_exception(vm, stop_depth) then
+			core.gc_root_restore(vm, rm)
+			return core.VAL_EXC
+		end
+	end
+
+	local rv, st = _vm_run_loop(vm, stop_depth)
+	core.gc_root_restore(vm, rm)
+	if st ~= core.STATUS_OK then return core.VAL_EXC end
+	return rv
+end
+
+function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpec): (u64, bool)
 	local line = cs.line
 	if vm.frame_top >= vm.max_call_depth then
 		core.vm_raise(vm, core.EXC_RECURSION, "maximum recursion depth exceeded" as *const u8, line)
-		return false
+		return core.VAL_EXC, false
 	end
 	local co = fn.code
 	local imm = co.imm
@@ -5449,12 +5799,12 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 
 	if not has_varargs and argc > fixed then
 		core.vm_raise(vm, core.EXC_TYPE, "too many positional arguments" as *const u8, line)
-		return false
+		return core.VAL_EXC, false
 	end
-	if not core.core_ensure_frames(vm, vm.frame_top + 1) then return false end
+	if not core.core_ensure_frames(vm, vm.frame_top + 1) then return core.VAL_EXC, false end
 	local new_base = vm.stack_top
 	local nregs = imm.nregs as u32
-	if not core.core_ensure_stack(vm, new_base + nregs + 4) then return false end
+	if not core.core_ensure_stack(vm, new_base + nregs + 4) then return core.VAL_EXC, false end
 
 	// Initialize all named param slots to VAL_UNBOUND to detect missing & duplicate bindings
 	local ri: u32 = 0
@@ -5490,7 +5840,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 		local extra: u32 = 0
 		if argc > fixed then extra = argc - fixed end
 		local tup = core.tuple_new(vm, extra)
-		if (tup as u64) == 0 then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return false end
+		if (tup as u64) == 0 then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
 		local titems = core.tuple_items(tup)
 		local j: u32 = 0
 		while j < extra do
@@ -5505,7 +5855,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	local varkw_d = 0 as *core.PyDict
 	if has_varkw then
 		varkw_d = core.dict_new(vm)
-		if (varkw_d as u64) == 0 then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return false end
+		if (varkw_d as u64) == 0 then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
 		vm.stack[(new_base + extra_slot) as u64] = core.val_from_obj(varkw_d as *core.GcHdr)
 	end
 
@@ -5524,15 +5874,15 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			if vm.stack[(new_base + (matched as u32)) as u64] ~= core.VAL_UNBOUND then
 				vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 				core.vm_raise(vm, core.EXC_TYPE, "got multiple values for argument" as *const u8, line)
-				return false
+				return core.VAL_EXC, false
 			end
 			vm.stack[(new_base + (matched as u32)) as u64] = kval
 		elseif has_varkw then
-			if not core.dict_set_str(vm, varkw_d, kname, kval) then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return false end
+			if not core.dict_set_str(vm, varkw_d, kname, kval) then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
 		else
 			vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 			core.vm_raise(vm, core.EXC_TYPE, "got an unexpected keyword argument" as *const u8, line)
-			return false
+			return core.VAL_EXC, false
 		end
 		kwi += 1
 	end
@@ -5544,7 +5894,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 				if not core.val_is_str(ent.key) then
 					vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 					core.vm_raise(vm, core.EXC_TYPE, "keywords must be strings" as *const u8, line)
-					return false
+					return core.VAL_EXC, false
 				end
 				local kname = core.val_as_str(ent.key)
 				local matched: i32 = -1
@@ -5557,15 +5907,15 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 					if vm.stack[(new_base + (matched as u32)) as u64] ~= core.VAL_UNBOUND then
 						vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 						core.vm_raise(vm, core.EXC_TYPE, "got multiple values for argument" as *const u8, line)
-						return false
+						return core.VAL_EXC, false
 					end
 					vm.stack[(new_base + (matched as u32)) as u64] = ent.val
 				elseif has_varkw then
-					if not core.dict_set_str(vm, varkw_d, kname, ent.val) then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return false end
+					if not core.dict_set_str(vm, varkw_d, kname, ent.val) then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
 				else
 					vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 					core.vm_raise(vm, core.EXC_TYPE, "got an unexpected keyword argument" as *const u8, line)
-					return false
+					return core.VAL_EXC, false
 				end
 			end
 			di += 1
@@ -5585,7 +5935,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			else
 				vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 				core.vm_raise(vm, core.EXC_TYPE, "missing required positional argument(s)" as *const u8, line)
-				return false
+				return core.VAL_EXC, false
 			end
 		end
 		i += 1
@@ -5606,7 +5956,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			if not filled then
 				vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 				core.vm_raise(vm, core.EXC_TYPE, "missing required keyword-only argument(s)" as *const u8, line)
-				return false
+				return core.VAL_EXC, false
 			end
 		end
 		i += 1
@@ -5617,7 +5967,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	local cells = 0 as **core.PyCell
 	if total_cells > 0 then
 		cells = core.raw_alloc_zero(vm, (total_cells as u64) * 8) as **core.PyCell
-		if (cells as u64) == 0 then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return false end
+		if (cells as u64) == 0 then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
 		local ci: u32 = 0
 		while ci < (imm.ncells as u32) do
 			local init_val = core.VAL_UNBOUND
@@ -5628,7 +5978,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 				end
 			end
 			local c = core.cell_new(vm, init_val)
-			if (c as u64) == 0 then core.raw_free(vm, cells as *u8); vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return false end
+			if (c as u64) == 0 then core.raw_free(vm, cells as *u8); vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
 			cells[ci as u64] = c
 			core.gc_root_push_obj(vm, c as *core.GcHdr)
 			ci += 1
@@ -5639,6 +5989,40 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			fi += 1
 		end
 	end
+
+	// 8. If generator or coroutine function, detach frame into a fresh PyGenerator object!
+	if (imm.flags & (core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE)) ~= 0 then
+		local gn = core.gc_alloc(vm, sizeof(core.PyGenerator) as u64, core.GC_GENERATOR) as *core.PyGenerator
+		if (gn as u64) == 0 then
+			if (cells as u64) ~= 0 then core.raw_free(vm, cells as *u8) end
+			vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
+			return core.VAL_EXC, false
+		end
+		local sregs = 0 as *u64
+		if nregs > 0 then
+			sregs = core.raw_alloc(vm, (nregs as u64) * 8) as *u64
+			if (sregs as u64) == 0 then
+				if (cells as u64) ~= 0 then core.raw_free(vm, cells as *u8) end
+				vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
+				return core.VAL_EXC, false
+			end
+			mem.copy(sregs as *u8, &vm.stack[new_base as u64] as *const u8, ((nregs as u64) * 8) as usize)
+		end
+		gn.func = fn
+		gn.code = co
+		gn.globals = fn.globals
+		gn.cells = cells
+		gn.saved_regs = sregs
+		gn.active_exc = core.VAL_NONE
+		gn.pc = 0
+		gn.nregs = nregs
+		gn.ncells = total_cells
+		gn.state = core.GEN_CREATED
+		gn.yield_reg = 0
+		vm.stack_top = old_stack_top
+		core.gc_root_restore(vm, frame_rm)
+		return core.val_from_obj(gn as *core.GcHdr), true
+	end
 	core.gc_root_restore(vm, frame_rm)
 
 	local fr = &vm.frames[vm.frame_top as u64]
@@ -5647,6 +6031,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	fr.globals = fn.globals
 	fr.locals = 0 as *core.PyDict
 	fr.cells = cells
+	fr.gen = 0 as *core.PyGenerator
 	fr.pc = 0
 	fr.base = new_base
 	fr.ret_reg = cs.ret_reg
@@ -5656,10 +6041,10 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	fr.active_exc = core.VAL_NONE
 	vm.frame_top += 1
 	vm.stack_top = new_base + nregs
-	return true
+	return core.VAL_UNBOUND, true
 end
 
-function _push_func_frame(vm: *core.VmState, fn: *core.PyFunc, arg_base: u32, argc: u32, ret_reg: u16, line: u32): bool
+function _push_func_frame(vm: *core.VmState, fn: *core.PyFunc, arg_base: u32, argc: u32, ret_reg: u16, line: u32): (u64, bool)
 	local cs: CallSpec
 	cs.pos_args = &vm.stack[arg_base as u64]
 	cs.pos_argc = argc
@@ -5669,7 +6054,8 @@ function _push_func_frame(vm: *core.VmState, fn: *core.PyFunc, arg_base: u32, ar
 	cs.kw_cnt = 0
 	cs.ret_reg = ret_reg
 	cs.line = line
-	return _push_func_frame_spec(vm, fn, &cs)
+	local gv, ok_p = _push_func_frame_spec(vm, fn, &cs)
+	return gv, ok_p
 end
 
 // Re-entrant synchronous 1-arg call helper (for sorted/min/max key=fn)
@@ -5702,7 +6088,8 @@ export function vm_exec_code(vm: *core.VmState, co: *core.PyCode): (u64, i32)
 		vm.fuel = vm.fuel_limit
 	end
 
-	if not _push_func_frame(vm, fn, 0, 0, 0, 1) then
+	local _, ok_p = _push_func_frame(vm, fn, 0, 0, 0, 1)
+	if not ok_p then
 		return core.VAL_EXC, vm.status
 	end
 	local rv, st = _vm_run_loop(vm, 0)
@@ -5727,6 +6114,18 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 		if pc >= imm.code_len then
 			// Implicit return None
 			while fr.exc_depth > 0 do core.core_exc_pop(vm); fr.exc_depth -= 1 end
+			if (fr.gen as u64) ~= 0 then
+				local gn = fr.gen
+				local fast_s = fr.flags == 1
+				gn.state = core.GEN_CLOSED
+				if (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8); gn.saved_regs = 0 as *u64 end
+				fr.cells = 0 as **core.PyCell; fr.ncells = 0; fr.gen = 0 as *core.PyGenerator
+				vm.stack_top = fr.base
+				vm.frame_top -= 1
+				if fast_s then ret_val = core.VAL_STOP_ITER; break end
+				_raise_stop_iter_val(vm, core.VAL_NONE, 0)
+				return core.VAL_EXC, vm.status
+			end
 			if (fr.cells as u64) ~= 0 then core.raw_free(vm, fr.cells as *u8); fr.cells = 0 as **core.PyCell; fr.ncells = 0 end
 			local rreg = fr.ret_reg as u32
 			vm.stack_top = fr.base
@@ -6276,9 +6675,9 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			local callee = vm.stack[(base + b) as u64]
 			local ck = core.val_obj_kind(callee)
 			if ck == core.GC_FUNC then
-				if not _push_func_frame(vm, core.val_as_gc(callee) as *core.PyFunc, base + b + 1, c, a as u16, line) then
-					exc_hit = true
-				end
+				local gv, ok_p = _push_func_frame(vm, core.val_as_gc(callee) as *core.PyFunc, base + b + 1, c, a as u16, line)
+				if not ok_p then exc_hit = true
+				elseif gv ~= core.VAL_UNBOUND then vm.stack[(base + a) as u64] = gv end
 			elseif ck == core.GC_NATIVE then
 				local res = _call_native(vm, core.val_as_gc(callee) as *core.PyNative, &vm.stack[(base + b + 1) as u64], c, line)
 				if res == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = res end
@@ -6306,7 +6705,9 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			cs.line = line
 			local ck = core.val_obj_kind(callee)
 			if ck == core.GC_FUNC then
-				if not _push_func_frame_spec(vm, core.val_as_gc(callee) as *core.PyFunc, &cs) then exc_hit = true end
+				local gv, ok_p = _push_func_frame_spec(vm, core.val_as_gc(callee) as *core.PyFunc, &cs)
+				if not ok_p then exc_hit = true
+				elseif gv ~= core.VAL_UNBOUND then vm.stack[(base + a) as u64] = gv end
 			else
 				local res = _vm_call_sync(vm, callee, &cs)
 				if res == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = res end
@@ -6326,7 +6727,9 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			cs.line = line
 			local ck = core.val_obj_kind(callee)
 			if ck == core.GC_FUNC then
-				if not _push_func_frame_spec(vm, core.val_as_gc(callee) as *core.PyFunc, &cs) then exc_hit = true end
+				local gv, ok_p = _push_func_frame_spec(vm, core.val_as_gc(callee) as *core.PyFunc, &cs)
+				if not ok_p then exc_hit = true
+				elseif gv ~= core.VAL_UNBOUND then vm.stack[(base + a) as u64] = gv end
 			else
 				local res = _vm_call_sync(vm, callee, &cs)
 				if res == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = res end
@@ -6366,7 +6769,8 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 					cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
 					cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
 					cs0.ret_reg = 0; cs0.line = line
-					if not _push_func_frame_spec(vm, body_fn, &cs0) then
+					local _, ok_cb = _push_func_frame_spec(vm, body_fn, &cs0)
+					if not ok_cb then
 						core.gc_root_restore(vm, rm); exc_hit = true
 					else
 						local cfr = &vm.frames[(vm.frame_top - 1) as u64]
@@ -6506,11 +6910,93 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 		elseif op == comp.OP_SET_KWDEFS then
 			local fn_o = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyFunc
 			fn_o.kwdefaults = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyDict
+		elseif op == comp.OP_YIELD_VAL then
+			if (fr.gen as u64) == 0 then
+				core.vm_raise(vm, core.EXC_RUNTIME, "yield outside generator" as *const u8, line)
+				exc_hit = true
+			else
+				local yv = vm.stack[(base + b) as u64]
+				_gen_suspend(vm, fr, a)
+				ret_val = yv
+				break
+			end
+		elseif op == comp.OP_YIELD_FROM then
+			if (fr.gen as u64) == 0 then
+				core.vm_raise(vm, core.EXC_RUNTIME, "yield from outside generator" as *const u8, line)
+				exc_hit = true
+			else
+				local sub_it = vm.stack[(base + b) as u64]
+				local sent_v = vm.stack[(base + c) as u64]
+				if core.val_obj_kind(sub_it) == core.GC_GENERATOR then
+					local yv = _gen_resume(vm, core.val_as_gc(sub_it) as *core.PyGenerator, sent_v, 0, line)
+					if yv == core.VAL_EXC then
+						if core.val_obj_kind(vm.cur_exc) == core.GC_EXC and (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind == core.EXC_STOP_ITERATION then
+							local ex = core.val_as_gc(vm.cur_exc) as *core.PyExc
+							local sval = core.VAL_NONE
+							if (ex.args as u64) ~= 0 and ex.args.len > 0 then sval = core.tuple_items(ex.args)[0] end
+							vm.cur_exc = core.VAL_NONE
+							vm.status = core.STATUS_OK
+							vm.stack[(base + a) as u64] = sval
+						else
+							exc_hit = true
+						end
+					else
+						// Re-execute OP_YIELD_FROM on next resume with sent value written into R[c]!
+						fr.pc -= 1
+						_gen_suspend(vm, fr, c)
+						ret_val = yv
+						break
+					end
+				else
+					local yv = _iter_next(vm, sub_it, line)
+					if yv == core.VAL_STOP_ITER then
+						vm.stack[(base + a) as u64] = core.VAL_NONE
+					elseif yv == core.VAL_EXC then
+						exc_hit = true
+					else
+						fr.pc -= 1
+						_gen_suspend(vm, fr, c)
+						ret_val = yv
+						break
+					end
+				end
+			end
+		elseif op == comp.OP_GET_AWAITABLE then
+			local av = vm.stack[(base + b) as u64]
+			local ak = core.val_obj_kind(av)
+			if ak == core.GC_GENERATOR then
+				vm.stack[(base + a) as u64] = av
+			elseif ak == core.GC_INSTANCE then
+				local inst = core.val_as_gc(av) as *core.PyInstance
+				local aw_fn, has_aw = _lookup_dunder(vm, inst.cls, "__await__" as *const u8, 9)
+				if not has_aw then
+					core.vm_raise(vm, core.EXC_TYPE, "object can't be used in 'await' expression" as *const u8, line)
+					exc_hit = true
+				else
+					local aw_it = _vm_call_sync_1(vm, aw_fn, av, line)
+					if aw_it == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = aw_it end
+				end
+			else
+				core.vm_raise(vm, core.EXC_TYPE, "object can't be used in 'await' expression" as *const u8, line)
+				exc_hit = true
+			end
 		elseif op == comp.OP_RETURN then
 			local rv = vm.stack[(base + a) as u64]
 			while fr.exc_depth > 0 do
 				core.core_exc_pop(vm)
 				fr.exc_depth -= 1
+			end
+			if (fr.gen as u64) ~= 0 then
+				local gn = fr.gen
+				local fast_s = fr.flags == 1
+				gn.state = core.GEN_CLOSED
+				if (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8); gn.saved_regs = 0 as *u64 end
+				fr.cells = 0 as **core.PyCell; fr.ncells = 0; fr.gen = 0 as *core.PyGenerator
+				vm.stack_top = fr.base
+				vm.frame_top -= 1
+				if fast_s then ret_val = core.VAL_STOP_ITER; break end
+				_raise_stop_iter_val(vm, rv, line)
+				return core.VAL_EXC, vm.status
 			end
 			if (fr.cells as u64) ~= 0 then core.raw_free(vm, fr.cells as *u8); fr.cells = 0 as **core.PyCell; fr.ncells = 0 end
 			local rreg = fr.ret_reg as u32

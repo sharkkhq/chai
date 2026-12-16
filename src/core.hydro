@@ -81,6 +81,11 @@ export const EXC_STOP_ITERATION: u32 = 13
 export const EXC_UNBOUND_LOCAL:  u32 = 14
 export const EXC_MEMORY:         u32 = 15
 export const EXC_NOT_IMPL:       u32 = 16
+export const EXC_GEN_EXIT:       u32 = 17
+export const EXC_IMPORT:         u32 = 18
+export const EXC_MODULE_NOT_FOUND: u32 = 19
+export const EXC_OS:             u32 = 20
+export const EXC_FILE_NOT_FOUND: u32 = 21
 
 // ---- GC Object Kinds ----
 export const GC_STR:     u8 = 1
@@ -107,6 +112,13 @@ export const GC_PROPERTY:     u8 = 21
 export const GC_CLASSMETHOD:  u8 = 22
 export const GC_STATICMETHOD: u8 = 23
 export const GC_SUPER:        u8 = 24
+export const GC_GENERATOR:    u8 = 25
+export const GC_MODULE:       u8 = 26
+
+export const GEN_CREATED:     u32 = 0
+export const GEN_SUSPENDED:   u32 = 1
+export const GEN_RUNNING:     u32 = 2
+export const GEN_CLOSED:      u32 = 3
 
 // ---- Instance Inline Slot & Type Flags ----
 export const INLINE_SLOTS:          u32 = 8
@@ -152,6 +164,7 @@ export const ITER_ZIP:       u32 = 12
 export const ITER_SET:       u32 = 13
 export const ITER_BYTES:     u32 = 14
 export const ITER_CUSTOM:    u32 = 15
+export const ITER_GEN:       u32 = 16
 
 // ---- Code Flags ----
 export const CODE_FLAG_MODULE:      u32 = 1
@@ -159,6 +172,8 @@ export const CODE_FLAG_IMM_RO:      u32 = 2
 export const CODE_FLAG_VARARGS:     u32 = 4
 export const CODE_FLAG_VARKEYWORDS: u32 = 8
 export const CODE_FLAG_CLASS_BODY:  u32 = 16
+export const CODE_FLAG_GENERATOR:   u32 = 32
+export const CODE_FLAG_COROUTINE:   u32 = 64
 
 // ---- Exception Handler Kinds ----
 export const HANDLER_EXCEPT:  u32 = 1
@@ -422,6 +437,28 @@ export struct PySuper
 	obj_type: *PyType
 end
 
+export struct PyGenerator
+	hdr:        GcHdr
+	func:       *PyFunc
+	code:       *PyCode
+	globals:    *PyDict
+	cells:      **PyCell
+	saved_regs: *u64
+	active_exc: u64
+	pc:         u32
+	nregs:      u32
+	ncells:     u32
+	state:      u32
+	yield_reg:  u32
+	pad0:       u32
+end
+
+export struct PyModule
+	hdr:  GcHdr
+	name: *PyStr
+	dict: *PyDict
+end
+
 export struct ShapeDesc
 	key:    *PyStr
 	parent: u32
@@ -441,6 +478,7 @@ export struct CallFrame
 	globals:    *PyDict
 	locals:     *PyDict
 	cells:      **PyCell
+	gen:        *PyGenerator
 	pc:         u32
 	base:       u32
 	ret_reg:    u16
@@ -501,6 +539,8 @@ export struct VmState
 	exc_cap:         u32
 	builtins:        *PyDict
 	globals:         *PyDict
+	modules:         *PyDict
+	sys_path:        *PyList
 	empty_str:       *PyStr
 	empty_tuple:     *PyTuple
 
@@ -517,6 +557,9 @@ export struct VmState
 	type_type:       *PyType
 	custom_hash_fn:  u64
 	custom_eq_fn:    u64
+	stdlib_load_fn:  u64
+	rng_s0:          u64
+	rng_s1:          u64
 
 	// Output capture buffer (optional embedder buffer)
 	out_buf:         *u8
@@ -548,7 +591,7 @@ const assert(sizeof(PyDictEntry) == 24)
 const assert(sizeof(PyDict) == 48)
 const assert(sizeof(PyCodeImm) == 56)
 const assert(sizeof(PyCode) == 104)
-const assert(sizeof(CallFrame) == 72)
+const assert(sizeof(CallFrame) == 80)
 const assert(sizeof(PyInstance) == 40)
 const assert(sizeof(ShapeDesc) == 16)
 const assert(sizeof(ShapeTrans) == 16)
@@ -1397,6 +1440,24 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 		_gc_mark_obj(vm, sp.typ as *GcHdr)
 		_gc_mark_val(vm, sp.obj)
 		_gc_mark_obj(vm, sp.obj_type as *GcHdr)
+	elseif k == GC_GENERATOR then
+		local gn = h as *PyGenerator
+		_gc_mark_obj(vm, gn.func as *GcHdr)
+		_gc_mark_obj(vm, gn.code as *GcHdr)
+		_gc_mark_obj(vm, gn.globals as *GcHdr)
+		_gc_mark_val(vm, gn.active_exc)
+		if (gn.cells as u64) ~= 0 then
+			local ci: u32 = 0
+			while ci < gn.ncells do _gc_mark_obj(vm, gn.cells[ci as u64] as *GcHdr); ci += 1 end
+		end
+		if (gn.saved_regs as u64) ~= 0 and gn.state ~= GEN_CLOSED then
+			local ri: u32 = 0
+			while ri < gn.nregs do _gc_mark_val(vm, gn.saved_regs[ri as u64]); ri += 1 end
+		end
+	elseif k == GC_MODULE then
+		local m = h as *PyModule
+		_gc_mark_obj(vm, m.name as *GcHdr)
+		_gc_mark_obj(vm, m.dict as *GcHdr)
 	end
 end
 
@@ -1527,6 +1588,10 @@ function _gc_free_obj(vm: *VmState, h: *GcHdr)
 		if (fn.freevars as u64) ~= 0 then
 			raw_free(vm, fn.freevars as *u8)
 		end
+	elseif k == GC_GENERATOR then
+		local gn = h as *PyGenerator
+		if (gn.cells as u64) ~= 0 then raw_free(vm, gn.cells as *u8) end
+		if (gn.saved_regs as u64) ~= 0 then raw_free(vm, gn.saved_regs as *u8) end
 	end
 	raw_free(vm, h as *u8)
 end
@@ -1542,6 +1607,8 @@ export function gc_collect(vm: *VmState)
 	// Mark VM roots
 	_gc_mark_obj(vm, vm.builtins as *GcHdr)
 	_gc_mark_obj(vm, vm.globals as *GcHdr)
+	_gc_mark_obj(vm, vm.modules as *GcHdr)
+	_gc_mark_obj(vm, vm.sys_path as *GcHdr)
 	_gc_mark_obj(vm, vm.empty_str as *GcHdr)
 	_gc_mark_obj(vm, vm.empty_tuple as *GcHdr)
 	_gc_mark_obj(vm, vm.type_object as *GcHdr)
@@ -1584,6 +1651,7 @@ export function gc_collect(vm: *VmState)
 		_gc_mark_obj(vm, fr.code as *GcHdr)
 		_gc_mark_obj(vm, fr.globals as *GcHdr)
 		_gc_mark_obj(vm, fr.locals as *GcHdr)
+		_gc_mark_obj(vm, fr.gen as *GcHdr)
 		_gc_mark_val(vm, fr.active_exc)
 		local ci: u32 = 0
 		while ci < fr.ncells do
@@ -2281,7 +2349,7 @@ export function val_hash(vm: *VmState, v: u64): (i64, bool)
 			local ptr_h = ((v & PTR_MASK) >> 4) as i64
 			if ptr_h == -1 then ptr_h = -2 end
 			return ptr_h, true
-		elseif h.kind == GC_FUNC or h.kind == GC_NATIVE or h.kind == GC_CODE or h.kind == GC_TYPE or h.kind == GC_BOUND_METHOD or h.kind == GC_PROPERTY or h.kind == GC_CLASSMETHOD or h.kind == GC_STATICMETHOD or h.kind == GC_SUPER or h.kind == GC_EXC then
+		elseif h.kind == GC_FUNC or h.kind == GC_NATIVE or h.kind == GC_CODE or h.kind == GC_TYPE or h.kind == GC_BOUND_METHOD or h.kind == GC_PROPERTY or h.kind == GC_CLASSMETHOD or h.kind == GC_STATICMETHOD or h.kind == GC_SUPER or h.kind == GC_EXC or h.kind == GC_GENERATOR or h.kind == GC_MODULE then
 			local ptr_h = ((v & PTR_MASK) >> 4) as i64
 			if ptr_h == -1 then ptr_h = -2 end
 			return ptr_h, true
@@ -3436,6 +3504,11 @@ export function exc_type_cstr(kind: u32): *const u8
 	if kind == EXC_UNBOUND_LOCAL then return "UnboundLocalError" as *const u8 end
 	if kind == EXC_MEMORY then return "MemoryError" as *const u8 end
 	if kind == EXC_NOT_IMPL then return "NotImplementedError" as *const u8 end
+	if kind == EXC_GEN_EXIT then return "GeneratorExit" as *const u8 end
+	if kind == EXC_IMPORT then return "ImportError" as *const u8 end
+	if kind == EXC_MODULE_NOT_FOUND then return "ModuleNotFoundError" as *const u8 end
+	if kind == EXC_OS then return "OSError" as *const u8 end
+	if kind == EXC_FILE_NOT_FOUND then return "FileNotFoundError" as *const u8 end
 	return "Exception" as *const u8
 end
 
@@ -3572,9 +3645,16 @@ export function core_init(vm: *VmState, heap_ptr: *u8, heap_bytes: u64): i32
 
 	vm.builtins = dict_new(vm)
 	vm.globals = dict_new(vm)
-	if (vm.builtins as u64) == 0 or (vm.globals as u64) == 0 then
+	vm.modules = dict_new(vm)
+	vm.sys_path = list_new(vm, 4)
+	if (vm.builtins as u64) == 0 or (vm.globals as u64) == 0 or (vm.modules as u64) == 0 or (vm.sys_path as u64) == 0 then
 		return STATUS_OOM
 	end
+	// Default sys.path = ["."]
+	local dot_s = str_intern(vm, "." as *const u8, 1)
+	if (dot_s as u64) ~= 0 then list_push(vm, vm.sys_path, val_from_str(dot_s)) end
+	vm.rng_s0 = 0x243F6A8885A308D3
+	vm.rng_s1 = 0x13198A2E03707344
 
 	// Bootstrap root `object` and `type` PyType singletons
 	local obj_name = str_intern(vm, "object" as *const u8, 6)
@@ -3641,9 +3721,38 @@ export function core_set_max_memory(vm: *VmState, max_bytes: u64)
 	vm.max_memory = max_bytes
 end
 
+export function module_new(vm: *VmState, name: *PyStr): *PyModule
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, name as *GcHdr)
+	local d = dict_new(vm)
+	if (d as u64) == 0 then gc_root_restore(vm, rm); return 0 as *PyModule end
+	gc_root_push_obj(vm, d as *GcHdr)
+	local h = gc_alloc(vm, sizeof(PyModule) as u64, GC_MODULE)
+	gc_root_restore(vm, rm)
+	if (h as u64) == 0 then return 0 as *PyModule end
+	local m = h as *PyModule
+	m.name = name
+	m.dict = d
+	dict_set_str(vm, d, str_intern(vm, "__name__" as *const u8, 8), val_from_str(name))
+	return m
+end
+
 export function core_set_custom_hooks(vm: *VmState, hash_fn: u64, eq_fn: u64)
 	vm.custom_hash_fn = hash_fn
 	vm.custom_eq_fn = eq_fn
+end
+
+export function core_set_stdlib_hook(vm: *VmState, fn_ptr: u64)
+	vm.stdlib_load_fn = fn_ptr
+end
+
+export function core_set_time_hooks(vm: *VmState, now_ms_fn: u64, mono_ns_fn: u64)
+	vm.now_ms_fn = now_ms_fn
+	vm.mono_ns_fn = mono_ns_fn
+end
+
+export function core_set_read_file_hook(vm: *VmState, read_file_fn: u64)
+	vm.read_file_fn = read_file_fn
 end
 
 export function core_set_hash_seed(vm: *VmState, k0: u64, k1: u64)

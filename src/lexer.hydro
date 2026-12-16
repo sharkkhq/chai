@@ -57,6 +57,8 @@ export const TOK_TRY:       u32 = 39
 export const TOK_WHILE:     u32 = 40
 export const TOK_WITH:      u32 = 41
 export const TOK_YIELD:     u32 = 42
+export const TOK_ASYNC:     u32 = 43
+export const TOK_AWAIT:     u32 = 44
 
 // Delimiters & Operators (50..110)
 export const TOK_LPAREN:    u32 = 50
@@ -239,6 +241,8 @@ function _lookup_keyword(ptr: *const u8, n: u32): u32
 		if _kw_match(ptr, n, "and" as *const u8, 3) then return TOK_AND end
 		if _kw_match(ptr, n, "as" as *const u8, 2) then return TOK_AS end
 		if _kw_match(ptr, n, "assert" as *const u8, 6) then return TOK_ASSERT end
+		if _kw_match(ptr, n, "async" as *const u8, 5) then return TOK_ASYNC end
+		if _kw_match(ptr, n, "await" as *const u8, 5) then return TOK_AWAIT end
 	elseif c0 == 98 then // b
 		if _kw_match(ptr, n, "break" as *const u8, 5) then return TOK_BREAK end
 	elseif c0 == 99 then // c
