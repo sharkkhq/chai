@@ -4239,6 +4239,9 @@ export function module_new(vm: *VmState, name: *PyStr): *PyModule
 	m.name = name
 	m.dict = d
 	dict_set_str(vm, d, str_intern(vm, "__name__" as *const u8, 8), val_from_str(name))
+	dict_set_str(vm, d, str_intern(vm, "__spec__" as *const u8, 8), VAL_NONE)
+	dict_set_str(vm, d, str_intern(vm, "__loader__" as *const u8, 10), VAL_NONE)
+	dict_set_str(vm, d, str_intern(vm, "__doc__" as *const u8, 7), VAL_NONE)
 	return m
 end
 
