@@ -763,10 +763,17 @@ function _parse_slice_after_start(p: *Parser, start_e: u32, line: u32): u32
 	return id
 end
 
-function _unescape_fstr_lit(vm: *core.VmState, ptr: *const u8, len: u64, is_raw: bool): *core.PyStr
-	if len == 0 then return vm.empty_str end
-	if is_raw then return core.str_new_bytes(vm, ptr, len as u32) end
-	local buf = core.raw_alloc(vm, len + 4)
+function _hex_dig(c: u8): i32
+	if c >= 48 and c <= 57 then return (c - 48) as i32 end
+	if c >= 97 and c <= 102 then return (c - 87) as i32 end
+	if c >= 65 and c <= 70 then return (c - 55) as i32 end
+	return -1
+end
+
+function _unescape_fstr_lit(p: *Parser, ptr: *const u8, len: u64, is_raw: bool, line: u32): *core.PyStr
+	if len == 0 then return p.vm.empty_str end
+	if is_raw then return core.str_new_bytes(p.vm, ptr, len as u32) end
+	local buf = core.raw_alloc(p.vm, len + 4)
 	if (buf as u64) == 0 then return 0 as *core.PyStr end
 	local out: u64 = 0
 	local i: u64 = 0
@@ -775,18 +782,70 @@ function _unescape_fstr_lit(vm: *core.VmState, ptr: *const u8, len: u64, is_raw:
 		if c == 92 and i + 1 < len then
 			local nxt = ptr[i + 1]
 			i += 2
-			if nxt == 110 then buf[out] = 10; out += 1
+			if nxt == 10 then
+			elseif nxt == 13 then
+				if i < len and ptr[i] == 10 then i += 1 end
+			elseif nxt == 110 then buf[out] = 10; out += 1
 			elseif nxt == 114 then buf[out] = 13; out += 1
 			elseif nxt == 116 then buf[out] = 9; out += 1
 			elseif nxt == 92 or nxt == 39 or nxt == 34 then buf[out] = nxt; out += 1
 			elseif nxt == 48 then buf[out] = 0; out += 1
+			elseif nxt == 97 then buf[out] = 7; out += 1
+			elseif nxt == 98 then buf[out] = 8; out += 1
+			elseif nxt == 102 then buf[out] = 12; out += 1
+			elseif nxt == 118 then buf[out] = 11; out += 1
+			elseif nxt == 120 then // \xHH
+				if i + 2 > len then
+					core.raw_free(p.vm, buf)
+					_syntax_err(p, "truncated \\xXX escape in f-string" as *const u8)
+					return 0 as *core.PyStr
+				end
+				local h1 = _hex_dig(ptr[i])
+				local h2 = _hex_dig(ptr[i + 1])
+				if h1 < 0 or h2 < 0 then
+					core.raw_free(p.vm, buf)
+					_syntax_err(p, "invalid \\xXX escape in f-string" as *const u8)
+					return 0 as *core.PyStr
+				end
+				buf[out] = ((h1 << 4) | h2) as u8
+				out += 1; i += 2
+			elseif nxt == 117 or nxt == 85 then // \uXXXX or \UXXXXXXXX
+				local nd: u64 = 4
+				if nxt == 85 then nd = 8 end
+				if i + nd > len then
+					core.raw_free(p.vm, buf)
+					_syntax_err(p, "truncated unicode escape in f-string" as *const u8)
+					return 0 as *core.PyStr
+				end
+				local cp: u32 = 0
+				local di: u64 = 0
+				while di < nd do
+					local hv = _hex_dig(ptr[i + di])
+					if hv < 0 then
+						core.raw_free(p.vm, buf)
+						_syntax_err(p, "invalid unicode escape in f-string" as *const u8)
+						return 0 as *core.PyStr
+					end
+					cp = (cp << 4) | (hv as u32)
+					di += 1
+				end
+				if cp > 0x10FFFF then
+					core.raw_free(p.vm, buf)
+					_syntax_err(p, "unicode escape out of range in f-string" as *const u8)
+					return 0 as *core.PyStr
+				end
+				local ub: [4]u8
+				local ul = core.utf8_encode_cp(cp, &ub[0])
+				local ui: u32 = 0
+				while ui < ul do buf[out] = ub[ui as u64]; out += 1; ui += 1 end
+				i += nd
 			else buf[out] = 92; buf[out + 1] = nxt; out += 2 end
 		else
 			buf[out] = c; out += 1; i += 1
 		end
 	end
-	local s = core.str_new_bytes(vm, buf as *const u8, out as u32)
-	core.raw_free(vm, buf)
+	local s = core.str_new_bytes(p.vm, buf as *const u8, out as u32)
+	core.raw_free(p.vm, buf)
 	return s
 end
 
@@ -801,6 +860,12 @@ function _parse_expr_span(vm: *core.VmState, arena: *AstArena, ptr: *const u8, l
 	sub_p.arena = arena
 	_advance(&sub_p)
 	local eid = _parse_expr(&sub_p)
+	while sub_p.err == 0 and sub_p.cur.kind == lex.TOK_NEWLINE do
+		_advance(&sub_p)
+	end
+	if sub_p.err == 0 and sub_p.cur.kind ~= lex.TOK_EOF then
+		_syntax_err(&sub_p, "invalid syntax in f-string expression" as *const u8)
+	end
 	lex.lexer_free(&lx)
 	if sub_p.err ~= 0 then return 0, false end
 	return eid, true
@@ -822,7 +887,7 @@ function _parse_fstr_parts(p: *Parser, body: *core.PyStr, is_raw: bool, line: u3
 			end
 			// Flush accumulated literal text
 			if lit_len > 0 then
-				local ls = _unescape_fstr_lit(p.vm, buf as *const u8, lit_len, is_raw)
+				local ls = _unescape_fstr_lit(p, buf as *const u8, lit_len, is_raw, line)
 				if (ls as u64) == 0 then core.raw_free(p.vm, buf); p.err = 1; return false end
 				core.gc_root_push_obj(p.vm, ls as *core.GcHdr)
 				local lid = _ast_new(p.arena, AST_STR_LIT, line)
@@ -859,7 +924,12 @@ function _parse_fstr_parts(p: *Parser, body: *core.PyStr, is_raw: bool, line: u3
 						local cc = data[i + 1]
 						if cc == 114 then conv = 2 // !r
 						elseif cc == 115 then conv = 1 // !s
-						elseif cc == 97 then conv = 2 end // !a
+						elseif cc == 97 then conv = 3 // !a (ascii)
+						else
+							core.raw_free(p.vm, buf)
+							_syntax_err(p, "f-string: invalid conversion character" as *const u8)
+							return false
+						end
 						conv_pos = i as i64
 						i += 2
 						continue
@@ -884,13 +954,10 @@ function _parse_fstr_parts(p: *Parser, body: *core.PyStr, is_raw: bool, line: u3
 			// Check debug syntax `f"{expr=}"` (trailing '=' at depth 0, not '==', '!=', '<=', '>=')
 			local trim_end = expr_end
 			while trim_end > expr_start and (data[trim_end - 1] == 32 or data[trim_end - 1] == 9) do trim_end -= 1 end
-			local is_debug = false
 			if trim_end > expr_start and data[trim_end - 1] == 61 then
 				local prev_c: u8 = 0
 				if trim_end >= expr_start + 2 then prev_c = data[trim_end - 2] end
 				if prev_c ~= 61 and prev_c ~= 33 and prev_c ~= 60 and prev_c ~= 62 then
-					is_debug = true
-					// Emit raw prefix including '=' and trailing spaces up to expr_end!
 					local pfx_s = core.str_new_bytes(p.vm, ((data as u64) + expr_start) as *const u8, (expr_end - expr_start) as u32)
 					if (pfx_s as u64) ~= 0 then
 						core.gc_root_push_obj(p.vm, pfx_s as *core.GcHdr)
@@ -899,7 +966,7 @@ function _parse_fstr_parts(p: *Parser, body: *core.PyStr, is_raw: bool, line: u3
 						_scr_push(p.arena, pid)
 					end
 					expr_end = trim_end - 1
-					if conv == 0 and spec_start < 0 then conv = 2 end // default !r for f"{x=}"
+					if conv == 0 and spec_start < 0 then conv = 2 end
 				end
 			end
 
@@ -910,13 +977,37 @@ function _parse_fstr_parts(p: *Parser, body: *core.PyStr, is_raw: bool, line: u3
 				return false
 			end
 			local spec_str = 0 as *core.PyStr
+			local spec_ast: u32 = 0
 			if spec_start >= 0 then
-				spec_str = core.str_new_bytes(p.vm, ((data as u64) + (spec_start as u64)) as *const u8, (i - (spec_start as u64)) as u32)
-				if (spec_str as u64) ~= 0 then core.gc_root_push_obj(p.vm, spec_str as *core.GcHdr) end
+				local slen = i - (spec_start as u64)
+				local sptr = ((data as u64) + (spec_start as u64)) as *const u8
+				local has_brace = false
+				local si: u64 = 0
+				while si < slen do
+					if sptr[si] == 123 or sptr[si] == 125 then has_brace = true; break end
+					si += 1
+				end
+				if has_brace then
+					local raw_sp = core.str_new_bytes(p.vm, sptr, slen as u32)
+					if (raw_sp as u64) == 0 then core.raw_free(p.vm, buf); p.err = 1; return false end
+					core.gc_root_push_obj(p.vm, raw_sp as *core.GcHdr)
+					local smark = p.arena.scr_len
+					if not _parse_fstr_parts(p, raw_sp, is_raw, line, smark) then
+						core.raw_free(p.vm, buf)
+						return false
+					end
+					local sst, scnt = _commit_items(p.arena, smark)
+					spec_ast = _ast_new(p.arena, AST_FSTR, line)
+					if spec_ast ~= 0 then p.arena.nodes[spec_ast as u64].a = sst; p.arena.nodes[spec_ast as u64].b = scnt end
+				else
+					spec_str = _unescape_fstr_lit(p, sptr, slen, is_raw, line)
+					if (spec_str as u64) ~= 0 then core.gc_root_push_obj(p.vm, spec_str as *core.GcHdr) end
+				end
 			end
 			local fid = _ast_new(p.arena, AST_FORMAT_VAL, line)
 			if fid ~= 0 then
 				p.arena.nodes[fid as u64].a = eid
+				p.arena.nodes[fid as u64].b = spec_ast
 				p.arena.nodes[fid as u64].op = conv
 				p.arena.nodes[fid as u64].str_val = spec_str
 			end
@@ -935,7 +1026,7 @@ function _parse_fstr_parts(p: *Parser, body: *core.PyStr, is_raw: bool, line: u3
 		end
 	end
 	if lit_len > 0 and p.err == 0 then
-		local ls = _unescape_fstr_lit(p.vm, buf as *const u8, lit_len, is_raw)
+		local ls = _unescape_fstr_lit(p, buf as *const u8, lit_len, is_raw, line)
 		if (ls as u64) == 0 then core.raw_free(p.vm, buf); p.err = 1; return false end
 		core.gc_root_push_obj(p.vm, ls as *core.GcHdr)
 		local lid = _ast_new(p.arena, AST_STR_LIT, line)

@@ -1116,13 +1116,12 @@ function _do_bigint_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32)
 			core.gc_root_restore(vm, rm)
 			return core.vm_raise(vm, core.EXC_ZERO_DIV, "division by zero" as *const u8, line)
 		end
-		local fa, oka = bi.bi_to_f64(ba)
-		local fb, okb = bi.bi_to_f64(bb)
+		local fb, ok = bi.bi_truediv_f64(vm, ba, bb)
 		core.gc_root_restore(vm, rm)
-		if not oka or not okb then
-			return core.vm_raise(vm, core.EXC_OVERFLOW, "int too large to convert to float" as *const u8, line)
+		if not ok then
+			return core.vm_raise(vm, core.EXC_OVERFLOW, "integer division result too large for a float" as *const u8, line)
 		end
-		return core.val_from_f64_bits(rt.f64_div(fa, fb))
+		return fb
 	elseif op == comp.OP_FLOORDIV then
 		if bb.len == 0 then
 			core.gc_root_restore(vm, rm)
@@ -1541,18 +1540,118 @@ end
 // 3b. Unified Format Engine (f-strings, str.format(), and % printf formatting)
 // ============================================================================
 
+function _val_to_ascii(vm: *core.VmState, v: u64): *core.PyStr
+	local rs = val_to_str(vm, v, true)
+	if (rs as u64) == 0 then return 0 as *core.PyStr end
+	if rs.hdr.aux == core.STR_KIND_ASCII then return rs end
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, rs as *core.GcHdr)
+	local sb: StrBuf
+	_sb_init(&sb, vm)
+	local off: u32 = 0
+	while off < rs.byte_len do
+		local cp, cl = core.utf8_decode_at(rs.data as *const u8, rs.byte_len, off)
+		if cl == 0 then break end
+		if cp < 128 then
+			_sb_push(&sb, cp as u8)
+		elseif cp < 256 then
+			_sb_cstr(&sb, "\\x" as *const u8)
+			local d1 = ((cp >> 4) & 15) as u8
+			local d0 = (cp & 15) as u8
+			if d1 < 10 then _sb_push(&sb, d1 + 48) else _sb_push(&sb, d1 + 87) end
+			if d0 < 10 then _sb_push(&sb, d0 + 48) else _sb_push(&sb, d0 + 87) end
+		elseif cp < 65536 then
+			_sb_cstr(&sb, "\\u" as *const u8)
+			local sh: u32 = 12
+			while true do
+				local d = ((cp >> sh) & 15) as u8
+				if d < 10 then _sb_push(&sb, d + 48) else _sb_push(&sb, d + 87) end
+				if sh == 0 then break end
+				sh -= 4
+			end
+		else
+			_sb_cstr(&sb, "\\U" as *const u8)
+			local sh: u32 = 28
+			while true do
+				local d = ((cp >> sh) & 15) as u8
+				if d < 10 then _sb_push(&sb, d + 48) else _sb_push(&sb, d + 87) end
+				if sh == 0 then break end
+				sh -= 4
+			end
+		end
+		off += cl
+	end
+	local res = _sb_finish(&sb)
+	core.gc_root_restore(vm, rm)
+	return res
+end
+
+function _is_align_ch(c: u8): bool
+	return c == 60 or c == 62 or c == 94 or c == 61
+end
+
+function _fmt_f64_sci(vm: *core.VmState, abs_fb: u64, prec: u32, upper: bool): *core.PyStr
+	local exp_raw = abs_fb & 0x7FF0000000000000
+	if exp_raw == 0x7FF0000000000000 then
+		if (abs_fb & 0x000FFFFFFFFFFFFF) ~= 0 then
+			if upper then return core.str_new_cstr(vm, "NAN" as *const u8) end
+			return core.str_new_cstr(vm, "nan" as *const u8)
+		end
+		if upper then return core.str_new_cstr(vm, "INF" as *const u8) end
+		return core.str_new_cstr(vm, "inf" as *const u8)
+	end
+	local e10: i64 = 0
+	local scaled = abs_fb
+	local ten: u64 = 0x4024000000000000 // 10.0
+	local one: u64 = core.VAL_ONE_F64
+	if (scaled & 0x7FFFFFFFFFFFFFFF) ~= 0 then
+		while rt.f64_cmp_ge(scaled, ten) do
+			scaled = rt.f64_div(scaled, ten)
+			e10 += 1
+		end
+		while rt.f64_cmp_lt(scaled, one) do
+			scaled = rt.f64_mul(scaled, ten)
+			e10 -= 1
+		end
+	end
+	local fbuf: [128]u8
+	local fn, fok = fmtf.write_f64_fixed(scaled, &fbuf[0], 100, prec)
+	// Handle rounding 9.999... -> 10.000...
+	if fok and fn >= 2 and fbuf[0] == 49 and fbuf[1] == 48 then
+		scaled = rt.f64_div(scaled, ten)
+		e10 += 1
+		local fn2, fok2 = fmtf.write_f64_fixed(scaled, &fbuf[0], 100, prec)
+		fn = fn2; fok = fok2
+	end
+	local sb: StrBuf
+	_sb_init(&sb, vm)
+	if fok then _sb_append(&sb, &fbuf[0] as *const u8, fn as u64)
+	else _sb_cstr(&sb, "0" as *const u8) end
+	if upper then _sb_push(&sb, 69) else _sb_push(&sb, 101) end // 'E'/'e'
+	if e10 < 0 then _sb_push(&sb, 45); e10 = -e10 else _sb_push(&sb, 43) end
+	if e10 < 10 then _sb_push(&sb, 48) end
+	_sb_i64(&sb, e10)
+	return _sb_finish(&sb)
+end
+
 function _format_with_spec(vm: *core.VmState, val: u64, spec: *const u8, slen: u32, line: u32): *core.PyStr
 	if slen == 0 then
 		return val_to_str(vm, val, false)
 	end
 	local pos: u32 = 0
-	local fill: u8 = 32 // ' '
+	local fill_buf: [4]u8
+	fill_buf[0] = 32 // ' '
+	local fill_len: u32 = 1
 	local align: u8 = 0 // 0=default, '<', '>', '^', '='
-	if pos + 1 < slen and (spec[(pos + 1) as u64] == 60 or spec[(pos + 1) as u64] == 62 or spec[(pos + 1) as u64] == 94 or spec[(pos + 1) as u64] == 61) then
-		fill = spec[pos as u64]
-		align = spec[(pos + 1) as u64]
-		pos += 2
-	elseif pos < slen and (spec[pos as u64] == 60 or spec[pos as u64] == 62 or spec[pos as u64] == 94 or spec[pos as u64] == 61) then
+	// Support multi-byte UTF-8 fill char before alignment char
+	local _, fcl = core.utf8_decode_at(spec, slen, pos)
+	if fcl > 0 and pos + fcl < slen and _is_align_ch(spec[(pos + fcl) as u64]) then
+		local fi: u32 = 0
+		while fi < fcl and fi < 4 do fill_buf[fi as u64] = spec[(pos + fi) as u64]; fi += 1 end
+		fill_len = fcl
+		align = spec[(pos + fcl) as u64]
+		pos += fcl + 1
+	elseif pos < slen and _is_align_ch(spec[pos as u64]) then
 		align = spec[pos as u64]
 		pos += 1
 	end
@@ -1563,10 +1662,8 @@ function _format_with_spec(vm: *core.VmState, val: u64, spec: *const u8, slen: u
 	end
 	local alt = false
 	if pos < slen and spec[pos as u64] == 35 then alt = true; pos += 1 end
-	local zero_pad = false
 	if pos < slen and spec[pos as u64] == 48 then
-		zero_pad = true
-		if align == 0 then fill = 48; align = 61 end // '='
+		if align == 0 then fill_buf[0] = 48; fill_len = 1; align = 61 end // '='
 		pos += 1
 	end
 	local width: u32 = 0
@@ -1592,10 +1689,24 @@ function _format_with_spec(vm: *core.VmState, val: u64, spec: *const u8, slen: u
 	end
 	local ftype: u8 = 0
 	if pos < slen then ftype = spec[pos as u64]; pos += 1 end
+	if pos < slen then
+		core.vm_raise(vm, core.EXC_VALUE, "invalid format specifier" as *const u8, line)
+		return 0 as *core.PyStr
+	end
 
 	local is_num = core.val_is_any_int(val) or core.val_is_float(val)
+	// Validate format type code against value type!
+	if ftype == 115 then // 's'
+		if not core.val_is_str(val) then
+			core.vm_raise(vm, core.EXC_VALUE, "unknown format code 's' for non-string object" as *const u8, line)
+			return 0 as *core.PyStr
+		end
+	elseif ftype ~= 0 and ftype ~= 100 and ftype ~= 120 and ftype ~= 88 and ftype ~= 111 and ftype ~= 98 and ftype ~= 102 and ftype ~= 70 and ftype ~= 37 and ftype ~= 101 and ftype ~= 69 and ftype ~= 103 and ftype ~= 71 then
+		core.vm_raise(vm, core.EXC_VALUE, "unknown format code" as *const u8, line)
+		return 0 as *core.PyStr
+	end
 	if align == 0 then
-		if is_num then align = 62 else align = 60 end // numbers right-align, strings left-align
+		if is_num then align = 62 else align = 60 end
 	end
 
 	// Render core payload into `body`
@@ -1623,7 +1734,6 @@ function _format_with_spec(vm: *core.VmState, val: u64, spec: *const u8, slen: u
 		body = bi.bi_to_str(vm, abs_b, base, false)
 		if (body as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyStr end
 		if ftype == 88 then
-			// Uppercase hex digits
 			local sb_u: StrBuf
 			_sb_init(&sb_u, vm)
 			local ui: u32 = 0
@@ -1635,10 +1745,19 @@ function _format_with_spec(vm: *core.VmState, val: u64, spec: *const u8, slen: u
 			end
 			body = _sb_finish(&sb_u)
 		end
+		// Zero-pad integer to `prec` if precision was specified (used by printf %.3d)
+		if has_prec and prec > body.byte_len then
+			local psb: StrBuf
+			_sb_init(&psb, vm)
+			local zi: u32 = 0
+			while zi < prec - body.byte_len do _sb_push(&psb, 48); zi += 1 end
+			_sb_append(&psb, body.data as *const u8, body.byte_len as u64)
+			body = _sb_finish(&psb)
+		end
 		if alt and base ~= 10 then
 			pfx[0] = 48; pfx[1] = ftype; pfx_len = 2
 		end
-	elseif ftype == 102 or ftype == 70 or ftype == 37 then // f, F, %
+	elseif ftype == 102 or ftype == 70 or ftype == 37 or ftype == 101 or ftype == 69 or ftype == 103 or ftype == 71 then
 		local fb: u64 = 0
 		if core.val_is_bigint(val) then
 			local f, ok = bi.bi_to_f64(core.val_as_bigint(val))
@@ -1652,17 +1771,36 @@ function _format_with_spec(vm: *core.VmState, val: u64, spec: *const u8, slen: u
 			core.vm_raise(vm, core.EXC_VALUE, "unknown format code for object" as *const u8, line)
 			return 0 as *core.PyStr
 		end
-		if ftype == 37 then fb = rt.f64_mul(fb, 0x4059000000000000) end // * 100.0
+		if ftype == 37 then fb = rt.f64_mul(fb, 0x4059000000000000) end
 		if (fb >> 63) ~= 0 then neg = true; fb = fb & 0x7FFFFFFFFFFFFFFF end
-		local fbuf: [128]u8
-		local fn, fok = fmtf.write_f64_fixed(fb, &fbuf[0], 120, prec)
-		if not fok then
+		local upper = (ftype == 70 or ftype == 69 or ftype == 71)
+		local exp_bits = fb & 0x7FF0000000000000
+		if exp_bits == 0x7FF0000000000000 then
+			if (fb & 0x000FFFFFFFFFFFFF) ~= 0 then
+				neg = false
+				if upper then body = core.str_new_cstr(vm, "NAN" as *const u8)
+				else body = core.str_new_cstr(vm, "nan" as *const u8) end
+			else
+				if upper then body = core.str_new_cstr(vm, "INF" as *const u8)
+				else body = core.str_new_cstr(vm, "inf" as *const u8) end
+			end
+		elseif ftype == 101 or ftype == 69 then // e, E
+			body = _fmt_f64_sci(vm, fb, prec, upper)
+		elseif ftype == 103 or ftype == 71 then // g, G
+			local fbuf: [128]u8
 			local fn2 = core.fmt_f64_python(fb, &fbuf[0], 120)
 			body = core.str_new_bytes(vm, &fbuf[0] as *const u8, fn2 as u32)
-		else
-			local flen = fn as u32
-			if ftype == 37 and flen < 126 then fbuf[flen as u64] = 37; flen += 1 end
-			body = core.str_new_bytes(vm, &fbuf[0] as *const u8, flen)
+		else // f, F, %
+			local fbuf: [128]u8
+			local fn, fok = fmtf.write_f64_fixed(fb, &fbuf[0], 120, prec)
+			if not fok then
+				local fn2 = core.fmt_f64_python(fb, &fbuf[0], 120)
+				body = core.str_new_bytes(vm, &fbuf[0] as *const u8, fn2 as u32)
+			else
+				local flen = fn as u32
+				if ftype == 37 and flen < 126 then fbuf[flen as u64] = 37; flen += 1 end
+				body = core.str_new_bytes(vm, &fbuf[0] as *const u8, flen)
+			end
 		end
 	else
 		body = val_to_str(vm, val, false)
@@ -1679,12 +1817,13 @@ function _format_with_spec(vm: *core.VmState, val: u64, spec: *const u8, slen: u
 	if (body as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyStr end
 	core.gc_root_push_obj(vm, body as *core.GcHdr)
 
-	// Optional thousands grouping (',' or '_') on integer portion
-	if grouping ~= 0 and is_num then
+	// Optional thousands grouping (',' or '_') on pure decimal integer portion (before '.' or 'e'/'E')
+	if grouping ~= 0 and is_num and body.byte_len > 0 and body.data[0] >= 48 and body.data[0] <= 57 then
 		local dot_i = body.byte_len
 		local di: u32 = 0
 		while di < body.byte_len do
-			if body.data[di as u64] == 46 then dot_i = di; break end
+			local ch = body.data[di as u64]
+			if ch == 46 or ch == 101 or ch == 69 then dot_i = di; break end
 			di += 1
 		end
 		if dot_i > 3 then
@@ -1720,25 +1859,25 @@ function _format_with_spec(vm: *core.VmState, val: u64, spec: *const u8, slen: u
 		if sign_ch ~= 0 then _sb_push(&out_sb, sign_ch) end
 		if pfx_len > 0 then _sb_append(&out_sb, &pfx[0] as *const u8, pfx_len as u64) end
 		_sb_append(&out_sb, body.data as *const u8, body.byte_len as u64)
-		local pi: u32 = 0; while pi < pad do _sb_push(&out_sb, fill); pi += 1 end
+		local pi: u32 = 0; while pi < pad do _sb_append(&out_sb, &fill_buf[0] as *const u8, fill_len as u64); pi += 1 end
 	elseif align == 62 then // '>'
-		local pi: u32 = 0; while pi < pad do _sb_push(&out_sb, fill); pi += 1 end
+		local pi: u32 = 0; while pi < pad do _sb_append(&out_sb, &fill_buf[0] as *const u8, fill_len as u64); pi += 1 end
 		if sign_ch ~= 0 then _sb_push(&out_sb, sign_ch) end
 		if pfx_len > 0 then _sb_append(&out_sb, &pfx[0] as *const u8, pfx_len as u64) end
 		_sb_append(&out_sb, body.data as *const u8, body.byte_len as u64)
-	elseif align == 61 then // '=' (pad after sign & prefix)
+	elseif align == 61 then // '='
 		if sign_ch ~= 0 then _sb_push(&out_sb, sign_ch) end
 		if pfx_len > 0 then _sb_append(&out_sb, &pfx[0] as *const u8, pfx_len as u64) end
-		local pi: u32 = 0; while pi < pad do _sb_push(&out_sb, fill); pi += 1 end
+		local pi: u32 = 0; while pi < pad do _sb_append(&out_sb, &fill_buf[0] as *const u8, fill_len as u64); pi += 1 end
 		_sb_append(&out_sb, body.data as *const u8, body.byte_len as u64)
 	else // '^' center
 		local lpad = pad / 2
 		local rpad = pad - lpad
-		local pi: u32 = 0; while pi < lpad do _sb_push(&out_sb, fill); pi += 1 end
+		local pi: u32 = 0; while pi < lpad do _sb_append(&out_sb, &fill_buf[0] as *const u8, fill_len as u64); pi += 1 end
 		if sign_ch ~= 0 then _sb_push(&out_sb, sign_ch) end
 		if pfx_len > 0 then _sb_append(&out_sb, &pfx[0] as *const u8, pfx_len as u64) end
 		_sb_append(&out_sb, body.data as *const u8, body.byte_len as u64)
-		pi = 0; while pi < rpad do _sb_push(&out_sb, fill); pi += 1 end
+		pi = 0; while pi < rpad do _sb_append(&out_sb, &fill_buf[0] as *const u8, fill_len as u64); pi += 1 end
 	end
 	local res = _sb_finish(&out_sb)
 	core.gc_root_restore(vm, rm)
@@ -1752,6 +1891,7 @@ function _do_str_mod(vm: *core.VmState, fmt_s: *core.PyStr, arg: u64, line: u32)
 	local is_tup = (core.val_obj_kind(arg) == core.GC_TUPLE)
 	local is_dict = (core.val_obj_kind(arg) == core.GC_DICT)
 	local arg_idx: u32 = 0
+	local used_any_map = false
 	local sb: StrBuf
 	_sb_init(&sb, vm)
 	local i: u32 = 0
@@ -1771,7 +1911,6 @@ function _do_str_mod(vm: *core.VmState, fmt_s: *core.PyStr, arg: u64, line: u32)
 			_sb_push(&sb, 37); i += 1
 			continue
 		end
-		// Optional mapping key %(name)
 		local val = core.VAL_NONE
 		local used_map = false
 		if fmt_s.data[i as u64] == 40 then // '('
@@ -1783,7 +1922,7 @@ function _do_str_mod(vm: *core.VmState, fmt_s: *core.PyStr, arg: u64, line: u32)
 				return core.vm_raise(vm, core.EXC_TYPE, "format requires a mapping" as *const u8, line)
 			end
 			local ks = core.str_new_bytes(vm, ((fmt_s.data as u64) + (kstart as u64)) as *const u8, i - kstart)
-			i += 1 // ')'
+			i += 1
 			local mv, found = core.dict_get_str(vm, core.val_as_gc(arg) as *core.PyDict, ks)
 			if not found then
 				_sb_free(&sb); core.gc_root_restore(vm, rm)
@@ -1791,31 +1930,34 @@ function _do_str_mod(vm: *core.VmState, fmt_s: *core.PyStr, arg: u64, line: u32)
 			end
 			val = mv
 			used_map = true
+			used_any_map = true
 		end
-		// Parse flags, width, precision, conversion char
-		local fspec: [64]u8
-		local flen: u32 = 0
+		// Parse flags in any order and emit canonical format-spec order: [<][+| ][#][0][width][.prec][type]
 		local left_align = false
+		local sign_flag: u8 = 0
+		local alt_flag = false
+		local zero_flag = false
 		while i < n do
 			local fc = fmt_s.data[i as u64]
 			if fc == 45 then left_align = true; i += 1
-			elseif fc == 43 or fc == 32 or fc == 35 or fc == 48 then
-				if flen < 56 then fspec[flen as u64] = fc; flen += 1 end
-				i += 1
+			elseif fc == 43 then sign_flag = 43; i += 1
+			elseif fc == 32 then if sign_flag == 0 then sign_flag = 32 end; i += 1
+			elseif fc == 35 then alt_flag = true; i += 1
+			elseif fc == 48 then zero_flag = true; i += 1
 			else break end
 		end
-		if left_align then
-			// Prepend '<' at start of fspec
-			local j = flen
-			while j > 0 do fspec[j as u64] = fspec[(j - 1) as u64]; j -= 1 end
-			fspec[0] = 60; flen += 1
-		end
+		local fspec: [64]u8
+		local flen: u32 = 0
+		if left_align then fspec[flen as u64] = 60; flen += 1; zero_flag = false end
+		if sign_flag ~= 0 then fspec[flen as u64] = sign_flag; flen += 1 end
+		if alt_flag then fspec[flen as u64] = 35; flen += 1 end
+		if zero_flag then fspec[flen as u64] = 48; flen += 1 end
 		while i < n and fmt_s.data[i as u64] >= 48 and fmt_s.data[i as u64] <= 57 do
-			if flen < 58 then fspec[flen as u64] = fmt_s.data[i as u64]; flen += 1 end
+			if flen < 56 then fspec[flen as u64] = fmt_s.data[i as u64]; flen += 1 end
 			i += 1
 		end
 		if i < n and fmt_s.data[i as u64] == 46 then
-			if flen < 58 then fspec[flen as u64] = 46; flen += 1 end
+			if flen < 56 then fspec[flen as u64] = 46; flen += 1 end
 			i += 1
 			while i < n and fmt_s.data[i as u64] >= 48 and fmt_s.data[i as u64] <= 57 do
 				if flen < 60 then fspec[flen as u64] = fmt_s.data[i as u64]; flen += 1 end
@@ -1849,13 +1991,29 @@ function _do_str_mod(vm: *core.VmState, fmt_s: *core.PyStr, arg: u64, line: u32)
 			local rs = val_to_str(vm, val, true)
 			val = core.val_from_str(rs)
 			conv = 115
-		elseif conv == 105 or conv == 117 then // %i, %u -> d
+		elseif conv == 97 then // %a
+			local as_s = _val_to_ascii(vm, val)
+			val = core.val_from_str(as_s)
+			conv = 115
+		elseif conv == 115 then // %s coerces any object to str
+			local ss = val_to_str(vm, val, false)
+			val = core.val_from_str(ss)
+		elseif conv == 105 or conv == 117 then
 			conv = 100
-		elseif conv == 99 then // %c
+		elseif conv == 99 then // %c: requires int 0..0x10FFFF or 1-char str
 			if core.val_is_int_or_bool(val) then
+				local cp = core.val_as_i64(val)
+				if cp < 0 or cp > 0x10FFFF then
+					_sb_free(&sb); core.gc_root_restore(vm, rm)
+					return core.vm_raise(vm, core.EXC_OVERFLOW, "%c arg not in range(0x110000)" as *const u8, line)
+				end
 				local ub: [4]u8
-				local ul = core.utf8_encode_cp(core.val_as_i64(val) as u32, &ub[0])
+				local ul = core.utf8_encode_cp(cp as u32, &ub[0])
 				val = core.val_from_str(core.str_new_bytes(vm, &ub[0] as *const u8, ul))
+			elseif core.val_is_str(val) and core.val_as_str(val).len == 1 then
+			else
+				_sb_free(&sb); core.gc_root_restore(vm, rm)
+				return core.vm_raise(vm, core.EXC_TYPE, "%c requires int or char" as *const u8, line)
 			end
 			conv = 115
 		end
@@ -1866,7 +2024,12 @@ function _do_str_mod(vm: *core.VmState, fmt_s: *core.PyStr, arg: u64, line: u32)
 		if (piece as u64) == 0 then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		_sb_append(&sb, piece.data as *const u8, piece.byte_len as u64)
 	end
-	if is_tup and arg_idx < (core.val_as_gc(arg) as *core.PyTuple).len then
+	if is_tup then
+		if arg_idx < (core.val_as_gc(arg) as *core.PyTuple).len then
+			_sb_free(&sb); core.gc_root_restore(vm, rm)
+			return core.vm_raise(vm, core.EXC_TYPE, "not all arguments converted during string formatting" as *const u8, line)
+		end
+	elseif not is_dict and not used_any_map and arg_idx == 0 then
 		_sb_free(&sb); core.gc_root_restore(vm, rm)
 		return core.vm_raise(vm, core.EXC_TYPE, "not all arguments converted during string formatting" as *const u8, line)
 	end
@@ -2755,11 +2918,17 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 
 	elseif id == NAT_DIVMOD then
 		if argc ~= 2 then return core.vm_raise(vm, core.EXC_TYPE, "divmod() takes 2 arguments" as *const u8, line) end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, args[0])
+		core.gc_root_push(vm, args[1])
 		local q = _do_binop(vm, comp.OP_FLOORDIV, args[0], args[1], line)
-		if q == core.VAL_EXC then return core.VAL_EXC end
+		if q == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push(vm, q)
 		local r = _do_binop(vm, comp.OP_MOD, args[0], args[1], line)
-		if r == core.VAL_EXC then return core.VAL_EXC end
+		if r == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push(vm, r)
 		local tup = core.tuple_new(vm, 2)
+		core.gc_root_restore(vm, rm)
 		if (tup as u64) == 0 then return core.VAL_EXC end
 		local items = core.tuple_items(tup)
 		items[0] = q; items[1] = r
@@ -3209,13 +3378,16 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		local sub = core.val_as_str(args[0])
 		if sub.byte_len == 0 then
 			if id == NAT_STR_FIND then return core.val_from_i48(0) end
-			return core.val_from_i48((s.byte_len + 1) as i64)
+			return core.val_from_i48((s.len + 1) as i64)
 		end
 		local cnt: i64 = 0
 		local i: u32 = 0
 		while i + sub.byte_len <= s.byte_len do
 			if mem.eq(((s.data as u64) + (i as u64)) as *const u8, sub.data as *const u8, sub.byte_len as usize) then
-				if id == NAT_STR_FIND then return core.val_from_i48(i as i64) end
+				if id == NAT_STR_FIND then
+					if s.hdr.aux == core.STR_KIND_ASCII then return core.val_from_i48(i as i64) end
+					return core.val_from_i48(core.utf8_cp_len(s.data as *const u8, i) as i64)
+				end
 				cnt += 1
 				i += sub.byte_len
 			else
@@ -3244,78 +3416,17 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		if (nb as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_obj(nb as *core.GcHdr)
 	elseif id == NAT_STR_FORMAT then
-		local fmt_s = core.val_as_str(nat.self_val)
-		local rm = core.gc_root_mark(vm)
-		core.gc_root_push(vm, nat.self_val)
-		local sb: StrBuf
-		_sb_init(&sb, vm)
-		local auto_idx: u32 = 0
-		local i: u32 = 0
-		local n = fmt_s.byte_len
-		while i < n do
-			local c = fmt_s.data[i as u64]
-			if c == 123 then // '{'
-				if i + 1 < n and fmt_s.data[(i + 1) as u64] == 123 then
-					_sb_push(&sb, 123); i += 2; continue
-				end
-				i += 1
-				local fstart = i
-				while i < n and fmt_s.data[i as u64] ~= 125 do i += 1 end
-				if i >= n then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_VALUE, "unmatched '{' in format string" as *const u8, line) end
-				local fend = i
-				i += 1
-				// Split field[!conv][:spec]
-				local conv: u8 = 0
-				local spec_st = fend
-				local name_end = fend
-				local fi = fstart
-				while fi < fend do
-					local fc = fmt_s.data[fi as u64]
-					if fc == 33 and fi + 1 < fend then
-						name_end = fi; conv = fmt_s.data[(fi + 1) as u64]; fi += 2
-						if fi < fend and fmt_s.data[fi as u64] == 58 then spec_st = fi + 1 end
-						break
-					elseif fc == 58 then
-						name_end = fi; spec_st = fi + 1; break
-					end
-					fi += 1
-				end
-				local idx: u32 = 0
-				if name_end == fstart then
-					idx = auto_idx; auto_idx += 1
-				else
-					local di = fstart
-					while di < name_end do
-						local dc = fmt_s.data[di as u64]
-						if dc < 48 or dc > 57 then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_KEY, "named format fields require kwargs" as *const u8, line) end
-						idx = idx * 10 + ((dc - 48) as u32)
-						di += 1
-					end
-				end
-				if idx >= argc then
-					_sb_free(&sb); core.gc_root_restore(vm, rm)
-					return core.vm_raise(vm, core.EXC_INDEX, "replacement index out of range" as *const u8, line)
-				end
-				local val = args[idx as u64]
-				if conv == 114 then val = core.val_from_str(val_to_str(vm, val, true))
-				elseif conv == 115 then val = core.val_from_str(val_to_str(vm, val, false)) end
-				local piece = _format_with_spec(vm, val, ((fmt_s.data as u64) + (spec_st as u64)) as *const u8, fend - spec_st, line)
-				if (piece as u64) == 0 then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.VAL_EXC end
-				_sb_append(&sb, piece.data as *const u8, piece.byte_len as u64)
-			elseif c == 125 then // '}'
-				if i + 1 < n and fmt_s.data[(i + 1) as u64] == 125 then
-					_sb_push(&sb, 125); i += 2; continue
-				end
-				_sb_free(&sb); core.gc_root_restore(vm, rm)
-				return core.vm_raise(vm, core.EXC_VALUE, "single '}' encountered in format string" as *const u8, line)
-			else
-				_sb_push(&sb, c); i += 1
-			end
-		end
-		local res = _sb_finish(&sb)
-		core.gc_root_restore(vm, rm)
-		if (res as u64) == 0 then return core.VAL_EXC end
-		return core.val_from_str(res)
+		// Delegate to unified _call_native_kw str.format implementation
+		local cs_pos: CallSpec
+		cs_pos.pos_args = args
+		cs_pos.pos_argc = argc
+		cs_pos.kw_names = 0 as *u64
+		cs_pos.kw_vals = 0 as *u64
+		cs_pos.kw_dict = 0 as *core.PyDict
+		cs_pos.kw_cnt = 0
+		cs_pos.ret_reg = 0
+		cs_pos.line = line
+		return _str_format_impl(vm, core.val_as_str(nat.self_val), &cs_pos)
 	elseif id == NAT_TUP_COUNT or id == NAT_TUP_INDEX then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "method takes 1 argument" as *const u8, line) end
 		local tup = core.val_as_gc(nat.self_val) as *core.PyTuple
@@ -3630,6 +3741,16 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 	elseif id == NAT_BA_EXTEND then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "extend() takes 1 argument" as *const u8, line) end
 		local ba = core.val_as_gc(nat.self_val) as *core.PyBytes
+		if args[0] == nat.self_val then
+			local orig_len = ba.len
+			local si: u32 = 0
+			while si < orig_len do
+				local b = ba.data[si as u64]
+				if not core.bytes_push(vm, ba, b) then return core.VAL_EXC end
+				si += 1
+			end
+			return core.VAL_NONE
+		end
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, nat.self_val)
 		local it = _make_iter(vm, args[0], line)
@@ -3692,6 +3813,133 @@ function _cs_get_kw(vm: *core.VmState, cs: *CallSpec, name_cstr: *const u8, nlen
 		end
 	end
 	return core.VAL_NONE, false
+end
+
+function _str_format_impl(vm: *core.VmState, fmt_s: *core.PyStr, cs: *CallSpec): u64
+	local line = cs.line
+	local args = cs.pos_args
+	local argc = cs.pos_argc
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, fmt_s as *core.GcHdr)
+	local sb: StrBuf
+	_sb_init(&sb, vm)
+	local auto_idx: u32 = 0
+	local used_auto = false
+	local used_manual = false
+	local i: u32 = 0
+	local n = fmt_s.byte_len
+	while i < n do
+		local c = fmt_s.data[i as u64]
+		if c == 123 then
+			if i + 1 < n and fmt_s.data[(i + 1) as u64] == 123 then _sb_push(&sb, 123); i += 2; continue end
+			i += 1
+			local fstart = i
+			local depth: u32 = 0
+			while i < n do
+				local ch = fmt_s.data[i as u64]
+				if ch == 123 then depth += 1
+				elseif ch == 125 then
+					if depth == 0 then break end
+					depth -= 1
+				end
+				i += 1
+			end
+			if i >= n then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_VALUE, "unmatched '{' in format string" as *const u8, line) end
+			local fend = i
+			i += 1
+			local conv: u8 = 0
+			local spec_st = fend
+			local name_end = fend
+			local fi = fstart
+			while fi < fend do
+				local fc = fmt_s.data[fi as u64]
+				if fc == 33 and fi + 1 < fend then
+					name_end = fi; conv = fmt_s.data[(fi + 1) as u64]; fi += 2
+					if conv ~= 114 and conv ~= 115 and conv ~= 97 then
+						_sb_free(&sb); core.gc_root_restore(vm, rm)
+						return core.vm_raise(vm, core.EXC_VALUE, "unknown conversion specifier" as *const u8, line)
+					end
+					if fi < fend and fmt_s.data[fi as u64] == 58 then spec_st = fi + 1
+					elseif fi < fend then
+						_sb_free(&sb); core.gc_root_restore(vm, rm)
+						return core.vm_raise(vm, core.EXC_VALUE, "expected ':' after conversion specifier" as *const u8, line)
+					end
+					break
+				elseif fc == 58 then
+					name_end = fi; spec_st = fi + 1; break
+				end
+				fi += 1
+			end
+			local val = core.VAL_NONE
+			if name_end == fstart then
+				if used_manual then
+					_sb_free(&sb); core.gc_root_restore(vm, rm)
+					return core.vm_raise(vm, core.EXC_VALUE, "cannot switch from manual field specification to automatic field numbering" as *const u8, line)
+				end
+				used_auto = true
+				if auto_idx >= argc then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_INDEX, "replacement index out of range" as *const u8, line) end
+				val = args[auto_idx as u64]; auto_idx += 1
+			else
+				local all_dig = true
+				local idx: u32 = 0
+				local di = fstart
+				while di < name_end do
+					local dc = fmt_s.data[di as u64]
+					if dc < 48 or dc > 57 then all_dig = false; break end
+					idx = idx * 10 + ((dc - 48) as u32)
+					di += 1
+				end
+				if all_dig then
+					if used_auto then
+						_sb_free(&sb); core.gc_root_restore(vm, rm)
+						return core.vm_raise(vm, core.EXC_VALUE, "cannot switch from automatic field numbering to manual field specification" as *const u8, line)
+					end
+					used_manual = true
+					if idx >= argc then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_INDEX, "replacement index out of range" as *const u8, line) end
+					val = args[idx as u64]
+				else
+					local kv, found = _cs_get_kw(vm, cs, ((fmt_s.data as u64) + (fstart as u64)) as *const u8, name_end - fstart)
+					if not found then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_KEY, "missing keyword argument in format()" as *const u8, line) end
+					val = kv
+				end
+			end
+			if conv == 114 then val = core.val_from_str(val_to_str(vm, val, true))
+			elseif conv == 115 then val = core.val_from_str(val_to_str(vm, val, false))
+			elseif conv == 97 then val = core.val_from_str(_val_to_ascii(vm, val)) end
+			// Evaluate nested `{...}` inside format spec if present
+			local sp_ptr = ((fmt_s.data as u64) + (spec_st as u64)) as *const u8
+			local sp_len = fend - spec_st
+			local has_nested = false
+			local ni: u32 = 0
+			while ni < sp_len do
+				if sp_ptr[ni as u64] == 123 then has_nested = true; break end
+				ni += 1
+			end
+			local piece = 0 as *core.PyStr
+			if has_nested then
+				local raw_sp = core.str_new_bytes(vm, sp_ptr, sp_len)
+				if (raw_sp as u64) == 0 then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				local eval_sp = _str_format_impl(vm, raw_sp, cs)
+				if eval_sp == core.VAL_EXC then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				local esp = core.val_as_str(eval_sp)
+				piece = _format_with_spec(vm, val, esp.data as *const u8, esp.byte_len, line)
+			else
+				piece = _format_with_spec(vm, val, sp_ptr, sp_len, line)
+			end
+			if (piece as u64) == 0 then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			_sb_append(&sb, piece.data as *const u8, piece.byte_len as u64)
+		elseif c == 125 then
+			if i + 1 < n and fmt_s.data[(i + 1) as u64] == 125 then _sb_push(&sb, 125); i += 2; continue end
+			_sb_free(&sb); core.gc_root_restore(vm, rm)
+			return core.vm_raise(vm, core.EXC_VALUE, "single '}' encountered in format string" as *const u8, line)
+		else
+			_sb_push(&sb, c); i += 1
+		end
+	end
+	local res = _sb_finish(&sb)
+	core.gc_root_restore(vm, rm)
+	if (res as u64) == 0 then return core.VAL_EXC end
+	return core.val_from_str(res)
 end
 
 function _call_native_kw(vm: *core.VmState, nat: *core.PyNative, cs: *CallSpec): u64
@@ -3867,80 +4115,7 @@ function _call_native_kw(vm: *core.VmState, nat: *core.PyNative, cs: *CallSpec):
 		return _call_native(vm, nat, args, argc, line)
 
 	elseif id == NAT_STR_FORMAT then
-		local fmt_s = core.val_as_str(nat.self_val)
-		local rm = core.gc_root_mark(vm)
-		core.gc_root_push(vm, nat.self_val)
-		local sb: StrBuf
-		_sb_init(&sb, vm)
-		local auto_idx: u32 = 0
-		local i: u32 = 0
-		local n = fmt_s.byte_len
-		while i < n do
-			local c = fmt_s.data[i as u64]
-			if c == 123 then
-				if i + 1 < n and fmt_s.data[(i + 1) as u64] == 123 then _sb_push(&sb, 123); i += 2; continue end
-				i += 1
-				local fstart = i
-				while i < n and fmt_s.data[i as u64] ~= 125 do i += 1 end
-				if i >= n then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_VALUE, "unmatched '{' in format string" as *const u8, line) end
-				local fend = i
-				i += 1
-				local conv: u8 = 0
-				local spec_st = fend
-				local name_end = fend
-				local fi = fstart
-				while fi < fend do
-					local fc = fmt_s.data[fi as u64]
-					if fc == 33 and fi + 1 < fend then
-						name_end = fi; conv = fmt_s.data[(fi + 1) as u64]; fi += 2
-						if fi < fend and fmt_s.data[fi as u64] == 58 then spec_st = fi + 1 end
-						break
-					elseif fc == 58 then
-						name_end = fi; spec_st = fi + 1; break
-					end
-					fi += 1
-				end
-				local val = core.VAL_NONE
-				if name_end == fstart then
-					if auto_idx >= argc then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_INDEX, "replacement index out of range" as *const u8, line) end
-					val = args[auto_idx as u64]; auto_idx += 1
-				else
-					// Check numeric index vs keyword name
-					local all_dig = true
-					local idx: u32 = 0
-					local di = fstart
-					while di < name_end do
-						local dc = fmt_s.data[di as u64]
-						if dc < 48 or dc > 57 then all_dig = false; break end
-						idx = idx * 10 + ((dc - 48) as u32)
-						di += 1
-					end
-					if all_dig then
-						if idx >= argc then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_INDEX, "replacement index out of range" as *const u8, line) end
-						val = args[idx as u64]
-					else
-						local kv, found = _cs_get_kw(vm, cs, ((fmt_s.data as u64) + (fstart as u64)) as *const u8, name_end - fstart)
-						if not found then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_KEY, "missing keyword argument in format()" as *const u8, line) end
-						val = kv
-					end
-				end
-				if conv == 114 then val = core.val_from_str(val_to_str(vm, val, true))
-				elseif conv == 115 then val = core.val_from_str(val_to_str(vm, val, false)) end
-				local piece = _format_with_spec(vm, val, ((fmt_s.data as u64) + (spec_st as u64)) as *const u8, fend - spec_st, line)
-				if (piece as u64) == 0 then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.VAL_EXC end
-				_sb_append(&sb, piece.data as *const u8, piece.byte_len as u64)
-			elseif c == 125 then
-				if i + 1 < n and fmt_s.data[(i + 1) as u64] == 125 then _sb_push(&sb, 125); i += 2; continue end
-				_sb_free(&sb); core.gc_root_restore(vm, rm)
-				return core.vm_raise(vm, core.EXC_VALUE, "single '}' encountered in format string" as *const u8, line)
-			else
-				_sb_push(&sb, c); i += 1
-			end
-		end
-		local res = _sb_finish(&sb)
-		core.gc_root_restore(vm, rm)
-		if (res as u64) == 0 then return core.VAL_EXC end
-		return core.val_from_str(res)
+		return _str_format_impl(vm, core.val_as_str(nat.self_val), cs)
 	end
 
 	return core.vm_raise(vm, core.EXC_TYPE, "builtin function takes no keyword arguments" as *const u8, line)
@@ -4038,6 +4213,14 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 		ri += 1
 	end
 
+	// Advance stack_top early so ALL bound slots (incl. *args tuple & **kwargs dict)
+	// are automatically traced by GC across dict_new / cell_new! Restored on error.
+	local old_stack_top = vm.stack_top
+	vm.stack_top = new_base + nregs
+	local frame_rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, fn as *core.GcHdr)
+	if (cs.kw_dict as u64) ~= 0 then core.gc_root_push_obj(vm, cs.kw_dict as *core.GcHdr) end
+
 	// 1. Bind positional args into slots 0..min(argc, fixed)-1
 	local copy_n = argc
 	if copy_n > fixed then copy_n = fixed end
@@ -4052,11 +4235,8 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	if has_varargs then
 		local extra: u32 = 0
 		if argc > fixed then extra = argc - fixed end
-		local rm = core.gc_root_mark(vm)
-		core.gc_root_push_obj(vm, fn as *core.GcHdr)
 		local tup = core.tuple_new(vm, extra)
-		core.gc_root_restore(vm, rm)
-		if (tup as u64) == 0 then return false end
+		if (tup as u64) == 0 then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return false end
 		local titems = core.tuple_items(tup)
 		local j: u32 = 0
 		while j < extra do
@@ -4070,11 +4250,8 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	// 3. Allocate **kwargs dict if function accepts **kwargs
 	local varkw_d = 0 as *core.PyDict
 	if has_varkw then
-		local rm = core.gc_root_mark(vm)
-		core.gc_root_push_obj(vm, fn as *core.GcHdr)
 		varkw_d = core.dict_new(vm)
-		core.gc_root_restore(vm, rm)
-		if (varkw_d as u64) == 0 then return false end
+		if (varkw_d as u64) == 0 then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return false end
 		vm.stack[(new_base + extra_slot) as u64] = core.val_from_obj(varkw_d as *core.GcHdr)
 	end
 
@@ -4091,13 +4268,15 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 		end
 		if matched >= 0 then
 			if vm.stack[(new_base + (matched as u32)) as u64] ~= core.VAL_UNBOUND then
+				vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 				core.vm_raise(vm, core.EXC_TYPE, "got multiple values for argument" as *const u8, line)
 				return false
 			end
 			vm.stack[(new_base + (matched as u32)) as u64] = kval
 		elseif has_varkw then
-			if not core.dict_set_str(vm, varkw_d, kname, kval) then return false end
+			if not core.dict_set_str(vm, varkw_d, kname, kval) then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return false end
 		else
+			vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 			core.vm_raise(vm, core.EXC_TYPE, "got an unexpected keyword argument" as *const u8, line)
 			return false
 		end
@@ -4109,6 +4288,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			local ent = &cs.kw_dict.entries[di as u64]
 			if ent.key ~= core.VAL_UNBOUND then
 				if not core.val_is_str(ent.key) then
+					vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 					core.vm_raise(vm, core.EXC_TYPE, "keywords must be strings" as *const u8, line)
 					return false
 				end
@@ -4121,13 +4301,15 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 				end
 				if matched >= 0 then
 					if vm.stack[(new_base + (matched as u32)) as u64] ~= core.VAL_UNBOUND then
+						vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 						core.vm_raise(vm, core.EXC_TYPE, "got multiple values for argument" as *const u8, line)
 						return false
 					end
 					vm.stack[(new_base + (matched as u32)) as u64] = ent.val
 				elseif has_varkw then
-					if not core.dict_set_str(vm, varkw_d, kname, ent.val) then return false end
+					if not core.dict_set_str(vm, varkw_d, kname, ent.val) then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return false end
 				else
+					vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 					core.vm_raise(vm, core.EXC_TYPE, "got an unexpected keyword argument" as *const u8, line)
 					return false
 				end
@@ -4147,6 +4329,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			if i >= def_start and (fn.defaults as u64) ~= 0 then
 				vm.stack[(new_base + i) as u64] = core.tuple_items(fn.defaults)[(i - def_start) as u64]
 			else
+				vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 				core.vm_raise(vm, core.EXC_TYPE, "missing required positional argument(s)" as *const u8, line)
 				return false
 			end
@@ -4167,6 +4350,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 				end
 			end
 			if not filled then
+				vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 				core.vm_raise(vm, core.EXC_TYPE, "missing required keyword-only argument(s)" as *const u8, line)
 				return false
 			end
@@ -4178,10 +4362,8 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	local total_cells = (imm.ncells as u32) + (imm.nfree as u32)
 	local cells = 0 as **core.PyCell
 	if total_cells > 0 then
-		local rm = core.gc_root_mark(vm)
-		core.gc_root_push_obj(vm, fn as *core.GcHdr)
 		cells = core.raw_alloc_zero(vm, (total_cells as u64) * 8) as **core.PyCell
-		if (cells as u64) == 0 then core.gc_root_restore(vm, rm); return false end
+		if (cells as u64) == 0 then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return false end
 		local ci: u32 = 0
 		while ci < (imm.ncells as u32) do
 			local init_val = core.VAL_UNBOUND
@@ -4192,7 +4374,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 				end
 			end
 			local c = core.cell_new(vm, init_val)
-			if (c as u64) == 0 then core.raw_free(vm, cells as *u8); core.gc_root_restore(vm, rm); return false end
+			if (c as u64) == 0 then core.raw_free(vm, cells as *u8); vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return false end
 			cells[ci as u64] = c
 			core.gc_root_push_obj(vm, c as *core.GcHdr)
 			ci += 1
@@ -4202,8 +4384,8 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			cells[((imm.ncells as u32) + fi) as u64] = fn.freevars[fi as u64]
 			fi += 1
 		end
-		core.gc_root_restore(vm, rm)
 	end
+	core.gc_root_restore(vm, frame_rm)
 
 	local fr = &vm.frames[vm.frame_top as u64]
 	fr.func = fn
@@ -4557,7 +4739,8 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			local out_s = 0 as *core.PyStr
 			if core.val_is_int(spec_v) then
 				local conv = core.val_as_i64(spec_v)
-				out_s = val_to_str(vm, val, conv == 2)
+				if conv == 3 then out_s = _val_to_ascii(vm, val)
+				else out_s = val_to_str(vm, val, conv == 2) end
 			elseif core.val_is_str(spec_v) then
 				local sp = core.val_as_str(spec_v)
 				out_s = _format_with_spec(vm, val, sp.data as *const u8, sp.byte_len, line)

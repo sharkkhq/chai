@@ -605,6 +605,62 @@ print(sorted(sgrid))
 dgrid = {(x, y): x * y for x in range(1, 3) for y in range(1, 3)}
 print(dgrid)
 """),
+
+    ("m1_audit_regressions", r"""
+# 1. bytearray self-extend (must not SIGSEGV / infinite loop)
+ba = bytearray(b"ab")
+ba.extend(ba)
+print(ba)
+
+# 2. BigInt GC rooting stress under divmod & pow(a, e, m)
+def stress_bi():
+    x = (1 << 200) + 123456789
+    y = (1 << 100) + 987654321
+    acc = 0
+    for i in range(200):
+        q, r = divmod(x, y)
+        p = pow(y, 65537, x)
+        acc = (acc + q + r + p) & ((1 << 128) - 1)
+    return acc
+print(stress_bi())
+
+# 3. UTF-8 codepoint str.find() & str.count("")
+s = "a\u00e9b\U0001f680c"
+print(s.find("b"), s.find("\U0001f680"), "\u00e9\u00e9a".find("a"), s.count(""))
+
+# 4. f-string nested format spec, escapes, !a, UTF-8 fill char
+w = 3
+print(f"{1+2:0{w}d}", f"\x41{1}", f"\u0041{2}", f"{'\u00e9'!a}", f"{'a':\u00e9>4}")
+
+# 5. BigInt true division >= 2^1024
+print((1 << 1024) / (1 << 1024), (1 << 1200) / (1 << 1198))
+
+# 6. Duplicate kwargs after **mapping
+def f2(a, b=2):
+    return a + b
+try:
+    f2(**{"a": 1}, a=2)
+    print("UNEXPECTED")
+except TypeError:
+    print("dup_kw_ok")
+
+# 7. % formatting & format spec edge cases
+print("%0+5d" % 42, "%.3d" % 5, f"{1.5:.2e}", f"{float('inf'):F}", f"{1e20:,}")
+for bad_fn in [
+    lambda: "%c" % "ab",
+    lambda: "hello" % 1,
+    lambda: f"{42:s}",
+    lambda: f"{1:z}",
+    lambda: "{} {0}".format(1, 2),
+    lambda: "{!x}".format(1),
+]:
+    try:
+        bad_fn()
+        print("UNEXPECTED")
+    except (TypeError, ValueError):
+        print("fmt_err_ok")
+print("{:{w}}".format(7, w=4), "{!a}".format("\u00e9"))
+"""),
 ]
 
 
@@ -754,6 +810,19 @@ def main():
         else:
             print(f"FAIL [audit_cli_bad_fuel]: rc={r.returncode} err={r.stderr!r}")
             failed += 1
+
+        # 7. M1 compile/parse error audit regressions
+        for tag, bad_src in [
+            ("m1_fstr_garbage", 'print(f"{1 2}")'),
+            ("m1_fstr_bad_conv", 'print(f"{1!x}")'),
+            ("m1_dup_kw_syntax", 'def h(**kw): return kw\nh(a=1, a=2)'),
+        ]:
+            r = run_cmd(chai_cmd + ["-c", bad_src])
+            if r.returncode != 0 and b"SyntaxError" in r.stderr:
+                passed += 1
+            else:
+                print(f"FAIL [{tag}]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+                failed += 1
 
     label = f"{args.bin}" + (f" ({args.qemu})" if args.qemu else " (native)")
     print(f"Conformance [{label}]: {passed} passed, {failed} failed")

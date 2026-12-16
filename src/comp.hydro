@@ -655,9 +655,9 @@ function _scan_nested_captures(c: *Compiler, node_id: u32, inside_nested: bool)
 		_scan_nested_captures(c, n.d, inside_nested)
 	else
 		// Generic children a, b, c, d for expressions & statements
-		if k == par.AST_EXPR_STMT or k == par.AST_RETURN or k == par.AST_RAISE or k == par.AST_UNARY or k == par.AST_ATTR or k == par.AST_FORMAT_VAL or k == par.AST_KWARG or k == par.AST_STAR_ARG then
+		if k == par.AST_EXPR_STMT or k == par.AST_RETURN or k == par.AST_RAISE or k == par.AST_UNARY or k == par.AST_ATTR or k == par.AST_KWARG or k == par.AST_STAR_ARG then
 			_scan_nested_captures(c, n.a, inside_nested)
-		elseif k == par.AST_AUG_ASSIGN or k == par.AST_ASSERT or k == par.AST_BINARY or k == par.AST_BOOLOP or k == par.AST_SUBSCRIPT then
+		elseif k == par.AST_AUG_ASSIGN or k == par.AST_ASSERT or k == par.AST_BINARY or k == par.AST_BOOLOP or k == par.AST_SUBSCRIPT or k == par.AST_FORMAT_VAL then
 			_scan_nested_captures(c, n.a, inside_nested)
 			_scan_nested_captures(c, n.b, inside_nested)
 		elseif k == par.AST_IF or k == par.AST_WHILE or k == par.AST_IFEXPR or k == par.AST_SLICE then
@@ -1354,6 +1354,25 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 			elseif ak == par.AST_STAR_ARG then has_star = true end
 			i += 1
 		end
+		// Reject compile-time duplicate keyword arguments (`f(a=1, a=2)`)
+		if has_kw then
+			i = 0
+			while i < argc do
+				local ai = &c.arena.nodes[c.arena.items[(n.b + i) as u64] as u64]
+				if ai.kind == par.AST_KWARG then
+					local j = i + 1
+					while j < argc do
+						local aj = &c.arena.nodes[c.arena.items[(n.b + j) as u64] as u64]
+						if aj.kind == par.AST_KWARG and core.str_eq(ai.str_val, aj.str_val) then
+							_comp_err(c, "keyword argument repeated" as *const u8, aj.line)
+							return
+						end
+						j += 1
+					end
+				end
+				i += 1
+			end
+		end
 		local saved = c.reg_top
 		if has_star then
 			// OP_CALL_EX: R[base]=fn, R[base+1]=pos_list, R[base+2]=kw_dict
@@ -1362,7 +1381,8 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 			_emit(c, enc_abc(OP_BUILD_LIST, base + 1, 0, 0), line)
 			_emit(c, enc_abc(OP_BUILD_DICT, base + 2, 0, 0), line)
 			local tmp = _alloc_reg(c)
-			local ktmp = _alloc_reg(c)
+			local pair_base = _alloc_regs(c, 2)
+			local tmp_d = _alloc_reg(c)
 			i = 0
 			while i < argc do
 				local an = &c.arena.nodes[c.arena.items[(n.b + i) as u64] as u64]
@@ -1374,10 +1394,12 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 						_emit(c, enc_abc(OP_DICT_MERGE, base + 2, tmp, 0), an.line)
 					end
 				elseif an.kind == par.AST_KWARG then
+					// Merge through OP_DICT_MERGE so f(**{'a':1}, a=2) raises TypeError!
 					local kidx = _add_const(c, core.val_from_str(an.str_val))
-					_emit(c, enc_abx(OP_LOAD_K, ktmp, kidx), an.line)
-					_compile_expr(c, an.a, tmp)
-					_emit(c, enc_abc(OP_DICT_SET, base + 2, ktmp, tmp), an.line)
+					_emit(c, enc_abx(OP_LOAD_K, pair_base, kidx), an.line)
+					_compile_expr(c, an.a, pair_base + 1)
+					_emit(c, enc_abc(OP_BUILD_DICT, tmp_d, pair_base, 1), an.line)
+					_emit(c, enc_abc(OP_DICT_MERGE, base + 2, tmp_d, 0), an.line)
 				else
 					_compile_expr(c, c.arena.items[(n.b + i) as u64], tmp)
 					_emit(c, enc_abc(OP_LIST_APPEND, base + 1, tmp, 0), line)
@@ -1386,11 +1408,13 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 			end
 			_emit(c, enc_abc(OP_CALL_EX, dst, base, 0), line)
 		elseif has_kw then
-			// Zero-alloc OP_CALL_KW: R[base]=fn, R[base+1..base+argc]=pos+kwvals, R[base+argc+1]=kwnames tuple
+			// Zero-alloc OP_CALL_KW: root kwtup across argument compilation!
 			local base = _alloc_regs(c, argc + 2)
 			_compile_expr(c, n.a, base)
 			local kwtup = core.tuple_new(c.vm, kw_cnt)
 			if (kwtup as u64) == 0 then c.err = 1; c.reg_top = saved; return end
+			local rm = core.gc_root_mark(c.vm)
+			core.gc_root_push_obj(c.vm, kwtup as *core.GcHdr)
 			local kwitems = core.tuple_items(kwtup)
 			local pos_i: u32 = 0
 			local kw_i: u32 = 0
@@ -1410,6 +1434,7 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 				i += 1
 			end
 			local kidx = _add_const(c, core.val_from_obj(kwtup as *core.GcHdr))
+			core.gc_root_restore(c.vm, rm)
 			_emit(c, enc_abx(OP_LOAD_K, base + 1 + argc, kidx), line)
 			_emit(c, enc_abc(OP_CALL_KW, dst, base, argc), line)
 		else
@@ -1439,23 +1464,19 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 		local val_r = _alloc_reg(c)
 		local spec_r = _alloc_reg(c)
 		_compile_expr(c, n.a, val_r)
-		// Pack (conv << 0) in spec_r if no format_spec, else load format_spec string (or tuple (conv, spec) if both!)
-		if (n.str_val as u64) ~= 0 then
+		if n.op == 1 or n.op == 2 or n.op == 3 then
+			local conv_r = _alloc_reg(c)
+			_emit(c, enc_asbx(OP_LOAD_INT, conv_r, n.op as i32), line)
+			_emit(c, enc_abc(OP_FORMAT_VAL, val_r, val_r, conv_r), line)
+		end
+		if n.b ~= 0 then
+			// Dynamic nested format spec AST (e.g. f"{1+2:0{3}d}")
+			_compile_expr(c, n.b, spec_r)
+		elseif (n.str_val as u64) ~= 0 then
 			local kidx = _add_const(c, core.val_from_str(n.str_val))
 			_emit(c, enc_abx(OP_LOAD_K, spec_r, kidx), line)
 		else
 			_emit(c, enc_abc(OP_LOAD_NONE, spec_r, 0, 0), line)
-		end
-		if n.op == 1 then
-			// !s conversion: format_val with conv=1 before spec
-			local conv_r = _alloc_reg(c)
-			_emit(c, enc_asbx(OP_LOAD_INT, conv_r, 1), line)
-			_emit(c, enc_abc(OP_FORMAT_VAL, val_r, val_r, conv_r), line)
-		elseif n.op == 2 then
-			// !r conversion
-			local conv_r = _alloc_reg(c)
-			_emit(c, enc_asbx(OP_LOAD_INT, conv_r, 2), line)
-			_emit(c, enc_abc(OP_FORMAT_VAL, val_r, val_r, conv_r), line)
 		end
 		_emit(c, enc_abc(OP_FORMAT_VAL, dst, val_r, spec_r), line)
 		c.reg_top = saved

@@ -320,8 +320,9 @@ end
 function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt): (*core.PyBigInt, *core.PyBigInt)
 	local c = _cmp_mag(a, b)
 	if c < 0 then
-		local q0 = _bi_alloc(vm, 0, 1)
 		local rm = core.gc_root_mark(vm)
+		core.gc_root_push_obj(vm, a as *core.GcHdr)
+		local q0 = _bi_alloc(vm, 0, 1)
 		core.gc_root_push_obj(vm, q0 as *core.GcHdr)
 		local r0 = bi_copy(vm, a, 1)
 		core.gc_root_restore(vm, rm)
@@ -773,22 +774,28 @@ export function bi_cmp_f64_finite(vm: *core.VmState, bi: *core.PyBigInt, fbits: 
 		else
 			// Same bit length! Build exact integer part of |float| as BigInt or compare shifted mantissa
 			local mant: u64 = (1 << 52) | frac
+			local rm = core.gc_root_mark(vm)
+			core.gc_root_push_obj(vm, bi as *core.GcHdr)
 			if exp >= 52 then
 				// Float is an exact integer = mant << (exp - 52)
 				local fbi = bi_from_u64_signed(vm, mant, 1)
-				fbi = bi_shl_raw(vm, fbi, (exp - 52) as u64)
-				c = _cmp_mag(bi, fbi)
+				if (fbi as u64) ~= 0 then
+					core.gc_root_push_obj(vm, fbi as *core.GcHdr)
+					fbi = bi_shl_raw(vm, fbi, (exp - 52) as u64)
+				end
+				if (fbi as u64) ~= 0 then c = _cmp_mag(bi, fbi) end
 			else
 				// Float has fractional part if low (52 - exp) bits of mant are non-zero
 				local fshift = (52 - exp) as u64
 				local int_part = mant >> fshift
 				local has_frac = (mant & (((1 as u64) << fshift) - 1)) ~= 0
 				local fbi = bi_from_u64_signed(vm, int_part, 1)
-				c = _cmp_mag(bi, fbi)
+				if (fbi as u64) ~= 0 then c = _cmp_mag(bi, fbi) end
 				if c == 0 and has_frac then
 					c = -1 // |bi| == floor(|f|) < |f|
 				end
 			end
+			core.gc_root_restore(vm, rm)
 		end
 	end
 	if bi.sign < 0 then return -c end
@@ -991,14 +998,100 @@ export function bi_to_str(vm: *core.VmState, bi: *core.PyBigInt, base: u32, with
 	return s
 end
 
+// Exact scaled BigInt true division a / b -> IEEE-754 f64 (works even when |a|,|b| >= 2^1024!)
+// Returns (bits, ok); ok == false on OverflowError (true quotient >= 2^1024)
+export function bi_truediv_f64(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt): (u64, bool)
+	if a.len == 0 then
+		if b.sign < 0 then return core.VAL_NEG_ZERO, true end
+		return core.VAL_POS_ZERO, true
+	end
+	local neg = (a.sign ~= b.sign)
+	local abits = bi_bit_length(a) as i64
+	local bbits = bi_bit_length(b) as i64
+	local diff = abits - bbits
+	if diff > 1024 then return 0, false end
+	if diff < -1076 then
+		if neg then return core.VAL_NEG_ZERO, true end
+		return core.VAL_POS_ZERO, true
+	end
+
+	// Scale so quotient q has 54 or 55 bits: shift = 54 - diff
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, a as *core.GcHdr)
+	core.gc_root_push_obj(vm, b as *core.GcHdr)
+	local shift = 54 - diff
+	local num = a
+	local den = b
+	if shift > 0 then
+		num = bi_shl_raw(vm, a, shift as u64)
+		if (num as u64) == 0 then core.gc_root_restore(vm, rm); return 0, false end
+		core.gc_root_push_obj(vm, num as *core.GcHdr)
+	elseif shift < 0 then
+		den = bi_shl_raw(vm, b, (-shift) as u64)
+		if (den as u64) == 0 then core.gc_root_restore(vm, rm); return 0, false end
+		core.gc_root_push_obj(vm, den as *core.GcHdr)
+	end
+	local q, r = _divmod_mag(vm, num, den)
+	core.gc_root_restore(vm, rm)
+	if (q as u64) == 0 or (r as u64) == 0 then return 0, false end
+
+	// Assemble q (fits in <= 56 bits -> <= 2 limbs)
+	local qval: u64 = 0
+	if q.len > 0 then qval = q.limbs[0] as u64 end
+	if q.len > 1 then qval |= (q.limbs[1] as u64) << 32 end
+	local rem_nz: u64 = 0
+	if r.len > 0 then rem_nz = 1 end
+
+	// Normalize qval into [2^53, 2^54) with sticky bit
+	local exp: i64 = -shift
+	while qval >= ((1 as u64) << 54) do
+		rem_nz |= qval & 1
+		qval >>= 1
+		exp += 1
+	end
+	while qval > 0 and qval < ((1 as u64) << 53) do
+		qval <<= 1
+		exp -= 1
+	end
+	// qval has 54 bits: mantissa = qval >> 1 (53 bits), round = qval & 1
+	local mant = qval >> 1
+	local rnd = qval & 1
+	local final_exp = exp + 53
+	if final_exp < -1074 then
+		if neg then return core.VAL_NEG_ZERO, true end
+		return core.VAL_POS_ZERO, true
+	end
+	if rnd ~= 0 and (rem_nz ~= 0 or (mant & 1) ~= 0) then
+		mant += 1
+	end
+	if mant >= ((1 as u64) << 53) then
+		mant >>= 1
+		final_exp += 1
+	end
+	if final_exp >= 1024 then return 0, false end
+	if final_exp < -1022 then
+		// Subnormal
+		local sub_sh = (-1022 - final_exp) as u64
+		if sub_sh >= 54 then
+			if neg then return core.VAL_NEG_ZERO, true end
+			return core.VAL_POS_ZERO, true
+		end
+		mant >>= sub_sh
+		local ieee_sub = mant & 0x000FFFFFFFFFFFFF
+		if neg then ieee_sub |= 0x8000000000000000 end
+		return core.val_from_f64_bits(ieee_sub), true
+	end
+	local ieee = (((final_exp + 1023) as u64) << 52) | (mant & 0x000FFFFFFFFFFFFF)
+	if neg then ieee |= 0x8000000000000000 end
+	return core.val_from_f64_bits(ieee), true
+end
+
 // ============================================================================
 // 6. High-Level Val-Returning BigInt API for VM
 // ============================================================================
 
 export function bi_pow_val(vm: *core.VmState, a: *core.PyBigInt, exp_val: u64): u64
-	// Expects non-negative integer exponent (fits in u64 for practical RAM)
 	if core.val_is_bigint(exp_val) then
-		// Only 0**huge, 1**huge, (-1)**huge fit in memory
 		if a.len == 0 then return core.val_from_i48(0) end
 		if a.len == 1 and a.limbs[0] == 1 then
 			if a.sign > 0 then return core.val_from_i48(1) end
@@ -1012,41 +1105,43 @@ export function bi_pow_val(vm: *core.VmState, a: *core.PyBigInt, exp_val: u64): 
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, a as *core.GcHdr)
 	local res = bi_from_u64_signed(vm, 1, 1)
+	if (res as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, res as *core.GcHdr)
 	local base = bi_copy(vm, a, a.sign)
-	if (res as u64) == 0 or (base as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	if (base as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 	while exp > 0 do
+		local loop_m = core.gc_root_mark(vm)
+		core.gc_root_push_obj(vm, res as *core.GcHdr)
+		core.gc_root_push_obj(vm, base as *core.GcHdr)
 		if (exp & 1) ~= 0 then
-			core.gc_root_push_obj(vm, res as *core.GcHdr)
-			core.gc_root_push_obj(vm, base as *core.GcHdr)
 			res = bi_mul_raw(vm, res, base)
-			core.gc_root_restore(vm, rm)
-			core.gc_root_push_obj(vm, a as *core.GcHdr)
 			if (res as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			core.gc_root_push_obj(vm, res as *core.GcHdr)
 		end
 		exp >>= 1
 		if exp > 0 then
-			core.gc_root_push_obj(vm, res as *core.GcHdr)
-			core.gc_root_push_obj(vm, base as *core.GcHdr)
 			base = bi_mul_raw(vm, base, base)
-			core.gc_root_restore(vm, rm)
-			core.gc_root_push_obj(vm, a as *core.GcHdr)
 			if (base as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		end
+		core.gc_root_restore(vm, loop_m)
 	end
 	core.gc_root_restore(vm, rm)
 	return bi_to_val(res)
 end
 
 export function bi_pow_mod_val(vm: *core.VmState, a: *core.PyBigInt, e: *core.PyBigInt, m: *core.PyBigInt): u64
-	// Arbitrary-precision modular exponentiation (e >= 0, m != 0)
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, a as *core.GcHdr)
 	core.gc_root_push_obj(vm, e as *core.GcHdr)
 	core.gc_root_push_obj(vm, m as *core.GcHdr)
 	local one = bi_from_u64_signed(vm, 1, 1)
+	if (one as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, one as *core.GcHdr)
 	local _, res = bi_divmod_floor(vm, one, m)
+	if (res as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, res as *core.GcHdr)
 	local _, base = bi_divmod_floor(vm, a, m)
-	if (res as u64) == 0 or (base as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	if (base as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 
 	local nbits = bi_bit_length(e)
 	local bit_i: u64 = 0
@@ -1063,6 +1158,8 @@ export function bi_pow_mod_val(vm: *core.VmState, a: *core.PyBigInt, e: *core.Py
 			local _, nr = bi_divmod_floor(vm, prod, m)
 			if (nr as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			res = nr
+			// Root updated res BEFORE squaring base!
+			core.gc_root_push_obj(vm, res as *core.GcHdr)
 		end
 		if bit_i + 1 < nbits then
 			local sq = bi_mul_raw(vm, base, base)
