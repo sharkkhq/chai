@@ -103,8 +103,14 @@ export const OP_DEL_NAME:     u32 = 77  // iABx:  del locals[names[Bx]]
 export const OP_BUILD_CLASS:  u32 = 78  // iABC:  R[A] = build_class(body_fn=R[B], name=R[B+1], bases=R[B+2])
 export const OP_WITH_ENTER:   u32 = 79  // iABC:  R[A] = __enter__(R[B]); R[C] = __exit__
 export const OP_WITH_EXIT:    u32 = 80  // iABC:  R[A] = __exit__(ctx=R[B], exit=R[B+1], exc=R[C]) (if C==255 -> normal exit)
-export const OP_RAISE_FROM:   u32 = 81  // iABC:  raise R[A] from R[B]
-export const OP_LOAD_ELLIPSIS: u32 = 82 // iABC:  R[A] = Ellipsis
+export const OP_RAISE_FROM:    u32 = 81  // iABC:  raise R[A] from R[B]
+export const OP_LOAD_ELLIPSIS: u32 = 82  // iABC:  R[A] = Ellipsis
+export const OP_MATCH_SEQ:     u32 = 83  // iABC:  R[A] = is_seq(R[B]) && (len == C or >= C&0x7F if C&0x80)
+export const OP_MATCH_MAP:     u32 = 84  // iABC:  R[A] = is_dict(R[B])
+export const OP_MATCH_CLASS:   u32 = 85  // iABC:  R[A] = isinstance(R[B], R[C])
+export const OP_HAS_ATTR:      u32 = 86  // iABC:  R[A] = hasattr(R[B], R[C])
+export const OP_MATCH_POS_ATTR: u32 = 87 // iABC:  R[A] = getattr(R[B], __match_args__[C]) or VAL_UNBOUND
+export const OP_DICT_COPY_EX:  u32 = 88  // iABC:  R[A] = copy of dict R[B] excluding keys in tuple R[C]
 
 // ---- Scope Variable Kinds ----
 const VAR_LOCAL:    u32 = 1
@@ -461,6 +467,72 @@ function _scan_target_binds(c: *Compiler, node_id: u32)
 	end
 end
 
+function _scan_pat_binds(c: *Compiler, pat_id: u32)
+	if pat_id == 0 then return end
+	local n = &c.arena.nodes[pat_id as u64]
+	local k = n.kind
+	if k == par.AST_PAT_CAPTURE or k == par.AST_PAT_STAR then
+		if (n.str_val as u64) ~= 0 and _sym_find(c, n.str_val) < 0 then
+			_sym_add(c, n.str_val, VAR_LOCAL, 0xFFFF)
+		end
+	elseif k == par.AST_PAT_AS then
+		_scan_pat_binds(c, n.a)
+		if (n.str_val as u64) ~= 0 and _sym_find(c, n.str_val) < 0 then
+			_sym_add(c, n.str_val, VAR_LOCAL, 0xFFFF)
+		end
+	elseif k == par.AST_PAT_OR or k == par.AST_PAT_SEQ then
+		local i: u32 = 0
+		while i < n.b do _scan_pat_binds(c, c.arena.items[(n.a + i) as u64]); i += 1 end
+	elseif k == par.AST_PAT_MAP then
+		local i: u32 = 0
+		while i < n.b do _scan_pat_binds(c, c.arena.items[(n.a + i * 2 + 1) as u64]); i += 1 end
+		if (n.str_val as u64) ~= 0 and _sym_find(c, n.str_val) < 0 then
+			_sym_add(c, n.str_val, VAR_LOCAL, 0xFFFF)
+		end
+	elseif k == par.AST_PAT_CLASS then
+		local i: u32 = 0
+		while i < n.c do _scan_pat_binds(c, c.arena.items[(n.b + i) as u64]); i += 1 end
+		i = 0
+		while i < n.flags do
+			local kw = &c.arena.nodes[c.arena.items[(n.d + i) as u64] as u64]
+			_scan_pat_binds(c, kw.a)
+			i += 1
+		end
+	end
+end
+
+function _scan_expr_walrus(c: *Compiler, node_id: u32)
+	if node_id == 0 then return end
+	local n = &c.arena.nodes[node_id as u64]
+	local k = n.kind
+	if k == par.AST_NAMED_EXPR then
+		if _sym_find(c, n.str_val) < 0 then _sym_add(c, n.str_val, VAR_LOCAL, 0xFFFF) end
+		_scan_expr_walrus(c, n.a)
+	elseif k == par.AST_DEF or k == par.AST_CLASS or k == par.AST_LAMBDA then
+		return
+	elseif k == par.AST_EXPR_STMT or k == par.AST_RETURN or k == par.AST_UNARY or k == par.AST_ATTR then
+		_scan_expr_walrus(c, n.a)
+	elseif k == par.AST_BINARY or k == par.AST_BOOLOP or k == par.AST_SUBSCRIPT or k == par.AST_ASSERT then
+		_scan_expr_walrus(c, n.a); _scan_expr_walrus(c, n.b)
+	elseif k == par.AST_IFEXPR or k == par.AST_SLICE then
+		_scan_expr_walrus(c, n.a); _scan_expr_walrus(c, n.b); _scan_expr_walrus(c, n.c)
+	elseif k == par.AST_CALL then
+		_scan_expr_walrus(c, n.a)
+		local i: u32 = 0
+		while i < n.c do _scan_expr_walrus(c, c.arena.items[(n.b + i) as u64]); i += 1 end
+	elseif k == par.AST_LIST or k == par.AST_TUPLE or k == par.AST_SET then
+		local i: u32 = 0
+		while i < n.b do _scan_expr_walrus(c, c.arena.items[(n.a + i) as u64]); i += 1 end
+	elseif k == par.AST_COMPARE then
+		_scan_expr_walrus(c, n.a)
+		local i: u32 = 0
+		while i < n.c do
+			_scan_expr_walrus(c, c.arena.nodes[c.arena.items[(n.b + i) as u64] as u64].a)
+			i += 1
+		end
+	end
+end
+
 // Pass 1a: collect explicit global/nonlocal declarations first
 function _scan_decls(c: *Compiler, node_id: u32)
 	if node_id == 0 then return end
@@ -502,6 +574,13 @@ function _scan_decls(c: *Compiler, node_id: u32)
 		_scan_decls(c, n.d)
 	elseif k == par.AST_WITH then
 		_scan_decls(c, n.c)
+	elseif k == par.AST_MATCH then
+		local i: u32 = 0
+		while i < n.c do
+			local cn = &c.arena.nodes[c.arena.items[(n.b + i) as u64] as u64]
+			_scan_decls(c, cn.c)
+			i += 1
+		end
 	elseif k == par.AST_TRY then
 		_scan_decls(c, n.a)
 		local i: u32 = 0
@@ -564,8 +643,28 @@ function _scan_locals(c: *Compiler, node_id: u32)
 			i += 1
 		end
 	elseif k == par.AST_IF or k == par.AST_WHILE then
+		_scan_expr_walrus(c, n.a)
 		_scan_locals(c, n.b)
 		_scan_locals(c, n.c)
+	elseif k == par.AST_EXPR_STMT or k == par.AST_RETURN then
+		_scan_expr_walrus(c, n.a)
+	elseif k == par.AST_ASSIGN then
+		local i: u32 = 0
+		while i < n.b do
+			_scan_target_binds(c, c.arena.items[(n.a + i) as u64])
+			i += 1
+		end
+		_scan_expr_walrus(c, n.c)
+	elseif k == par.AST_MATCH then
+		_scan_expr_walrus(c, n.a)
+		local i: u32 = 0
+		while i < n.c do
+			local cn = &c.arena.nodes[c.arena.items[(n.b + i) as u64] as u64]
+			_scan_pat_binds(c, cn.a)
+			_scan_expr_walrus(c, cn.b)
+			_scan_locals(c, cn.c)
+			i += 1
+		end
 	elseif k == par.AST_TRY then
 		_scan_locals(c, n.a)
 		local i: u32 = 0
@@ -1313,6 +1412,9 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 		_emit(c, enc_abx(OP_LOAD_K, dst, kidx), line)
 	elseif k == par.AST_NAME then
 		_compile_load_name(c, n.str_val, dst, line)
+	elseif k == par.AST_NAMED_EXPR then
+		_compile_expr(c, n.a, dst)
+		_compile_store_name(c, n.str_val, dst, line)
 	elseif k == par.AST_UNARY then
 		// Fold unary '-' on int literal so -140737488355328 (I48_MIN) works without intermediate overflow
 		if n.op == par.UN_NEG and c.arena.nodes[n.a as u64].kind == par.AST_INT_LIT then
@@ -1725,6 +1827,173 @@ function _compile_with_nested(c: *Compiler, items_start: u32, items_cnt: u32, id
 	c.reg_top = saved
 end
 
+// Compile match pattern against `subj_r`: pushes jump PCs onto `c.breaks` that jump to fail target
+function _compile_pattern(c: *Compiler, pat_id: u32, subj_r: u32)
+	if c.err ~= 0 or pat_id == 0 then return end
+	local n = &c.arena.nodes[pat_id as u64]
+	local k = n.kind
+	local line = n.line
+	local saved = c.reg_top
+
+	if k == par.AST_PAT_CAPTURE then
+		if (n.str_val as u64) ~= 0 then
+			_compile_store_name(c, n.str_val, subj_r, line)
+		end
+	elseif k == par.AST_PAT_LIT then
+		local lr = _alloc_reg(c)
+		local mr = _alloc_reg(c)
+		_compile_expr(c, n.a, lr)
+		if n.flags ~= 0 then
+			_emit(c, enc_abc(OP_CMP_IS, mr, subj_r, lr), line)
+		else
+			_emit(c, enc_abc(OP_CMP_EQ, mr, subj_r, lr), line)
+		end
+		_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
+	elseif k == par.AST_PAT_AS then
+		_compile_pattern(c, n.a, subj_r)
+		if (n.str_val as u64) ~= 0 then
+			_compile_store_name(c, n.str_val, subj_r, line)
+		end
+	elseif k == par.AST_PAT_OR then
+		// Try each sub-pattern; first match jumps to `ok_pc`, all fail -> jump to outer fail!
+		local ok_jmps: [32]u32
+		local ok_n: u32 = 0
+		local i: u32 = 0
+		while i < n.b do
+			local sub_fail_mark = c.brk_len
+			_compile_pattern(c, c.arena.items[(n.a + i) as u64], subj_r)
+			if i + 1 < n.b then
+				if ok_n < 32 then
+					ok_jmps[ok_n as u64] = _emit(c, enc_sj(OP_JMP, 0), line)
+					ok_n += 1
+				end
+				local next_alt = c.code_len
+				while c.brk_len > sub_fail_mark do
+					c.brk_len -= 1
+					_patch_jmp(c, c.breaks[c.brk_len as u64], next_alt)
+				end
+			end
+			i += 1
+		end
+		local ok_pc = c.code_len
+		local oi: u32 = 0
+		while oi < ok_n do _patch_jmp(c, ok_jmps[oi as u64], ok_pc); oi += 1 end
+	elseif k == par.AST_PAT_SEQ then
+		local cnt = n.b
+		local star = n.flags // 0 = exact, else (star_idx + 1)
+		local mr = _alloc_reg(c)
+		local flag_c = cnt
+		if star > 0 then flag_c = ((cnt - 1) & 0x7F) | 0x80 end
+		_emit(c, enc_abc(OP_MATCH_SEQ, mr, subj_r, flag_c), line)
+		_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
+		local elem_r = _alloc_reg(c)
+		local idx_r = _alloc_reg(c)
+		if star == 0 then
+			local i: u32 = 0
+			while i < cnt do
+				_emit(c, enc_asbx(OP_LOAD_INT, idx_r, i as i32), line)
+				_emit(c, enc_abc(OP_GET_SUBSCR, elem_r, subj_r, idx_r), line)
+				_compile_pattern(c, c.arena.items[(n.a + i) as u64], elem_r)
+				i += 1
+			end
+		else
+			local si = star - 1
+			local post = cnt - 1 - si
+			// Pre-star elements: 0 .. si-1
+			local i: u32 = 0
+			while i < si do
+				_emit(c, enc_asbx(OP_LOAD_INT, idx_r, i as i32), line)
+				_emit(c, enc_abc(OP_GET_SUBSCR, elem_r, subj_r, idx_r), line)
+				_compile_pattern(c, c.arena.items[(n.a + i) as u64], elem_r)
+				i += 1
+			end
+			// Starred capture slice: list(subj[si : -post if post > 0 else None])
+			local sn = &c.arena.nodes[c.arena.items[(n.a + si) as u64] as u64]
+			if (sn.str_val as u64) ~= 0 then
+				local sbase = _alloc_regs(c, 3)
+				local sl_r = _alloc_reg(c)
+				_emit(c, enc_asbx(OP_LOAD_INT, sbase, si as i32), line)
+				if post > 0 then _emit(c, enc_asbx(OP_LOAD_INT, sbase + 1, -(post as i32)), line)
+				else _emit(c, enc_abc(OP_LOAD_NONE, sbase + 1, 0, 0), line) end
+				_emit(c, enc_abc(OP_LOAD_NONE, sbase + 2, 0, 0), line)
+				_emit(c, enc_abc(OP_BUILD_SLICE, sl_r, sbase, 0), line)
+				_emit(c, enc_abc(OP_GET_SUBSCR, elem_r, subj_r, sl_r), line)
+				// Ensure list type for starred target (tuple slice -> list)
+				local lfn_r = _alloc_regs(c, 2)
+				_emit(c, enc_abx(OP_LOAD_GLOBAL, lfn_r, _add_name(c, core.str_intern(c.vm, "list" as *const u8, 4))), line)
+				_emit(c, enc_abc(OP_MOVE, lfn_r + 1, elem_r, 0), line)
+				_emit(c, enc_abc(OP_CALL, elem_r, lfn_r, 1), line)
+				_compile_store_name(c, sn.str_val, elem_r, line)
+			end
+			// Post-star elements: negative indices -post .. -1
+			local pi: u32 = 0
+			while pi < post do
+				local neg_i = -((post - pi) as i32)
+				_emit(c, enc_asbx(OP_LOAD_INT, idx_r, neg_i), line)
+				_emit(c, enc_abc(OP_GET_SUBSCR, elem_r, subj_r, idx_r), line)
+				_compile_pattern(c, c.arena.items[(n.a + si + 1 + pi) as u64], elem_r)
+				pi += 1
+			end
+		end
+	elseif k == par.AST_PAT_MAP then
+		local mr = _alloc_reg(c)
+		_emit(c, enc_abc(OP_MATCH_MAP, mr, subj_r, 0), line)
+		_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
+		local pairs = n.b
+		local keys_base = _alloc_regs(c, pairs)
+		local val_r = _alloc_reg(c)
+		local i: u32 = 0
+		while i < pairs do
+			local kr = keys_base + i
+			_compile_expr(c, c.arena.items[(n.a + i * 2) as u64], kr)
+			_emit(c, enc_abc(OP_CMP_IN, mr, kr, subj_r), line)
+			_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
+			_emit(c, enc_abc(OP_GET_SUBSCR, val_r, subj_r, kr), line)
+			_compile_pattern(c, c.arena.items[(n.a + i * 2 + 1) as u64], val_r)
+			i += 1
+		end
+		if (n.str_val as u64) ~= 0 then
+			local ktup_r = _alloc_reg(c)
+			local rest_r = _alloc_reg(c)
+			_emit(c, enc_abc(OP_BUILD_TUPLE, ktup_r, keys_base, pairs), line)
+			_emit(c, enc_abc(OP_DICT_COPY_EX, rest_r, subj_r, ktup_r), line)
+			_compile_store_name(c, n.str_val, rest_r, line)
+		end
+	elseif k == par.AST_PAT_CLASS then
+		local cls_r = _alloc_reg(c)
+		local mr = _alloc_reg(c)
+		_compile_expr(c, n.a, cls_r)
+		_emit(c, enc_abc(OP_MATCH_CLASS, mr, subj_r, cls_r), line)
+		_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
+		local attr_v = _alloc_reg(c)
+		local unb_r = _alloc_reg(c)
+		_emit(c, enc_abc(OP_LOAD_UNBOUND, unb_r, 0, 0), line)
+		// Positional sub-patterns via __match_args__
+		local i: u32 = 0
+		while i < n.c do
+			_emit(c, enc_abc(OP_MATCH_POS_ATTR, attr_v, subj_r, i), line)
+			_emit(c, enc_abc(OP_CMP_IS_NOT, mr, attr_v, unb_r), line)
+			_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
+			_compile_pattern(c, c.arena.items[(n.b + i) as u64], attr_v)
+			i += 1
+		end
+		// Keyword sub-patterns via hasattr + getattr
+		local aname_r = _alloc_reg(c)
+		i = 0
+		while i < n.flags do
+			local kw = &c.arena.nodes[c.arena.items[(n.d + i) as u64] as u64]
+			local kidx = _add_const(c, core.val_from_str(kw.str_val))
+			_emit(c, enc_abx(OP_LOAD_K, aname_r, kidx), kw.line)
+			_emit(c, enc_abc(OP_HAS_ATTR, mr, subj_r, aname_r), kw.line)
+			_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), kw.line))
+			_emit(c, enc_abc(OP_GET_ATTR, attr_v, subj_r, aname_r), kw.line)
+			_compile_pattern(c, kw.a, attr_v)
+			i += 1
+		end
+	end
+	c.reg_top = saved
+end
+
 function _compile_stmt(c: *Compiler, node_id: u32)
 	if c.err ~= 0 or node_id == 0 then return end
 	local n = &c.arena.nodes[node_id as u64]
@@ -1956,6 +2225,38 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 		c.reg_top = saved
 	elseif k == par.AST_WITH then
 		_compile_with_nested(c, n.a, n.b, 0, n.c)
+	elseif k == par.AST_MATCH then
+		local saved = c.reg_top
+		local subj_r = _alloc_reg(c)
+		_compile_expr(c, n.a, subj_r)
+		local end_jmps: [64]u32
+		local end_n: u32 = 0
+		local i: u32 = 0
+		while i < n.c do
+			local cn = &c.arena.nodes[c.arena.items[(n.b + i) as u64] as u64]
+			local fail_mark = c.brk_len
+			_compile_pattern(c, cn.a, subj_r)
+			if cn.b ~= 0 then
+				local gr = _alloc_reg(c)
+				_compile_expr(c, cn.b, gr)
+				_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, gr, 0), cn.line))
+			end
+			_compile_stmt(c, cn.c)
+			if end_n < 64 then
+				end_jmps[end_n as u64] = _emit(c, enc_sj(OP_JMP, 0), cn.line)
+				end_n += 1
+			end
+			local next_case_pc = c.code_len
+			while c.brk_len > fail_mark do
+				c.brk_len -= 1
+				_patch_jmp(c, c.breaks[c.brk_len as u64], next_case_pc)
+			end
+			i += 1
+		end
+		local after_match = c.code_len
+		local ei: u32 = 0
+		while ei < end_n do _patch_jmp(c, end_jmps[ei as u64], after_match); ei += 1 end
+		c.reg_top = saved
 	elseif k == par.AST_RETURN then
 		if c.is_module ~= 0 or c.is_class ~= 0 then
 			_comp_err(c, "'return' outside function" as *const u8, line)
@@ -2365,6 +2666,12 @@ function _op_name(op: u32): *const u8
 	if op == OP_WITH_EXIT then return "WITH_EXIT" as *const u8 end
 	if op == OP_RAISE_FROM then return "RAISE_FROM" as *const u8 end
 	if op == OP_LOAD_ELLIPSIS then return "LOAD_ELLIPSIS" as *const u8 end
+	if op == OP_MATCH_SEQ then return "MATCH_SEQ" as *const u8 end
+	if op == OP_MATCH_MAP then return "MATCH_MAP" as *const u8 end
+	if op == OP_MATCH_CLASS then return "MATCH_CLASS" as *const u8 end
+	if op == OP_HAS_ATTR then return "HAS_ATTR" as *const u8 end
+	if op == OP_MATCH_POS_ATTR then return "MATCH_POS_ATTR" as *const u8 end
+	if op == OP_DICT_COPY_EX then return "DICT_COPY_EX" as *const u8 end
 	return "UNKNOWN" as *const u8
 end
 

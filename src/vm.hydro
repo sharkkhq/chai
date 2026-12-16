@@ -6370,6 +6370,87 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				fr.exc_depth -= 1
 			end
 			fr.active_exc = core.core_exc_top(vm)
+		elseif op == comp.OP_MATCH_SEQ then
+			local sv = vm.stack[(base + b) as u64]
+			local sk = core.val_obj_kind(sv)
+			local ok_seq = false
+			if sk == core.GC_LIST or sk == core.GC_TUPLE then
+				local slen: u32 = 0
+				if sk == core.GC_LIST then slen = (core.val_as_gc(sv) as *core.PyList).len
+				else slen = (core.val_as_gc(sv) as *core.PyTuple).len end
+				if (c & 0x80) ~= 0 then
+					ok_seq = slen >= (c & 0x7F)
+				else
+					ok_seq = slen == c
+				end
+			end
+			vm.stack[(base + a) as u64] = core.val_from_bool(ok_seq)
+		elseif op == comp.OP_MATCH_MAP then
+			vm.stack[(base + a) as u64] = core.val_from_bool(core.val_obj_kind(vm.stack[(base + b) as u64]) == core.GC_DICT)
+		elseif op == comp.OP_MATCH_CLASS then
+			vm.stack[(base + a) as u64] = core.val_from_bool(_check_isinstance(vm.stack[(base + b) as u64], vm.stack[(base + c) as u64], vm))
+		elseif op == comp.OP_HAS_ATTR then
+			local r = _do_get_attr(vm, vm.stack[(base + b) as u64], core.val_as_str(vm.stack[(base + c) as u64]), line)
+			if r == core.VAL_EXC then
+				if core.val_obj_kind(vm.cur_exc) == core.GC_EXC and (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind == core.EXC_ATTR then
+					vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
+					vm.stack[(base + a) as u64] = core.VAL_FALSE
+				else
+					exc_hit = true
+				end
+			else
+				vm.stack[(base + a) as u64] = core.VAL_TRUE
+			end
+		elseif op == comp.OP_MATCH_POS_ATTR then
+			local sv = vm.stack[(base + b) as u64]
+			local out_v = core.VAL_UNBOUND
+			if core.val_obj_kind(sv) == core.GC_INSTANCE then
+				local inst = core.val_as_gc(sv) as *core.PyInstance
+				local ma, has_ma = _lookup_dunder(vm, inst.cls, "__match_args__" as *const u8, 14)
+				if has_ma and core.val_obj_kind(ma) == core.GC_TUPLE then
+					local mt = core.val_as_gc(ma) as *core.PyTuple
+					if c < mt.len and core.val_is_str(core.tuple_items(mt)[c as u64]) then
+						local av = _do_get_attr(vm, sv, core.val_as_str(core.tuple_items(mt)[c as u64]), line)
+						if av == core.VAL_EXC then
+							vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
+						else
+							out_v = av
+						end
+					end
+				end
+			elseif c == 0 then
+				// Builtin self-matching positional pattern: int(x), str(s), etc.
+				out_v = sv
+			end
+			vm.stack[(base + a) as u64] = out_v
+		elseif op == comp.OP_DICT_COPY_EX then
+			local src = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyDict
+			local excl = core.val_as_gc(vm.stack[(base + c) as u64]) as *core.PyTuple
+			local eitems = core.tuple_items(excl)
+			local rm = core.gc_root_mark(vm)
+			core.gc_root_push(vm, vm.stack[(base + b) as u64])
+			core.gc_root_push(vm, vm.stack[(base + c) as u64])
+			local nd = core.dict_new(vm)
+			if (nd as u64) == 0 then core.gc_root_restore(vm, rm); exc_hit = true
+			else
+				core.gc_root_push_obj(vm, nd as *core.GcHdr)
+				local di: u32 = 0
+				while di < src.ent_len do
+					local ent = &src.entries[di as u64]
+					if ent.key ~= core.VAL_UNBOUND then
+						local skip = false
+						local ei: u32 = 0
+						while ei < excl.len do
+							if core.val_key_eq(vm, ent.key, eitems[ei as u64]) then skip = true; break end
+							ei += 1
+						end
+						if not skip then core.dict_set_hashed(vm, nd, ent.key, ent.val, ent.hash) end
+					end
+					di += 1
+				end
+				core.gc_root_restore(vm, rm)
+				vm.stack[(base + a) as u64] = core.val_from_obj(nd as *core.GcHdr)
+			end
 		end
 
 		if exc_hit or vm.status ~= core.STATUS_OK then

@@ -848,6 +848,64 @@ except ValueError as e:
 print(log)
 print(Ellipsis, NotImplemented)
 """),
+
+    ("match_case_and_walrus", r"""
+# Soft keyword safety: `match` and `case` still work as normal identifiers!
+match = 10
+case = 20
+print(match + case)
+
+# Walrus operator :=
+nums = [1, 2, 3, 4, 5]
+if (n := len(nums)) > 3:
+    print("walrus_if", n)
+doubled = [y for x in nums if (y := x * 2) > 4]
+print(doubled)
+
+class Point:
+    __match_args__ = ("x", "y")
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+def classify(v):
+    match v:
+        case None:
+            return "none"
+        case True | False as b:
+            return f"bool:{b}"
+        case 0:
+            return "zero"
+        case int(n) if n < 0:
+            return f"neg:{n}"
+        case [first, *mid, last]:
+            return f"seq:{first}:{mid}:{last}"
+        case {"op": "add", "a": a, "b": b, **rest}:
+            return f"add:{a+b}:{rest}"
+        case Point(0, y):
+            return f"y_axis:{y}"
+        case Point(x, y) if x == y:
+            return f"diag:{x}"
+        case Point(x=px, y=py):
+            return f"pt:{px},{py}"
+        case _:
+            return "other"
+
+samples = [
+    None,
+    True,
+    0,
+    -7,
+    [1, 2, 3, 4],
+    (10, 20),
+    {"op": "add", "a": 3, "b": 4, "extra": 9},
+    Point(0, 5),
+    Point(3, 3),
+    Point(2, 9),
+    "fallback",
+]
+print([classify(s) for s in samples])
+"""),
 ]
 
 
