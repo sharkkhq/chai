@@ -1742,6 +1742,46 @@ print("async_for_with:", asyncio.run(run_async()), alog)
 type Point = tuple[int, int]
 print("pep695:", Point is not None)
 """),
+
+    ("m6_exec_eval_memview_types_str", r"""
+import types, inspect, posixpath, warnings, re
+
+# 1. exec / eval / compile / globals / locals
+ns = {"base": 10}
+exec("def add_base(x): return x + base\nval = add_base(32)", ns)
+print("exec_eval:", ns["val"], eval("val * 2 + base", ns))
+co = compile("base * 5 + 3", "<expr>", "eval")
+print("compile_eval:", eval(co, ns))
+
+g_var = 99
+def check_scopes(p):
+    q = p + 1
+    loc = locals()
+    return sorted(loc.keys()), loc["p"], loc["q"], "g_var" in globals()
+print("scopes:", check_scopes(7))
+
+# 2. memoryview
+mv = memoryview(b"abcdef")
+sub = mv[1:4]
+print("memview:", len(mv), mv[0], mv[-1], sub.tobytes(), sub.tolist(), bytes(sub), sub.nbytes)
+
+# 3. types, inspect, posixpath, warnings
+sn = types.SimpleNamespace(a=1, b="two")
+mp = types.MappingProxyType({"k": 42})
+print("types:", repr(sn), mp["k"], inspect.isfunction(check_scopes), inspect.isclass(types.SimpleNamespace))
+print("posixpath:", posixpath.normpath("/a/b/../c/./d"))
+
+# 4. Extended str methods + str.maketrans / str.translate
+print("splitlines:", "a\nb\r\nc\n".splitlines(), "a\nb\n".splitlines(True))
+print("part:", "a:b:c".partition(":"), "a:b:c".rpartition(":"))
+print("case:", "hELLo world".capitalize(), "hello world".title(), "AbC".swapcase())
+print("pad:", "-42".zfill(5), "hi".ljust(5, "."), "hi".rjust(5, "."), "hi".center(6, "*"))
+print("pred:", " \t\n".isspace(), "abc123".isalnum(), "abc".islower(), "ABC".isupper())
+print("rem:", "pre_val".removeprefix("pre_"), "val.py".removesuffix(".py"))
+tbl = str.maketrans("aeiou", "12345", "x")
+print("trans:", "hexallo".translate(tbl), "a\tb".expandtabs(4))
+print("re_flags:", int(re.ASCII), int(re.VERBOSE), re.escape("a.b+c"))
+"""),
 ]
 
 

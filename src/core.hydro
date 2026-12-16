@@ -118,6 +118,7 @@ export const GC_GENERATOR:    u8 = 25
 export const GC_MODULE:       u8 = 26
 export const GC_WEAKREF:      u8 = 27
 export const GC_COMPLEX:      u8 = 28
+export const GC_MEMVIEW:      u8 = 29
 
 export const GEN_CREATED:     u32 = 0
 export const GEN_SUSPENDED:   u32 = 1
@@ -507,6 +508,13 @@ export struct PyComplex
 	hdr:  GcHdr
 	real: u64 // IEEE-754 f64 bits
 	imag: u64 // IEEE-754 f64 bits
+end
+
+export struct PyMemView
+	hdr:    GcHdr
+	target: u64 // GC_BYTES or GC_BYTEARRAY
+	offset: u32
+	len:    u32
 end
 
 export struct StdCallArgs
@@ -1558,6 +1566,9 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 		// Trace callback ONLY — never trace wr.target!
 		local wr = h as *PyWeakRef
 		_gc_mark_val(vm, wr.callback)
+	elseif k == GC_MEMVIEW then
+		local mv = h as *PyMemView
+		_gc_mark_val(vm, mv.target)
 	end
 end
 
