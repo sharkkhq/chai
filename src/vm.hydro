@@ -141,6 +141,7 @@ const NAT_B_RSPLIT:      u32 = 396
 const NAT_MV_CAST:       u32 = 397
 const NAT_FORMAT:        u32 = 398
 const NAT_DICT_POPITEM:  u32 = 399
+const NAT_TYPE_CALL:     u32 = 400
 const NAT_STR_SPLITLINES: u32 = 344
 const NAT_STR_PART:      u32 = 345
 const NAT_STR_RPART:     u32 = 346
@@ -937,7 +938,34 @@ function _vm_call_sync(vm: *core.VmState, callee: u64, cs: *CallSpec): u64
 		core.gc_root_restore(vm, rm)
 		return res
 	elseif ck == core.GC_TYPE then
-		return _instantiate_type(vm, core.val_as_gc(callee) as *core.PyType, cs)
+		local tp = core.val_as_gc(callee) as *core.PyType
+		if (tp.metaclass as u64) ~= 0 and tp.metaclass ~= vm.type_type then
+			local mcall, has_mc = _lookup_dunder(vm, tp.metaclass, "__call__" as *const u8, 8)
+			if has_mc and not (core.val_obj_kind(mcall) == core.GC_NATIVE and (core.val_as_gc(mcall) as *core.PyNative).native_id == NAT_TYPE_CALL) then
+				local npos = cs.pos_argc + 1
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push(vm, callee); core.gc_root_push(vm, mcall)
+				local sbuf: [16]u64
+				local pbuf = &sbuf[0]
+				local heap_p = false
+				if npos > 16 then
+					pbuf = core.raw_alloc(vm, (npos as u64) * 8) as *u64
+					if (pbuf as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+					heap_p = true
+				end
+				pbuf[0] = callee
+				if cs.pos_argc > 0 then mem.copy(&pbuf[1] as *u8, cs.pos_args as *const u8, ((cs.pos_argc as u64) * 8) as usize) end
+				local ncs: CallSpec
+				ncs.pos_args = pbuf; ncs.pos_argc = npos
+				ncs.kw_names = cs.kw_names; ncs.kw_vals = cs.kw_vals; ncs.kw_dict = cs.kw_dict; ncs.kw_cnt = cs.kw_cnt
+				ncs.ret_reg = 0; ncs.line = cs.line
+				local res = _vm_call_sync(vm, mcall, &ncs)
+				if heap_p then core.raw_free(vm, pbuf as *u8) end
+				core.gc_root_restore(vm, rm)
+				return res
+			end
+		end
+		return _instantiate_type(vm, tp, cs)
 	elseif ck == core.GC_WEAKREF then
 		if cs.pos_argc ~= 0 then return core.vm_raise(vm, core.EXC_TYPE, "weakref takes no arguments" as *const u8, cs.line) end
 		return (core.val_as_gc(callee) as *core.PyWeakRef).target
@@ -2093,8 +2121,9 @@ function _do_get_subscr(vm: *core.VmState, obj: u64, idx: u64, line: u32): u64
 			if bound == core.VAL_EXC then return core.VAL_EXC end
 			return _vm_call_sync_1(vm, bound, idx, line)
 		end
-		// Builtin generic aliases: list[int], dict[str, int], tuple[int, ...], set[str], type[T]
-		if (tp.hdr.flags & core.TP_FLAG_BUILTIN_TYPE) ~= 0 then return obj end
+		// Builtin generic aliases: list[int], dict[str, int], tuple[int, ...], set[str], type[T] & subclasses (PEP 585)
+		local bt = vm.btypes
+		if (tp.hdr.flags & core.TP_FLAG_BUILTIN_TYPE) ~= 0 or core.type_issubclass(tp, bt.tp_dict) or core.type_issubclass(tp, bt.tp_list) or core.type_issubclass(tp, bt.tp_tuple) or core.type_issubclass(tp, bt.tp_set) or core.type_issubclass(tp, bt.tp_frozenset) or core.type_issubclass(tp, vm.type_type) then return obj end
 		return core.vm_raise(vm, core.EXC_TYPE, "'type' object is not subscriptable" as *const u8, line)
 	end
 	if core.val_is_obj(obj) then
@@ -3710,6 +3739,7 @@ export function vm_init_builtins(vm: *core.VmState)
 	vm.type_type.builtin_id = NAT_TYPE
 	core.dict_set_str(vm, vm.type_object.dict, core.str_intern(vm, "__new__" as *const u8, 7), _make_native(vm, core.str_intern(vm, "__new__" as *const u8, 7), NAT_OBJ_NEW, core.VAL_NONE))
 	core.dict_set_str(vm, vm.type_type.dict, core.str_intern(vm, "__new__" as *const u8, 7), _make_native(vm, core.str_intern(vm, "__new__" as *const u8, 7), NAT_TYPE_NEW, core.VAL_NONE))
+	core.dict_set_str(vm, vm.type_type.dict, core.str_intern(vm, "__call__" as *const u8, 8), _make_native(vm, core.str_intern(vm, "__call__" as *const u8, 8), NAT_TYPE_CALL, core.VAL_NONE))
 	core.dict_set_str(vm, vm.builtins, core.str_intern(vm, "type" as *const u8, 4), core.val_from_obj(vm.type_type as *core.GcHdr))
 
 	bt.tp_int = _reg_builtin_type(vm, "int" as *const u8, vm.type_object, NAT_INT, true)
@@ -4249,6 +4279,21 @@ function _do_get_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			if core.str_eq_bytes(attr, "__cause__" as *const u8, 9) then return ex.cause end
 			if core.str_eq_bytes(attr, "__context__" as *const u8, 11) then return ex.context end
 			if core.str_eq_bytes(attr, "__suppress_context__" as *const u8, 20) then return core.val_from_bool(ex.cause ~= core.VAL_NONE) end
+			if core.str_eq_bytes(attr, "__traceback__" as *const u8, 13) then
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push(vm, obj)
+				local tb_i = core.inst_new(vm, vm.type_object)
+				if (tb_i as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				local tv = core.val_from_obj(tb_i as *core.GcHdr)
+				core.gc_root_push(vm, tv)
+				local fn_s = ex.tb
+				if (fn_s as u64) == 0 then fn_s = core.str_intern(vm, "<string>" as *const u8, 8) end
+				core.inst_set_attr_local(vm, tb_i, core.str_intern(vm, "_file" as *const u8, 5), core.val_from_str(fn_s))
+				core.inst_set_attr_local(vm, tb_i, core.str_intern(vm, "tb_lineno" as *const u8, 9), core.val_from_i48(ex.line as i64))
+				core.inst_set_attr_local(vm, tb_i, core.str_intern(vm, "tb_next" as *const u8, 7), core.VAL_NONE)
+				core.gc_root_restore(vm, rm)
+				return tv
+			end
 			if core.str_eq_bytes(attr, "value" as *const u8, 5) and ex.kind == core.EXC_STOP_ITERATION then
 				if (ex.args as u64) ~= 0 and ex.args.len > 0 then return core.tuple_items(ex.args)[0] end
 				return core.VAL_NONE
@@ -6740,7 +6785,7 @@ end
 
 function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: u32, line: u32): u64
 	local id = nat.native_id
-	if id >= NAT_EXEC and id <= NAT_MV_TOLIST or id == NAT_CONTAINS or id == NAT_DICT_SETDEF or id == NAT_MV_CAST or id == NAT_FORMAT or id == NAT_DICT_POPITEM or id == core.NAT_CPY_CFUNC or (id >= NAT_UNBOUND_METH and id <= NAT_STR_ISIDENT) then
+	if id >= NAT_EXEC and id <= NAT_MV_TOLIST or id == NAT_CONTAINS or id == NAT_DICT_SETDEF or id == NAT_MV_CAST or id == NAT_FORMAT or id == NAT_DICT_POPITEM or id == NAT_TYPE_CALL or id == core.NAT_CPY_CFUNC or (id >= NAT_UNBOUND_METH and id <= NAT_STR_ISIDENT) then
 		return _call_native_ext(vm, nat, args, argc, line)
 	end
 	if id >= NAT_STR_SPLITLINES and id <= NAT_STR_EXPANDTABS then
@@ -8107,6 +8152,17 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(inst as *core.GcHdr)
+	elseif id == NAT_TYPE_CALL then
+		if argc < 1 or core.val_obj_kind(args[0]) ~= core.GC_TYPE then
+			return core.vm_raise(vm, core.EXC_TYPE, "type.__call__() requires a class as first argument" as *const u8, line)
+		end
+		local cls_tp = core.val_as_gc(args[0]) as *core.PyType
+		local ncs: CallSpec
+		if argc > 1 then ncs.pos_args = &args[1] else ncs.pos_args = 0 as *u64 end
+		ncs.pos_argc = argc - 1
+		ncs.kw_names = 0 as *u64; ncs.kw_vals = 0 as *u64; ncs.kw_dict = 0 as *core.PyDict; ncs.kw_cnt = 0
+		ncs.ret_reg = 0; ncs.line = line
+		return _instantiate_type(vm, cls_tp, &ncs)
 	elseif id == NAT_TYPE_NEW then
 		// type.__new__(mcls, name, bases, namespace)
 		if argc ~= 4 or core.val_obj_kind(args[0]) ~= core.GC_TYPE or not core.val_is_str(args[1]) or core.val_obj_kind(args[2]) ~= core.GC_TUPLE or core.val_obj_kind(args[3]) ~= core.GC_DICT then
@@ -8507,6 +8563,17 @@ function _call_native_kw(vm: *core.VmState, nat: *core.PyNative, cs: *CallSpec):
 		end
 		core.gc_root_restore(vm, rm)
 		return core.VAL_NONE
+	elseif id == NAT_TYPE_CALL then
+		if argc < 1 or core.val_obj_kind(args[0]) ~= core.GC_TYPE then
+			return core.vm_raise(vm, core.EXC_TYPE, "type.__call__() requires a class as first argument" as *const u8, line)
+		end
+		local cls_tp = core.val_as_gc(args[0]) as *core.PyType
+		local ncs: CallSpec
+		if argc > 1 then ncs.pos_args = &args[1] else ncs.pos_args = 0 as *u64 end
+		ncs.pos_argc = argc - 1
+		ncs.kw_names = cs.kw_names; ncs.kw_vals = cs.kw_vals; ncs.kw_dict = cs.kw_dict; ncs.kw_cnt = cs.kw_cnt
+		ncs.ret_reg = 0; ncs.line = cs.line
+		return _instantiate_type(vm, cls_tp, &ncs)
 	elseif id == NAT_SORTED or id == NAT_LST_SORT then
 		local rev_v, has_rev = _cs_get_kw(vm, cs, "reverse" as *const u8, 7)
 		local key_v, has_key = _cs_get_kw(vm, cs, "key" as *const u8, 3)
@@ -8723,6 +8790,20 @@ function _unwind_exception(vm: *core.VmState, stop_depth: u32): bool
 		local imm = fr.code.imm
 		local err_pc = fr.pc
 		if err_pc > 0 then err_pc -= 1 end
+		if core.val_obj_kind(vm.cur_exc) == core.GC_EXC then
+			local ex = core.val_as_gc(vm.cur_exc) as *core.PyExc
+			if (ex.tb as u64) == 0 then
+				if (fr.code.filename as u64) ~= 0 then
+					ex.tb = fr.code.filename
+				elseif (fr.globals as u64) ~= 0 then
+					local fv, hf = core.dict_get_str(vm, fr.globals, core.str_intern(vm, "__file__" as *const u8, 8))
+					if hf and core.val_is_str(fv) then ex.tb = core.val_as_str(fv) end
+				end
+				if err_pc < imm.code_len and (imm.lines as u64) ~= 0 and imm.lines[err_pc as u64] ~= 0 then
+					ex.line = imm.lines[err_pc as u64]
+				end
+			end
+		end
 		// Search innermost matching handler covering err_pc
 		local best_idx: i32 = -1
 		local best_span: u32 = 0xFFFFFFFF

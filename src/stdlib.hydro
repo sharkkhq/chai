@@ -136,6 +136,7 @@ const STD_TIME_MONO_NS:  u32 = 1093
 const STD_SYS_GETREC:    u32 = 1094
 const STD_SYS_SETREC:    u32 = 1095
 const STD_SYS_EXC_INFO:  u32 = 1130
+const STD_TB_STACK:      u32 = 1131
 const STD_GC_COLLECT:    u32 = 1096
 const STD_GC_ENABLED:    u32 = 1097
 const STD_WEAKREF_NEW:   u32 = 1098
@@ -2028,6 +2029,41 @@ export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: 
 			items[0] = core.VAL_NONE; items[1] = core.VAL_NONE; items[2] = core.VAL_NONE
 		end
 		return core.val_from_obj(t as *core.GcHdr)
+	elseif id == STD_TB_STACK then
+		local rm = core.gc_root_mark(vm)
+		local lst = core.list_new(vm, vm.frame_top)
+		if (lst as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, lst as *core.GcHdr)
+		local s_file = core.str_intern(vm, "__file__" as *const u8, 8)
+		local s_str = core.str_intern(vm, "<string>" as *const u8, 8)
+		local fi: u32 = 0
+		while fi < vm.frame_top do
+			local fr = &vm.frames[fi as u64]
+			local co = fr.code
+			local fn_s = s_str
+			if (co as u64) ~= 0 and (co.filename as u64) ~= 0 then
+				fn_s = co.filename
+			elseif (fr.globals as u64) ~= 0 then
+				local fv, hf = core.dict_get_str(vm, fr.globals, s_file)
+				if hf and core.val_is_str(fv) then fn_s = core.val_as_str(fv) end
+			end
+			local ln: u32 = 1
+			if (co as u64) ~= 0 and (co.imm.lines as u64) ~= 0 then
+				local pc = fr.pc
+				if pc > 0 then pc -= 1 end
+				if pc < co.imm.code_len then ln = co.imm.lines[pc as u64] end
+			end
+			local nm_s = s_str
+			if (co as u64) ~= 0 and (co.name as u64) ~= 0 then nm_s = co.name end
+			local tup = core.tuple_new(vm, 3)
+			if (tup as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			local ti = core.tuple_items(tup)
+			ti[0] = core.val_from_str(fn_s); ti[1] = core.val_from_i48(ln as i64); ti[2] = core.val_from_str(nm_s)
+			core.list_push(vm, lst, core.val_from_obj(tup as *core.GcHdr))
+			fi += 1
+		end
+		core.gc_root_restore(vm, rm)
+		return core.val_from_obj(lst as *core.GcHdr)
 	elseif id == STD_GC_COLLECT then
 		core.gc_collect(vm)
 		vm_m.vm_drain_finalizers(vm)
@@ -2453,7 +2489,16 @@ function _load_frozen_d(vm: *core.VmState, name: *core.PyStr): u64
 	elseif core.str_eq_bytes(name, "warnings" as *const u8, 8) then
 		return _exec_py_mod(vm, name, "def warn(msg, category=None, stacklevel=1): pass\ndef simplefilter(action, category=None, lineno=0, append=False): pass\ndef filterwarnings(action, message='', category=None, module='', lineno=0, append=False): pass\ndef _deprecated(name, message='', remove=None): pass\nclass catch_warnings:\n    def __init__(self, record=False): self._r = record\n    def __enter__(self): return [] if self._r else None\n    def __exit__(self, *a): return False\n" as *const u8)
 	elseif core.str_eq_bytes(name, "traceback" as *const u8, 9) then
-		return _exec_py_mod(vm, name, "class FrameSummary(tuple):\n    def __new__(cls, filename, lineno, name, line=''):\n        o = tuple.__new__(cls, (filename, lineno, name, line))\n        o.filename = filename; o.lineno = lineno; o.name = name; o.line = line\n        return o\nclass StackSummary(list):\n    @classmethod\n    def extract(cls, frame_gen, **kw): return cls()\n    def format(self): return []\nclass TracebackException:\n    def __init__(self, exc_type, exc_value, exc_traceback, **kw):\n        self.exc_type = exc_type; self._str = str(exc_value); self.stack = StackSummary()\n    def format(self): return [f'{self.exc_type.__name__}: {self._str}\\n']\n    def format_exception_only(self): return self.format()\ndef extract_tb(tb, limit=None): return StackSummary()\ndef extract_stack(f=None, limit=None): return StackSummary([FrameSummary('<string>', 1, '<module>', '')])\ndef format_tb(tb, limit=None): return []\ndef format_list(extracted_list): return []\ndef format_exception_only(etype, value=None):\n    if value is None: value = etype; etype = type(value)\n    return [f'{etype.__name__}: {value}\\n']\ndef format_exception(etype, value=None, tb=None, limit=None, chain=True): return format_exception_only(etype, value)\ndef format_exc(limit=None, chain=True): return ''\ndef print_exc(limit=None, file=None, chain=True): pass\n" as *const u8)
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		_reg_fn(vm, m.dict, "_raw_stack" as *const u8, STD_TB_STACK)
+		local py = "class FrameSummary(tuple):\n    def __new__(cls, filename, lineno, name, line=''):\n        o = tuple.__new__(cls, (filename, lineno, name, line))\n        o.filename = filename; o.lineno = lineno; o.name = name; o.line = line\n        return o\nclass StackSummary(list):\n    @classmethod\n    def extract(cls, frame_gen, **kw): return cls()\n    def format(self): return []\nclass TracebackException:\n    def __init__(self, exc_type, exc_value, exc_traceback, **kw):\n        self.exc_type = exc_type; self._str = str(exc_value); self.stack = StackSummary()\n    def format(self): return [f'{self.exc_type.__name__}: {self._str}\\n']\n    def format_exception_only(self): return self.format()\ndef extract_tb(tb, limit=None):\n    res = StackSummary()\n    while tb is not None:\n        res.append(FrameSummary(getattr(tb, '_file', '<string>'), getattr(tb, 'tb_lineno', 1), '<module>', ''))\n        tb = getattr(tb, 'tb_next', None)\n    return res\ndef extract_stack(f=None, limit=None):\n    raw = _raw_stack()[:-1]\n    if limit is not None and limit > 0: raw = raw[-limit:]\n    return StackSummary([FrameSummary(fn, ln, nm, '') for fn, ln, nm in raw])\ndef format_tb(tb, limit=None): return []\ndef format_list(extracted_list): return []\ndef format_exception_only(etype, value=None):\n    if value is None: value = etype; etype = type(value)\n    return [f'{etype.__name__}: {value}\\n']\ndef format_exception(etype, value=None, tb=None, limit=None, chain=True): return format_exception_only(etype, value)\ndef format_exc(limit=None, chain=True): return ''\ndef print_exc(limit=None, file=None, chain=True): pass\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		return core.val_from_obj(m as *core.GcHdr)
 	elseif core.str_eq_bytes(name, "socketserver" as *const u8, 12) then
 		return _exec_py_mod(vm, name, "class BaseServer:\n    def __init__(self, server_address, RequestHandlerClass): self.server_address = server_address; self.RequestHandlerClass = RequestHandlerClass\n    def server_close(self): pass\nclass TCPServer(BaseServer): pass\nclass UDPServer(BaseServer): pass\nclass ThreadingMixIn: pass\nclass ForkingMixIn: pass\nclass ThreadingTCPServer(ThreadingMixIn, TCPServer): pass\nclass BaseRequestHandler:\n    def __init__(self, request, client_address, server): self.request = request; self.client_address = client_address; self.server = server\nclass StreamRequestHandler(BaseRequestHandler): pass\n" as *const u8)
 	elseif core.str_eq_bytes(name, "__future__" as *const u8, 10) then
@@ -2601,7 +2646,7 @@ function _load_frozen_os(vm: *core.VmState, name: *core.PyStr): u64
 	elseif core.str_eq_bytes(name, "urllib" as *const u8, 6) then
 		return _exec_py_mod(vm, name, "__path__ = []\n" as *const u8)
 	elseif core.str_eq_bytes(name, "urllib.parse" as *const u8, 12) then
-		return _exec_py_mod(vm, name, "_SAFE = set('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~')\ndef quote(s, safe='/', encoding='utf-8'):\n    b = s.encode(encoding) if isinstance(s, str) else s\n    sf = _SAFE | set(safe)\n    out = []\n    for x in b:\n        c = chr(x)\n        if c in sf: out.append(c)\n        else: out.append(f'%{x:02X}')\n    return ''.join(out)\ndef quote_plus(s, safe='', encoding='utf-8'): return quote(s, safe + ' ', encoding).replace(' ', '+')\ndef unquote(s, encoding='utf-8'):\n    out = bytearray(); i = 0; n = len(s)\n    while i < n:\n        if s[i] == '%' and i + 2 < n:\n            try: out.append(int(s[i+1:i+3], 16)); i += 3; continue\n            except ValueError: pass\n        out.extend(s[i].encode(encoding)); i += 1\n    return bytes(out).decode(encoding)\ndef unquote_plus(s, encoding='utf-8'): return unquote(s.replace('+', ' '), encoding)\ndef quote_from_bytes(bs, safe='/'): return quote(bs, safe)\ndef urlencode(query, doseq=False):\n    items = query.items() if hasattr(query, 'items') else query\n    return '&'.join(f'{quote_plus(str(k))}={quote_plus(str(v))}' for k, v in items)\nclass SplitResult(tuple):\n    def __new__(cls, s, n, p, q, f):\n        o = tuple.__new__(cls, (s, n, p, q, f))\n        o.scheme = s; o.netloc = n; o.path = p; o.query = q; o.fragment = f; return o\n    def geturl(self): return urlunsplit(self)\nParseResult = SplitResult\ndef urlsplit(url, scheme='', allow_fragments=True):\n    frag = ''; query = ''; netloc = ''\n    if allow_fragments and '#' in url: url, frag = url.split('#', 1)\n    if '?' in url: url, query = url.split('?', 1)\n    if '://' in url: scheme, url = url.split('://', 1); slash = url.find('/'); netloc, path = (url, '') if slash < 0 else (url[:slash], url[slash:])\n    else: path = url\n    return SplitResult(scheme.lower(), netloc, path, query, frag)\nurlparse = urlsplit\ndef urlunsplit(parts): s, n, p, q, f = parts; return (f'{s}://' if s else '') + n + p + (f'?{q}' if q else '') + (f'#{f}' if f else '')\nurlunparse = urlunsplit\ndef urljoin(base, url, allow_fragments=True):\n    if not url: return base\n    if not base: return url\n    u = urlsplit(url, '', allow_fragments)\n    if u.scheme: return url\n    b = urlsplit(base, '', allow_fragments)\n    if u.netloc: return urlunsplit((b.scheme, u.netloc, u.path, u.query, u.fragment))\n    if not u.path: return urlunsplit((b.scheme, b.netloc, b.path, u.query or b.query, u.fragment))\n    if u.path.startswith('/'): return urlunsplit((b.scheme, b.netloc, u.path, u.query, u.fragment))\n    bp = b.path.rsplit('/', 1)[0] + '/' if '/' in b.path else ''\n    return urlunsplit((b.scheme, b.netloc, bp + u.path, u.query, u.fragment))\n" as *const u8)
+		return _exec_py_mod(vm, name, "_SAFE = set('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~')\ndef quote(s, safe='/', encoding='utf-8'):\n    b = s.encode(encoding) if isinstance(s, str) else s\n    sf = _SAFE | set(safe)\n    out = []\n    for x in b:\n        c = chr(x)\n        if c in sf: out.append(c)\n        else: out.append(f'%{x:02X}')\n    return ''.join(out)\ndef quote_plus(s, safe='', encoding='utf-8'): return quote(s, safe + ' ', encoding).replace(' ', '+')\ndef unquote(s, encoding='utf-8'):\n    out = bytearray(); i = 0; n = len(s)\n    while i < n:\n        if s[i] == '%' and i + 2 < n:\n            try: out.append(int(s[i+1:i+3], 16)); i += 3; continue\n            except ValueError: pass\n        out.extend(s[i].encode(encoding)); i += 1\n    return bytes(out).decode(encoding)\ndef unquote_plus(s, encoding='utf-8'): return unquote(s.replace('+', ' '), encoding)\ndef quote_from_bytes(bs, safe='/'): return quote(bs, safe)\ndef urlencode(query, doseq=False):\n    items = query.items() if hasattr(query, 'items') else query\n    return '&'.join(f'{quote_plus(str(k))}={quote_plus(str(v))}' for k, v in items)\nclass SplitResult(tuple):\n    def __new__(cls, s, n, p, q, f):\n        o = tuple.__new__(cls, (s, n, p, q, f))\n        o.scheme = s; o.netloc = n; o.path = p; o.query = q; o.fragment = f; return o\n    def geturl(self): return urlunsplit(self)\nParseResult = SplitResult\ndef urlsplit(url, scheme='', allow_fragments=True):\n    frag = ''; query = ''; netloc = ''\n    if allow_fragments and '#' in url: url, frag = url.split('#', 1)\n    if '?' in url: url, query = url.split('?', 1)\n    if '://' in url: scheme, url = url.split('://', 1); slash = url.find('/'); netloc, path = (url, '') if slash < 0 else (url[:slash], url[slash:])\n    else: path = url\n    return SplitResult(scheme.lower(), netloc, path, query, frag)\nurlparse = urlsplit\ndef urlunsplit(parts): s, n, p, q, f = parts; return (f'{s}://' if s else '') + n + p + (f'?{q}' if q else '') + (f'#{f}' if f else '')\nurlunparse = urlunsplit\ndef urljoin(base, url, allow_fragments=True):\n    if not url: return base\n    if not base: return url\n    u = urlsplit(url, '', allow_fragments)\n    if u.scheme: return url\n    b = urlsplit(base, '', allow_fragments)\n    if u.netloc: return urlunsplit((b.scheme, u.netloc, u.path, u.query, u.fragment))\n    if not u.path: return urlunsplit((b.scheme, b.netloc, b.path, u.query or b.query, u.fragment))\n    if u.path.startswith('/'): return urlunsplit((b.scheme, b.netloc, u.path, u.query, u.fragment))\n    bp = b.path.rsplit('/', 1)[0] + '/' if '/' in b.path else ''\n    return urlunsplit((b.scheme, b.netloc, bp + u.path, u.query, u.fragment))\nclass DefragResult(tuple):\n    def __new__(cls, u, f):\n        o = tuple.__new__(cls, (u, f)); o.url = u; o.fragment = f; return o\ndef urldefrag(url):\n    if '#' in url:\n        u, f = url.split('#', 1); return DefragResult(u, f)\n    return DefragResult(url, '')\n" as *const u8)
 	elseif core.str_eq_bytes(name, "importlib" as *const u8, 9) then
 		return _exec_py_mod(vm, name, "__path__ = []\ndef import_module(name):\n    return __import__(name)\n" as *const u8)
 	elseif core.str_eq_bytes(name, "html.parser" as *const u8, 11) then
