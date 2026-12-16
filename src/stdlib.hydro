@@ -105,6 +105,13 @@ const STD_NET_RECV:      u32 = 1165
 const STD_NET_CLOSE:     u32 = 1166
 const STD_NET_PORT:      u32 = 1167
 const STD_NET_NONBLK:    u32 = 1168
+const STD_DLOPEN:        u32 = 1170
+const STD_DLSYM:         u32 = 1171
+const STD_DLCLOSE:       u32 = 1172
+const STD_FFI_CALL:      u32 = 1173
+const STD_CSTR_AT:       u32 = 1174
+const STD_BUF_ADDR:      u32 = 1175
+const STD_MEM_READ_U64:  u32 = 1176
 
 // random (1070..1079)
 const STD_RNG_SEED:      u32 = 1070
@@ -1186,6 +1193,20 @@ struct SpawnOptsC
 	flags:      u32
 end
 
+function _val_to_u64_addr(v: u64): (u64, bool)
+	if core.val_is_int_or_bool(v) then
+		return core.val_as_i64(v) as u64, true
+	elseif core.val_is_bigint(v) then
+		local b = core.val_as_bigint(v)
+		local lo: u64 = 0
+		if b.len >= 1 then lo = b.limbs[0] as u64 end
+		if b.len >= 2 then lo = lo | ((b.limbs[1] as u64) << 32) end
+		if b.sign < 0 then return (0 - lo), true end
+		return lo, true
+	end
+	return 0, false
+end
+
 function _call_host_net(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
 	local ha: core.HostArgs
 	ha.a0 = 0; ha.a1 = 0; ha.a2 = 0; ha.a3 = 0
@@ -1272,6 +1293,116 @@ function _call_host_net(vm: *core.VmState, id: u32, args: *u64, argc: u32, line:
 		if core.val_truthy(args[1]) then ha.a1 = 1 end
 		_hop_call(vm, core.HOP_NET_NONBLK, &ha)
 		return core.VAL_NONE
+	elseif id == STD_DLOPEN then
+		if argc < 1 then return core.vm_raise(vm, core.EXC_TYPE, "dlopen requires path or None" as *const u8, line) end
+		local cs = 0 as *u8
+		if args[0] ~= core.VAL_NONE then
+			if not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "dlopen path must be str or None" as *const u8, line) end
+			cs = _str_cstr_alloc(vm, core.val_as_str(args[0]))
+			if (cs as u64) == 0 then return core.VAL_EXC end
+		end
+		local flags: u64 = 2 // RTLD_NOW
+		if argc >= 2 and core.val_is_int_or_bool(args[1]) then flags = core.val_as_i64(args[1]) as u64 end
+		ha.a0 = cs as u64; ha.a1 = flags
+		local h = _hop_call(vm, core.HOP_DLOPEN, &ha)
+		if (cs as u64) ~= 0 then core.raw_free(vm, cs) end
+		if h == 0 then return core.vm_raise(vm, core.EXC_OS, "dlopen failed" as *const u8, line) end
+		if h >= core.I48_MIN and h <= core.I48_MAX then return core.val_from_i48(h) end
+		return bi.bi_to_val(bi.bi_from_u64_signed(vm, h as u64, 1))
+	elseif id == STD_DLSYM then
+		if argc ~= 2 or not core.val_is_str(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "dlsym requires (handle, name)" as *const u8, line) end
+		local hv, hok = _val_to_u64_addr(args[0])
+		if not hok then return core.vm_raise(vm, core.EXC_TYPE, "invalid handle" as *const u8, line) end
+		local cs = _str_cstr_alloc(vm, core.val_as_str(args[1]))
+		if (cs as u64) == 0 then return core.VAL_EXC end
+		ha.a0 = hv; ha.a1 = cs as u64
+		local p = _hop_call(vm, core.HOP_DLSYM, &ha)
+		core.raw_free(vm, cs)
+		if p == 0 then return core.vm_raise(vm, core.EXC_ATTR, "symbol not found" as *const u8, line) end
+		if p >= core.I48_MIN and p <= core.I48_MAX then return core.val_from_i48(p) end
+		return bi.bi_to_val(bi.bi_from_u64_signed(vm, p as u64, 1))
+	elseif id == STD_DLCLOSE then
+		if argc ~= 1 then return core.VAL_NONE end
+		local hv, hok = _val_to_u64_addr(args[0])
+		if not hok then return core.VAL_NONE end
+		ha.a0 = hv
+		_hop_call(vm, core.HOP_DLCLOSE, &ha)
+		return core.VAL_NONE
+	elseif id == STD_FFI_CALL then
+		// _ffi_call(fn_ptr, gp_list, fp_list, ret_kind: 0=i64, 1=f64, 2=u64, 3=i32)
+		if argc < 4 then return core.vm_raise(vm, core.EXC_TYPE, "ffi_call requires 4 args" as *const u8, line) end
+		local fn_p, fok = _val_to_u64_addr(args[0])
+		if not fok then return core.vm_raise(vm, core.EXC_TYPE, "invalid function pointer" as *const u8, line) end
+		local gp: [6]u64
+		local fp: [4]u64
+		local i: u32 = 0
+		while i < 6 do gp[i as u64] = 0; i += 1 end
+		i = 0
+		while i < 4 do fp[i as u64] = 0; i += 1 end
+		if core.val_obj_kind(args[1]) == core.GC_LIST then
+			local gl = core.val_as_gc(args[1]) as *core.PyList
+			i = 0
+			while i < gl.len and i < 6 do
+				local gv, _ = _val_to_u64_addr(gl.items[i as u64])
+				gp[i as u64] = gv
+				i += 1
+			end
+		end
+		if core.val_obj_kind(args[2]) == core.GC_LIST then
+			local fl = core.val_as_gc(args[2]) as *core.PyList
+			i = 0
+			while i < fl.len and i < 4 do
+				local fv, _ = core.val_to_f64_bits(fl.items[i as u64])
+				fp[i as u64] = fv
+				i += 1
+			end
+		end
+		local out_fp: u64 = 0
+		ha.a0 = fn_p; ha.a1 = (&gp[0]) as u64; ha.a2 = (&fp[0]) as u64; ha.a3 = (&out_fp) as u64
+		local rv = _hop_call(vm, core.HOP_FFI_CALL, &ha)
+		local rkind = core.val_as_i64(args[3])
+		if rkind == 1 then return core.val_from_f64_bits(out_fp) end
+		if rkind == 3 then
+			local iv32 = (rv as i32) as i64
+			return core.val_from_i48(iv32)
+		end
+		if rkind == 2 then
+			local uv = rv as u64
+			if uv <= (core.I48_MAX as u64) then return core.val_from_i48(uv as i64) end
+			return bi.bi_to_val(bi.bi_from_u64_signed(vm, uv, 1))
+		end
+		if rv >= core.I48_MIN and rv <= core.I48_MAX then return core.val_from_i48(rv) end
+		if rv < 0 then return bi.bi_to_val(bi.bi_from_u64_signed(vm, (-rv) as u64, -1)) end
+		return bi.bi_to_val(bi.bi_from_u64_signed(vm, rv as u64, 1))
+	elseif id == STD_CSTR_AT then
+		if argc < 1 then return core.vm_raise(vm, core.EXC_TYPE, "string_at requires address" as *const u8, line) end
+		local p, ok = _val_to_u64_addr(args[0])
+		if not ok or p == 0 then return core.VAL_NONE end
+		local cp = p as *const u8
+		local n: u32 = 0
+		if argc >= 2 and core.val_is_int_or_bool(args[1]) and core.val_as_i64(args[1]) >= 0 then
+			n = core.val_as_i64(args[1]) as u32
+		else
+			while cp[n as u64] ~= 0 and n < 1048576 do n += 1 end
+		end
+		local bs = core.bytes_new(vm, cp, n, false)
+		if (bs as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(bs as *core.GcHdr)
+	elseif id == STD_BUF_ADDR then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "buf_addr requires bytes-like" as *const u8, line) end
+		local slen: u32 = 0
+		local p, bok = _bytes_slice(args[0], &slen)
+		if not bok then return core.vm_raise(vm, core.EXC_TYPE, "bytes-like required" as *const u8, line) end
+		local uv = p as u64
+		if uv <= (core.I48_MAX as u64) then return core.val_from_i48(uv as i64) end
+		return bi.bi_to_val(bi.bi_from_u64_signed(vm, uv, 1))
+	elseif id == STD_MEM_READ_U64 then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "addr required" as *const u8, line) end
+		local p, ok = _val_to_u64_addr(args[0])
+		if not ok or p == 0 then return core.val_from_i48(0) end
+		local uv = (p as *const u64)[0]
+		if uv <= (core.I48_MAX as u64) then return core.val_from_i48(uv as i64) end
+		return bi.bi_to_val(bi.bi_from_u64_signed(vm, uv, 1))
 	end
 	return core.VAL_NONE
 end
@@ -2417,6 +2548,25 @@ function _load_frozen_os(vm: *core.VmState, name: *core.PyStr): u64
 		return _exec_py_mod(vm, name, "import os, sys\nclass PackageNotFoundError(Exception): pass\nclass Distribution:\n    def __init__(self, path):\n        self._path = path; self.metadata = {}\n        mp = os.path.join(path, 'METADATA')\n        if os.path.isfile(mp):\n            for ln in open(mp, 'r').read().splitlines():\n                if not ln: break\n                if ':' in ln:\n                    k, v = ln.split(':', 1)\n                    if k not in self.metadata: self.metadata[k] = v.strip()\n    @property\n    def version(self): return self.metadata.get('Version', '0.0.0')\n    @property\n    def name(self): return self.metadata.get('Name', '')\ndef distributions():\n    res = []\n    for p in sys.path:\n        if p and os.path.isdir(p):\n            for e in os.listdir(p):\n                if e.endswith('.dist-info'): res.append(Distribution(os.path.join(p, e)))\n    return res\ndef distribution(name):\n    norm = name.lower().replace('-', '_')\n    for d in distributions():\n        if d.name.lower().replace('-', '_') == norm: return d\n    raise PackageNotFoundError(name)\ndef metadata(name): return distribution(name).metadata\ndef version(name): return distribution(name).version\n" as *const u8)
 	elseif core.str_eq_bytes(name, "site" as *const u8, 4) then
 		return _exec_py_mod(vm, name, "import os, sys\ndef addsitedir(sitedir):\n    if sitedir not in sys.path: sys.path.append(sitedir)\n    if os.path.isdir(sitedir):\n        for fn in sorted(os.listdir(sitedir)):\n            if fn.endswith('.pth'):\n                for ln in open(os.path.join(sitedir, fn), 'r').read().splitlines():\n                    ln = ln.strip()\n                    if not ln or ln.startswith('#'): continue\n                    if ln.startswith('import '): exec(ln)\n                    else:\n                        p = ln if os.path.isabs(ln) else os.path.join(sitedir, ln)\n                        if p not in sys.path: sys.path.append(p)\ndef getsitepackages(): return [p for p in sys.path if 'site-packages' in p]\n" as *const u8)
+	elseif core.str_eq_bytes(name, "ctypes" as *const u8, 6) then
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		core.dict_set_str(vm, vm.modules, name, core.val_from_obj(m as *core.GcHdr))
+		_reg_fn(vm, m.dict, "_dlopen" as *const u8, STD_DLOPEN)
+		_reg_fn(vm, m.dict, "_dlsym" as *const u8, STD_DLSYM)
+		_reg_fn(vm, m.dict, "_dlclose" as *const u8, STD_DLCLOSE)
+		_reg_fn(vm, m.dict, "_ffi_call" as *const u8, STD_FFI_CALL)
+		_reg_fn(vm, m.dict, "string_at" as *const u8, STD_CSTR_AT)
+		_reg_fn(vm, m.dict, "_buf_addr" as *const u8, STD_BUF_ADDR)
+		_reg_fn(vm, m.dict, "_read_u64" as *const u8, STD_MEM_READ_U64)
+		local py = "import struct as _st\nclass _CData:\n    _size = 8; _rk = 0; _fp = False\n    def __init__(self, v=0): self._buf = bytearray(8); self.value = v\n    @property\n    def value(self):\n        if self._fp: return _st.unpack('<d', bytes(self._buf))[0]\n        return _st.unpack('<q', bytes(self._buf))[0]\n    @value.setter\n    def value(self, v):\n        b = _st.pack('<d', float(v)) if self._fp else _st.pack('<q', int(v) if v is not None else 0)\n        for i in range(8): self._buf[i] = b[i]\nclass c_int(_CData): _size = 4; _rk = 3\nclass c_uint(_CData): _size = 4; _rk = 2\nclass c_long(_CData): _size = 8; _rk = 0\nclass c_ulong(_CData): _size = 8; _rk = 2\nclass c_int64(_CData): _size = 8; _rk = 0\nclass c_uint64(_CData): _size = 8; _rk = 2\nclass c_size_t(_CData): _size = 8; _rk = 2\nclass c_ssize_t(_CData): _size = 8; _rk = 0\nclass c_void_p(_CData): _size = 8; _rk = 2\nclass c_bool(_CData): _size = 1; _rk = 3\nclass c_double(_CData): _size = 8; _rk = 1; _fp = True\nclass c_float(_CData): _size = 4; _rk = 1; _fp = True\nclass c_char_p(_CData):\n    _size = 8; _rk = 4\n    def __init__(self, v=None): self._raw = (v + b'\\x00') if isinstance(v, (bytes, bytearray)) else None; self.value = v\n    @property\n    def value(self): return self._v\n    @value.setter\n    def value(self, v): self._v = v; self._raw = (v + b'\\x00') if isinstance(v, (bytes, bytearray)) else None\nclass _ByRef:\n    def __init__(self, obj): self._obj = obj\ndef byref(obj): return _ByRef(obj)\ndef sizeof(x): return x._size if hasattr(x, '_size') else len(x)\nclass _StringBuf:\n    def __init__(self, init, size=None):\n        if isinstance(init, int): self._buf = bytearray(init)\n        else:\n            b = init if isinstance(init, (bytes, bytearray)) else init.encode('utf-8')\n            n = size if size is not None else len(b) + 1\n            self._buf = bytearray(n)\n            for i in range(min(len(b), n)): self._buf[i] = b[i]\n    @property\n    def raw(self): return bytes(self._buf)\n    @property\n    def value(self):\n        b = bytes(self._buf); z = b.find(b'\\x00')\n        return b if z < 0 else b[:z]\n    def __len__(self): return len(self._buf)\ndef create_string_buffer(init, size=None): return _StringBuf(init, size)\nclass _FuncPtr:\n    def __init__(self, addr, name=''): self._addr = addr; self.__name__ = name; self.argtypes = None; self.restype = c_int\n    def __call__(self, *args):\n        gp = []; fp = []; keep = []\n        for i, a in enumerate(args):\n            at = self.argtypes[i] if (self.argtypes and i < len(self.argtypes)) else None\n            if isinstance(a, _ByRef): keep.append(a._obj._buf); gp.append(_buf_addr(a._obj._buf))\n            elif isinstance(a, _StringBuf): keep.append(a._buf); gp.append(_buf_addr(a._buf))\n            elif isinstance(a, c_char_p):\n                if a._raw is None: gp.append(0)\n                else: keep.append(a._raw); gp.append(_buf_addr(a._raw))\n            elif isinstance(a, _CData):\n                if a._fp: fp.append(float(a.value))\n                else: gp.append(int(a.value))\n            elif isinstance(a, (bytes, bytearray)):\n                nb = bytes(a) + b'\\x00'; keep.append(nb); gp.append(_buf_addr(nb))\n            elif a is None: gp.append(0)\n            elif (at is c_double or at is c_float) or (at is None and isinstance(a, float)): fp.append(float(a))\n            else: gp.append(int(a))\n        rt = self.restype\n        if rt is None: _ffi_call(self._addr, gp, fp, 0); return None\n        if rt is c_char_p:\n            p = _ffi_call(self._addr, gp, fp, 2)\n            return None if p == 0 else string_at(p)\n        rk = rt._rk if hasattr(rt, '_rk') else 0\n        r = _ffi_call(self._addr, gp, fp, rk)\n        if rt is c_bool: return bool(r)\n        return r\nclass CDLL:\n    def __init__(self, name, mode=2): self._name = name; self._handle = _dlopen(name, mode)\n    def __getattr__(self, name): f = _FuncPtr(_dlsym(self._handle, name), name); setattr(self, name, f); return f\nclass _LibraryLoader:\n    def LoadLibrary(self, name): return CDLL(name)\n    def __getattr__(self, name): return CDLL(name)\ncdll = _LibraryLoader()\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
 	end
 	return core.VAL_UNBOUND
 end

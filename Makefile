@@ -31,6 +31,7 @@ CHAI_HYDRO_ASM := \
 	chai/cbc.asm \
 	chai/vm.asm \
 	chai/stdlib.asm \
+	chai/cpyapi.asm \
 	chai/jit_a64.asm \
 	chai/jit_x64.asm
 
@@ -69,6 +70,9 @@ chai/vm.asm: src/vm.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai/jit_rt.
 chai/stdlib.asm: src/stdlib.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai/comp.asm chai/cbc.asm chai/vm.asm
 	$(HYDRO) compile -t portable $< -o $@
 
+chai/cpyapi.asm: src/cpyapi.hydro chai/core.asm chai/bigint.asm chai/rt.asm
+	$(HYDRO) compile -t portable $< -o $@
+
 chai/jit_a64.asm: src/jit_a64.hydro chai/core.asm chai/comp.asm chai/jit_rt.asm
 	$(HYDRO) compile -t portable $< -o $@
 
@@ -78,8 +82,8 @@ chai/jit_x64.asm: src/jit_x64.hydro chai/core.asm chai/comp.asm chai/jit_rt.asm
 tests/m0_core_test.asm: tests/m0_core_test.hydro chai/core.asm chai/rt.asm
 	$(HYDRO) compile -t portable $< -o $@
 
-# Standalone cross-OS CLI binaries
-cli: $(BUILD_DIR)/chai_a64 $(BUILD_DIR)/chai_x64
+# Standalone cross-OS CLI binaries (static zero-libc + dynamic ctypes/abi3)
+cli: $(BUILD_DIR)/chai_a64 $(BUILD_DIR)/chai_x64 $(BUILD_DIR)/chai_dyn_a64 $(BUILD_DIR)/chai_dyn_x64
 
 $(BUILD_DIR)/chai_a64: cli/chai.asm $(CHAI_DEPS) | $(BUILD_DIR)
 	$(SAPPHIRE) build --target aapcs64 -o $@ cli/chai.asm
@@ -87,6 +91,14 @@ $(BUILD_DIR)/chai_a64: cli/chai.asm $(CHAI_DEPS) | $(BUILD_DIR)
 
 $(BUILD_DIR)/chai_x64: cli/chai.asm $(CHAI_DEPS) | $(BUILD_DIR)
 	$(SAPPHIRE) build --target sysv_x64 -o $@ cli/chai.asm
+	@chmod +x $@
+
+$(BUILD_DIR)/chai_dyn_a64: cli/chai_dyn.asm $(CHAI_DEPS) | $(BUILD_DIR)
+	$(SAPPHIRE) build --target aapcs64 -o $@ cli/chai_dyn.asm
+	@chmod +x $@
+
+$(BUILD_DIR)/chai_dyn_x64: cli/chai_dyn.asm $(CHAI_DEPS) | $(BUILD_DIR)
+	$(SAPPHIRE) build --target sysv_x64 -o $@ cli/chai_dyn.asm
 	@chmod +x $@
 
 $(BUILD_DIR)/smoke_test_a64: tests/smoke_test.asm $(CHAI_DEPS) tests/m0_core_test.asm | $(BUILD_DIR)
@@ -109,8 +121,11 @@ test-conformance-a64: $(BUILD_DIR)/chai_a64
 test-conformance-x64: $(BUILD_DIR)/chai_x64
 	python3 tests/run_conformance.py --bin ./$(BUILD_DIR)/chai_x64 --qemu $(QEMU_X64)
 
+test-dyn-a64: $(BUILD_DIR)/chai_dyn_a64
+	python3 tests/test_dyn_abi3.py ./$(BUILD_DIR)/chai_dyn_a64
+
 ifeq ($(HOST_ABI),aapcs64)
-test: test-m0-a64 test-m0-x64 test-conformance-a64 test-conformance-x64
+test: test-m0-a64 test-m0-x64 test-conformance-a64 test-conformance-x64 test-dyn-a64
 else
 test: test-m0-x64 test-conformance-x64
 endif

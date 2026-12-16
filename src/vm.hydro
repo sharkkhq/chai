@@ -5088,6 +5088,11 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		if argc == 2 then dv = args[1] end
 		if not core.dict_set(vm, d, args[0], dv) then return core.VAL_EXC end
 		return dv
+	elseif id == core.NAT_CPY_CFUNC then
+		if vm.cpy_load_fn == 0 then return core.vm_raise(vm, core.EXC_RUNTIME, "C-API runtime not enabled" as *const u8, line) end
+		local ca: core.CpyCallArgs
+		ca.self_val = nat.self_val; ca.args = args; ca.argc = argc; ca.line = line
+		return rt.call3(vm.cpy_load_fn, vm as u64, 1, (&ca) as u64)
 	end
 	return core.VAL_NONE
 end
@@ -5351,7 +5356,7 @@ end
 
 function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: u32, line: u32): u64
 	local id = nat.native_id
-	if id >= NAT_EXEC and id <= NAT_MV_TOLIST or id == NAT_CONTAINS or id == NAT_DICT_SETDEF then
+	if id >= NAT_EXEC and id <= NAT_MV_TOLIST or id == NAT_CONTAINS or id == NAT_DICT_SETDEF or id == core.NAT_CPY_CFUNC then
 		return _call_native_ext(vm, nat, args, argc, line)
 	end
 	if id >= NAT_STR_SPLITLINES and id <= NAT_STR_EXPANDTABS then
@@ -8710,6 +8715,15 @@ function _import_single(vm: *core.VmState, mod_name: *core.PyStr, line: u32): u6
 	// 3. Try filesystem search along sys.path
 	local fv = _try_load_file_module(vm, mod_name, line)
 	if fv ~= core.VAL_UNBOUND then return fv end
+	// 3b. Try native CPython abi3 / .so extension hook (when running under chai_dyn)
+	if vm.cpy_load_fn ~= 0 then
+		local cv = rt.call3(vm.cpy_load_fn, vm as u64, 0, mod_name as u64)
+		if cv == core.VAL_EXC then return core.VAL_EXC end
+		if cv ~= core.VAL_UNBOUND then
+			core.dict_set_str(vm, vm.modules, mod_name, cv)
+			return cv
+		end
+	end
 	// 4. ModuleNotFoundError
 	local sb: StrBuf
 	_sb_init(&sb, vm)
