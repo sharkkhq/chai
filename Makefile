@@ -30,9 +30,10 @@ CHAI_HYDRO_ASM := \
 	chai/comp.asm \
 	chai/cbc.asm \
 	chai/vm.asm \
-	chai/stdlib.asm
+	chai/stdlib.asm \
+	chai/jit_a64.asm
 
-CHAI_DEPS := chai/lib.asm chai/rt.asm $(CHAI_HYDRO_ASM)
+CHAI_DEPS := chai/lib.asm chai/rt.asm chai/jit_rt.asm $(CHAI_HYDRO_ASM)
 
 .PHONY: all hydro cli check test test-m0-a64 test-m0-x64 test-conformance-a64 test-conformance-x64 bench exe clean
 
@@ -61,10 +62,13 @@ chai/comp.asm: src/comp.hydro chai/core.asm chai/bigint.asm chai/parser.asm
 chai/cbc.asm: src/cbc.hydro chai/core.asm chai/bigint.asm chai/comp.asm
 	$(HYDRO) compile -t portable $< -o $@
 
-chai/vm.asm: src/vm.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai/lexer.asm chai/comp.asm
+chai/vm.asm: src/vm.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai/jit_rt.asm chai/lexer.asm chai/comp.asm
 	$(HYDRO) compile -t portable $< -o $@
 
 chai/stdlib.asm: src/stdlib.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai/comp.asm chai/cbc.asm chai/vm.asm
+	$(HYDRO) compile -t portable $< -o $@
+
+chai/jit_a64.asm: src/jit_a64.hydro chai/core.asm chai/comp.asm chai/jit_rt.asm
 	$(HYDRO) compile -t portable $< -o $@
 
 tests/m0_core_test.asm: tests/m0_core_test.hydro chai/core.asm chai/rt.asm
@@ -119,6 +123,7 @@ exe: $(CHAI_DEPS) tests/exe_smoke.asm | $(BUILD_DIR)
 # Static multi-ABI Sapphire contract proofs
 check: hydro
 	$(SAPPHIRE) check --check-unemitted --failures-only --target sysv_x64,win64_x64,darwin_x64,aapcs64,win64_a64,darwin_a64 --contracts chai/rt.asm
+	$(SAPPHIRE) check --check-unemitted --failures-only --target sysv_x64,win64_x64,darwin_x64,aapcs64,win64_a64,darwin_a64 --contracts chai/jit_rt.asm
 	$(SAPPHIRE) check --emit exe --prune --failures-only --target sysv_x64,aapcs64,darwin_a64 --contracts tests/exe_smoke.asm
 	$(SAPPHIRE) check --failures-only --target sysv_x64,aapcs64,darwin_a64 --contracts cli/chai.asm
 

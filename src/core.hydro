@@ -356,7 +356,7 @@ export struct PyCode
 	varname_len:  u32
 	cell_map_len: u32
 	hot_count:    u32
-	pad0:         u32
+	deopt_count:  u32
 	jit_code:     u64
 end
 
@@ -476,6 +476,21 @@ export struct StdCallArgs
 	args: *u64
 	argc: u32
 	line: u32
+end
+
+export struct JitHelpers
+	load_global:  u64
+	store_global: u64
+	get_iter:     u64
+	for_iter:     u64
+	binop:        u64
+	cmp:          u64
+	get_attr:     u64
+	set_attr:     u64
+	get_subscr:   u64
+	set_subscr:   u64
+	call_gen:     u64
+	list_append:  u64
 end
 
 export struct ShapeDesc
@@ -600,10 +615,15 @@ export struct VmState
 	mono_ns_fn:      u64
 	random_fn:       u64
 	read_file_fn:    u64
+	jit_alloc_fn:    u64
 	jit_write_fn:    u64
 	jit_seal_fn:     u64
+	jit_free_fn:     u64
 	jit_slab_ptr:    u64
 	jit_slab_bytes:  u64
+	jit_slab_used:   u64
+	jit_compile_fn:  u64
+	jit_helpers:     *JitHelpers
 end
 
 const assert(sizeof(BlockHeader) == 16)
@@ -3819,6 +3839,12 @@ export function core_destroy(vm: *VmState)
 	if (vm as u64) == 0 then
 		return
 	end
+	if vm.jit_slab_ptr ~= 0 and vm.jit_free_fn ~= 0 then
+		local _ = rt.call2(vm.jit_free_fn, vm.jit_slab_ptr, vm.jit_slab_bytes)
+		vm.jit_slab_ptr = 0
+		vm.jit_slab_bytes = 0
+		vm.jit_slab_used = 0
+	end
 	local seg = vm.segments
 	while (seg as u64) ~= 0 do
 		local nxt = seg.next
@@ -3896,6 +3922,48 @@ end
 
 export function core_set_read_file_hook(vm: *VmState, read_file_fn: u64)
 	vm.read_file_fn = read_file_fn
+end
+
+export function core_set_jit_hooks(vm: *VmState, alloc_fn: u64, write_fn: u64, seal_fn: u64, free_fn: u64)
+	vm.jit_alloc_fn = alloc_fn
+	vm.jit_write_fn = write_fn
+	vm.jit_seal_fn = seal_fn
+	vm.jit_free_fn = free_fn
+end
+
+export function core_set_jit_compiler(vm: *VmState, compile_fn: u64)
+	vm.jit_compile_fn = compile_fn
+end
+
+export function core_set_jit_helper(vm: *VmState, slot: u32, fn_ptr: u64)
+	if (vm.jit_helpers as u64) == 0 then
+		vm.jit_helpers = raw_alloc_zero(vm, sizeof(JitHelpers) as u64) as *JitHelpers
+		if (vm.jit_helpers as u64) == 0 then return end
+	end
+	local h = vm.jit_helpers
+	if slot == 0 then h.load_global = fn_ptr
+	elseif slot == 1 then h.store_global = fn_ptr
+	elseif slot == 2 then h.get_iter = fn_ptr
+	elseif slot == 3 then h.for_iter = fn_ptr
+	elseif slot == 4 then h.binop = fn_ptr
+	elseif slot == 5 then h.cmp = fn_ptr
+	elseif slot == 6 then h.get_attr = fn_ptr
+	elseif slot == 7 then h.set_attr = fn_ptr
+	elseif slot == 8 then h.get_subscr = fn_ptr
+	elseif slot == 9 then h.set_subscr = fn_ptr
+	elseif slot == 10 then h.call_gen = fn_ptr
+	elseif slot == 11 then h.list_append = fn_ptr end
+end
+
+export function core_jit_invalidate_all(vm: *VmState)
+	local cur = vm.gc_objects
+	while (cur as u64) ~= 0 do
+		if cur.kind == GC_CODE then
+			local co = cur as *PyCode
+			if co.jit_code > 1 then co.jit_code = 0 end
+		end
+		cur = cur.next
+	end
 end
 
 export function core_set_hash_seed(vm: *VmState, k0: u64, k1: u64)

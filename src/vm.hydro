@@ -8,6 +8,7 @@ module_version 1, 0, 0
 import "chai/core.asm" as core
 import "chai/bigint.asm" as bi
 import "chai/rt.asm" as rt
+import "chai/jit_rt.asm" as jrt
 import "chai/lexer.asm" as lex
 import "chai/comp.asm" as comp
 import "std/mem.asm" as mem
@@ -6337,6 +6338,25 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 		local co_cur = fr.code
 		local imm = co_cur.imm
 		local pc = fr.pc
+		if pc == 0 and vm.jit_compile_fn ~= 0 and vm.fuel_limit == 0 and (fr.gen as u64) == 0 and (fr.locals as u64) == 0 and co_cur.jit_code ~= 1 then
+			local jst, jrv = _vm_try_jit(vm, fr, 0)
+			if jst == 0 then
+				while fr.exc_depth > 0 do core.core_exc_pop(vm); fr.exc_depth -= 1 end
+				if (fr.cells as u64) ~= 0 then core.raw_free(vm, fr.cells as *u8); fr.cells = 0 as **core.PyCell; fr.ncells = 0 end
+				local rreg = fr.ret_reg as u32
+				vm.stack_top = fr.base
+				vm.frame_top -= 1
+				if vm.frame_top == stop_depth then ret_val = jrv; break end
+				local pfr = &vm.frames[(vm.frame_top - 1) as u64]
+				vm.stack[(pfr.base + rreg) as u64] = jrv
+				continue
+			elseif jst == -1 then
+				if not _unwind_exception(vm, stop_depth) then return core.VAL_EXC, vm.status end
+				continue
+			elseif jst > 0 then
+				pc = fr.pc
+			end
+		end
 		if pc >= imm.code_len then
 			// Implicit return None
 			while fr.exc_depth > 0 do core.core_exc_pop(vm); fr.exc_depth -= 1 end
@@ -6582,7 +6602,24 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 		elseif op == comp.OP_CMP_IS_NOT then
 			vm.stack[(base + a) as u64] = core.val_from_bool(vm.stack[(base + b) as u64] ~= vm.stack[(base + c) as u64])
 		elseif op == comp.OP_JMP then
-			fr.pc = ((fr.pc as i32) + sj) as u32
+			local tgt_pc = ((fr.pc as i32) + sj) as u32
+			fr.pc = tgt_pc
+			if sj < 0 and vm.jit_compile_fn ~= 0 and vm.fuel_limit == 0 and (fr.gen as u64) == 0 and (fr.locals as u64) == 0 and co_cur.jit_code ~= 1 then
+				local jst, jrv = _vm_try_jit(vm, fr, tgt_pc)
+				if jst == 0 then
+					while fr.exc_depth > 0 do core.core_exc_pop(vm); fr.exc_depth -= 1 end
+					if (fr.cells as u64) ~= 0 then core.raw_free(vm, fr.cells as *u8); fr.cells = 0 as **core.PyCell; fr.ncells = 0 end
+					local rreg = fr.ret_reg as u32
+					vm.stack_top = fr.base
+					vm.frame_top -= 1
+					if vm.frame_top == stop_depth then ret_val = jrv; break end
+					local pfr = &vm.frames[(vm.frame_top - 1) as u64]
+					vm.stack[(pfr.base + rreg) as u64] = jrv
+					continue
+				elseif jst == -1 then
+					exc_hit = true
+				end
+			end
 		elseif op == comp.OP_JMP_FALSE then
 			local tr, ok = _val_truthy_vm(vm, vm.stack[(base + a) as u64], line)
 			if not ok then exc_hit = true
@@ -6713,56 +6750,8 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			local r = _do_get_subscr(vm, vm.stack[(base + b) as u64], vm.stack[(base + c) as u64], line)
 			if r == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = r end
 		elseif op == comp.OP_SET_SUBSCR then
-			local obj = vm.stack[(base + a) as u64]
-			local idx = vm.stack[(base + b) as u64]
-			local val = vm.stack[(base + c) as u64]
-			if core.val_obj_kind(obj) == core.GC_LIST then
-				local lst = core.val_as_gc(obj) as *core.PyList
-				if not core.val_is_int_or_bool(idx) then
-					core.vm_raise(vm, core.EXC_TYPE, "list indices must be integers" as *const u8, line); exc_hit = true
-				else
-					local ii = core.val_as_i64(idx)
-					if ii < 0 then ii += lst.len as i64 end
-					if ii < 0 or ii >= (lst.len as i64) then
-						core.vm_raise(vm, core.EXC_INDEX, "list assignment index out of range" as *const u8, line); exc_hit = true
-					else
-						lst.items[ii as u64] = val
-					end
-				end
-			elseif core.val_obj_kind(obj) == core.GC_BYTEARRAY then
-				local ba = core.val_as_gc(obj) as *core.PyBytes
-				if not core.val_is_int_or_bool(idx) or not core.val_is_int_or_bool(val) then
-					core.vm_raise(vm, core.EXC_TYPE, "bytearray index and value must be integers" as *const u8, line); exc_hit = true
-				else
-					local ii = core.val_as_i64(idx)
-					local bv = core.val_as_i64(val)
-					if ii < 0 then ii += ba.len as i64 end
-					if ii < 0 or ii >= (ba.len as i64) then
-						core.vm_raise(vm, core.EXC_INDEX, "bytearray index out of range" as *const u8, line); exc_hit = true
-					elseif bv < 0 or bv > 255 then
-						core.vm_raise(vm, core.EXC_VALUE, "byte must be in range(0, 256)" as *const u8, line); exc_hit = true
-					else
-						ba.data[ii as u64] = bv as u8
-					end
-				end
-			elseif core.val_obj_kind(obj) == core.GC_DICT then
-				local d = core.val_as_gc(obj) as *core.PyDict
-				local hk, hok = core.val_hash(vm, idx)
-				if not hok then
-					core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line); exc_hit = true
-				elseif not core.dict_set_hashed(vm, d, idx, val, hk) then
-					exc_hit = true
-				end
-			elseif core.val_obj_kind(obj) == core.GC_INSTANCE then
-				local inst = core.val_as_gc(obj) as *core.PyInstance
-				local sf, ok = _lookup_dunder(vm, inst.cls, "__setitem__" as *const u8, 11)
-				if ok then
-					if _vm_call_sync_3(vm, sf, obj, idx, val, line) == core.VAL_EXC then exc_hit = true end
-				else
-					core.vm_raise(vm, core.EXC_TYPE, "object does not support item assignment" as *const u8, line); exc_hit = true
-				end
-			else
-				core.vm_raise(vm, core.EXC_TYPE, "object does not support item assignment" as *const u8, line); exc_hit = true
+			if not _do_set_subscr(vm, vm.stack[(base + a) as u64], vm.stack[(base + b) as u64], vm.stack[(base + c) as u64], line) then
+				exc_hit = true
 			end
 		elseif op == comp.OP_DEL_SUBSCR then
 			local obj = vm.stack[(base + a) as u64]
@@ -7936,6 +7925,172 @@ export function vm_run_module(vm: *core.VmState, mod_ptr: *const u8, mod_len: u6
 	local mv = _import_single(vm, mname, 0)
 	if mv == core.VAL_EXC then return vm.status end
 	return core.STATUS_OK
+end
+
+// ---- Tier-1 JIT Helper Callbacks & Entry/OSR Trigger ----
+
+export function vm_jit_load_global(vm: *core.VmState, globals_d: *core.PyDict, name: *core.PyStr): u64
+	local v, ok = core.dict_get_str(vm, globals_d, name)
+	if ok then return v end
+	local bv, bok = core.dict_get_str(vm, vm.builtins, name)
+	if bok then return bv end
+	return core.vm_raise_str(vm, core.EXC_NAME, name, 0)
+end
+
+export function vm_jit_store_global(vm: *core.VmState, globals_d: *core.PyDict, name: *core.PyStr, val: u64): u64
+	if core.dict_set_str(vm, globals_d, name, val) then return 0 end
+	return 1
+end
+
+export function vm_jit_get_iter(vm: *core.VmState, target: u64): u64
+	return _make_iter(vm, target, 0)
+end
+
+export function vm_jit_for_iter(vm: *core.VmState, it: u64): u64
+	return _iter_next(vm, it, 0)
+end
+
+export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u64
+	if op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_INV then
+		if op == comp.OP_UNARY_NEG then
+			if core.val_is_int_or_bool(lhs) then
+				local v = core.val_as_i64(lhs)
+				if v == core.I48_MIN then return bi.bi_to_val(bi.bi_from_u64_signed(vm, 140737488355328, 1)) end
+				return core.val_from_i48(0 - v)
+			elseif core.val_is_bigint(lhs) then
+				local b = core.val_as_bigint(lhs)
+				return bi.bi_to_val(bi.bi_copy(vm, b, 0 - b.sign))
+			elseif core.val_is_float(lhs) then
+				return core.val_from_f64_bits(lhs ^ 0x8000000000000000)
+			elseif core.val_obj_kind(lhs) == core.GC_INSTANCE then
+				local f, ok = _lookup_dunder(vm, (core.val_as_gc(lhs) as *core.PyInstance).cls, "__neg__" as *const u8, 7)
+				if ok then return _vm_call_sync_1(vm, f, lhs, 0) end
+			end
+			return core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary -" as *const u8, 0)
+		elseif op == comp.OP_UNARY_POS then
+			if core.val_is_int_or_bool(lhs) then return core.val_from_i48(core.val_as_i64(lhs)) end
+			if core.val_is_bigint(lhs) or core.val_is_float(lhs) then return lhs end
+			return core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary +" as *const u8, 0)
+		else
+			if core.val_is_int_or_bool(lhs) then return core.val_from_i48(~core.val_as_i64(lhs)) end
+			if core.val_is_bigint(lhs) then
+				local b = core.val_as_bigint(lhs)
+				local one = bi.bi_from_i64(vm, 1)
+				local neg = bi.bi_copy(vm, b, 0 - b.sign)
+				return bi.bi_to_val(bi.bi_sub_raw(vm, neg, one))
+			end
+			return core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary ~" as *const u8, 0)
+		end
+	elseif op == comp.OP_UNARY_NOT then
+		local tr, ok = _val_truthy_vm(vm, lhs, 0)
+		if not ok then return core.VAL_EXC end
+		return core.val_from_bool(not tr)
+	elseif op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR then
+		local bop = (op - comp.OP_INPLACE_ADD) + comp.OP_ADD
+		return _do_binop(vm, bop, lhs, rhs, 0)
+	end
+	return _do_binop(vm, op, lhs, rhs, 0)
+end
+
+export function vm_jit_cmp(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u64
+	if op == comp.OP_CMP_IN or op == comp.OP_CMP_NOT_IN then
+		local f, ok = _val_contains(vm, lhs, rhs, 0)
+		if not ok then return core.VAL_EXC end
+		if op == comp.OP_CMP_NOT_IN then f = not f end
+		return core.val_from_bool(f)
+	end
+	return _val_cmp_rich(vm, lhs, rhs, op, 0)
+end
+
+function _do_set_subscr(vm: *core.VmState, obj: u64, idx: u64, val: u64, line: u32): bool
+	if core.val_obj_kind(obj) == core.GC_LIST then
+		local lst = core.val_as_gc(obj) as *core.PyList
+		if not core.val_is_int_or_bool(idx) then
+			core.vm_raise(vm, core.EXC_TYPE, "list indices must be integers" as *const u8, line); return false
+		end
+		local ii = core.val_as_i64(idx)
+		if ii < 0 then ii += lst.len as i64 end
+		if ii < 0 or ii >= (lst.len as i64) then
+			core.vm_raise(vm, core.EXC_INDEX, "list assignment index out of range" as *const u8, line); return false
+		end
+		lst.items[ii as u64] = val
+		return true
+	elseif core.val_obj_kind(obj) == core.GC_BYTEARRAY then
+		local ba = core.val_as_gc(obj) as *core.PyBytes
+		if not core.val_is_int_or_bool(idx) or not core.val_is_int_or_bool(val) then
+			core.vm_raise(vm, core.EXC_TYPE, "bytearray index and value must be integers" as *const u8, line); return false
+		end
+		local ii = core.val_as_i64(idx)
+		local bv = core.val_as_i64(val)
+		if ii < 0 then ii += ba.len as i64 end
+		if ii < 0 or ii >= (ba.len as i64) then
+			core.vm_raise(vm, core.EXC_INDEX, "bytearray index out of range" as *const u8, line); return false
+		end
+		if bv < 0 or bv > 255 then
+			core.vm_raise(vm, core.EXC_VALUE, "byte must be in range(0, 256)" as *const u8, line); return false
+		end
+		ba.data[ii as u64] = bv as u8
+		return true
+	elseif core.val_obj_kind(obj) == core.GC_DICT then
+		local d = core.val_as_gc(obj) as *core.PyDict
+		local hk, hok = core.val_hash(vm, idx)
+		if not hok then core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line); return false end
+		return core.dict_set_hashed(vm, d, idx, val, hk)
+	elseif core.val_obj_kind(obj) == core.GC_INSTANCE then
+		local inst = core.val_as_gc(obj) as *core.PyInstance
+		local sf, ok = _lookup_dunder(vm, inst.cls, "__setitem__" as *const u8, 11)
+		if ok then return _vm_call_sync_3(vm, sf, obj, idx, val, line) ~= core.VAL_EXC end
+	end
+	core.vm_raise(vm, core.EXC_TYPE, "object does not support item assignment" as *const u8, line)
+	return false
+end
+
+export function vm_jit_get_attr(vm: *core.VmState, obj: u64, attr_v: u64): u64
+	return _do_get_attr(vm, obj, core.val_as_str(attr_v), 0)
+end
+
+export function vm_jit_set_attr(vm: *core.VmState, obj: u64, attr_v: u64, val: u64): u64
+	if _do_set_attr(vm, obj, core.val_as_str(attr_v), val, 0) then return 0 end
+	return 1
+end
+
+export function vm_jit_get_subscr(vm: *core.VmState, obj: u64, idx: u64): u64
+	return _do_get_subscr(vm, obj, idx, 0)
+end
+
+export function vm_jit_set_subscr(vm: *core.VmState, obj: u64, idx: u64, val: u64): u64
+	if _do_set_subscr(vm, obj, idx, val, 0) then return 0 end
+	return 1
+end
+
+export function vm_jit_call_gen(vm: *core.VmState, callee: u64, args_ptr: *u64, argc: u32): u64
+	local cs: CallSpec
+	cs.pos_args = args_ptr; cs.pos_argc = argc
+	cs.kw_names = 0 as *u64; cs.kw_vals = 0 as *u64; cs.kw_dict = 0 as *core.PyDict; cs.kw_cnt = 0
+	cs.ret_reg = 0; cs.line = 0
+	return _vm_call_sync(vm, callee, &cs)
+end
+
+export function vm_jit_list_append(vm: *core.VmState, lst_val: u64, item: u64): u64
+	if core.list_push(vm, core.val_as_gc(lst_val) as *core.PyList, item) then return 0 end
+	return 1
+end
+
+function _vm_try_jit(vm: *core.VmState, fr: *core.CallFrame, entry_pc: u32): (i64, u64)
+	local co = fr.code
+	co.hot_count += 1
+	if co.jit_code == 0 then
+		if co.hot_count < 16 then return -2, 0 end
+		local _ = rt.call2(vm.jit_compile_fn, vm as u64, co as u64)
+	end
+	if co.jit_code <= 1 then return -2, 0 end
+	local jst, jrv = jrt.jit_invoke(co.jit_code, vm as *u8, &vm.stack[fr.base as u64], co.consts, entry_pc as u64)
+	if jst > 0 then
+		fr.pc = (jst - 1) as u32
+		co.deopt_count += 1
+		if co.deopt_count >= 3 then co.jit_code = 1 end
+	end
+	return jst, jrv
 end
 
 export function vm_eval(vm: *core.VmState, src: *const u8, len: u64, disasm_only: u32): (u64, i32)

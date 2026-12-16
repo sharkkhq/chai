@@ -75,6 +75,34 @@ contract host_read_file
 	stack_net 0
 end
 
+contract host_jit_alloc
+	inputs    abi.arg0
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+
+contract host_jit_write_begin
+	inputs    abi.arg0, abi.arg1
+	outputs   abi.ret0
+	clobbers  abi.volatile, flags
+	stack_net 0
+end
+
+contract host_jit_seal
+	inputs    abi.arg0, abi.arg1
+	outputs   abi.ret0
+	clobbers  abi.volatile, flags
+	stack_net 0
+end
+
+contract host_jit_free
+	inputs    abi.arg0, abi.arg1
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+
 contract _write_fd
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0
@@ -150,6 +178,46 @@ host_mono_ns:
 	do
 		frame save abi.lr, align 16
 			invoke ostime.clock_monotonic_ns
+		end
+		ret
+	end
+
+align 4
+host_jit_alloc:
+	do
+		frame save abi.lr, align 16
+			invoke osvm.jit_alloc
+		end
+		ret
+	end
+
+align 4
+host_jit_write_begin:
+	do
+		let a2 @ abi.arg2
+		frame save abi.lr, align 16
+			a2 = 0
+			invoke osvm.jit_write_begin
+		end
+		ret
+	end
+
+align 4
+host_jit_seal:
+	do
+		let a2 @ abi.arg2
+		frame save abi.lr, align 16
+			a2 = 0
+			invoke osvm.jit_seal
+		end
+		ret
+	end
+
+align 4
+host_jit_free:
+	do
+		frame save abi.lr, align 16
+			invoke osvm.jit_free
 		end
 		ret
 	end
@@ -441,7 +509,7 @@ main:
 	do
 		let argc @ abi.s0, argv @ abi.s1, arg_i @ abi.s2
 		let src_ptr @ abi.s3, src_len @ abi.s4
-		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4
 		let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0
 		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(disasm: u64, fuel: u64, max_mem: u64, from_stdin: u64, file_path: u64, mod_name: u64, heap_ptr: u64, seed0: u64, seed1: u64), align 16
 			argc := a0
@@ -704,6 +772,14 @@ main:
 			addr @a1, host_read_file
 			invoke chai.chai_set_read_file_hook
 
+			// Wire cross-OS W^X JIT slab hooks (osvm.jit_alloc / jit_write_begin / jit_seal / jit_free)
+			addr @a0, cli_vm
+			addr @a1, host_jit_alloc
+			addr @a2, host_jit_write_begin
+			addr @a3, host_jit_seal
+			addr @a4, host_jit_free
+			invoke chai.chai_set_jit_hooks
+
 			// Seed SipHash-1-3 with OS CSPRNG
 			addr_stack @a0, frame.seed0
 			movi @a1, 16
@@ -784,6 +860,7 @@ emit chai.text
 emit osio.text
 emit osfs.text
 emit osvm.text
+emit osvm.text_jit
 emit ostime.text
 emit osrand.text
 

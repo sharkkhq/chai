@@ -1,0 +1,1313 @@
+// src/jit_a64.hydro — AArch64 Tier-1 Method + OSR Native JIT Compiler
+// Emits position-independent AArch64 machine code into vm.jit_slab_ptr (W^X guarded via jit_rt.asm).
+// Zero hardcoded struct offsets: uses Hydro offsetof(T, field) for all runtime struct accesses.
+//
+// Entry ABI (called by jit_rt.jit_invoke):
+//   x0 = vm (*VmState)
+//   x1 = base_ptr (&vm.stack[fr.base])
+//   x2 = consts_ptr (co.consts)
+//   x3 = entry_pc (0 = function start, >0 = OSR loop header PC)
+// Returns:
+//   x0 = 0  -> normal OP_RETURN, x1 = return value
+//   x0 > 0  -> deopt at bytecode PC = (x0 - 1)
+//   x0 = -1 -> exception active on vm.cur_exc / vm.status
+//
+// Pinned callee-saved registers inside JITted code:
+//   x19 = vm (*VmState)
+//   x20 = base_ptr (&vm.stack[base])
+//   x21 = consts_ptr (co.consts)
+//   x22 = TAG_SMALLINT (0xFFFA_0000_0000_0000)
+//   x23 = VAL_FALSE    (0xFFF9_0000_0000_0002)
+//   x24 = TAG_BASE     (0xFFF9_0000_0000_0000 == VAL_NONE)
+//   x25 = globals_ptr  (fr.globals)
+//   x26 = stack_limit  (&vm.stack[vm.stack_cap - nregs - 4])
+//   x27 = rec_depth    (current logical call depth for self-recursion guard)
+//   x28 = jit_helpers  (vm.jit_helpers)
+
+module_version 1, 0, 0
+
+import "chai/core.asm" as core
+import "chai/comp.asm" as comp
+import "chai/jit_rt.asm" as jrt
+import "std/mem.asm" as mem
+
+const JIT_SLAB_BYTES: u64 = 2097152 // 2 MiB bounded W^X code cache slab
+
+// AArch64 condition codes
+const CC_EQ: u32 = 0
+const CC_NE: u32 = 1
+const CC_HS: u32 = 2
+const CC_LO: u32 = 3
+const CC_MI: u32 = 4
+const CC_VS: u32 = 6
+const CC_VC: u32 = 7
+const CC_HI: u32 = 8
+const CC_LS: u32 = 9
+const CC_GE: u32 = 10
+const CC_LT: u32 = 11
+const CC_GT: u32 = 12
+const CC_LE: u32 = 13
+
+// Patch kinds
+const PK_B:    u32 = 1 // unconditional B imm26
+const PK_BCON: u32 = 2 // B.cond imm19
+const PK_CBZ:  u32 = 3 // CBZ/CBNZ/TBZ/TBNZ imm19 or imm14 (we use B.cond/CBZ/CBNZ imm19)
+
+struct Patch
+	word_idx: u32
+	target_pc: u32
+	kind:     u32
+	extra:    u32
+end
+
+struct A64Emit
+	vm:             *core.VmState
+	co:             *core.PyCode
+	buf:            *u32
+	len:            u32
+	cap:            u32
+	pc_off:         *u32 // bytecode pc -> word offset
+	patches:        *Patch
+	patch_len:      u32
+	patch_cap:      u32
+	epilogue_w:     u32
+	exc_ret_w:      u32
+	self_fast_w:    u32
+	can_self_rec:   u32
+	nregs:          u32
+	err:            u32
+end
+
+region text
+
+// ---- Low-Level AArch64 Instruction Encoders ----
+
+function _emit(e: *A64Emit, ins: u32)
+	if e.err ~= 0 then return end
+	if e.len >= e.cap then
+		local nc = e.cap * 2
+		if nc < 256 then nc = 256 end
+		local nb = core.raw_alloc(e.vm, (nc as u64) * 4) as *u32
+		if (nb as u64) == 0 then e.err = 1; return end
+		if e.len > 0 then
+			mem.copy(nb as *u8, e.buf as *const u8, ((e.len as u64) * 4) as usize)
+			core.raw_free(e.vm, e.buf as *u8)
+		end
+		e.buf = nb; e.cap = nc
+	end
+	e.buf[e.len as u64] = ins
+	e.len += 1
+end
+
+function _add_patch(e: *A64Emit, word_idx: u32, target_pc: u32, kind: u32, extra: u32)
+	if e.err ~= 0 then return end
+	if e.patch_len >= e.patch_cap then
+		local nc = e.patch_cap * 2
+		if nc < 64 then nc = 64 end
+		local nb = core.raw_alloc(e.vm, (nc as u64) * (sizeof(Patch) as u64)) as *Patch
+		if (nb as u64) == 0 then e.err = 1; return end
+		if e.patch_len > 0 then
+			mem.copy(nb as *u8, e.patches as *const u8, ((e.patch_len as u64) * (sizeof(Patch) as u64)) as usize)
+			core.raw_free(e.vm, e.patches as *u8)
+		end
+		e.patches = nb; e.patch_cap = nc
+	end
+	local p = &e.patches[e.patch_len as u64]
+	p.word_idx = word_idx; p.target_pc = target_pc; p.kind = kind; p.extra = extra
+	e.patch_len += 1
+end
+
+function _mov_rr(e: *A64Emit, rd: u32, rm: u32)
+	// ORR Xd, XZR, Xm
+	_emit(e, 0xAA0003E0 | ((rm & 31) << 16) | (rd & 31))
+end
+
+function _movz(e: *A64Emit, rd: u32, imm16: u32, hw: u32)
+	_emit(e, 0xD2800000 | ((hw & 3) << 21) | ((imm16 & 0xFFFF) << 5) | (rd & 31))
+end
+
+function _movn(e: *A64Emit, rd: u32, imm16: u32, hw: u32)
+	_emit(e, 0x92800000 | ((hw & 3) << 21) | ((imm16 & 0xFFFF) << 5) | (rd & 31))
+end
+
+function _movk(e: *A64Emit, rd: u32, imm16: u32, hw: u32)
+	_emit(e, 0xF2800000 | ((hw & 3) << 21) | ((imm16 & 0xFFFF) << 5) | (rd & 31))
+end
+
+function _mov_imm64(e: *A64Emit, rd: u32, v: u64)
+	_movz(e, rd, (v & 0xFFFF) as u32, 0)
+	local p1 = ((v >> 16) & 0xFFFF) as u32
+	local p2 = ((v >> 32) & 0xFFFF) as u32
+	local p3 = ((v >> 48) & 0xFFFF) as u32
+	if p1 ~= 0 then _movk(e, rd, p1, 1) end
+	if p2 ~= 0 then _movk(e, rd, p2, 2) end
+	if p3 ~= 0 then _movk(e, rd, p3, 3) end
+end
+
+function _add_imm(e: *A64Emit, rd: u32, rn: u32, imm12: u32)
+	_emit(e, 0x91000000 | ((imm12 & 0xFFF) << 10) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _sub_imm(e: *A64Emit, rd: u32, rn: u32, imm12: u32)
+	_emit(e, 0xD1000000 | ((imm12 & 0xFFF) << 10) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _cmp_imm(e: *A64Emit, rn: u32, imm12: u32)
+	// SUBS XZR, Xn, #imm12
+	_emit(e, 0xF100001F | ((imm12 & 0xFFF) << 10) | ((rn & 31) << 5))
+end
+
+function _cmp_imm32(e: *A64Emit, rn: u32, imm12: u32)
+	_emit(e, 0x7100001F | ((imm12 & 0xFFF) << 10) | ((rn & 31) << 5))
+end
+
+function _cmp_rr(e: *A64Emit, rn: u32, rm: u32)
+	_emit(e, 0xEB00001F | ((rm & 31) << 16) | ((rn & 31) << 5))
+end
+
+function _cmp_rr32(e: *A64Emit, rn: u32, rm: u32)
+	_emit(e, 0x6B00001F | ((rm & 31) << 16) | ((rn & 31) << 5))
+end
+
+function _ldr64(e: *A64Emit, rt: u32, rn: u32, byte_off: u32)
+	_emit(e, 0xF9400000 | (((byte_off >> 3) & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31))
+end
+
+function _str64(e: *A64Emit, rt: u32, rn: u32, byte_off: u32)
+	_emit(e, 0xF9000000 | (((byte_off >> 3) & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31))
+end
+
+function _ldr32(e: *A64Emit, rt: u32, rn: u32, byte_off: u32)
+	_emit(e, 0xB9400000 | (((byte_off >> 2) & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31))
+end
+
+function _str32(e: *A64Emit, rt: u32, rn: u32, byte_off: u32)
+	_emit(e, 0xB9000000 | (((byte_off >> 2) & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31))
+end
+
+function _ldrb(e: *A64Emit, rt: u32, rn: u32, byte_off: u32)
+	_emit(e, 0x39400000 | ((byte_off & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31))
+end
+
+// LDR Xt, [Xn, Xm, LSL #3]
+function _ldr64_idx(e: *A64Emit, rt: u32, rn: u32, rm: u32)
+	_emit(e, 0xF8607800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31))
+end
+
+// STR Xt, [Xn, Xm, LSL #3]
+function _str64_idx(e: *A64Emit, rt: u32, rn: u32, rm: u32)
+	_emit(e, 0xF8207800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31))
+end
+
+function _orr_rr(e: *A64Emit, rd: u32, rn: u32, rm: u32)
+	_emit(e, 0xAA000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _eor_rr(e: *A64Emit, rd: u32, rn: u32, rm: u32)
+	_emit(e, 0xCA000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _and_rr(e: *A64Emit, rd: u32, rn: u32, rm: u32)
+	_emit(e, 0x8A000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _lsl_imm(e: *A64Emit, rd: u32, rn: u32, sh: u32)
+	// UBFM Xd, Xn, #(-sh mod 64), #(63 - sh)
+	local immr = (64 - sh) & 63
+	local imms = 63 - sh
+	_emit(e, 0xD3400000 | (immr << 16) | (imms << 10) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _lsr_imm(e: *A64Emit, rd: u32, rn: u32, sh: u32)
+	_emit(e, 0xD340FC00 | ((sh & 63) << 16) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _asr_imm(e: *A64Emit, rd: u32, rn: u32, sh: u32)
+	_emit(e, 0x9340FC00 | ((sh & 63) << 16) | ((rn & 31) << 5) | (rd & 31))
+end
+
+// SBFX Xd, Xn, #0, #48 (sign-extend 48-bit int to i64)
+function _sbfx48(e: *A64Emit, rd: u32, rn: u32)
+	_emit(e, 0x9340BC00 | ((rn & 31) << 5) | (rd & 31))
+end
+
+// UBFX Xd, Xn, #0, #48 (extract low 48 bits, zero-extended)
+function _ubfx48(e: *A64Emit, rd: u32, rn: u32)
+	_emit(e, 0xD340BC00 | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _adds_rr(e: *A64Emit, rd: u32, rn: u32, rm: u32)
+	_emit(e, 0xAB000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _subs_rr(e: *A64Emit, rd: u32, rn: u32, rm: u32)
+	_emit(e, 0xEB000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _add_rr(e: *A64Emit, rd: u32, rn: u32, rm: u32)
+	_emit(e, 0x8B000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _sub_rr(e: *A64Emit, rd: u32, rn: u32, rm: u32)
+	_emit(e, 0xCB000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _mul_rr(e: *A64Emit, rd: u32, rn: u32, rm: u32)
+	_emit(e, 0x9B007C00 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _smulh_rr(e: *A64Emit, rd: u32, rn: u32, rm: u32)
+	_emit(e, 0x9B407C00 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31))
+end
+
+// MADD Xd, Xn, Xm, Xa -> Xd = Xa + Xn * Xm
+function _madd(e: *A64Emit, rd: u32, rn: u32, rm: u32, ra: u32)
+	_emit(e, 0x9B000000 | ((rm & 31) << 16) | ((ra & 31) << 10) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _sdiv_rr(e: *A64Emit, rd: u32, rn: u32, rm: u32)
+	_emit(e, 0x9AC00C00 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _msub(e: *A64Emit, rd: u32, rn: u32, rm: u32, ra: u32)
+	_emit(e, 0x9B008000 | ((rm & 31) << 16) | ((ra & 31) << 10) | ((rn & 31) << 5) | (rd & 31))
+end
+
+function _cset(e: *A64Emit, rd: u32, cc: u32)
+	// CSINC Xd, XZR, XZR, invert(cc)
+	_emit(e, 0x9A9F07E0 | (((cc ^ 1) & 15) << 12) | (rd & 31))
+end
+
+function _blr(e: *A64Emit, rn: u32)
+	_emit(e, 0xD63F0000 | ((rn & 31) << 5))
+end
+
+// FP instructions (D0, D1)
+function _fmov_d_x(e: *A64Emit, dd: u32, xn: u32)
+	_emit(e, 0x9E670000 | ((xn & 31) << 5) | (dd & 31))
+end
+
+function _fmov_x_d(e: *A64Emit, xd: u32, dn: u32)
+	_emit(e, 0x9E660000 | ((dn & 31) << 5) | (xd & 31))
+end
+
+function _fadd_d(e: *A64Emit, dd: u32, dn: u32, dm: u32)
+	_emit(e, 0x1E602800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31))
+end
+
+function _fsub_d(e: *A64Emit, dd: u32, dn: u32, dm: u32)
+	_emit(e, 0x1E603800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31))
+end
+
+function _fmul_d(e: *A64Emit, dd: u32, dn: u32, dm: u32)
+	_emit(e, 0x1E600800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31))
+end
+
+function _fdiv_d(e: *A64Emit, dd: u32, dn: u32, dm: u32)
+	_emit(e, 0x1E601800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31))
+end
+
+function _fcmp_d(e: *A64Emit, dn: u32, dm: u32)
+	_emit(e, 0x1E602000 | ((dm & 31) << 16) | ((dn & 31) << 5))
+end
+
+function _fcmp_d0(e: *A64Emit, dn: u32)
+	_emit(e, 0x1E602008 | ((dn & 31) << 5))
+end
+
+// Local branch patch helpers (within current opcode emission)
+function _b_placeholder(e: *A64Emit): u32
+	local idx = e.len
+	_emit(e, 0x14000000)
+	return idx
+end
+
+function _bcond_placeholder(e: *A64Emit, cc: u32): u32
+	local idx = e.len
+	_emit(e, 0x54000000 | (cc & 15))
+	return idx
+end
+
+function _cbz_placeholder(e: *A64Emit, rt: u32, is_nz: bool): u32
+	local idx = e.len
+	local base: u32 = 0xB4000000
+	if is_nz then base = 0xB5000000 end
+	_emit(e, base | (rt & 31))
+	return idx
+end
+
+function _patch_b_here(e: *A64Emit, idx: u32)
+	local rel = ((e.len as i32) - (idx as i32)) as u32
+	e.buf[idx as u64] = (e.buf[idx as u64] & 0xFC000000) | (rel & 0x03FFFFFF)
+end
+
+function _patch_b19_here(e: *A64Emit, idx: u32)
+	local rel = ((e.len as i32) - (idx as i32)) as u32
+	e.buf[idx as u64] = (e.buf[idx as u64] & 0xFF00001F) | ((rel & 0x7FFFF) << 5)
+end
+
+// Emit helper call result check: if x0 == VAL_EXC -> jump to exc_ret
+function _emit_check_exc(e: *A64Emit)
+	// VAL_EXC = TAG_BASE | 6 = x24 + 6
+	_add_imm(e, 15, 24, 6)
+	_cmp_rr(e, 0, 15)
+	local j = _bcond_placeholder(e, CC_EQ)
+	_add_patch(e, j, 0xFFFFFFFE, PK_BCON, CC_EQ)
+end
+
+// Emit deopt at bytecode `pc`: x0 = pc + 1, b epilogue
+function _emit_deopt(e: *A64Emit, pc: u32)
+	_mov_imm64(e, 0, (pc + 1) as u64)
+	local j = _b_placeholder(e)
+	_add_patch(e, j, 0xFFFFFFFF, PK_B, 0)
+end
+
+// Emit call to helper `vm.jit_helpers.<field_off>` with args already in x0..x3.
+// Re-bases x20 (base_ptr) and x26 (stack_limit) afterwards so vm.stack reallocation inside helpers is 100% safe!
+function _call_helper(e: *A64Emit, field_off: u32)
+	// Save byte offset (x20 - vm.stack) across helper call on C stack
+	_ldr64(e, 14, 19, offsetof(core.VmState, stack) as u32)
+	_sub_rr(e, 15, 20, 14)
+	_emit(e, 0xA9BF7FEF) // stp x15, xzr, [sp, #-16]!
+	_ldr64(e, 16, 28, field_off)
+	_blr(e, 16)
+	_emit(e, 0xA8C17FEF) // ldp x15, xzr, [sp], #16
+	_ldr64(e, 14, 19, offsetof(core.VmState, stack) as u32)
+	_add_rr(e, 20, 14, 15)
+	_ldr32(e, 15, 19, offsetof(core.VmState, stack_cap) as u32)
+	_sub_imm(e, 15, 15, e.nregs + 4)
+	_lsl_imm(e, 15, 15, 3)
+	_add_rr(e, 26, 14, 15)
+end
+
+// ---- Opcode Emitters ----
+
+function _emit_binop(e: *A64Emit, pc: u32, op: u32, a: u32, b: u32, c: u32)
+	local norm_op = op
+	if norm_op >= comp.OP_INPLACE_ADD and norm_op <= comp.OP_INPLACE_OR then
+		norm_op = (norm_op - comp.OP_INPLACE_ADD) + comp.OP_ADD
+	end
+	_ldr64(e, 9, 20, b * 8)
+	_ldr64(e, 10, 20, c * 8)
+
+	// Check if both operands are i48: ((x9 ^ x22) | (x10 ^ x22)) >> 48 == 0
+	_eor_rr(e, 11, 9, 22)
+	_eor_rr(e, 12, 10, 22)
+	_orr_rr(e, 11, 11, 12)
+	_lsr_imm(e, 11, 11, 48)
+	local j_not_int = _cbz_placeholder(e, 11, true)
+
+	local j_ovf: u32 = 0
+	local has_ovf = false
+	local j_done: u32 = 0
+
+	if norm_op == comp.OP_ADD or norm_op == comp.OP_SUB then
+		_lsl_imm(e, 11, 9, 16)
+		_lsl_imm(e, 12, 10, 16)
+		if norm_op == comp.OP_ADD then _adds_rr(e, 11, 11, 12) else _subs_rr(e, 11, 11, 12) end
+		j_ovf = _bcond_placeholder(e, CC_VS); has_ovf = true
+		_lsr_imm(e, 11, 11, 16)
+		_orr_rr(e, 11, 11, 22)
+		_str64(e, 11, 20, a * 8)
+		j_done = _b_placeholder(e)
+	elseif norm_op == comp.OP_MUL then
+		_sbfx48(e, 11, 9)
+		_sbfx48(e, 12, 10)
+		_mul_rr(e, 13, 11, 12)
+		_smulh_rr(e, 14, 11, 12)
+		_asr_imm(e, 15, 13, 63)
+		_cmp_rr(e, 14, 15)
+		local j_o1 = _bcond_placeholder(e, CC_NE)
+		_sbfx48(e, 14, 13)
+		_cmp_rr(e, 13, 14)
+		j_ovf = _bcond_placeholder(e, CC_NE); has_ovf = true
+		_ubfx48(e, 13, 13)
+		_orr_rr(e, 13, 13, 22)
+		_str64(e, 13, 20, a * 8)
+		j_done = _b_placeholder(e)
+		_patch_b19_here(e, j_o1)
+	elseif norm_op == comp.OP_FLOORDIV or norm_op == comp.OP_MOD then
+		// Fast non-negative i48 / positive i48 path (handles 99% of loops!)
+		_sbfx48(e, 11, 9)
+		_sbfx48(e, 12, 10)
+		_cmp_imm(e, 11, 0)
+		local j_o1 = _bcond_placeholder(e, CC_LT)
+		_cmp_imm(e, 12, 0)
+		j_ovf = _bcond_placeholder(e, CC_LE); has_ovf = true
+		_sdiv_rr(e, 13, 11, 12)
+		if norm_op == comp.OP_MOD then _msub(e, 13, 13, 12, 11) end
+		_ubfx48(e, 13, 13)
+		_orr_rr(e, 13, 13, 22)
+		_str64(e, 13, 20, a * 8)
+		j_done = _b_placeholder(e)
+		_patch_b19_here(e, j_o1)
+	elseif norm_op == comp.OP_BITAND or norm_op == comp.OP_BITOR or norm_op == comp.OP_BITXOR then
+		if norm_op == comp.OP_BITAND then _and_rr(e, 11, 9, 10)
+		elseif norm_op == comp.OP_BITOR then _orr_rr(e, 11, 9, 10)
+		else _eor_rr(e, 11, 9, 10); _orr_rr(e, 11, 11, 22) end
+		_str64(e, 11, 20, a * 8)
+		j_done = _b_placeholder(e)
+	else
+		j_ovf = _b_placeholder(e); has_ovf = true
+	end
+
+	// Try inline f64 fast path for ADD / SUB / MUL / TRUEDIV
+	_patch_b19_here(e, j_not_int)
+	if norm_op == comp.OP_ADD or norm_op == comp.OP_SUB or norm_op == comp.OP_MUL or norm_op == comp.OP_TRUEDIV then
+		_cmp_rr(e, 9, 24)
+		local jf1 = _bcond_placeholder(e, CC_HS)
+		_cmp_rr(e, 10, 24)
+		local jf2 = _bcond_placeholder(e, CC_HS)
+		_fmov_d_x(e, 0, 9)
+		_fmov_d_x(e, 1, 10)
+		local jdiv0: u32 = 0
+		if norm_op == comp.OP_TRUEDIV then
+			_fcmp_d0(e, 1)
+			jdiv0 = _bcond_placeholder(e, CC_EQ)
+			_fdiv_d(e, 0, 0, 1)
+		elseif norm_op == comp.OP_ADD then _fadd_d(e, 0, 0, 1)
+		elseif norm_op == comp.OP_SUB then _fsub_d(e, 0, 0, 1)
+		else _fmul_d(e, 0, 0, 1) end
+		// NaN check -> slow path canonicalizes dual-qNaN!
+		_fcmp_d(e, 0, 0)
+		local jnan = _bcond_placeholder(e, CC_VS)
+		_fmov_x_d(e, 11, 0)
+		_str64(e, 11, 20, a * 8)
+		local j_fdone = _b_placeholder(e)
+		_patch_b19_here(e, jf1)
+		_patch_b19_here(e, jf2)
+		if norm_op == comp.OP_TRUEDIV then _patch_b19_here(e, jdiv0) end
+		_patch_b19_here(e, jnan)
+		if has_ovf then
+			if norm_op == comp.OP_TRUEDIV then _patch_b_here(e, j_ovf)
+			else _patch_b19_here(e, j_ovf) end
+		end
+		// Slow path: call vm_jit_binop(vm, op, lhs, rhs)
+		_mov_rr(e, 0, 19)
+		_movz(e, 1, op, 0)
+		_ldr64(e, 2, 20, b * 8)
+		_ldr64(e, 3, 20, c * 8)
+		_call_helper(e, offsetof(core.JitHelpers, binop) as u32)
+		_emit_check_exc(e)
+		_str64(e, 0, 20, a * 8)
+		if j_done ~= 0 then _patch_b_here(e, j_done) end
+		_patch_b_here(e, j_fdone)
+		return
+	end
+
+	if has_ovf then
+		if norm_op ~= comp.OP_ADD and norm_op ~= comp.OP_SUB and norm_op ~= comp.OP_MUL and norm_op ~= comp.OP_FLOORDIV and norm_op ~= comp.OP_MOD then
+			_patch_b_here(e, j_ovf)
+		else
+			_patch_b19_here(e, j_ovf)
+		end
+	end
+	// General slow path: call vm_jit_binop(vm, op, lhs, rhs)
+	_mov_rr(e, 0, 19)
+	_movz(e, 1, op, 0)
+	_ldr64(e, 2, 20, b * 8)
+	_ldr64(e, 3, 20, c * 8)
+	_call_helper(e, offsetof(core.JitHelpers, binop) as u32)
+	_emit_check_exc(e)
+	_str64(e, 0, 20, a * 8)
+	if j_done ~= 0 then _patch_b_here(e, j_done) end
+end
+
+function _emit_cmp(e: *A64Emit, op: u32, a: u32, b: u32, c: u32)
+	_ldr64(e, 9, 20, b * 8)
+	_ldr64(e, 10, 20, c * 8)
+	if op == comp.OP_CMP_IS or op == comp.OP_CMP_IS_NOT then
+		_cmp_rr(e, 9, 10)
+		local cc = CC_EQ
+		if op == comp.OP_CMP_IS_NOT then cc = CC_NE end
+		_cset(e, 11, cc)
+		_orr_rr(e, 11, 23, 11)
+		_str64(e, 11, 20, a * 8)
+		return
+	end
+	if op == comp.OP_CMP_IN or op == comp.OP_CMP_NOT_IN then
+		_mov_rr(e, 0, 19)
+		_movz(e, 1, op, 0)
+		_mov_rr(e, 2, 9)
+		_mov_rr(e, 3, 10)
+		_call_helper(e, offsetof(core.JitHelpers, cmp) as u32)
+		_emit_check_exc(e)
+		_str64(e, 0, 20, a * 8)
+		return
+	end
+
+	// Fast i48 compare
+	_eor_rr(e, 11, 9, 22)
+	_eor_rr(e, 12, 10, 22)
+	_orr_rr(e, 11, 11, 12)
+	_lsr_imm(e, 11, 11, 48)
+	local j_not_int = _cbz_placeholder(e, 11, true)
+	_sbfx48(e, 11, 9)
+	_sbfx48(e, 12, 10)
+	_cmp_rr(e, 11, 12)
+	local icc = CC_EQ
+	local fcc = CC_EQ
+	if op == comp.OP_CMP_LT then icc = CC_LT; fcc = CC_MI
+	elseif op == comp.OP_CMP_LE then icc = CC_LE; fcc = CC_LS
+	elseif op == comp.OP_CMP_GT then icc = CC_GT; fcc = CC_GT
+	elseif op == comp.OP_CMP_GE then icc = CC_GE; fcc = CC_GE
+	elseif op == comp.OP_CMP_NE then icc = CC_NE; fcc = CC_NE end
+	_cset(e, 11, icc)
+	_orr_rr(e, 11, 23, 11)
+	_str64(e, 11, 20, a * 8)
+	local j_done = _b_placeholder(e)
+
+	// Fast f64 compare
+	_patch_b19_here(e, j_not_int)
+	_cmp_rr(e, 9, 24)
+	local jf1 = _bcond_placeholder(e, CC_HS)
+	_cmp_rr(e, 10, 24)
+	local jf2 = _bcond_placeholder(e, CC_HS)
+	_fmov_d_x(e, 0, 9)
+	_fmov_d_x(e, 1, 10)
+	_fcmp_d(e, 0, 1)
+	_cset(e, 11, fcc)
+	_orr_rr(e, 11, 23, 11)
+	_str64(e, 11, 20, a * 8)
+	local j_fdone = _b_placeholder(e)
+
+	// Slow path: call vm_jit_cmp
+	_patch_b19_here(e, jf1)
+	_patch_b19_here(e, jf2)
+	_mov_rr(e, 0, 19)
+	_movz(e, 1, op, 0)
+	_ldr64(e, 2, 20, b * 8)
+	_ldr64(e, 3, 20, c * 8)
+	_call_helper(e, offsetof(core.JitHelpers, cmp) as u32)
+	_emit_check_exc(e)
+	_str64(e, 0, 20, a * 8)
+	_patch_b_here(e, j_done)
+	_patch_b_here(e, j_fdone)
+end
+
+function _emit_for_iter(e: *A64Emit, pc: u32, a: u32, target_pc: u32)
+	// Fast inline ITER_RANGE and ITER_LIST; fallback to vm_jit_for_iter!
+	_ldr64(e, 9, 20, a * 8)
+	_lsr_imm(e, 10, 9, 48)
+	_movz(e, 11, 0xFFFD, 0)
+	_cmp_rr(e, 10, 11)
+	local j_s1 = _bcond_placeholder(e, CC_NE)
+	_ubfx48(e, 9, 9) // x9 = *PyIter
+	_ldrb(e, 10, 9, offsetof(core.GcHdr, kind) as u32)
+	_cmp_imm32(e, 10, core.GC_ITER as u32)
+	local j_s2 = _bcond_placeholder(e, CC_NE)
+	_ldr32(e, 10, 9, offsetof(core.GcHdr, aux) as u32)
+
+	// Case 1: ITER_RANGE
+	_cmp_imm32(e, 10, core.ITER_RANGE)
+	local j_not_rng = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 11, 9, offsetof(core.PyIter, index) as u32)
+	_ldr64(e, 12, 9, offsetof(core.PyIter, target) as u32)
+	_ubfx48(e, 12, 12) // x12 = *PyRange
+	_ldr64(e, 13, 12, offsetof(core.PyRange, len) as u32)
+	_cmp_rr(e, 11, 13)
+	local j_rng_end = _bcond_placeholder(e, CC_GE)
+	_add_patch(e, j_rng_end, target_pc, PK_BCON, CC_GE)
+	_ldr64(e, 14, 12, offsetof(core.PyRange, start) as u32)
+	_ldr64(e, 15, 12, offsetof(core.PyRange, step) as u32)
+	_madd(e, 14, 11, 15, 14) // start + idx * step
+	_add_imm(e, 11, 11, 1)
+	_str64(e, 11, 9, offsetof(core.PyIter, index) as u32)
+	_ubfx48(e, 14, 14)
+	_orr_rr(e, 14, 14, 22)
+	_str64(e, 14, 20, (a + 1) * 8)
+	local j_done1 = _b_placeholder(e)
+
+	// Case 2: ITER_LIST
+	_patch_b19_here(e, j_not_rng)
+	_cmp_imm32(e, 10, core.ITER_LIST)
+	local j_s3 = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 11, 9, offsetof(core.PyIter, index) as u32)
+	_ldr64(e, 12, 9, offsetof(core.PyIter, target) as u32)
+	_ubfx48(e, 12, 12) // x12 = *PyList
+	_ldr32(e, 13, 12, offsetof(core.PyList, len) as u32)
+	_cmp_rr(e, 11, 13)
+	local j_lst_end = _bcond_placeholder(e, CC_HS)
+	_add_patch(e, j_lst_end, target_pc, PK_BCON, CC_HS)
+	_ldr64(e, 14, 12, offsetof(core.PyList, items) as u32)
+	_ldr64_idx(e, 15, 14, 11)
+	_add_imm(e, 11, 11, 1)
+	_str64(e, 11, 9, offsetof(core.PyIter, index) as u32)
+	_str64(e, 15, 20, (a + 1) * 8)
+	local j_done2 = _b_placeholder(e)
+
+	// Slow path: call vm_jit_for_iter(vm, iter_val)
+	_patch_b19_here(e, j_s1)
+	_patch_b19_here(e, j_s2)
+	_patch_b19_here(e, j_s3)
+	_mov_rr(e, 0, 19)
+	_ldr64(e, 1, 20, a * 8)
+	_call_helper(e, offsetof(core.JitHelpers, for_iter) as u32)
+	_emit_check_exc(e)
+	// VAL_STOP_ITER = TAG_BASE | 7 = x24 + 7
+	_add_imm(e, 15, 24, 7)
+	_cmp_rr(e, 0, 15)
+	local j_stop = _bcond_placeholder(e, CC_EQ)
+	_add_patch(e, j_stop, target_pc, PK_BCON, CC_EQ)
+	_str64(e, 0, 20, (a + 1) * 8)
+	_patch_b_here(e, j_done1)
+	_patch_b_here(e, j_done2)
+end
+
+function _emit_get_subscr(e: *A64Emit, a: u32, b: u32, c: u32)
+	// Inline GC_LIST[i48] fast path; fallback to vm_jit_get_subscr!
+	_ldr64(e, 9, 20, b * 8)
+	_ldr64(e, 10, 20, c * 8)
+	_lsr_imm(e, 11, 9, 48)
+	_movz(e, 12, 0xFFFD, 0)
+	_cmp_rr(e, 11, 12)
+	local js1 = _bcond_placeholder(e, CC_NE)
+	_eor_rr(e, 11, 10, 22)
+	_lsr_imm(e, 11, 11, 48)
+	local js2 = _cbz_placeholder(e, 11, true)
+	_ubfx48(e, 9, 9) // *PyList
+	_ldrb(e, 11, 9, offsetof(core.GcHdr, kind) as u32)
+	_cmp_imm32(e, 11, core.GC_LIST as u32)
+	local js3 = _bcond_placeholder(e, CC_NE)
+	_sbfx48(e, 10, 10)
+	_ldr32(e, 11, 9, offsetof(core.PyList, len) as u32)
+	_cmp_imm(e, 10, 0)
+	local jpos = _bcond_placeholder(e, CC_GE)
+	_add_rr(e, 10, 10, 11)
+	_patch_b19_here(e, jpos)
+	_cmp_rr(e, 10, 11)
+	local js4 = _bcond_placeholder(e, CC_HS)
+	_ldr64(e, 12, 9, offsetof(core.PyList, items) as u32)
+	_ldr64_idx(e, 13, 12, 10)
+	_str64(e, 13, 20, a * 8)
+	local jdone = _b_placeholder(e)
+
+	_patch_b19_here(e, js1)
+	_patch_b19_here(e, js2)
+	_patch_b19_here(e, js3)
+	_patch_b19_here(e, js4)
+	_mov_rr(e, 0, 19)
+	_ldr64(e, 1, 20, b * 8)
+	_ldr64(e, 2, 20, c * 8)
+	_call_helper(e, offsetof(core.JitHelpers, get_subscr) as u32)
+	_emit_check_exc(e)
+	_str64(e, 0, 20, a * 8)
+	_patch_b_here(e, jdone)
+end
+
+function _emit_set_subscr(e: *A64Emit, a: u32, b: u32, c: u32)
+	// Inline GC_LIST[i48] = val fast path; fallback to vm_jit_set_subscr!
+	_ldr64(e, 9, 20, a * 8)
+	_ldr64(e, 10, 20, b * 8)
+	_lsr_imm(e, 11, 9, 48)
+	_movz(e, 12, 0xFFFD, 0)
+	_cmp_rr(e, 11, 12)
+	local js1 = _bcond_placeholder(e, CC_NE)
+	_eor_rr(e, 11, 10, 22)
+	_lsr_imm(e, 11, 11, 48)
+	local js2 = _cbz_placeholder(e, 11, true)
+	_ubfx48(e, 9, 9) // *PyList
+	_ldrb(e, 11, 9, offsetof(core.GcHdr, kind) as u32)
+	_cmp_imm32(e, 11, core.GC_LIST as u32)
+	local js3 = _bcond_placeholder(e, CC_NE)
+	_sbfx48(e, 10, 10)
+	_ldr32(e, 11, 9, offsetof(core.PyList, len) as u32)
+	_cmp_imm(e, 10, 0)
+	local jpos = _bcond_placeholder(e, CC_GE)
+	_add_rr(e, 10, 10, 11)
+	_patch_b19_here(e, jpos)
+	_cmp_rr(e, 10, 11)
+	local js4 = _bcond_placeholder(e, CC_HS)
+	_ldr64(e, 12, 9, offsetof(core.PyList, items) as u32)
+	_ldr64(e, 13, 20, c * 8)
+	_str64_idx(e, 13, 12, 10)
+	local jdone = _b_placeholder(e)
+
+	_patch_b19_here(e, js1)
+	_patch_b19_here(e, js2)
+	_patch_b19_here(e, js3)
+	_patch_b19_here(e, js4)
+	_mov_rr(e, 0, 19)
+	_ldr64(e, 1, 20, a * 8)
+	_ldr64(e, 2, 20, b * 8)
+	_ldr64(e, 3, 20, c * 8)
+	_call_helper(e, offsetof(core.JitHelpers, set_subscr) as u32)
+	local jok = _cbz_placeholder(e, 0, false)
+	local jex = _b_placeholder(e)
+	_add_patch(e, jex, 0xFFFFFFFE, PK_B, 0)
+	_patch_b19_here(e, jok)
+	_patch_b_here(e, jdone)
+end
+
+function _emit_load_global(e: *A64Emit, a: u32, bx: u32)
+	local name = e.co.names[bx as u64]
+	local key_val = core.val_from_str(name)
+	// Try compile-time dense slot probe in vm.globals for 3-cycle validated inline cache!
+	local slot: i32 = -1
+	if (e.vm.globals as u64) ~= 0 then
+		local d = e.vm.globals
+		local di: u32 = 0
+		while di < d.ent_len do
+			if d.entries[di as u64].key == key_val then slot = di as i32; break end
+			di += 1
+		end
+	end
+	if slot >= 0 then
+		// Guard: x25.ent_len > slot && x25.entries[slot].key == key_val
+		_ldr32(e, 9, 25, offsetof(core.PyDict, ent_len) as u32)
+		_mov_imm64(e, 10, slot as u64)
+		_cmp_rr(e, 9, 10)
+		local jm1 = _bcond_placeholder(e, CC_LS)
+		_ldr64(e, 9, 25, offsetof(core.PyDict, entries) as u32)
+		_mov_imm64(e, 10, (slot as u64) * (sizeof(core.PyDictEntry) as u64))
+		_add_rr(e, 9, 9, 10)
+		_ldr64(e, 10, 9, offsetof(core.PyDictEntry, key) as u32)
+		_mov_imm64(e, 11, key_val)
+		_cmp_rr(e, 10, 11)
+		local jm2 = _bcond_placeholder(e, CC_NE)
+		_ldr64(e, 10, 9, offsetof(core.PyDictEntry, val) as u32)
+		_str64(e, 10, 20, a * 8)
+		local jhit = _b_placeholder(e)
+		_patch_b19_here(e, jm1)
+		_patch_b19_here(e, jm2)
+		_mov_rr(e, 0, 19)
+		_mov_rr(e, 1, 25)
+		_mov_imm64(e, 2, name as u64)
+		_call_helper(e, offsetof(core.JitHelpers, load_global) as u32)
+		_emit_check_exc(e)
+		_str64(e, 0, 20, a * 8)
+		_patch_b_here(e, jhit)
+		return
+	end
+	_mov_rr(e, 0, 19)
+	_mov_rr(e, 1, 25)
+	_mov_imm64(e, 2, name as u64)
+	_call_helper(e, offsetof(core.JitHelpers, load_global) as u32)
+	_emit_check_exc(e)
+	_str64(e, 0, 20, a * 8)
+end
+
+function _emit_call(e: *A64Emit, a: u32, b: u32, c: u32)
+	local imm = e.co.imm
+	local fixed = imm.arg_count as u32
+	if e.can_self_rec ~= 0 and c == fixed then
+		// Direct native self-recursive call fast path!
+		_ldr64(e, 9, 20, b * 8)
+		_lsr_imm(e, 10, 9, 48)
+		_movz(e, 11, 0xFFFD, 0)
+		_cmp_rr(e, 10, 11)
+		local js1 = _bcond_placeholder(e, CC_NE)
+		_ubfx48(e, 9, 9) // *PyFunc
+		_ldrb(e, 10, 9, offsetof(core.GcHdr, kind) as u32)
+		_cmp_imm32(e, 10, core.GC_FUNC as u32)
+		local js2 = _bcond_placeholder(e, CC_NE)
+		_ldr64(e, 10, 9, offsetof(core.PyFunc, code) as u32)
+		_mov_imm64(e, 11, e.co as u64)
+		_cmp_rr(e, 10, 11)
+		local js3 = _bcond_placeholder(e, CC_NE)
+		// Check recursion depth < max_call_depth AND stack headroom
+		_ldr32(e, 10, 19, offsetof(core.VmState, max_call_depth) as u32)
+		_cmp_rr(e, 27, 10)
+		local js4 = _bcond_placeholder(e, CC_HS)
+		_add_imm(e, 11, 20, e.nregs * 8) // child_base = base_ptr + nregs*8
+		_cmp_rr(e, 11, 26)
+		local js5 = _bcond_placeholder(e, CC_HS)
+		// Copy `c` args into child_base[0..c-1] and initialize child_base[c..nregs-1] = VAL_NONE
+		local i: u32 = 0
+		while i < c do
+			_ldr64(e, 12, 20, (b + 1 + i) * 8)
+			_str64(e, 12, 11, i * 8)
+			i += 1
+		end
+		while i < e.nregs do
+			_str64(e, 24, 11, i * 8)
+			i += 1
+		end
+		// Advance vm.stack_top += nregs and rec_depth += 1
+		_ldr32(e, 12, 19, offsetof(core.VmState, stack_top) as u32)
+		_add_imm(e, 12, 12, e.nregs)
+		_str32(e, 12, 19, offsetof(core.VmState, stack_top) as u32)
+		_add_imm(e, 27, 27, 1)
+		// Advance x20 = child_base, BL self_fast_w, then restore x20 -= nregs*8 (immune to vm.stack realloc!)
+		_mov_rr(e, 20, 11)
+		local bl_rel = ((e.self_fast_w as i32) - (e.len as i32)) as u32
+		_emit(e, 0x94000000 | (bl_rel & 0x03FFFFFF)) // BL self_fast_w
+		_sub_imm(e, 20, 20, e.nregs * 8)
+		_sub_imm(e, 27, 27, 1)
+		_ldr32(e, 12, 19, offsetof(core.VmState, stack_top) as u32)
+		_sub_imm(e, 12, 12, e.nregs)
+		_str32(e, 12, 19, offsetof(core.VmState, stack_top) as u32)
+		// If x0 ~= 0 (exception from child), unwind 16B inner frame -> parent/epilogue!
+		local jok = _cbz_placeholder(e, 0, false)
+		local jprop = _b_placeholder(e)
+		_add_patch(e, jprop, 0xFFFFFFFD, PK_B, 0)
+		_patch_b19_here(e, jok)
+		_str64(e, 1, 20, a * 8)
+		local jdone = _b_placeholder(e)
+
+		_patch_b19_here(e, js1)
+		_patch_b19_here(e, js2)
+		_patch_b19_here(e, js3)
+		_patch_b19_here(e, js4)
+		_patch_b19_here(e, js5)
+		// Generic call fallback: vm_jit_call_gen(vm, callee, &base[b+1], c)
+		_mov_rr(e, 0, 19)
+		_ldr64(e, 1, 20, b * 8)
+		_add_imm(e, 2, 20, (b + 1) * 8)
+		_movz(e, 3, c, 0)
+		_call_helper(e, offsetof(core.JitHelpers, call_gen) as u32)
+		_emit_check_exc(e)
+		_str64(e, 0, 20, a * 8)
+		_patch_b_here(e, jdone)
+		return
+	end
+	_mov_rr(e, 0, 19)
+	_ldr64(e, 1, 20, b * 8)
+	_add_imm(e, 2, 20, (b + 1) * 8)
+	_movz(e, 3, c, 0)
+	_call_helper(e, offsetof(core.JitHelpers, call_gen) as u32)
+	_emit_check_exc(e)
+	_str64(e, 0, 20, a * 8)
+end
+
+function _is_jit_supported_op(op: u32): bool
+	if op == comp.OP_NOP or op == comp.OP_MOVE or op == comp.OP_LOAD_K or op == comp.OP_LOAD_INT or op == comp.OP_LOAD_NONE or op == comp.OP_LOAD_BOOL or op == comp.OP_LOAD_ELLIPSIS or op == comp.OP_CHECK_LOCAL then return true end
+	if op == comp.OP_LOAD_GLOBAL or op == comp.OP_STORE_GLOBAL or op == comp.OP_RETURN then return true end
+	if (op >= comp.OP_ADD and op <= comp.OP_BITOR) or (op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR) then return true end
+	if op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_NOT or op == comp.OP_UNARY_INV then return true end
+	if op >= comp.OP_CMP_LT and op <= comp.OP_CMP_IS_NOT then return true end
+	if op == comp.OP_JMP or op == comp.OP_JMP_FALSE or op == comp.OP_JMP_TRUE or op == comp.OP_GET_ITER or op == comp.OP_FOR_ITER then return true end
+	if op == comp.OP_GET_SUBSCR or op == comp.OP_SET_SUBSCR or op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_LIST_APPEND or op == comp.OP_CALL then return true end
+	return false
+end
+
+function _alloc_slab_block(vm: *core.VmState, nbytes: u64): *u8
+	// Align to 16 bytes
+	local aligned = (nbytes + 15) & ~15
+	if aligned > JIT_SLAB_BYTES then return 0 as *u8 end
+	if vm.jit_slab_ptr == 0 then
+		local p = jrt.jit_host_alloc(vm.jit_alloc_fn, JIT_SLAB_BYTES)
+		if (p as u64) == 0 then return 0 as *u8 end
+		vm.jit_slab_ptr = p as u64
+		vm.jit_slab_bytes = JIT_SLAB_BYTES
+		vm.jit_slab_used = 0
+	end
+	if vm.jit_slab_used + aligned > vm.jit_slab_bytes then
+		// Bounded slab reset: invalidate all live code pointers and reuse slab cleanly
+		core.core_jit_invalidate_all(vm)
+		vm.jit_slab_used = 0
+	end
+	local dst = (vm.jit_slab_ptr + vm.jit_slab_used) as *u8
+	vm.jit_slab_used += aligned
+	return dst
+end
+
+export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
+	if vm.jit_alloc_fn == 0 or vm.jit_write_fn == 0 or vm.jit_seal_fn == 0 or (vm.jit_helpers as u64) == 0 then
+		return 0
+	end
+	local imm = co.imm
+	if imm.code_len == 0 or imm.code_len > 2048 or imm.nregs == 0 or imm.nregs > 200 then
+		co.jit_code = 1; return 0
+	end
+	// Skip functions with exception handlers, cells, freevars, or generators/coroutines
+	if imm.handler_len > 0 or (imm.flags & (core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE | core.CODE_FLAG_CLASS_BODY)) ~= 0 then
+		co.jit_code = 1; return 0
+	end
+	// Check if all ops are supported (enables direct native self-recursion!)
+	local all_supported = true
+	local any_osr = false
+	local pc: u32 = 0
+	while pc < imm.code_len do
+		local ins = imm.code[pc as u64]
+		local op = ins & 0xFF
+		if not _is_jit_supported_op(op) then all_supported = false end
+		if op == comp.OP_JMP and ((ins as i32) >> 8) < 0 then any_osr = true end
+		pc += 1
+	end
+
+	local e: A64Emit
+	mem.zero(&e as *u8, sizeof(A64Emit) as usize)
+	e.vm = vm; e.co = co; e.nregs = imm.nregs as u32
+	if all_supported and imm.kwonly_cnt == 0 and imm.ncells == 0 and imm.nfree == 0 and (imm.flags & (core.CODE_FLAG_VARARGS | core.CODE_FLAG_VARKEYWORDS)) == 0 then
+		e.can_self_rec = 1
+	end
+	e.pc_off = core.raw_alloc_zero(vm, ((imm.code_len + 1) as u64) * 4) as *u32
+	if (e.pc_off as u64) == 0 then return 0 end
+
+	// ---- Function Prologue (save x29, x30, x19..x28 = 12 regs = 96 bytes) ----
+	_emit(&e, 0xA9BA7BFD) // stp x29, x30, [sp, #-96]!
+	_emit(&e, 0x910003FD) // mov x29, sp
+	_emit(&e, 0xA90153F3) // stp x19, x20, [sp, #16]
+	_emit(&e, 0xA9025BF5) // stp x21, x22, [sp, #32]
+	_emit(&e, 0xA90363F7) // stp x23, x24, [sp, #48]
+	_emit(&e, 0xA9046BF9) // stp x25, x26, [sp, #64]
+	_emit(&e, 0xA90573FB) // stp x27, x28, [sp, #80]
+
+	// Pin VM state registers
+	_mov_rr(&e, 19, 0) // x19 = vm
+	_mov_rr(&e, 20, 1) // x20 = base_ptr
+	_mov_rr(&e, 21, 2) // x21 = consts_ptr
+	_movz(&e, 22, 0xFFFA, 3) // x22 = TAG_SMALLINT
+	_movz(&e, 24, 0xFFF9, 3) // x24 = TAG_BASE (VAL_NONE)
+	_add_imm(&e, 23, 24, 2)  // x23 = VAL_FALSE
+	// x25 = vm.frames[vm.frame_top - 1].globals
+	_ldr32(&e, 9, 19, offsetof(core.VmState, frame_top) as u32)
+	_mov_rr(&e, 27, 9) // x27 = rec_depth
+	_sub_imm(&e, 9, 9, 1)
+	_movz(&e, 10, sizeof(core.CallFrame) as u32, 0)
+	_mul_rr(&e, 9, 9, 10)
+	_ldr64(&e, 10, 19, offsetof(core.VmState, frames) as u32)
+	_add_rr(&e, 9, 10, 9)
+	_ldr64(&e, 25, 9, offsetof(core.CallFrame, globals) as u32)
+	// x26 = &vm.stack[vm.stack_cap - nregs - 4]
+	_ldr64(&e, 9, 19, offsetof(core.VmState, stack) as u32)
+	_ldr32(&e, 10, 19, offsetof(core.VmState, stack_cap) as u32)
+	_sub_imm(&e, 10, 10, e.nregs + 4)
+	_lsl_imm(&e, 10, 10, 3)
+	_add_rr(&e, 26, 9, 10)
+	// x28 = vm.jit_helpers
+	_ldr64(&e, 28, 19, offsetof(core.VmState, jit_helpers) as u32)
+
+	// If entry_pc (x3) ~= 0, branch to osr_tramp_w; else call self_fast_w and return via epilogue!
+	local j_osr_branch = _cbz_placeholder(&e, 3, true)
+	local bl_main = e.len
+	_emit(&e, 0x94000000) // placeholder BL self_fast_w (patched below)
+
+	// Epilogue right here! (Main return AND OSR return BOTH land here!)
+	e.epilogue_w = e.len
+	_emit(&e, 0xA94153F3) // ldp x19, x20, [sp, #16]
+	_emit(&e, 0xA9425BF5) // ldp x21, x22, [sp, #32]
+	_emit(&e, 0xA94363F7) // ldp x23, x24, [sp, #48]
+	_emit(&e, 0xA9446BF9) // ldp x25, x26, [sp, #64]
+	_emit(&e, 0xA94573FB) // ldp x27, x28, [sp, #80]
+	_emit(&e, 0xA8C67BFD) // ldp x29, x30, [sp], #96
+	_emit(&e, 0xD65F03C0) // ret
+
+	// Inner return trampoline (unwinds 16B inner frame & returns to caller)
+	local inner_ret_w = e.len
+	_emit(&e, 0xA8C17BFD) // ldp x29, x30, [sp], #16
+	_emit(&e, 0xD65F03C0) // ret
+
+	// Inner exception return: x0 = -1, x1 = 0, unwind 16B inner frame
+	e.exc_ret_w = e.len
+	_movn(&e, 0, 0, 0) // x0 = -1
+	_movz(&e, 1, 0, 0)
+	_emit(&e, 0xA8C17BFD)
+	_emit(&e, 0xD65F03C0)
+
+	// OSR Entry Trampoline: push (x29, lr = epilogue_w) so inner_ret_w returns cleanly to epilogue_w!
+	_patch_b19_here(&e, j_osr_branch)
+	local adr_off = ((e.epilogue_w as i32) - (e.len as i32)) * 4
+	local immlo = (adr_off as u32) & 3
+	local immhi = ((adr_off >> 2) as u32) & 0x7FFFF
+	_emit(&e, 0x1000001E | (immlo << 29) | (immhi << 5)) // adr x30, epilogue_w
+	_emit(&e, 0xA9BF7BFD) // stp x29, x30, [sp, #-16]!
+	if any_osr then
+		pc = 0
+		while pc < imm.code_len do
+			local ins = imm.code[pc as u64]
+			if (ins & 0xFF) == comp.OP_JMP and ((ins as i32) >> 8) < 0 then
+				local tgt = ((pc as i32) + 1 + ((ins as i32) >> 8)) as u32
+				if tgt < imm.code_len then
+					_cmp_imm(&e, 3, tgt)
+					local jo = _bcond_placeholder(&e, CC_EQ)
+					_add_patch(&e, jo, tgt, PK_BCON, CC_EQ)
+				end
+			end
+			pc += 1
+		end
+	end
+	_add_imm(&e, 0, 3, 1)
+	local jb_inner = _b_placeholder(&e)
+	_add_patch(&e, jb_inner, 0xFFFFFFFD, PK_B, 0)
+
+	// ---- Self-Recursive Fast Entry Point (PC 0) ----
+	e.self_fast_w = e.len
+	local bl_off = ((e.self_fast_w as i32) - (bl_main as i32)) as u32
+	e.buf[bl_main as u64] = 0x94000000 | (bl_off & 0x03FFFFFF)
+	_emit(&e, 0xA9BF7BFD) // stp x29, x30, [sp, #-16]!
+
+	// ---- Compile Every Bytecode Instruction ----
+	pc = 0
+	while pc < imm.code_len do
+		e.pc_off[pc as u64] = e.len
+		local ins = imm.code[pc as u64]
+		local op = ins & 0xFF
+		local a = (ins >> 8) & 0xFF
+		local b = (ins >> 16) & 0xFF
+		local c = (ins >> 24) & 0xFF
+		local bx = (ins >> 16) & 0xFFFF
+		local sbx = (ins as i32) >> 16
+		local sj = (ins as i32) >> 8
+
+		if op == comp.OP_NOP then
+		elseif op == comp.OP_MOVE then
+			_ldr64(&e, 9, 20, b * 8)
+			_str64(&e, 9, 20, a * 8)
+		elseif op == comp.OP_LOAD_K then
+			if bx < 4096 then
+				_ldr64(&e, 9, 21, bx * 8)
+			else
+				_mov_imm64(&e, 10, (bx as u64) * 8)
+				_add_rr(&e, 10, 21, 10)
+				_ldr64(&e, 9, 10, 0)
+			end
+			_str64(&e, 9, 20, a * 8)
+		elseif op == comp.OP_LOAD_INT then
+			if sbx >= 0 then
+				_movz(&e, 9, (sbx as u32) & 0xFFFF, 0)
+			else
+				_movn(&e, 9, ((~sbx) as u32) & 0xFFFF, 0)
+			end
+			_movk(&e, 9, 0xFFFA, 3)
+			_str64(&e, 9, 20, a * 8)
+		elseif op == comp.OP_LOAD_NONE then
+			_str64(&e, 24, 20, a * 8)
+		elseif op == comp.OP_LOAD_BOOL then
+			if b == 0 then
+				_str64(&e, 23, 20, a * 8)
+			else
+				_add_imm(&e, 9, 23, 1)
+				_str64(&e, 9, 20, a * 8)
+			end
+		elseif op == comp.OP_LOAD_ELLIPSIS then
+			_add_imm(&e, 9, 24, 4)
+			_str64(&e, 9, 20, a * 8)
+		elseif op == comp.OP_CHECK_LOCAL then
+			// Fast inline check: R[a] == VAL_UNBOUND (x24 + 5) -> deopt to raise UnboundLocalError!
+			_ldr64(&e, 9, 20, a * 8)
+			_add_imm(&e, 10, 24, 5)
+			_cmp_rr(&e, 9, 10)
+			local jok = _bcond_placeholder(&e, CC_NE)
+			_mov_imm64(&e, 0, (pc + 1) as u64)
+			local jd = _b_placeholder(&e)
+			_add_patch(&e, jd, 0xFFFFFFFD, PK_B, 0)
+			_patch_b19_here(&e, jok)
+		elseif op == comp.OP_LOAD_GLOBAL then
+			_emit_load_global(&e, a, bx)
+		elseif op == comp.OP_STORE_GLOBAL then
+			local name = co.names[bx as u64]
+			_mov_rr(&e, 0, 19)
+			_mov_rr(&e, 1, 25)
+			_mov_imm64(&e, 2, name as u64)
+			_ldr64(&e, 3, 20, a * 8)
+			_call_helper(&e, offsetof(core.JitHelpers, store_global) as u32)
+			local jok = _cbz_placeholder(&e, 0, false)
+			local jex = _b_placeholder(&e)
+			_add_patch(&e, jex, 0xFFFFFFFE, PK_B, 0)
+			_patch_b19_here(&e, jok)
+		elseif (op >= comp.OP_ADD and op <= comp.OP_BITOR) or (op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR) then
+			_emit_binop(&e, pc, op, a, b, c)
+		elseif op == comp.OP_UNARY_NEG then
+			_ldr64(&e, 9, 20, b * 8)
+			_eor_rr(&e, 10, 9, 22)
+			_lsr_imm(&e, 10, 10, 48)
+			local jni = _cbz_placeholder(&e, 10, true)
+			_lsl_imm(&e, 10, 9, 16)
+			_subs_rr(&e, 10, 31, 10) // SUBS x10, xzr, x10
+			local jov = _bcond_placeholder(&e, CC_VS)
+			_lsr_imm(&e, 10, 10, 16)
+			_orr_rr(&e, 10, 10, 22)
+			_str64(&e, 10, 20, a * 8)
+			local jd = _b_placeholder(&e)
+			_patch_b19_here(&e, jni)
+			_patch_b19_here(&e, jov)
+			_mov_rr(&e, 0, 19)
+			_movz(&e, 1, op, 0)
+			_ldr64(&e, 2, 20, b * 8)
+			_movz(&e, 3, 0, 0)
+			_call_helper(&e, offsetof(core.JitHelpers, binop) as u32)
+			_emit_check_exc(&e)
+			_str64(&e, 0, 20, a * 8)
+			_patch_b_here(&e, jd)
+		elseif op == comp.OP_UNARY_NOT then
+			_ldr64(&e, 9, 20, b * 8)
+			// Fast bool/None/i48 check; else helper
+			_mov_imm64(&e, 10, ~1 as u64)
+			_and_rr(&e, 10, 9, 10)
+			_cmp_rr(&e, 10, 23)
+			local jnb = _bcond_placeholder(&e, CC_NE)
+			_movz(&e, 11, 1, 0)
+			_eor_rr(&e, 9, 9, 11)
+			_str64(&e, 9, 20, a * 8)
+			local jd = _b_placeholder(&e)
+			_patch_b19_here(&e, jnb)
+			_mov_rr(&e, 0, 19)
+			_movz(&e, 1, op, 0)
+			_ldr64(&e, 2, 20, b * 8)
+			_movz(&e, 3, 0, 0)
+			_call_helper(&e, offsetof(core.JitHelpers, binop) as u32)
+			_emit_check_exc(&e)
+			_str64(&e, 0, 20, a * 8)
+			_patch_b_here(&e, jd)
+		elseif op == comp.OP_UNARY_POS or op == comp.OP_UNARY_INV then
+			_mov_rr(&e, 0, 19)
+			_movz(&e, 1, op, 0)
+			_ldr64(&e, 2, 20, b * 8)
+			_movz(&e, 3, 0, 0)
+			_call_helper(&e, offsetof(core.JitHelpers, binop) as u32)
+			_emit_check_exc(&e)
+			_str64(&e, 0, 20, a * 8)
+		elseif op >= comp.OP_CMP_LT and op <= comp.OP_CMP_IS_NOT then
+			_emit_cmp(&e, op, a, b, c)
+		elseif op == comp.OP_JMP then
+			local tgt = ((pc as i32) + 1 + sj) as u32
+			local jb = _b_placeholder(&e)
+			_add_patch(&e, jb, tgt, PK_B, 0)
+		elseif op == comp.OP_JMP_FALSE or op == comp.OP_JMP_TRUE then
+			local tgt = ((pc as i32) + 1 + sbx) as u32
+			_ldr64(&e, 9, 20, a * 8)
+			// Fast path: bool (VAL_FALSE / VAL_TRUE)
+			_cmp_rr(&e, 9, 23) // VAL_FALSE?
+			local j_is_f = _bcond_placeholder(&e, CC_EQ)
+			_add_imm(&e, 10, 23, 1) // VAL_TRUE
+			_cmp_rr(&e, 9, 10)
+			local j_is_t = _bcond_placeholder(&e, CC_EQ)
+			_cmp_rr(&e, 9, 24) // VAL_NONE?
+			local j_is_n = _bcond_placeholder(&e, CC_EQ)
+			_eor_rr(&e, 10, 9, 22)
+			_lsr_imm(&e, 10, 10, 48)
+			local j_slow = _cbz_placeholder(&e, 10, true)
+			_ubfx48(&e, 10, 9)
+			_cmp_imm(&e, 10, 0)
+			local j_int_zero = _bcond_placeholder(&e, CC_EQ)
+			// Int nonzero -> truthy!
+			local j_int_nz = _b_placeholder(&e)
+
+			// Slow truthiness via OP_UNARY_NOT helper (returns VAL_FALSE if truthy, VAL_TRUE if falsy!)
+			_patch_b19_here(&e, j_slow)
+			_mov_rr(&e, 0, 19)
+			_movz(&e, 1, comp.OP_UNARY_NOT, 0)
+			_ldr64(&e, 2, 20, a * 8)
+			_movz(&e, 3, 0, 0)
+			_call_helper(&e, offsetof(core.JitHelpers, binop) as u32)
+			_emit_check_exc(&e)
+			_cmp_rr(&e, 0, 23) // x0 == VAL_FALSE means original was TRUTHY!
+			local j_st = _bcond_placeholder(&e, CC_EQ)
+			// Fallthrough: falsy!
+			_patch_b19_here(&e, j_is_f)
+			_patch_b19_here(&e, j_is_n)
+			_patch_b19_here(&e, j_int_zero)
+			if op == comp.OP_JMP_FALSE then
+				local jt = _b_placeholder(&e)
+				_add_patch(&e, jt, tgt, PK_B, 0)
+			else
+				local jskip = _b_placeholder(&e)
+				_patch_b19_here(&e, j_is_t)
+				_patch_b_here(&e, j_int_nz)
+				_patch_b19_here(&e, j_st)
+				local jt = _b_placeholder(&e)
+				_add_patch(&e, jt, tgt, PK_B, 0)
+				_patch_b_here(&e, jskip)
+			end
+			if op == comp.OP_JMP_FALSE then
+				_patch_b19_here(&e, j_is_t)
+				_patch_b_here(&e, j_int_nz)
+				_patch_b19_here(&e, j_st)
+			end
+		elseif op == comp.OP_GET_ITER then
+			_mov_rr(&e, 0, 19)
+			_ldr64(&e, 1, 20, b * 8)
+			_call_helper(&e, offsetof(core.JitHelpers, get_iter) as u32)
+			_emit_check_exc(&e)
+			_str64(&e, 0, 20, a * 8)
+		elseif op == comp.OP_FOR_ITER then
+			local tgt = ((pc as i32) + 1 + sbx) as u32
+			_emit_for_iter(&e, pc, a, tgt)
+		elseif op == comp.OP_GET_SUBSCR then
+			_emit_get_subscr(&e, a, b, c)
+		elseif op == comp.OP_SET_SUBSCR then
+			_emit_set_subscr(&e, a, b, c)
+		elseif op == comp.OP_GET_ATTR then
+			_mov_rr(&e, 0, 19)
+			_ldr64(&e, 1, 20, b * 8)
+			_ldr64(&e, 2, 20, c * 8)
+			_call_helper(&e, offsetof(core.JitHelpers, get_attr) as u32)
+			_emit_check_exc(&e)
+			_str64(&e, 0, 20, a * 8)
+		elseif op == comp.OP_SET_ATTR then
+			_mov_rr(&e, 0, 19)
+			_ldr64(&e, 1, 20, a * 8)
+			_ldr64(&e, 2, 20, c * 8)
+			_ldr64(&e, 3, 20, b * 8)
+			_call_helper(&e, offsetof(core.JitHelpers, set_attr) as u32)
+			local jok = _cbz_placeholder(&e, 0, false)
+			local jex = _b_placeholder(&e)
+			_add_patch(&e, jex, 0xFFFFFFFE, PK_B, 0)
+			_patch_b19_here(&e, jok)
+		elseif op == comp.OP_LIST_APPEND then
+			_mov_rr(&e, 0, 19)
+			_ldr64(&e, 1, 20, a * 8)
+			_ldr64(&e, 2, 20, b * 8)
+			_call_helper(&e, offsetof(core.JitHelpers, list_append) as u32)
+			local jok = _cbz_placeholder(&e, 0, false)
+			local jex = _b_placeholder(&e)
+			_add_patch(&e, jex, 0xFFFFFFFE, PK_B, 0)
+			_patch_b19_here(&e, jok)
+		elseif op == comp.OP_CALL then
+			_emit_call(&e, a, b, c)
+		elseif op == comp.OP_RETURN then
+			_ldr64(&e, 1, 20, a * 8)
+			_movz(&e, 0, 0, 0)
+			local jr = _b_placeholder(&e)
+			_add_patch(&e, jr, 0xFFFFFFFD, PK_B, 0)
+		else
+			// Unsupported opcode: clean deopt at `pc` (unwind 16B inner frame -> epilogue!)
+			_mov_imm64(&e, 0, (pc + 1) as u64)
+			local jr = _b_placeholder(&e)
+			_add_patch(&e, jr, 0xFFFFFFFD, PK_B, 0)
+		end
+
+		pc += 1
+	end
+	e.pc_off[imm.code_len as u64] = e.len
+	// Implicit return None
+	_movz(&e, 0, 0, 0)
+	_mov_rr(&e, 1, 24)
+	_emit(&e, 0xA8C17BFD)
+	_emit(&e, 0xD65F03C0)
+
+	// ---- Resolve All Branch Patches ----
+	local pi: u32 = 0
+	while pi < e.patch_len do
+		local p = &e.patches[pi as u64]
+		local tw: u32 = 0
+		if p.target_pc == 0xFFFFFFFF then tw = e.epilogue_w
+		elseif p.target_pc == 0xFFFFFFFE then tw = e.exc_ret_w
+		elseif p.target_pc == 0xFFFFFFFD then tw = inner_ret_w
+		else tw = e.pc_off[p.target_pc as u64] end
+		local rel = ((tw as i32) - (p.word_idx as i32))
+		if p.kind == PK_B then
+			if rel < -33554432 or rel > 33554431 then e.err = 1; break end
+			e.buf[p.word_idx as u64] = 0x14000000 | ((rel as u32) & 0x03FFFFFF)
+		elseif p.kind == PK_BCON then
+			if rel < -262144 or rel > 262143 then e.err = 1; break end
+			e.buf[p.word_idx as u64] = 0x54000000 | (((rel as u32) & 0x7FFFF) << 5) | (p.extra & 15)
+		end
+		pi += 1
+	end
+
+	local code_ptr: u64 = 0
+	if e.err == 0 and e.len > 0 then
+		local nbytes = (e.len as u64) * 4
+		local dst = _alloc_slab_block(vm, nbytes)
+		if (dst as u64) ~= 0 then
+			if jrt.jit_host_write_begin(vm.jit_write_fn, vm.jit_slab_ptr as *u8, vm.jit_slab_bytes) == 0 then
+				mem.copy(dst, e.buf as *const u8, nbytes as usize)
+				if jrt.jit_host_seal(vm.jit_seal_fn, vm.jit_slab_ptr as *u8, vm.jit_slab_bytes) == 0 then
+					code_ptr = dst as u64
+					co.jit_code = code_ptr
+				end
+			end
+		end
+	end
+
+	if (e.buf as u64) ~= 0 then core.raw_free(vm, e.buf as *u8) end
+	if (e.pc_off as u64) ~= 0 then core.raw_free(vm, e.pc_off as *u8) end
+	if (e.patches as u64) ~= 0 then core.raw_free(vm, e.patches as *u8) end
+	if code_ptr == 0 then co.jit_code = 1 end
+	return code_ptr
+end
+
+end

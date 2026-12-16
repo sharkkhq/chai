@@ -30,6 +30,7 @@ import "std/fmt_float.asm" as fmtf
 import "std/crypto/sha256.asm" as sha256
 import "std/crypto/sha512.asm" as sha512
 import "chai/rt.asm" as rt
+import "chai/jit_rt.asm" as jrt
 import "chai/core.asm" as core
 import "chai/bigint.asm" as bi
 import "chai/lexer.asm" as lex
@@ -38,6 +39,7 @@ import "chai/comp.asm" as comp
 import "chai/cbc.asm" as cbc
 import "chai/vm.asm" as vm
 import "chai/stdlib.asm" as stdlib
+import "chai/jit_a64.asm" as jita64
 
 CHAI_VM_SIZE            = 768
 CHAI_STATUS_OK          = 0
@@ -60,6 +62,7 @@ alias chai_set_max_memory   = core.core_set_max_memory
 alias chai_set_hash_seed    = core.core_set_hash_seed
 alias chai_set_time_hooks   = core.core_set_time_hooks
 alias chai_set_read_file_hook = core.core_set_read_file_hook
+alias chai_set_jit_hooks    = core.core_set_jit_hooks
 alias chai_raw_alloc        = core.raw_alloc
 alias chai_gc_collect       = core.gc_collect
 
@@ -105,12 +108,69 @@ chai_init:
 			addr @a1, stdlib.stdlib_load_module
 			addr @a2, stdlib.stdlib_call_native
 			invoke core.core_set_stdlib_hooks
+			// Register Tier-1 JIT helper callbacks
+			a0 := vm_p
+			a1 = 0
+			addr @a2, vm.vm_jit_load_global
+			invoke core.core_set_jit_helper
+			a0 := vm_p
+			a1 = 1
+			addr @a2, vm.vm_jit_store_global
+			invoke core.core_set_jit_helper
+			a0 := vm_p
+			a1 = 2
+			addr @a2, vm.vm_jit_get_iter
+			invoke core.core_set_jit_helper
+			a0 := vm_p
+			a1 = 3
+			addr @a2, vm.vm_jit_for_iter
+			invoke core.core_set_jit_helper
+			a0 := vm_p
+			a1 = 4
+			addr @a2, vm.vm_jit_binop
+			invoke core.core_set_jit_helper
+			a0 := vm_p
+			a1 = 5
+			addr @a2, vm.vm_jit_cmp
+			invoke core.core_set_jit_helper
+			a0 := vm_p
+			a1 = 6
+			addr @a2, vm.vm_jit_get_attr
+			invoke core.core_set_jit_helper
+			a0 := vm_p
+			a1 = 7
+			addr @a2, vm.vm_jit_set_attr
+			invoke core.core_set_jit_helper
+			a0 := vm_p
+			a1 = 8
+			addr @a2, vm.vm_jit_get_subscr
+			invoke core.core_set_jit_helper
+			a0 := vm_p
+			a1 = 9
+			addr @a2, vm.vm_jit_set_subscr
+			invoke core.core_set_jit_helper
+			a0 := vm_p
+			a1 = 10
+			addr @a2, vm.vm_jit_call_gen
+			invoke core.core_set_jit_helper
+			a0 := vm_p
+			a1 = 11
+			addr @a2, vm.vm_jit_list_append
+			invoke core.core_set_jit_helper
+			invoke jrt.jit_arch_id
+			if r0 == 1 then
+				a0 := vm_p
+				addr @a1, jita64.jit_compile_a64
+				invoke core.core_set_jit_compiler
+			end
 			r0 = 0
 		.done:
 		end
 		ret
 	end
 
+	emit jita64.text
+	emit jrt.text
 	emit stdlib.text
 	emit vm.text
 	emit cbc.text
