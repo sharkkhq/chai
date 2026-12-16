@@ -449,12 +449,13 @@ export struct PyGenerator
 	cells:      **PyCell
 	saved_regs: *u64
 	active_exc: u64
+	exc_stack:  *u64
+	exc_len:    u32
 	pc:         u32
 	nregs:      u32
 	ncells:     u32
 	state:      u32
 	yield_reg:  u32
-	pad0:       u32
 end
 
 export struct PyModule
@@ -464,10 +465,11 @@ export struct PyModule
 end
 
 export struct PyWeakRef
-	hdr:       GcHdr
-	target:    u64
-	callback:  u64
-	next_weak: *PyWeakRef
+	hdr:         GcHdr
+	target:      u64
+	callback:    u64
+	next_weak:   *PyWeakRef
+	cached_hash: i64
 end
 
 export struct StdCallArgs
@@ -1477,6 +1479,10 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 			local ri: u32 = 0
 			while ri < gn.nregs do _gc_mark_val(vm, gn.saved_regs[ri as u64]); ri += 1 end
 		end
+		if (gn.exc_stack as u64) ~= 0 and gn.state ~= GEN_CLOSED then
+			local ei: u32 = 0
+			while ei < gn.exc_len do _gc_mark_val(vm, gn.exc_stack[ei as u64]); ei += 1 end
+		end
 	elseif k == GC_MODULE then
 		local m = h as *PyModule
 		_gc_mark_obj(vm, m.name as *GcHdr)
@@ -1619,6 +1625,7 @@ function _gc_free_obj(vm: *VmState, h: *GcHdr)
 		local gn = h as *PyGenerator
 		if (gn.cells as u64) ~= 0 then raw_free(vm, gn.cells as *u8) end
 		if (gn.saved_regs as u64) ~= 0 then raw_free(vm, gn.saved_regs as *u8) end
+		if (gn.exc_stack as u64) ~= 0 then raw_free(vm, gn.exc_stack as *u8) end
 	end
 	raw_free(vm, h as *u8)
 end
@@ -2468,7 +2475,16 @@ export function val_hash(vm: *VmState, v: u64): (i64, bool)
 			local ptr_h = ((v & PTR_MASK) >> 4) as i64
 			if ptr_h == -1 then ptr_h = -2 end
 			return ptr_h, true
-		elseif h.kind == GC_FUNC or h.kind == GC_NATIVE or h.kind == GC_CODE or h.kind == GC_TYPE or h.kind == GC_BOUND_METHOD or h.kind == GC_PROPERTY or h.kind == GC_CLASSMETHOD or h.kind == GC_STATICMETHOD or h.kind == GC_SUPER or h.kind == GC_EXC or h.kind == GC_GENERATOR or h.kind == GC_MODULE or h.kind == GC_WEAKREF then
+		elseif h.kind == GC_WEAKREF then
+			local wr = h as *PyWeakRef
+			if (wr.hdr.flags & 1) ~= 0 then return wr.cached_hash, true end
+			if wr.target == VAL_NONE then return 0, false end
+			local th, tok = val_hash(vm, wr.target)
+			if not tok then return 0, false end
+			wr.cached_hash = th
+			wr.hdr.flags = wr.hdr.flags | 1
+			return th, true
+		elseif h.kind == GC_FUNC or h.kind == GC_NATIVE or h.kind == GC_CODE or h.kind == GC_TYPE or h.kind == GC_BOUND_METHOD or h.kind == GC_PROPERTY or h.kind == GC_CLASSMETHOD or h.kind == GC_STATICMETHOD or h.kind == GC_SUPER or h.kind == GC_EXC or h.kind == GC_GENERATOR or h.kind == GC_MODULE then
 			local ptr_h = ((v & PTR_MASK) >> 4) as i64
 			if ptr_h == -1 then ptr_h = -2 end
 			return ptr_h, true
@@ -2554,7 +2570,12 @@ export function val_eq(vm: *VmState, a: u64, b: u64): bool
 		if ha.kind ~= hb.kind then
 			return false
 		end
-		if ha.kind == GC_LIST then
+		if ha.kind == GC_WEAKREF then
+			local wa = ha as *PyWeakRef
+			local wb = hb as *PyWeakRef
+			if wa.target == VAL_NONE or wb.target == VAL_NONE then return a == b end
+			return val_eq(vm, wa.target, wb.target)
+		elseif ha.kind == GC_LIST then
 			local la = ha as *PyList
 			local lb = hb as *PyList
 			if la.len ~= lb.len then return false end

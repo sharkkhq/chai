@@ -1957,6 +1957,10 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 		_emit(c, enc_abc(OP_YIELD_VAL, dst, vr, 0), line)
 		c.reg_top = saved
 	elseif k == par.AST_YIELD_FROM then
+		if (c.flags & core.CODE_FLAG_COROUTINE) ~= 0 then
+			_comp_err(c, "'yield from' inside async function" as *const u8, line)
+			return
+		end
 		local saved = c.reg_top
 		local iter_r = _alloc_reg(c)
 		local sent_r = _alloc_reg(c)

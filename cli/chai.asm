@@ -443,7 +443,7 @@ main:
 		let src_ptr @ abi.s3, src_len @ abi.s4
 		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
 		let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0
-		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(disasm: u64, fuel: u64, max_mem: u64, from_stdin: u64, file_path: u64, heap_ptr: u64, seed0: u64, seed1: u64), align 16
+		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(disasm: u64, fuel: u64, max_mem: u64, from_stdin: u64, file_path: u64, mod_name: u64, heap_ptr: u64, seed0: u64, seed1: u64), align 16
 			argc := a0
 			argv := a1
 			t0 = 0
@@ -452,6 +452,7 @@ main:
 			mem64[stack + frame.max_mem] = t0
 			mem64[stack + frame.from_stdin] = t0
 			mem64[stack + frame.file_path] = t0
+			mem64[stack + frame.mod_name] = t0
 			mem64[stack + frame.heap_ptr] = t0
 			src_ptr = 0
 			src_len = 0
@@ -591,33 +592,8 @@ main:
 					end
 					t0 := arg_i
 					t0 <<= 3
-					a0 = mem64[argv + t0]
-					// Build "import <mod>" into cli_err_buf
-					addr @src_ptr, cli_err_buf
-					t0 = 105
-					mem8[src_ptr + 0] = t0
-					t0 = 109
-					mem8[src_ptr + 1] = t0
-					t0 = 112
-					mem8[src_ptr + 2] = t0
-					t0 = 111
-					mem8[src_ptr + 3] = t0
-					t0 = 114
-					mem8[src_ptr + 4] = t0
-					t0 = 116
-					mem8[src_ptr + 5] = t0
-					t0 = 32
-					mem8[src_ptr + 6] = t0
-					src_len = 7
-					while src_len <u 4090 do
-						r1 = mem8[a0]
-						if r1 == 0 then
-							break
-						end
-						mem8[src_ptr + src_len] = r1
-						a0 += 1
-						src_len += 1
-					end
+					t0 = mem64[argv + t0]
+					mem64[stack + frame.mod_name] = t0
 					break
 				end
 
@@ -641,8 +617,10 @@ main:
 				break
 			end
 
-			// Load source from stdin or file if -c wasn't passed
+			// Load source from stdin or file if -c and -m weren't passed
 			if src_ptr == 0 then
+			t0 = mem64[stack + frame.mod_name]
+			if t0 == 0 then
 				t0 = mem64[stack + frame.from_stdin]
 				if t0 ~= 0 then
 					movi @a0, STDIN_FD
@@ -685,6 +663,7 @@ main:
 						goto .exit
 					end
 				end
+			end
 			end
 
 			// Allocate 1 MiB initial heap
@@ -750,13 +729,24 @@ main:
 				invoke chai.chai_set_fuel
 			end
 
-			// Evaluate Python source
-			addr @a0, cli_vm
-			a1 := src_ptr
-			a2 := src_len
-			a3 = mem64[stack + frame.disasm]
-			invoke chai.chai_eval
-			arg_i := r1 // status in arg_i
+			// Evaluate module (-m) or Python source
+			t0 = mem64[stack + frame.mod_name]
+			if t0 ~= 0 then
+				a0 := t0
+				invoke cstr_len
+				a2 := r0
+				a1 = mem64[stack + frame.mod_name]
+				addr @a0, cli_vm
+				invoke chai.chai_run_module
+				arg_i := r0
+			else
+				addr @a0, cli_vm
+				a1 := src_ptr
+				a2 := src_len
+				a3 = mem64[stack + frame.disasm]
+				invoke chai.chai_eval
+				arg_i := r1 // status in arg_i
+			end
 
 			if arg_i ~= 0 then
 				addr @a0, cli_vm

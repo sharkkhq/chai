@@ -1329,6 +1329,89 @@ t0 = time.monotonic()
 t1 = time.monotonic()
 print(t0 > 0, t1 >= t0, time.time() > 1700000000)
 """),
+
+    ("m3_audit_regressions", r"""
+import math, collections, itertools, functools, re, weakref
+
+# 1. Nested try/except with yield inside inner except preserves outer active exception
+def g_nested_exc():
+    try:
+        1 / 0
+    except ZeroDivisionError:
+        try:
+            int("bad")
+        except ValueError:
+            yield 1
+        raise
+it = g_nested_exc()
+print("nested_yield:", next(it))
+try:
+    next(it)
+except ZeroDivisionError:
+    print("nested_reraise_ok")
+
+# 2. yield from forwards send() to custom sub-iterator
+class SubIter:
+    def __iter__(self): return self
+    def __next__(self): return 10
+    def send(self, v): return ("sent", v)
+def outer_yf():
+    yield from SubIter()
+g2 = outer_yf()
+print(next(g2), g2.send(42))
+
+# 3. PEP 479: raising StopIteration inside generator becomes RuntimeError
+def g_pep479():
+    yield 1
+    raise StopIteration("hi")
+g3 = g_pep479()
+print(next(g3))
+try:
+    next(g3)
+except RuntimeError:
+    print("pep479_ok")
+
+# 4. Coroutines are not iterable / iterators
+async def coro_f(): return 1
+c = coro_f()
+try:
+    next(c)
+except TypeError:
+    print("coro_not_iter_ok")
+
+# 5. weakref.ref equality & hash match target identity
+class Obj: pass
+o = Obj()
+r1, r2 = weakref.ref(o), weakref.ref(o)
+print("weakref_eq:", r1 == r2, hash(r1) == hash(r2))
+
+# 6. math.lcm arbitrary precision (BigInt)
+print("lcm_big:", math.lcm(2**30, 2**30 + 1))
+
+# 7. collections.deque(maxlen=0)
+dq0 = collections.deque([1, 2, 3], maxlen=0)
+dq0.append(9)
+print("deque0:", list(dq0))
+
+# 8. itertools.islice(step=0) & combinations(r=-1) raise ValueError
+try:
+    list(itertools.islice([1, 2, 3], 0, 3, 0))
+except ValueError:
+    print("islice_valerr_ok")
+try:
+    list(itertools.combinations([1, 2], -1))
+except ValueError:
+    print("comb_valerr_ok")
+
+# 9. functools.lru_cache supports keyword arguments
+@functools.lru_cache(maxsize=8)
+def kwf(x, y=1): return x * 10 + y
+print("lru_kw:", kwf(2, y=3), kwf(2, y=3), kwf(2, y=5))
+
+# 10. re.sub backreferences & re.split capturing groups
+print("re_sub:", re.sub(r"(\w+)", r"\1!", "hi there"))
+print("re_split:", re.split(r"(,)", "a,b,c"))
+"""),
 ]
 
 

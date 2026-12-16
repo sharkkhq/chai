@@ -47,6 +47,7 @@ CHAI_STATUS_FUEL        = 3
 CHAI_STATUS_OOM         = 4
 
 alias chai_eval             = vm.vm_eval
+alias chai_run_module       = vm.vm_run_module
 alias chai_format_exception = vm.vm_format_exception
 alias chai_destroy          = core.core_destroy
 alias chai_set_host_ctx     = core.core_set_host_ctx

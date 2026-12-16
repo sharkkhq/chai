@@ -5,6 +5,7 @@
 module_version 1, 0, 0
 
 import "chai/core.asm" as core
+import "chai/bigint.asm" as bi
 import "chai/comp.asm" as comp
 import "std/mem.asm" as mem
 
@@ -280,6 +281,9 @@ function _cr_val(r: *CbcReader, dep: u32): u64
 		local sign = _cr_u32(r) as i32
 		local n = _cr_u32(r)
 		if r.err ~= 0 or (n as u64) * 4 > r.len - r.pos then r.err = 1; return core.VAL_NONE end
+		if sign < -1 or sign > 1 then r.err = 1; return core.VAL_NONE end
+		if n == 0 and sign ~= 0 then r.err = 1; return core.VAL_NONE end
+		if n > 0 and sign == 0 then r.err = 1; return core.VAL_NONE end
 		local b = core.gc_alloc(r.vm, sizeof(core.PyBigInt) as u64, core.GC_BIGINT) as *core.PyBigInt
 		if (b as u64) == 0 then r.err = 1; return core.VAL_NONE end
 		b.sign = sign; b.len = n
@@ -288,8 +292,9 @@ function _cr_val(r: *CbcReader, dep: u32): u64
 			if (b.limbs as u64) == 0 then r.err = 1; return core.VAL_NONE end
 			local i: u32 = 0
 			while i < n do b.limbs[i as u64] = _cr_u32(r); i += 1 end
+			if b.limbs[(n - 1) as u64] == 0 then r.err = 1; return core.VAL_NONE end
 		end
-		return core.val_from_bigint(b)
+		return bi.bi_to_val(b)
 	end
 	r.err = 1
 	return core.VAL_NONE
@@ -301,7 +306,20 @@ export function cbc_verify_code(co: *core.PyCode, dep: u32): bool
 	local nregs = imm.nregs as u32
 	if nregs == 0 or nregs > 255 then return false end
 	if imm.code_len == 0 then return false end
+	if imm.posonly_cnt > imm.arg_count then return false end
+	local param_slots = (imm.arg_count as u32) + (imm.kwonly_cnt as u32)
+	if (imm.flags & core.CODE_FLAG_VARARGS) ~= 0 then param_slots += 1 end
+	if (imm.flags & core.CODE_FLAG_VARKEYWORDS) ~= 0 then param_slots += 1 end
+	if param_slots > nregs then return false end
 	local total_cells = (imm.ncells as u32) + (imm.nfree as u32)
+	if imm.cls_cell_idx ~= 0xFFFF and imm.cls_cell_idx ~= 0xFFFFFFFF and imm.cls_cell_idx >= total_cells then return false end
+	if co.cell_map_len > (imm.ncells as u32) then return false end
+	local cmi: u32 = 0
+	while cmi < co.cell_map_len do
+		local cs = co.cell_slots[cmi as u64]
+		if cs ~= 0xFFFF and (cs as u32) >= nregs then return false end
+		cmi += 1
+	end
 	// Verify all exception handlers
 	local hi: u32 = 0
 	while hi < imm.handler_len do
@@ -310,18 +328,21 @@ export function cbc_verify_code(co: *core.PyCode, dep: u32): bool
 		if (h.flags_reg & 0xFFFF) >= nregs then return false end
 		hi += 1
 	end
-	// Verify every instruction opcode, register index, constant/name/cell index, and jump target
+	// Verify EVERY instruction opcode, A/B/C/Bx register & table bounds, and contiguous register windows
 	local pc: u32 = 0
 	while pc < imm.code_len do
 		local ins = imm.code[pc as u64]
 		local op = ins & 0xFF
 		local a = (ins >> 8) & 0xFF
 		local b = (ins >> 16) & 0xFF
+		local c = (ins >> 24) & 0xFF
 		local bx = (ins >> 16) & 0xFFFF
 		local sbx = (ins as i32) >> 16
 		local sj = (ins as i32) >> 8
 		if op > comp.OP_IMPORT_STAR then return false end
-		if op == comp.OP_JMP then
+		if op == comp.OP_NOP or op == comp.OP_POP_EXCEPT then
+			// No operands
+		elseif op == comp.OP_JMP then
 			local tgt = (pc as i32) + 1 + sj
 			if tgt < 0 or (tgt as u32) > imm.code_len then return false end
 		elseif op == comp.OP_JMP_FALSE or op == comp.OP_JMP_TRUE or op == comp.OP_FOR_ITER then
@@ -331,12 +352,35 @@ export function cbc_verify_code(co: *core.PyCode, dep: u32): bool
 			if tgt < 0 or (tgt as u32) > imm.code_len then return false end
 		elseif op == comp.OP_LOAD_K then
 			if a >= nregs or bx >= co.const_len then return false end
-		elseif op == comp.OP_LOAD_GLOBAL or op == comp.OP_STORE_GLOBAL or op == comp.OP_DEL_GLOBAL then
+		elseif op == comp.OP_LOAD_GLOBAL or op == comp.OP_STORE_GLOBAL or op == comp.OP_DEL_GLOBAL or op == comp.OP_LOAD_NAME or op == comp.OP_STORE_NAME or op == comp.OP_DEL_NAME then
 			if a >= nregs or bx >= co.name_len then return false end
 		elseif op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF or op == comp.OP_DEL_DEREF then
 			if a >= nregs or b >= total_cells then return false end
-		elseif op ~= comp.OP_NOP and op ~= comp.OP_POP_EXCEPT then
+		elseif op == comp.OP_LOAD_INT or op == comp.OP_LOAD_NONE or op == comp.OP_LOAD_BOOL or op == comp.OP_LOAD_ELLIPSIS or op == comp.OP_RETURN or op == comp.OP_CHECK_LOCAL or op == comp.OP_IMPORT_STAR then
 			if a >= nregs then return false end
+		elseif op == comp.OP_RAISE then
+			if b ~= 1 and a >= nregs then return false end
+		elseif op == comp.OP_ASSERT then
+			if a >= nregs or (c ~= 0 and b >= nregs) then return false end
+		elseif op == comp.OP_CALL then
+			if a >= nregs or b + c >= nregs then return false end
+		elseif op == comp.OP_CALL_KW then
+			if a >= nregs or b + c + 1 >= nregs then return false end
+		elseif op == comp.OP_CALL_EX or op == comp.OP_BUILD_SLICE or op == comp.OP_BUILD_CLASS then
+			if a >= nregs or b + 2 >= nregs then return false end
+		elseif op == comp.OP_BUILD_LIST or op == comp.OP_BUILD_TUPLE or op == comp.OP_BUILD_SET or op == comp.OP_STR_JOIN then
+			if a >= nregs or (c > 0 and b + c - 1 >= nregs) then return false end
+		elseif op == comp.OP_BUILD_DICT then
+			if a >= nregs or (c > 0 and b + c * 2 - 1 >= nregs) then return false end
+		elseif op == comp.OP_UNPACK_SEQ then
+			if b >= nregs or (c > 0 and a + c - 1 >= nregs) then return false end
+		elseif op == comp.OP_WITH_EXIT then
+			if a >= nregs or b + 1 >= nregs or (c ~= 255 and c >= nregs) then return false end
+		elseif op == comp.OP_MOVE or op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_NOT or op == comp.OP_UNARY_INV or op == comp.OP_GET_ITER or op == comp.OP_LIST_APPEND or op == comp.OP_LIST_EXTEND or op == comp.OP_SET_ADD or op == comp.OP_DICT_MERGE or op == comp.OP_SET_KWDEFS or op == comp.OP_YIELD_VAL or op == comp.OP_GET_AWAITABLE or op == comp.OP_MATCH_SEQ or op == comp.OP_MATCH_MAP or op == comp.OP_MATCH_POS_ATTR or op == comp.OP_IMPORT_NAME or op == comp.OP_RAISE_FROM then
+			if a >= nregs or b >= nregs then return false end
+		else
+			// All remaining 3-register ops (binops, inplace ops, cmps, subscr, attr, make_func, dict_set, format_val, exc_match, with_enter, match_class, has_attr, dict_copy_ex, yield_from, import_from)
+			if a >= nregs or b >= nregs or c >= nregs then return false end
 		end
 		pc += 1
 	end
