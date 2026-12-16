@@ -21787,15 +21787,15 @@ _hstr_21696:
 end
 // @hydro-provenance v1
 // @hydro-tool ver=0.1.0 commit=dev blake3=4dd942635e4e79f5797a130480826b4f2fdbdae831c602f5aded451151f6e0ce target=portable
-// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=219403e6cc3a7892d6ae1285629944528bda4d86d7b573f631b04b2cbeab15a8
-// @hydro-input kind=asm path=chai/cbc.asm ver=1.0.0 blake3=629901bf615ada2173f53dbd5d0cf4b5aba9973b51f067a24f14e9ddc1d52bfd
-// @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=b586f30fe546bc0189bfb3a22123e8b553c78dfcd700810652dc26e7b9e8d276
-// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=347a12f4df6264a9b0f7884f94321b3828061a87c7bc3aad28389f7000f5a2e5
+// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=81f2d26146ca19709f77db6fac280160a1e86db4d5de72765e4c3649669def81
+// @hydro-input kind=asm path=chai/cbc.asm ver=1.0.0 blake3=e88dd74885e3299fe41e62feb9a88abe4b797d52426290b24f2e62336fee84a4
+// @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=1754f684900b38979a30264965a9a98b34291b59a20fbd0a8b988be62270a5f3
+// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=7dd3b9539bb1655446c52a311fc79ea9dce18ca67c3fa0ef1e8459ba3b129982
 // @hydro-input kind=asm path=chai/jit_rt.asm ver=1.0.0 blake3=68610e392a3af1a3b6667de327412f181a51de25dcf76c785a2ad7f53500c1a7
-// @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=37d88a8d5ff43c9924a2422c87521590488a31b700970fb6a0a1eb33d0403095
-// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=61081655f5dc22bf7a6ba396a3ae0422b1e359ac5519b140a9cee18aeccf032b
+// @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=d537e8e21cafaffdc191e84af1c396adb93df7bf1cb53262da64ec726d10d9a4
+// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=1eac998c8dd0f213b2c1af88d6e8249b7646425b3111677a84181e1c3fa77756
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
-// @hydro-input kind=asm path=chai/vm.asm ver=1.0.0 blake3=a54893038db2d06052e7664677d087412d8b8b2560323a066e31d878533092d1
+// @hydro-input kind=asm path=chai/vm.asm ver=1.0.0 blake3=850b5d301ca77156099b02333eb211f602b01fceaa223dd60b79ec0cda7c0892
 // @hydro-input kind=asm path=std/compress/bzip2.asm ver=1.0.0 blake3=8cc42106a0ca418e4cf58f4bca59ae88ab19606a59d43946e9f9353674f1aa6a
 // @hydro-input kind=asm path=std/compress/deflate.asm ver=1.0.0 blake3=16c935687b53547d24bfe4bc9b273b8ec3a05d8821a9e9f5df9da35b25ba85af
 // @hydro-input kind=asm path=std/compress/gzip.asm ver=1.0.0 blake3=b462ee6eb53c7c8de750a007a5f2865eb1015e5b783234ab4ac66d02f1e29751

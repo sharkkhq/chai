@@ -2460,8 +2460,8 @@ end
 export function list_push(vm: *VmState, lst: *PyList, v: u64): bool
 	if lst.len >= lst.cap then
 		local ncap = lst.cap * 2
-		if ncap < 8 then
-			ncap = 8
+		if ncap < 16 then
+			ncap = 16
 		end
 		local rm = gc_root_mark(vm)
 		gc_root_push_obj(vm, lst as *GcHdr)
@@ -3083,15 +3083,12 @@ export function dict_get(vm: *VmState, d: *PyDict, key: u64): (u64, bool)
 end
 
 export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h: i64): bool
-	local rm = gc_root_mark(vm)
-	gc_root_push_obj(vm, d as *GcHdr)
-	gc_root_push(vm, key)
-	gc_root_push(vm, val)
 	if d.idx_cap == 0 then
-		if not _dict_resize(vm, d, 8) then
-			gc_root_restore(vm, rm)
-			return false
-		end
+		local rm = gc_root_mark(vm)
+		gc_root_push_obj(vm, d as *GcHdr); gc_root_push(vm, key); gc_root_push(vm, val)
+		local ok = _dict_resize(vm, d, 24)
+		gc_root_restore(vm, rm)
+		if not ok then return false end
 	end
 	local mask = d.idx_cap - 1
 	local slot = (h as u32) & mask
@@ -3106,11 +3103,12 @@ export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h:
 			end
 			if d.ent_len >= d.ent_cap then
 				local target_cap = d.count * 3
-				if target_cap < 8 then target_cap = 8 end
-				if not _dict_resize(vm, d, target_cap) then
-					gc_root_restore(vm, rm)
-					return false
-				end
+				if target_cap < 24 then target_cap = 24 end
+				local rm = gc_root_mark(vm)
+				gc_root_push_obj(vm, d as *GcHdr); gc_root_push(vm, key); gc_root_push(vm, val)
+				local ok = _dict_resize(vm, d, target_cap)
+				gc_root_restore(vm, rm)
+				if not ok then return false end
 				// Re-probe after resize
 				mask = d.idx_cap - 1
 				ins_slot = (h as u32) & mask
@@ -3128,7 +3126,6 @@ export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h:
 			d.ent_len += 1
 			d.count += 1
 			if d.hdr.aux < 0xFFFFFFFF then d.hdr.aux += 1 end
-			gc_root_restore(vm, rm)
 			return true
 		end
 		if idx == DICT_DUMMY then
@@ -3139,14 +3136,12 @@ export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h:
 			local ent = &d.entries[idx as u64]
 			if ent.hash == h and val_key_eq(vm, ent.key, key) then
 				ent.val = val
-				gc_root_restore(vm, rm)
 				return true
 			end
 		end
 		perturb >>= 5
 		slot = ((slot * 5) + 1 + (perturb as u32)) & mask
 	end
-	gc_root_restore(vm, rm)
 	return false
 end
 
@@ -3294,11 +3289,12 @@ export function set_contains(vm: *VmState, st: *PySet, key: u64): (bool, bool)
 end
 
 export function set_add_hashed(vm: *VmState, st: *PySet, key: u64, h: i64): bool
-	local rm = gc_root_mark(vm)
-	gc_root_push_obj(vm, st as *GcHdr)
-	gc_root_push(vm, key)
 	if st.idx_cap == 0 then
-		if not _set_resize(vm, st, 24) then gc_root_restore(vm, rm); return false end
+		local rm = gc_root_mark(vm)
+		gc_root_push_obj(vm, st as *GcHdr); gc_root_push(vm, key)
+		local ok = _set_resize(vm, st, 24)
+		gc_root_restore(vm, rm)
+		if not ok then return false end
 	end
 	local mask = st.idx_cap - 1
 	local slot = (h as u32) & mask
@@ -3311,8 +3307,12 @@ export function set_add_hashed(vm: *VmState, st: *PySet, key: u64, h: i64): bool
 			if first_dummy >= 0 then ins_slot = first_dummy as u32 end
 			if st.ent_len >= st.ent_cap then
 				local target_cap = st.count * 3
-				if target_cap < 8 then target_cap = 8 end
-				if not _set_resize(vm, st, target_cap) then gc_root_restore(vm, rm); return false end
+				if target_cap < 24 then target_cap = 24 end
+				local rm = gc_root_mark(vm)
+				gc_root_push_obj(vm, st as *GcHdr); gc_root_push(vm, key)
+				local ok = _set_resize(vm, st, target_cap)
+				gc_root_restore(vm, rm)
+				if not ok then return false end
 				mask = st.idx_cap - 1
 				ins_slot = (h as u32) & mask
 				perturb = h as u64
@@ -3327,7 +3327,6 @@ export function set_add_hashed(vm: *VmState, st: *PySet, key: u64, h: i64): bool
 			st.indices[ins_slot as u64] = ei as i32
 			st.ent_len += 1
 			st.count += 1
-			gc_root_restore(vm, rm)
 			return true
 		end
 		if idx == DICT_DUMMY then
@@ -3335,14 +3334,12 @@ export function set_add_hashed(vm: *VmState, st: *PySet, key: u64, h: i64): bool
 		else
 			local ent = &st.entries[idx as u64]
 			if ent.hash == h and val_key_eq(vm, ent.key, key) then
-				gc_root_restore(vm, rm)
 				return true
 			end
 		end
 		perturb >>= 5
 		slot = ((slot * 5) + 1 + (perturb as u32)) & mask
 	end
-	gc_root_restore(vm, rm)
 	return false
 end
 

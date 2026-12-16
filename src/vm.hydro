@@ -726,6 +726,13 @@ export function val_to_str(vm: *core.VmState, v: u64, is_repr: bool): *core.PySt
 	if core.val_is_int(v) then
 		local iv = core.val_as_i64(v)
 		if iv >= 0 and iv < 10 then return core.str_ascii_char(vm, (48 + iv) as u8) end
+		if iv >= 10 and iv < 100 then
+			local ns = core.str_alloc_raw(vm, 2, 2, true)
+			if (ns as u64) == 0 then return 0 as *core.PyStr end
+			ns.data[0] = (48 + (iv / 10)) as u8
+			ns.data[1] = (48 + (iv % 10)) as u8
+			return ns
+		end
 		local buf: [32]u8
 		local pos: u32 = 32
 		local neg = false
@@ -10500,6 +10507,14 @@ export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u6
 		local s = core.str_concat(vm, core.val_as_str(lhs), core.val_as_str(rhs))
 		if (s as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(s)
+	end
+	if (op == comp.OP_MUL or op == comp.OP_INPLACE_MUL) and core.val_is_bigint(lhs) and core.val_is_int(rhs) then
+		local m = core.val_as_i64(rhs)
+		if m >= -2147483647 and m <= 2147483647 then
+			local out = bi.bi_mul_i32_raw(vm, core.val_as_bigint(lhs), m)
+			if (out as u64) == 0 then return core.VAL_EXC end
+			return bi.bi_to_val(out)
+		end
 	end
 	if op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_INV then
 		if op == comp.OP_UNARY_NEG then
