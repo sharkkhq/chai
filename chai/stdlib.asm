@@ -20570,11 +20570,11 @@ _load_frozen_d:
 // @hydro-local _load_frozen_os py const*u8 stdlib.hydro 2584 0 0 8 8 2
 // @hydro-local _load_frozen_os n u64 stdlib.hydro 2585 1 3 0 8 6
 // @hydro-local _load_frozen_os st i32 stdlib.hydro 2586 0 0 16 4 2
-// @hydro-local _load_frozen_os rm u32 stdlib.hydro 2643 0 0 24 4 2
-// @hydro-local _load_frozen_os m *core.PyModule stdlib.hydro 2644 0 0 32 8 2
-// @hydro-local _load_frozen_os py const*u8 stdlib.hydro 2655 0 0 40 8 2
-// @hydro-local _load_frozen_os n u64 stdlib.hydro 2656 1 4 0 8 6
-// @hydro-local _load_frozen_os st i32 stdlib.hydro 2657 0 0 48 4 2
+// @hydro-local _load_frozen_os rm u32 stdlib.hydro 2645 0 0 24 4 2
+// @hydro-local _load_frozen_os m *core.PyModule stdlib.hydro 2646 0 0 32 8 2
+// @hydro-local _load_frozen_os py const*u8 stdlib.hydro 2657 0 0 40 8 2
+// @hydro-local _load_frozen_os n u64 stdlib.hydro 2658 1 4 0 8 6
+// @hydro-local _load_frozen_os st i32 stdlib.hydro 2659 0 0 48 4 2
 // @loc stdlib.hydro:2566
 align 4
 _load_frozen_os:
@@ -20905,7 +20905,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21294
             a1 := t0
-            a2 = 14
+            a2 = 11
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -20921,7 +20921,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21313
             a1 := t0
-            a2 = 9
+            a2 = 14
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -20937,7 +20937,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21332
             a1 := t0
-            a2 = 4
+            a2 = 9
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -20953,7 +20953,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21351
             a1 := t0
-            a2 = 18
+            a2 = 4
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -20969,7 +20969,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21370
             a1 := t0
-            a2 = 19
+            a2 = 18
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -20985,7 +20985,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21389
             a1 := t0
-            a2 = 7
+            a2 = 19
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -21001,7 +21001,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21408
             a1 := t0
-            a2 = 8
+            a2 = 7
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -21017,7 +21017,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21427
             a1 := t0
-            a2 = 4
+            a2 = 8
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -21033,7 +21033,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21446
             a1 := t0
-            a2 = 9
+            a2 = 4
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -21049,7 +21049,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21465
             a1 := t0
-            a2 = 7
+            a2 = 9
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -21065,7 +21065,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21484
             a1 := t0
-            a2 = 6
+            a2 = 7
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -21081,7 +21081,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21503
             a1 := t0
-            a2 = 11
+            a2 = 6
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -21097,7 +21097,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21522
             a1 := t0
-            a2 = 9
+            a2 = 11
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -21113,7 +21113,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21541
             a1 := t0
-            a2 = 4
+            a2 = 9
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -21129,7 +21129,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21560
             a1 := t0
-            a2 = 5
+            a2 = 4
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -21145,7 +21145,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21579
             a1 := t0
-            a2 = 13
+            a2 = 5
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -21161,7 +21161,7 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21598
             a1 := t0
-            a2 = 4
+            a2 = 13
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
@@ -21193,20 +21193,36 @@ _load_frozen_os:
             a0 := r_s0
             addr.near @t0, _hstr_21636
             a1 := t0
-            a2 = 6
+            a2 = 4
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
         // @loc stdlib.hydro:2643
+            a0 := r_s1
+            a1 := r_s0
+            addr.near @t0, _hstr_21646
+            a2 := t0
+            invoke _exec_py_mod
+            goto .ret
+            else
+        // @loc stdlib.hydro:2644
+            a0 := r_s0
+            addr.near @t0, _hstr_21655
+            a1 := t0
+            a2 = 6
+            invoke core.str_eq_bytes
+            t0 := r0
+            if t0 ~= 0 then
+        // @loc stdlib.hydro:2645
             t0 = mem32[r_s1 + 96]
             mem64[stack + frame.l7] = t0
-        // @loc stdlib.hydro:2644
+        // @loc stdlib.hydro:2646
             a0 := r_s1
             a1 := r_s0
             invoke core.module_new
             t0 := r0
             mem64[stack + frame.l8] = t0
-        // @loc stdlib.hydro:2645
+        // @loc stdlib.hydro:2647
             t0 = mem64[stack + frame.l8]
             if t0 == 0 then
             a0 := r_s1
@@ -21216,13 +21232,13 @@ _load_frozen_os:
             r0 := t0
             goto .ret
             end
-        // @loc stdlib.hydro:2646
+        // @loc stdlib.hydro:2648
             a0 := r_s1
             t0 = mem64[stack + frame.l8]
             a1 := t0
             invoke core.gc_root_push_obj
             t0 := r0
-        // @loc stdlib.hydro:2647
+        // @loc stdlib.hydro:2649
             t0 := r_s1
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s1 + 256]
@@ -21242,73 +21258,73 @@ _load_frozen_os:
             a2 = mem64[stack + frame.e2]
             invoke core.dict_set_str
             t0 := r0
-        // @loc stdlib.hydro:2648
-            a0 := r_s1
-            t0 = mem64[stack + frame.l8]
-            t0 = mem64[t0 + 24]
-            a1 := t0
-            addr.near @t0, _hstr_21700
-            a2 := t0
-            a3 = 1170
-            invoke _reg_fn
-        // @loc stdlib.hydro:2649
-            a0 := r_s1
-            t0 = mem64[stack + frame.l8]
-            t0 = mem64[t0 + 24]
-            a1 := t0
-            addr.near @t0, _hstr_21711
-            a2 := t0
-            a3 = 1171
-            invoke _reg_fn
         // @loc stdlib.hydro:2650
             a0 := r_s1
             t0 = mem64[stack + frame.l8]
             t0 = mem64[t0 + 24]
             a1 := t0
-            addr.near @t0, _hstr_21722
+            addr.near @t0, _hstr_21719
             a2 := t0
-            a3 = 1172
+            a3 = 1170
             invoke _reg_fn
         // @loc stdlib.hydro:2651
             a0 := r_s1
             t0 = mem64[stack + frame.l8]
             t0 = mem64[t0 + 24]
             a1 := t0
-            addr.near @t0, _hstr_21733
+            addr.near @t0, _hstr_21730
             a2 := t0
-            a3 = 1173
+            a3 = 1171
             invoke _reg_fn
         // @loc stdlib.hydro:2652
             a0 := r_s1
             t0 = mem64[stack + frame.l8]
             t0 = mem64[t0 + 24]
             a1 := t0
-            addr.near @t0, _hstr_21744
+            addr.near @t0, _hstr_21741
             a2 := t0
-            a3 = 1174
+            a3 = 1172
             invoke _reg_fn
         // @loc stdlib.hydro:2653
             a0 := r_s1
             t0 = mem64[stack + frame.l8]
             t0 = mem64[t0 + 24]
             a1 := t0
-            addr.near @t0, _hstr_21755
+            addr.near @t0, _hstr_21752
             a2 := t0
-            a3 = 1175
+            a3 = 1173
             invoke _reg_fn
         // @loc stdlib.hydro:2654
             a0 := r_s1
             t0 = mem64[stack + frame.l8]
             t0 = mem64[t0 + 24]
             a1 := t0
-            addr.near @t0, _hstr_21766
+            addr.near @t0, _hstr_21763
+            a2 := t0
+            a3 = 1174
+            invoke _reg_fn
+        // @loc stdlib.hydro:2655
+            a0 := r_s1
+            t0 = mem64[stack + frame.l8]
+            t0 = mem64[t0 + 24]
+            a1 := t0
+            addr.near @t0, _hstr_21774
+            a2 := t0
+            a3 = 1175
+            invoke _reg_fn
+        // @loc stdlib.hydro:2656
+            a0 := r_s1
+            t0 = mem64[stack + frame.l8]
+            t0 = mem64[t0 + 24]
+            a1 := t0
+            addr.near @t0, _hstr_21785
             a2 := t0
             a3 = 1176
             invoke _reg_fn
-        // @loc stdlib.hydro:2655
-            addr.near @t0, _hstr_21773
+        // @loc stdlib.hydro:2657
+            addr.near @t0, _hstr_21792
             mem64[stack + frame.l9] = t0
-        // @loc stdlib.hydro:2656
+        // @loc stdlib.hydro:2658
             r_s4 = 0
             .L490:
             t1 = mem64[stack + frame.l9]
@@ -21319,7 +21335,7 @@ _load_frozen_os:
             r_s4 += 1
             goto .L490
             .L491:
-        // @loc stdlib.hydro:2657
+        // @loc stdlib.hydro:2659
             a0 := r_s1
             a1 = mem64[stack + frame.l9]
             a2 := r_s4
@@ -21330,18 +21346,18 @@ _load_frozen_os:
             t0 := r0
             t0 = sext32(t0)
             mem64[stack + frame.l11] = t0
-        // @loc stdlib.hydro:2658
+        // @loc stdlib.hydro:2660
             a0 := r_s1
             a1 = mem64[stack + frame.l7]
             invoke core.gc_root_restore
-        // @loc stdlib.hydro:2659
+        // @loc stdlib.hydro:2661
             t0 = mem64[stack + frame.l11]
             if t0 ~= 0 then
             movi @t0, 18444773748872577030
             r0 := t0
             goto .ret
             end
-        // @loc stdlib.hydro:2660
+        // @loc stdlib.hydro:2662
             t0 = mem64[stack + frame.l8]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.e0]
@@ -21380,7 +21396,8 @@ _load_frozen_os:
             end
             end
             end
-        // @loc stdlib.hydro:2662
+            end
+        // @loc stdlib.hydro:2664
             movi @t0, 18444773748872577029
             r0 := t0
         .ret:
@@ -21388,16 +21405,16 @@ _load_frozen_os:
         ret
     end
 
-// @hydro-local stdlib_load_module vm *core.VmState stdlib.hydro 2665 1 0 0 8 7
-// @hydro-local stdlib_load_module name *core.PyStr stdlib.hydro 2665 1 1 0 8 7
-// @hydro-local stdlib_load_module rm u32 stdlib.hydro 2675 0 0 0 4 2
-// @hydro-local stdlib_load_module m *core.PyModule stdlib.hydro 2676 1 4 0 8 6
-// @hydro-local stdlib_load_module py const*u8 stdlib.hydro 2680 0 0 8 8 2
-// @hydro-local stdlib_load_module n u64 stdlib.hydro 2681 1 2 0 8 6
-// @hydro-local stdlib_load_module rm u32 stdlib.hydro 2687 0 0 16 4 2
-// @hydro-local stdlib_load_module m *core.PyModule stdlib.hydro 2688 0 0 24 8 2
-// @hydro-local stdlib_load_module r u64 stdlib.hydro 2696 1 3 0 8 6
-// @loc stdlib.hydro:2665
+// @hydro-local stdlib_load_module vm *core.VmState stdlib.hydro 2667 1 0 0 8 7
+// @hydro-local stdlib_load_module name *core.PyStr stdlib.hydro 2667 1 1 0 8 7
+// @hydro-local stdlib_load_module rm u32 stdlib.hydro 2677 0 0 0 4 2
+// @hydro-local stdlib_load_module m *core.PyModule stdlib.hydro 2678 1 4 0 8 6
+// @hydro-local stdlib_load_module py const*u8 stdlib.hydro 2682 0 0 8 8 2
+// @hydro-local stdlib_load_module n u64 stdlib.hydro 2683 1 2 0 8 6
+// @hydro-local stdlib_load_module rm u32 stdlib.hydro 2689 0 0 16 4 2
+// @hydro-local stdlib_load_module m *core.PyModule stdlib.hydro 2690 0 0 24 8 2
+// @hydro-local stdlib_load_module r u64 stdlib.hydro 2698 1 3 0 8 6
+// @loc stdlib.hydro:2667
 align 4
 stdlib_load_module:
     do
@@ -21408,9 +21425,9 @@ stdlib_load_module:
         frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l2: u64, l4: u64, l6: u64, l7: u64, e0: u64), align 16
             r_s0 := a0
             r_s1 := a1
-        // @loc stdlib.hydro:2666
+        // @loc stdlib.hydro:2668
             a0 := r_s1
-            addr.near @t0, _hstr_21870
+            addr.near @t0, _hstr_21890
             a1 := t0
             a2 = 3
             invoke core.str_eq_bytes
@@ -21421,9 +21438,9 @@ stdlib_load_module:
             invoke _load_sys
             goto .ret
             end
-        // @loc stdlib.hydro:2667
+        // @loc stdlib.hydro:2669
             a0 := r_s1
-            addr.near @t0, _hstr_21886
+            addr.near @t0, _hstr_21906
             a1 := t0
             a2 = 4
             invoke core.str_eq_bytes
@@ -21434,9 +21451,9 @@ stdlib_load_module:
             invoke _load_math
             goto .ret
             end
-        // @loc stdlib.hydro:2668
+        // @loc stdlib.hydro:2670
             a0 := r_s1
-            addr.near @t0, _hstr_21902
+            addr.near @t0, _hstr_21922
             a1 := t0
             a2 = 4
             invoke core.str_eq_bytes
@@ -21447,9 +21464,9 @@ stdlib_load_module:
             invoke _load_json
             goto .ret
             end
-        // @loc stdlib.hydro:2669
+        // @loc stdlib.hydro:2671
             a0 := r_s1
-            addr.near @t0, _hstr_21918
+            addr.near @t0, _hstr_21938
             a1 := t0
             a2 = 7
             invoke core.str_eq_bytes
@@ -21460,9 +21477,9 @@ stdlib_load_module:
             invoke _load_hashlib
             goto .ret
             end
-        // @loc stdlib.hydro:2670
+        // @loc stdlib.hydro:2672
             a0 := r_s1
-            addr.near @t0, _hstr_21934
+            addr.near @t0, _hstr_21954
             a1 := t0
             a2 = 6
             invoke core.str_eq_bytes
@@ -21473,9 +21490,9 @@ stdlib_load_module:
             invoke _load_random
             goto .ret
             end
-        // @loc stdlib.hydro:2671
+        // @loc stdlib.hydro:2673
             a0 := r_s1
-            addr.near @t0, _hstr_21950
+            addr.near @t0, _hstr_21970
             a1 := t0
             a2 = 6
             invoke core.str_eq_bytes
@@ -21486,9 +21503,9 @@ stdlib_load_module:
             invoke _load_struct
             goto .ret
             end
-        // @loc stdlib.hydro:2672
+        // @loc stdlib.hydro:2674
             a0 := r_s1
-            addr.near @t0, _hstr_21966
+            addr.near @t0, _hstr_21986
             a1 := t0
             a2 = 4
             invoke core.str_eq_bytes
@@ -21499,9 +21516,9 @@ stdlib_load_module:
             invoke _load_time
             goto .ret
             end
-        // @loc stdlib.hydro:2673
+        // @loc stdlib.hydro:2675
             a0 := r_s1
-            addr.near @t0, _hstr_21982
+            addr.near @t0, _hstr_22002
             a1 := t0
             a2 = 2
             invoke core.str_eq_bytes
@@ -21512,24 +21529,24 @@ stdlib_load_module:
             invoke _load_gc
             goto .ret
             end
-        // @loc stdlib.hydro:2674
+        // @loc stdlib.hydro:2676
             a0 := r_s1
-            addr.near @t0, _hstr_21998
+            addr.near @t0, _hstr_22018
             a1 := t0
             a2 = 7
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
-        // @loc stdlib.hydro:2675
+        // @loc stdlib.hydro:2677
             t0 = mem32[r_s0 + 96]
             mem64[stack + frame.l2] = t0
-        // @loc stdlib.hydro:2676
+        // @loc stdlib.hydro:2678
             a0 := r_s0
             a1 := r_s1
             invoke core.module_new
             t0 := r0
             r_s4 := t0
-        // @loc stdlib.hydro:2677
+        // @loc stdlib.hydro:2679
             t0 := r_s4
             if t0 == 0 then
             a0 := r_s0
@@ -21539,24 +21556,24 @@ stdlib_load_module:
             r0 := t0
             goto .ret
             end
-        // @loc stdlib.hydro:2678
+        // @loc stdlib.hydro:2680
             a0 := r_s0
             t0 := r_s4
             a1 := t0
             invoke core.gc_root_push_obj
             t0 := r0
-        // @loc stdlib.hydro:2679
+        // @loc stdlib.hydro:2681
             a0 := r_s0
             t0 = mem64[r_s4 + 24]
             a1 := t0
-            addr.near @t0, _hstr_22046
+            addr.near @t0, _hstr_22066
             a2 := t0
             a3 = 1098
             invoke _reg_fn
-        // @loc stdlib.hydro:2680
-            addr.near @t0, _hstr_22053
+        // @loc stdlib.hydro:2682
+            addr.near @t0, _hstr_22073
             mem64[stack + frame.l4] = t0
-        // @loc stdlib.hydro:2681
+        // @loc stdlib.hydro:2683
             r_s2 = 0
             .L492:
             t1 = mem64[stack + frame.l4]
@@ -21567,7 +21584,7 @@ stdlib_load_module:
             r_s2 += 1
             goto .L492
             .L493:
-        // @loc stdlib.hydro:2682
+        // @loc stdlib.hydro:2684
             a0 := r_s0
             a1 = mem64[stack + frame.l4]
             a2 := r_s2
@@ -21576,11 +21593,11 @@ stdlib_load_module:
             invoke vm_m.vm_eval_in_dict
             t0 := r0
             t0 = sext32(t0)
-        // @loc stdlib.hydro:2683
+        // @loc stdlib.hydro:2685
             a0 := r_s0
             a1 = mem64[stack + frame.l2]
             invoke core.gc_root_restore
-        // @loc stdlib.hydro:2684
+        // @loc stdlib.hydro:2686
             t0 := r_s4
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.e0]
@@ -21591,24 +21608,24 @@ stdlib_load_module:
             r0 := t0
             goto .ret
             end
-        // @loc stdlib.hydro:2686
+        // @loc stdlib.hydro:2688
             a0 := r_s1
-            addr.near @t0, _hstr_22099
+            addr.near @t0, _hstr_22119
             a1 := t0
             a2 = 9
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
-        // @loc stdlib.hydro:2687
+        // @loc stdlib.hydro:2689
             t0 = mem32[r_s0 + 96]
             mem64[stack + frame.l6] = t0
-        // @loc stdlib.hydro:2688
+        // @loc stdlib.hydro:2690
             a0 := r_s0
             a1 := r_s1
             invoke core.module_new
             t0 := r0
             mem64[stack + frame.l7] = t0
-        // @loc stdlib.hydro:2689
+        // @loc stdlib.hydro:2691
             t0 = mem64[stack + frame.l7]
             if t0 == 0 then
             a0 := r_s0
@@ -21618,35 +21635,35 @@ stdlib_load_module:
             r0 := t0
             goto .ret
             end
-        // @loc stdlib.hydro:2690
+        // @loc stdlib.hydro:2692
             a0 := r_s0
             t0 = mem64[stack + frame.l7]
             a1 := t0
             invoke core.gc_root_push_obj
             t0 := r0
-        // @loc stdlib.hydro:2691
+        // @loc stdlib.hydro:2693
             a0 := r_s0
             t0 = mem64[stack + frame.l7]
             t0 = mem64[t0 + 24]
             a1 := t0
-            addr.near @t0, _hstr_22147
+            addr.near @t0, _hstr_22167
             a2 := t0
             a3 = 1100
             invoke _reg_fn
-        // @loc stdlib.hydro:2692
+        // @loc stdlib.hydro:2694
             a0 := r_s0
             t0 = mem64[stack + frame.l7]
             t0 = mem64[t0 + 24]
             a1 := t0
-            addr.near @t0, _hstr_22158
+            addr.near @t0, _hstr_22178
             a2 := t0
             a3 = 1101
             invoke _reg_fn
-        // @loc stdlib.hydro:2693
+        // @loc stdlib.hydro:2695
             a0 := r_s0
             a1 = mem64[stack + frame.l6]
             invoke core.gc_root_restore
-        // @loc stdlib.hydro:2694
+        // @loc stdlib.hydro:2696
             t0 = mem64[stack + frame.l7]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.e0]
@@ -21657,23 +21674,10 @@ stdlib_load_module:
             r0 := t0
             goto .ret
             end
-        // @loc stdlib.hydro:2696
-            a0 := r_s0
-            a1 := r_s1
-            invoke _load_frozen_a
-            t0 := r0
-            r_s3 := t0
-        // @loc stdlib.hydro:2697
-            movi @t0, 18444773748872577029
-            if r_s3 ~= t0 then
-            t0 := r_s3
-            r0 := t0
-            goto .ret
-            end
         // @loc stdlib.hydro:2698
             a0 := r_s0
             a1 := r_s1
-            invoke _load_frozen_b
+            invoke _load_frozen_a
             t0 := r0
             r_s3 := t0
         // @loc stdlib.hydro:2699
@@ -21686,7 +21690,7 @@ stdlib_load_module:
         // @loc stdlib.hydro:2700
             a0 := r_s0
             a1 := r_s1
-            invoke _load_frozen_c
+            invoke _load_frozen_b
             t0 := r0
             r_s3 := t0
         // @loc stdlib.hydro:2701
@@ -21699,7 +21703,7 @@ stdlib_load_module:
         // @loc stdlib.hydro:2702
             a0 := r_s0
             a1 := r_s1
-            invoke _load_frozen_d
+            invoke _load_frozen_c
             t0 := r0
             r_s3 := t0
         // @loc stdlib.hydro:2703
@@ -21710,6 +21714,19 @@ stdlib_load_module:
             goto .ret
             end
         // @loc stdlib.hydro:2704
+            a0 := r_s0
+            a1 := r_s1
+            invoke _load_frozen_d
+            t0 := r0
+            r_s3 := t0
+        // @loc stdlib.hydro:2705
+            movi @t0, 18444773748872577029
+            if r_s3 ~= t0 then
+            t0 := r_s3
+            r0 := t0
+            goto .ret
+            end
+        // @loc stdlib.hydro:2706
             a0 := r_s0
             a1 := r_s1
             invoke _load_frozen_os
@@ -22624,137 +22641,141 @@ _hstr_21228:
 _hstr_21237:
     byte "urllib.parse", 0
 _hstr_21247:
-    byte "_SAFE = set('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~')", 10, "def quote(s, safe='/', encoding='utf-8'):", 10, "    b = s.encode(encoding) if isinstance(s, str) else s", 10, "    sf = _SAFE | set(safe)", 10, "    out = []", 10, "    for x in b:", 10, "        c = chr(x)", 10, "        if c in sf: out.append(c)", 10, "        else: out.append(f'%{x:02X}')", 10, "    return ''.join(out)", 10, "def quote_plus(s, safe='', encoding='utf-8'): return quote(s, safe + ' ', encoding).replace(' ', '+')", 10, "def unquote(s, encoding='utf-8'):", 10, "    out = bytearray(); i = 0; n = len(s)", 10, "    while i < n:", 10, "        if s[i] == '%' and i + 2 < n:", 10, "            try: out.append(int(s[i+1:i+3], 16)); i += 3; continue", 10, "            except ValueError: pass", 10, "        out.extend(s[i].encode(encoding)); i += 1", 10, "    return bytes(out).decode(encoding)", 10, "def unquote_plus(s, encoding='utf-8'): return unquote(s.replace('+', ' '), encoding)", 10, "def quote_from_bytes(bs, safe='/'): return quote(bs, safe)", 10, "def urlencode(query, doseq=False):", 10, "    items = query.items() if hasattr(query, 'items') else query", 10, "    return '&'.join(f'{quote_plus(str(k))}={quote_plus(str(v))}' for k, v in items)", 10, "class SplitResult(tuple):", 10, "    def __new__(cls, s, n, p, q, f):", 10, "        o = tuple.__new__(cls, (s, n, p, q, f))", 10, "        o.scheme = s; o.netloc = n; o.path = p; o.query = q; o.fragment = f; return o", 10, "def urlsplit(url, scheme='', allow_fragments=True):", 10, "    frag = ''; query = ''; netloc = ''", 10, "    if allow_fragments and '#' in url: url, frag = url.split('#', 1)", 10, "    if '?' in url: url, query = url.split('?', 1)", 10, "    if '://' in url: scheme, url = url.split('://', 1); slash = url.find('/'); netloc, path = (url, '') if slash < 0 else (url[:slash], url[slash:])", 10, "    else: path = url", 10, "    return SplitResult(scheme.lower(), netloc, path, query, frag)", 10, "urlparse = urlsplit", 10, "def urlunsplit(parts): s, n, p, q, f = parts; return (f'{s}://' if s else '') + n + p + (f'?{q}' if q else '') + (f'#{f}' if f else '')", 10, "urlunparse = urlunsplit", 10, 0
+    byte "_SAFE = set('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~')", 10, "def quote(s, safe='/', encoding='utf-8'):", 10, "    b = s.encode(encoding) if isinstance(s, str) else s", 10, "    sf = _SAFE | set(safe)", 10, "    out = []", 10, "    for x in b:", 10, "        c = chr(x)", 10, "        if c in sf: out.append(c)", 10, "        else: out.append(f'%{x:02X}')", 10, "    return ''.join(out)", 10, "def quote_plus(s, safe='', encoding='utf-8'): return quote(s, safe + ' ', encoding).replace(' ', '+')", 10, "def unquote(s, encoding='utf-8'):", 10, "    out = bytearray(); i = 0; n = len(s)", 10, "    while i < n:", 10, "        if s[i] == '%' and i + 2 < n:", 10, "            try: out.append(int(s[i+1:i+3], 16)); i += 3; continue", 10, "            except ValueError: pass", 10, "        out.extend(s[i].encode(encoding)); i += 1", 10, "    return bytes(out).decode(encoding)", 10, "def unquote_plus(s, encoding='utf-8'): return unquote(s.replace('+', ' '), encoding)", 10, "def quote_from_bytes(bs, safe='/'): return quote(bs, safe)", 10, "def urlencode(query, doseq=False):", 10, "    items = query.items() if hasattr(query, 'items') else query", 10, "    return '&'.join(f'{quote_plus(str(k))}={quote_plus(str(v))}' for k, v in items)", 10, "class SplitResult(tuple):", 10, "    def __new__(cls, s, n, p, q, f):", 10, "        o = tuple.__new__(cls, (s, n, p, q, f))", 10, "        o.scheme = s; o.netloc = n; o.path = p; o.query = q; o.fragment = f; return o", 10, "    def geturl(self): return urlunsplit(self)", 10, "ParseResult = SplitResult", 10, "def urlsplit(url, scheme='', allow_fragments=True):", 10, "    frag = ''; query = ''; netloc = ''", 10, "    if allow_fragments and '#' in url: url, frag = url.split('#', 1)", 10, "    if '?' in url: url, query = url.split('?', 1)", 10, "    if '://' in url: scheme, url = url.split('://', 1); slash = url.find('/'); netloc, path = (url, '') if slash < 0 else (url[:slash], url[slash:])", 10, "    else: path = url", 10, "    return SplitResult(scheme.lower(), netloc, path, query, frag)", 10, "urlparse = urlsplit", 10, "def urlunsplit(parts): s, n, p, q, f = parts; return (f'{s}://' if s else '') + n + p + (f'?{q}' if q else '') + (f'#{f}' if f else '')", 10, "urlunparse = urlunsplit", 10, 0
 _hstr_21256:
     byte "importlib", 0
 _hstr_21266:
     byte "__path__ = []", 10, "def import_module(name):", 10, "    return __import__(name)", 10, 0
 _hstr_21275:
-    byte "http.client", 0
+    byte "http.server", 0
 _hstr_21285:
-    byte "import socket", 10, "class HTTPException(Exception): pass", 10, "class NotConnected(HTTPException): pass", 10, "class InvalidURL(HTTPException): pass", 10, "class UnknownProtocol(HTTPException): pass", 10, "class UnknownTransferEncoding(HTTPException): pass", 10, "class UnimplementedFileMode(HTTPException): pass", 10, "class IncompleteRead(HTTPException):", 10, "    def __init__(self, partial, expected=None): self.partial = partial; self.expected = expected; super().__init__(f'IncompleteRead({len(partial)} bytes)')", 10, "class ImproperConnectionState(HTTPException): pass", 10, "class CannotSendRequest(ImproperConnectionState): pass", 10, "class CannotSendHeader(ImproperConnectionState): pass", 10, "class ResponseNotReady(ImproperConnectionState): pass", 10, "class BadStatusLine(HTTPException): pass", 10, "class LineTooLong(HTTPException): pass", 10, "class RemoteDisconnected(ConnectionResetError, BadStatusLine): pass", 10, "class HTTPMessage(dict): pass", 10, "class HTTPResponse:", 10, "    def __init__(self, status, reason, headers, body):", 10, "        self.status = status; self.code = status; self.reason = reason; self.headers = headers; self._body = body", 10, "    def read(self): return self._body", 10, "    def getheader(self, name, default=None): return self.headers.get(name.lower(), default)", 10, "    def __enter__(self): return self", 10, "    def __exit__(self, *a): return False", 10, "class HTTPConnection:", 10, "    def __init__(self, host, port=80, timeout=None):", 10, "        self.host = host; self.port = port; self._sock = None; self._resp = None", 10, "    def request(self, method, url, body=None, headers=None):", 10, "        s = socket.create_connection((self.host, self.port))", 10, "        self._sock = s", 10, "        hdrs = {'Host': f'{self.host}:{self.port}', 'Connection': 'close'}", 10, "        if headers:", 10, "            for k, v in headers.items(): hdrs[k] = v", 10, "        if body is not None:", 10, "            if isinstance(body, str): body = body.encode('utf-8')", 10, "            hdrs['Content-Length'] = str(len(body))", 10, "        req = f'{method} {url} HTTP/1.1", 92, "r", 92, "n' + ''.join(f'{k}: {v}", 92, "r", 92, "n' for k, v in hdrs.items()) + '", 92, "r", 92, "n'", 10, "        s.sendall(req.encode('ascii'))", 10, "        if body: s.sendall(body)", 10, "        chunks = []", 10, "        while True:", 10, "            c = s.recv(4096)", 10, "            if not c: break", 10, "            chunks.append(c)", 10, "        s.close()", 10, "        raw = b''.join(chunks)", 10, "        sep = raw.find(b'", 92, "r", 92, "n", 92, "r", 92, "n')", 10, "        head = raw[:sep].decode('latin-1') if sep >= 0 else raw.decode('latin-1')", 10, "        bdata = raw[sep+4:] if sep >= 0 else b''", 10, "        lines = head.split('", 92, "r", 92, "n')", 10, "        parts = lines[0].split(' ', 2)", 10, "        st = int(parts[1]) if len(parts) > 1 else 200", 10, "        rsn = parts[2] if len(parts) > 2 else 'OK'", 10, "        rh = {}", 10, "        for ln in lines[1:]:", 10, "            if ':' in ln: k, v = ln.split(':', 1); rh[k.strip().lower()] = v.strip()", 10, "        self._resp = HTTPResponse(st, rsn, rh, bdata)", 10, "    def getresponse(self): return self._resp", 10, "    def close(self):", 10, "        if self._sock: self._sock.close()", 10, 0
+    byte "import socketserver", 10, "class HTTPServer(socketserver.TCPServer): pass", 10, "class ThreadingHTTPServer(socketserver.ThreadingMixIn, HTTPServer): pass", 10, "class BaseHTTPRequestHandler(socketserver.StreamRequestHandler):", 10, "    protocol_version = 'HTTP/1.0'", 10, "    def log_message(self, fmt, *a): pass", 10, "class SimpleHTTPRequestHandler(BaseHTTPRequestHandler): pass", 10, 0
 _hstr_21294:
-    byte "urllib.request", 0
+    byte "http.client", 0
 _hstr_21304:
-    byte "import http.client as _hc", 10, "class Request:", 10, "    def __init__(self, url, data=None, headers=None, method=None):", 10, "        self.full_url = url; self.data = data; self.headers = headers or {}; self.method = method or ('POST' if data is not None else 'GET')", 10, "def urlopen(url, data=None, timeout=None):", 10, "    req = url if isinstance(url, Request) else Request(url, data=data)", 10, "    u = req.full_url", 10, "    if u.startswith('http://'): u = u[7:]", 10, "    slash = u.find('/')", 10, "    hp = u if slash < 0 else u[:slash]", 10, "    path = '/' if slash < 0 else u[slash:]", 10, "    if ':' in hp: h, p = hp.split(':', 1); port = int(p)", 10, "    else: h, port = hp, 80", 10, "    c = _hc.HTTPConnection(h, port)", 10, "    c.request(req.method, path, body=req.data, headers=req.headers)", 10, "    return c.getresponse()", 10, 0
+    byte "import socket", 10, "class HTTPException(Exception): pass", 10, "class NotConnected(HTTPException): pass", 10, "class InvalidURL(HTTPException): pass", 10, "class UnknownProtocol(HTTPException): pass", 10, "class UnknownTransferEncoding(HTTPException): pass", 10, "class UnimplementedFileMode(HTTPException): pass", 10, "class IncompleteRead(HTTPException):", 10, "    def __init__(self, partial, expected=None): self.partial = partial; self.expected = expected; super().__init__(f'IncompleteRead({len(partial)} bytes)')", 10, "class ImproperConnectionState(HTTPException): pass", 10, "class CannotSendRequest(ImproperConnectionState): pass", 10, "class CannotSendHeader(ImproperConnectionState): pass", 10, "class ResponseNotReady(ImproperConnectionState): pass", 10, "class BadStatusLine(HTTPException): pass", 10, "class LineTooLong(HTTPException): pass", 10, "class RemoteDisconnected(ConnectionResetError, BadStatusLine): pass", 10, "class HTTPMessage(dict): pass", 10, "class HTTPResponse:", 10, "    def __init__(self, status, reason, headers, body):", 10, "        self.status = status; self.code = status; self.reason = reason; self.headers = headers; self._body = body", 10, "    def read(self): return self._body", 10, "    def getheader(self, name, default=None): return self.headers.get(name.lower(), default)", 10, "    def __enter__(self): return self", 10, "    def __exit__(self, *a): return False", 10, "class HTTPConnection:", 10, "    def __init__(self, host, port=80, timeout=None):", 10, "        self.host = host; self.port = port; self._sock = None; self._resp = None", 10, "    def request(self, method, url, body=None, headers=None):", 10, "        s = socket.create_connection((self.host, self.port))", 10, "        self._sock = s", 10, "        hdrs = {'Host': f'{self.host}:{self.port}', 'Connection': 'close'}", 10, "        if headers:", 10, "            for k, v in headers.items(): hdrs[k] = v", 10, "        if body is not None:", 10, "            if isinstance(body, str): body = body.encode('utf-8')", 10, "            hdrs['Content-Length'] = str(len(body))", 10, "        req = f'{method} {url} HTTP/1.1", 92, "r", 92, "n' + ''.join(f'{k}: {v}", 92, "r", 92, "n' for k, v in hdrs.items()) + '", 92, "r", 92, "n'", 10, "        s.sendall(req.encode('ascii'))", 10, "        if body: s.sendall(body)", 10, "        chunks = []", 10, "        while True:", 10, "            c = s.recv(4096)", 10, "            if not c: break", 10, "            chunks.append(c)", 10, "        s.close()", 10, "        raw = b''.join(chunks)", 10, "        sep = raw.find(b'", 92, "r", 92, "n", 92, "r", 92, "n')", 10, "        head = raw[:sep].decode('latin-1') if sep >= 0 else raw.decode('latin-1')", 10, "        bdata = raw[sep+4:] if sep >= 0 else b''", 10, "        lines = head.split('", 92, "r", 92, "n')", 10, "        parts = lines[0].split(' ', 2)", 10, "        st = int(parts[1]) if len(parts) > 1 else 200", 10, "        rsn = parts[2] if len(parts) > 2 else 'OK'", 10, "        rh = {}", 10, "        for ln in lines[1:]:", 10, "            if ':' in ln: k, v = ln.split(':', 1); rh[k.strip().lower()] = v.strip()", 10, "        self._resp = HTTPResponse(st, rsn, rh, bdata)", 10, "    def getresponse(self): return self._resp", 10, "    def close(self):", 10, "        if self._sock: self._sock.close()", 10, 0
 _hstr_21313:
-    byte "threading", 0
+    byte "urllib.request", 0
 _hstr_21323:
-    byte "class Lock:", 10, "    def __init__(self): self._l = False", 10, "    def acquire(self, blocking=True): self._l = True; return True", 10, "    def release(self): self._l = False", 10, "    def locked(self): return self._l", 10, "    def __enter__(self): self.acquire(); return self", 10, "    def __exit__(self, *a): self.release(); return False", 10, "RLock = Lock", 10, "class Event:", 10, "    def __init__(self): self._f = False", 10, "    def is_set(self): return self._f", 10, "    def set(self): self._f = True", 10, "    def clear(self): self._f = False", 10, "    def wait(self, timeout=None): return self._f", 10, "class Semaphore:", 10, "    def __init__(self, value=1): self._v = value", 10, "    def acquire(self, blocking=True): self._v -= 1; return True", 10, "    def release(self, n=1): self._v += n", 10, "    def __enter__(self): self.acquire(); return self", 10, "    def __exit__(self, *a): self.release(); return False", 10, "class local: pass", 10, "class Thread:", 10, "    def __init__(self, target=None, name='Thread', args=(), kwargs=None, daemon=False):", 10, "        self._t = target; self.name = name; self._a = args; self._kw = kwargs or {}; self.daemon = daemon; self._alive = False", 10, "    def start(self):", 10, "        self._alive = True", 10, "        if self._t: self._t(*self._a, **self._kw)", 10, "        self._alive = False", 10, "    def join(self, timeout=None): pass", 10, "    def is_alive(self): return self._alive", 10, "_main = Thread(name='MainThread')", 10, "def current_thread(): return _main", 10, "def main_thread(): return _main", 10, 0
+    byte "import http.client as _hc", 10, "class Request:", 10, "    def __init__(self, url, data=None, headers=None, method=None):", 10, "        self.full_url = url; self.data = data; self.headers = headers or {}; self.method = method or ('POST' if data is not None else 'GET')", 10, "def urlopen(url, data=None, timeout=None):", 10, "    req = url if isinstance(url, Request) else Request(url, data=data)", 10, "    u = req.full_url", 10, "    if u.startswith('http://'): u = u[7:]", 10, "    slash = u.find('/')", 10, "    hp = u if slash < 0 else u[:slash]", 10, "    path = '/' if slash < 0 else u[slash:]", 10, "    if ':' in hp: h, p = hp.split(':', 1); port = int(p)", 10, "    else: h, port = hp, 80", 10, "    c = _hc.HTTPConnection(h, port)", 10, "    c.request(req.method, path, body=req.data, headers=req.headers)", 10, "    return c.getresponse()", 10, 0
 _hstr_21332:
-    byte "venv", 0
+    byte "threading", 0
 _hstr_21342:
-    byte "import os, sys", 10, "def create(env_dir, system_site_packages=False, clear=False, symlinks=False, with_pip=False, prompt=None):", 10, "    env_dir = os.path.abspath(env_dir)", 10, "    bindir = os.path.join(env_dir, 'bin')", 10, "    sitedir = os.path.join(env_dir, 'lib', 'python3.12', 'site-packages')", 10, "    os.makedirs(bindir, exist_ok=True)", 10, "    os.makedirs(sitedir, exist_ok=True)", 10, "    home = os.path.dirname(os.path.abspath(sys.executable)) if sys.executable else '/usr/bin'", 10, "    cfg = f'home = {home}", 92, "ninclude-system-site-packages = {", 34, "true", 34, " if system_site_packages else ", 34, "false", 34, "}", 92, "nversion = 3.12.0", 92, "nexecutable = {sys.executable}", 92, "n'", 10, "    with open(os.path.join(env_dir, 'pyvenv.cfg'), 'w') as f: f.write(cfg)", 10, "    act = f'export VIRTUAL_ENV=", 34, "{env_dir}", 34, 92, "nexport PATH=", 34, "$VIRTUAL_ENV/bin:$PATH", 34, 92, "n'", 10, "    with open(os.path.join(bindir, 'activate'), 'w') as f: f.write(act)", 10, "def main(args=None):", 10, "    av = sys.argv[1:] if args is None else args", 10, "    if not av: raise SystemExit('usage: chai -m venv ENV_DIR')", 10, "    for d in av:", 10, "        if not d.startswith('-'): create(d)", 10, "if __name__ == '__main__': main()", 10, 0
+    byte "class Lock:", 10, "    def __init__(self): self._l = False", 10, "    def acquire(self, blocking=True): self._l = True; return True", 10, "    def release(self): self._l = False", 10, "    def locked(self): return self._l", 10, "    def __enter__(self): self.acquire(); return self", 10, "    def __exit__(self, *a): self.release(); return False", 10, "RLock = Lock", 10, "class Event:", 10, "    def __init__(self): self._f = False", 10, "    def is_set(self): return self._f", 10, "    def set(self): self._f = True", 10, "    def clear(self): self._f = False", 10, "    def wait(self, timeout=None): return self._f", 10, "class Semaphore:", 10, "    def __init__(self, value=1): self._v = value", 10, "    def acquire(self, blocking=True): self._v -= 1; return True", 10, "    def release(self, n=1): self._v += n", 10, "    def __enter__(self): self.acquire(); return self", 10, "    def __exit__(self, *a): self.release(); return False", 10, "class local: pass", 10, "class Thread:", 10, "    def __init__(self, target=None, name='Thread', args=(), kwargs=None, daemon=False):", 10, "        self._t = target; self.name = name; self._a = args; self._kw = kwargs or {}; self.daemon = daemon; self._alive = False", 10, "    def start(self):", 10, "        self._alive = True", 10, "        if self._t: self._t(*self._a, **self._kw)", 10, "        self._alive = False", 10, "    def join(self, timeout=None): pass", 10, "    def is_alive(self): return self._alive", 10, "_main = Thread(name='MainThread')", 10, "def current_thread(): return _main", 10, "def main_thread(): return _main", 10, 0
 _hstr_21351:
-    byte "importlib.metadata", 0
+    byte "venv", 0
 _hstr_21361:
-    byte "import os, sys", 10, "class PackageNotFoundError(Exception): pass", 10, "class Distribution:", 10, "    def __init__(self, path):", 10, "        self._path = path; self.metadata = {}", 10, "        mp = os.path.join(path, 'METADATA')", 10, "        if os.path.isfile(mp):", 10, "            for ln in open(mp, 'r').read().splitlines():", 10, "                if not ln: break", 10, "                if ':' in ln:", 10, "                    k, v = ln.split(':', 1)", 10, "                    if k not in self.metadata: self.metadata[k] = v.strip()", 10, "    @property", 10, "    def version(self): return self.metadata.get('Version', '0.0.0')", 10, "    @property", 10, "    def name(self): return self.metadata.get('Name', '')", 10, "def distributions():", 10, "    res = []", 10, "    for p in sys.path:", 10, "        if p and os.path.isdir(p):", 10, "            for e in os.listdir(p):", 10, "                if e.endswith('.dist-info'): res.append(Distribution(os.path.join(p, e)))", 10, "    return res", 10, "def distribution(name):", 10, "    norm = name.lower().replace('-', '_')", 10, "    for d in distributions():", 10, "        if d.name.lower().replace('-', '_') == norm: return d", 10, "    raise PackageNotFoundError(name)", 10, "def metadata(name): return distribution(name).metadata", 10, "def version(name): return distribution(name).version", 10, "def entry_points(**kw): return ()", 10, 0
+    byte "import os, sys", 10, "def create(env_dir, system_site_packages=False, clear=False, symlinks=False, with_pip=False, prompt=None):", 10, "    env_dir = os.path.abspath(env_dir)", 10, "    bindir = os.path.join(env_dir, 'bin')", 10, "    sitedir = os.path.join(env_dir, 'lib', 'python3.12', 'site-packages')", 10, "    os.makedirs(bindir, exist_ok=True)", 10, "    os.makedirs(sitedir, exist_ok=True)", 10, "    home = os.path.dirname(os.path.abspath(sys.executable)) if sys.executable else '/usr/bin'", 10, "    cfg = f'home = {home}", 92, "ninclude-system-site-packages = {", 34, "true", 34, " if system_site_packages else ", 34, "false", 34, "}", 92, "nversion = 3.12.0", 92, "nexecutable = {sys.executable}", 92, "n'", 10, "    with open(os.path.join(env_dir, 'pyvenv.cfg'), 'w') as f: f.write(cfg)", 10, "    act = f'export VIRTUAL_ENV=", 34, "{env_dir}", 34, 92, "nexport PATH=", 34, "$VIRTUAL_ENV/bin:$PATH", 34, 92, "n'", 10, "    with open(os.path.join(bindir, 'activate'), 'w') as f: f.write(act)", 10, "def main(args=None):", 10, "    av = sys.argv[1:] if args is None else args", 10, "    if not av: raise SystemExit('usage: chai -m venv ENV_DIR')", 10, "    for d in av:", 10, "        if not d.startswith('-'): create(d)", 10, "if __name__ == '__main__': main()", 10, 0
 _hstr_21370:
-    byte "importlib.resources", 0
+    byte "importlib.metadata", 0
 _hstr_21380:
-    byte "import os, pathlib", 10, "from contextlib import contextmanager", 10, "def files(pkg):", 10, "    m = __import__(pkg) if isinstance(pkg, str) else pkg", 10, "    for part in (pkg.split('.')[1:] if isinstance(pkg, str) else ()):", 10, "        m = getattr(m, part)", 10, "    f = getattr(m, '__file__', '')", 10, "    return pathlib.Path(os.path.dirname(f) if f else '.')", 10, "@contextmanager", 10, "def as_file(path):", 10, "    yield path", 10, "def read_text(pkg, resource, encoding='utf-8'): return (files(pkg) / resource).read_text(encoding)", 10, "def read_bytes(pkg, resource): return (files(pkg) / resource).read_bytes()", 10, 0
+    byte "import os, sys", 10, "class PackageNotFoundError(Exception): pass", 10, "class Distribution:", 10, "    def __init__(self, path):", 10, "        self._path = path; self.metadata = {}", 10, "        mp = os.path.join(path, 'METADATA')", 10, "        if os.path.isfile(mp):", 10, "            for ln in open(mp, 'r').read().splitlines():", 10, "                if not ln: break", 10, "                if ':' in ln:", 10, "                    k, v = ln.split(':', 1)", 10, "                    if k not in self.metadata: self.metadata[k] = v.strip()", 10, "    @property", 10, "    def version(self): return self.metadata.get('Version', '0.0.0')", 10, "    @property", 10, "    def name(self): return self.metadata.get('Name', '')", 10, "def distributions():", 10, "    res = []", 10, "    for p in sys.path:", 10, "        if p and os.path.isdir(p):", 10, "            for e in os.listdir(p):", 10, "                if e.endswith('.dist-info'): res.append(Distribution(os.path.join(p, e)))", 10, "    return res", 10, "def distribution(name):", 10, "    norm = name.lower().replace('-', '_')", 10, "    for d in distributions():", 10, "        if d.name.lower().replace('-', '_') == norm: return d", 10, "    raise PackageNotFoundError(name)", 10, "def metadata(name): return distribution(name).metadata", 10, "def version(name): return distribution(name).version", 10, "def entry_points(**kw): return ()", 10, 0
 _hstr_21389:
-    byte "gettext", 0
+    byte "importlib.resources", 0
 _hstr_21399:
-    byte "class NullTranslations:", 10, "    def gettext(self, msg): return msg", 10, "    def ngettext(self, s, p, n): return s if n == 1 else p", 10, "    def lgettext(self, msg): return msg", 10, "    def install(self, names=None): pass", 10, "def translation(domain, localedir=None, languages=None, class_=None, fallback=False): return NullTranslations()", 10, "def gettext(msg): return msg", 10, "def dgettext(domain, msg): return msg", 10, "def ngettext(s, p, n): return s if n == 1 else p", 10, "def dngettext(domain, s, p, n): return s if n == 1 else p", 10, 0
+    byte "import os, pathlib", 10, "from contextlib import contextmanager", 10, "def files(pkg):", 10, "    m = __import__(pkg) if isinstance(pkg, str) else pkg", 10, "    for part in (pkg.split('.')[1:] if isinstance(pkg, str) else ()):", 10, "        m = getattr(m, part)", 10, "    f = getattr(m, '__file__', '')", 10, "    return pathlib.Path(os.path.dirname(f) if f else '.')", 10, "@contextmanager", 10, "def as_file(path):", 10, "    yield path", 10, "def read_text(pkg, resource, encoding='utf-8'): return (files(pkg) / resource).read_text(encoding)", 10, "def read_bytes(pkg, resource): return (files(pkg) / resource).read_bytes()", 10, 0
 _hstr_21408:
-    byte "colorsys", 0
+    byte "gettext", 0
 _hstr_21418:
-    byte "ONE_THIRD = 1.0/3.0; ONE_SIXTH = 1.0/6.0; TWO_THIRD = 2.0/3.0", 10, "def rgb_to_hls(r, g, b):", 10, "    mx = max(r, g, b); mn = min(r, g, b); l = (mn + mx) / 2.0", 10, "    if mn == mx: return (0.0, l, 0.0)", 10, "    d = mx - mn; s = d / (mx + mn) if l <= 0.5 else d / (2.0 - mx - mn)", 10, "    rc = (mx - r) / d; gc = (mx - g) / d; bc = (mx - b) / d", 10, "    h = (bc - gc) if r == mx else ((2.0 + rc - bc) if g == mx else (4.0 + gc - rc))", 10, "    return ((h / 6.0) % 1.0, l, s)", 10, "def _v(m1, m2, hue):", 10, "    hue = hue % 1.0", 10, "    if hue < ONE_SIXTH: return m1 + (m2 - m1) * hue * 6.0", 10, "    if hue < 0.5: return m2", 10, "    if hue < TWO_THIRD: return m1 + (m2 - m1) * (TWO_THIRD - hue) * 6.0", 10, "    return m1", 10, "def hls_to_rgb(h, l, s):", 10, "    if s == 0.0: return (l, l, l)", 10, "    m2 = l * (1.0 + s) if l <= 0.5 else (l + s - l * s); m1 = 2.0 * l - m2", 10, "    return (_v(m1, m2, h + ONE_THIRD), _v(m1, m2, h), _v(m1, m2, h - ONE_THIRD))", 10, "def rgb_to_hsv(r, g, b):", 10, "    mx = max(r, g, b); mn = min(r, g, b); v = mx", 10, "    if mn == mx: return (0.0, 0.0, v)", 10, "    d = mx - mn; s = d / mx", 10, "    rc = (mx - r) / d; gc = (mx - g) / d; bc = (mx - b) / d", 10, "    h = (bc - gc) if r == mx else ((2.0 + rc - bc) if g == mx else (4.0 + gc - rc))", 10, "    return ((h / 6.0) % 1.0, s, v)", 10, "def hsv_to_rgb(h, s, v):", 10, "    if s == 0.0: return (v, v, v)", 10, "    i = int(h * 6.0); f = (h * 6.0) - i; p = v * (1.0 - s); q = v * (1.0 - s * f); t = v * (1.0 - s * (1.0 - f)); i %= 6", 10, "    return [(v, t, p), (q, v, p), (p, v, t), (p, q, v), (t, p, v), (v, p, q)][i]", 10, 0
+    byte "class NullTranslations:", 10, "    def gettext(self, msg): return msg", 10, "    def ngettext(self, s, p, n): return s if n == 1 else p", 10, "    def lgettext(self, msg): return msg", 10, "    def install(self, names=None): pass", 10, "def translation(domain, localedir=None, languages=None, class_=None, fallback=False): return NullTranslations()", 10, "def gettext(msg): return msg", 10, "def dgettext(domain, msg): return msg", 10, "def ngettext(s, p, n): return s if n == 1 else p", 10, "def dngettext(domain, s, p, n): return s if n == 1 else p", 10, 0
 _hstr_21427:
-    byte "uuid", 0
+    byte "colorsys", 0
 _hstr_21437:
-    byte "import os", 10, "class UUID:", 10, "    def __init__(self, hex=None, bytes=None, int=None):", 10, "        if bytes is not None: self._int = int.from_bytes(bytes, 'big') if hasattr(int, 'from_bytes') else __import__('builtins').int.from_bytes(bytes, 'big')", 10, "        elif int is not None: self._int = int", 10, "        else: self._int = __import__('builtins').int(hex.replace('-', '').replace('{', '').replace('}', ''), 16)", 10, "    @property", 10, "    def hex(self): return f'{self._int:032x}'", 10, "    @property", 10, "    def int(self): return self._int", 10, "    @property", 10, "    def bytes(self): return self._int.to_bytes(16, 'big')", 10, "    def __str__(self):", 10, "        h = self.hex; return f'{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}'", 10, "    def __repr__(self): return f'UUID({str(self)!r})'", 10, "    def __eq__(self, o): return isinstance(o, UUID) and self._int == o._int", 10, "    def __hash__(self): return hash(self._int)", 10, "def uuid4():", 10, "    b = bytearray(os.urandom(16))", 10, "    b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80", 10, "    return UUID(bytes=bytes(b))", 10, "uuid1 = uuid4", 10, "NAMESPACE_DNS = UUID('6ba7b810-9dad-11d1-80b4-00c04fd430c8')", 10, "NAMESPACE_URL = UUID('6ba7b811-9dad-11d1-80b4-00c04fd430c8')", 10, 0
+    byte "ONE_THIRD = 1.0/3.0; ONE_SIXTH = 1.0/6.0; TWO_THIRD = 2.0/3.0", 10, "def rgb_to_hls(r, g, b):", 10, "    mx = max(r, g, b); mn = min(r, g, b); l = (mn + mx) / 2.0", 10, "    if mn == mx: return (0.0, l, 0.0)", 10, "    d = mx - mn; s = d / (mx + mn) if l <= 0.5 else d / (2.0 - mx - mn)", 10, "    rc = (mx - r) / d; gc = (mx - g) / d; bc = (mx - b) / d", 10, "    h = (bc - gc) if r == mx else ((2.0 + rc - bc) if g == mx else (4.0 + gc - rc))", 10, "    return ((h / 6.0) % 1.0, l, s)", 10, "def _v(m1, m2, hue):", 10, "    hue = hue % 1.0", 10, "    if hue < ONE_SIXTH: return m1 + (m2 - m1) * hue * 6.0", 10, "    if hue < 0.5: return m2", 10, "    if hue < TWO_THIRD: return m1 + (m2 - m1) * (TWO_THIRD - hue) * 6.0", 10, "    return m1", 10, "def hls_to_rgb(h, l, s):", 10, "    if s == 0.0: return (l, l, l)", 10, "    m2 = l * (1.0 + s) if l <= 0.5 else (l + s - l * s); m1 = 2.0 * l - m2", 10, "    return (_v(m1, m2, h + ONE_THIRD), _v(m1, m2, h), _v(m1, m2, h - ONE_THIRD))", 10, "def rgb_to_hsv(r, g, b):", 10, "    mx = max(r, g, b); mn = min(r, g, b); v = mx", 10, "    if mn == mx: return (0.0, 0.0, v)", 10, "    d = mx - mn; s = d / mx", 10, "    rc = (mx - r) / d; gc = (mx - g) / d; bc = (mx - b) / d", 10, "    h = (bc - gc) if r == mx else ((2.0 + rc - bc) if g == mx else (4.0 + gc - rc))", 10, "    return ((h / 6.0) % 1.0, s, v)", 10, "def hsv_to_rgb(h, s, v):", 10, "    if s == 0.0: return (v, v, v)", 10, "    i = int(h * 6.0); f = (h * 6.0) - i; p = v * (1.0 - s); q = v * (1.0 - s * f); t = v * (1.0 - s * (1.0 - f)); i %= 6", 10, "    return [(v, t, p), (q, v, p), (p, v, t), (p, q, v), (t, p, v), (v, p, q)][i]", 10, 0
 _hstr_21446:
-    byte "selectors", 0
+    byte "uuid", 0
 _hstr_21456:
-    byte "from collections import namedtuple", 10, "EVENT_READ = 1; EVENT_WRITE = 2", 10, "SelectorKey = namedtuple('SelectorKey', ['fileobj', 'fd', 'events', 'data'])", 10, "class BaseSelector:", 10, "    def __init__(self): self._map = {}", 10, "    def register(self, fileobj, events, data=None):", 10, "        fd = fileobj if isinstance(fileobj, int) else fileobj.fileno()", 10, "        k = SelectorKey(fileobj, fd, events, data); self._map[fd] = k; return k", 10, "    def unregister(self, fileobj):", 10, "        fd = fileobj if isinstance(fileobj, int) else fileobj.fileno()", 10, "        return self._map.pop(fd)", 10, "    def get_map(self): return self._map", 10, "    def select(self, timeout=None): return [(k, k.events) for k in self._map.values()]", 10, "    def close(self): self._map.clear()", 10, "    def __enter__(self): return self", 10, "    def __exit__(self, *a): self.close(); return False", 10, "SelectSelector = PollSelector = EpollSelector = DefaultSelector = BaseSelector", 10, 0
+    byte "import os", 10, "class UUID:", 10, "    def __init__(self, hex=None, bytes=None, int=None):", 10, "        if bytes is not None: self._int = int.from_bytes(bytes, 'big') if hasattr(int, 'from_bytes') else __import__('builtins').int.from_bytes(bytes, 'big')", 10, "        elif int is not None: self._int = int", 10, "        else: self._int = __import__('builtins').int(hex.replace('-', '').replace('{', '').replace('}', ''), 16)", 10, "    @property", 10, "    def hex(self): return f'{self._int:032x}'", 10, "    @property", 10, "    def int(self): return self._int", 10, "    @property", 10, "    def bytes(self): return self._int.to_bytes(16, 'big')", 10, "    def __str__(self):", 10, "        h = self.hex; return f'{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}'", 10, "    def __repr__(self): return f'UUID({str(self)!r})'", 10, "    def __eq__(self, o): return isinstance(o, UUID) and self._int == o._int", 10, "    def __hash__(self): return hash(self._int)", 10, "def uuid4():", 10, "    b = bytearray(os.urandom(16))", 10, "    b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80", 10, "    return UUID(bytes=bytes(b))", 10, "uuid1 = uuid4", 10, "NAMESPACE_DNS = UUID('6ba7b810-9dad-11d1-80b4-00c04fd430c8')", 10, "NAMESPACE_URL = UUID('6ba7b811-9dad-11d1-80b4-00c04fd430c8')", 10, 0
 _hstr_21465:
-    byte "decimal", 0
+    byte "selectors", 0
 _hstr_21475:
-    byte "ROUND_HALF_EVEN = 'ROUND_HALF_EVEN'; ROUND_HALF_UP = 'ROUND_HALF_UP'; ROUND_DOWN = 'ROUND_DOWN'; ROUND_UP = 'ROUND_UP'; ROUND_FLOOR = 'ROUND_FLOOR'; ROUND_CEILING = 'ROUND_CEILING'", 10, "class DecimalException(ArithmeticError): pass", 10, "class InvalidOperation(DecimalException): pass", 10, "class DivisionByZero(DecimalException, ZeroDivisionError): pass", 10, "class Overflow(DecimalException): pass", 10, "class Decimal:", 10, "    def __init__(self, value='0'):", 10, "        if isinstance(value, Decimal): self._v = value._v; self._s = value._s", 10, "        else: self._s = str(value); self._v = float(self._s)", 10, "    def __float__(self): return self._v", 10, "    def __int__(self): return int(self._v)", 10, "    def __str__(self): return self._s", 10, "    def __repr__(self): return f'Decimal({self._s!r})'", 10, "    def __eq__(self, o): return self._v == (o._v if isinstance(o, Decimal) else float(o))", 10, "    def __lt__(self, o): return self._v < (o._v if isinstance(o, Decimal) else float(o))", 10, "    def __le__(self, o): return self._v <= (o._v if isinstance(o, Decimal) else float(o))", 10, "    def __gt__(self, o): return self._v > (o._v if isinstance(o, Decimal) else float(o))", 10, "    def __ge__(self, o): return self._v >= (o._v if isinstance(o, Decimal) else float(o))", 10, "    def __add__(self, o): return Decimal(self._v + (o._v if isinstance(o, Decimal) else float(o)))", 10, "    def __sub__(self, o): return Decimal(self._v - (o._v if isinstance(o, Decimal) else float(o)))", 10, "    def __mul__(self, o): return Decimal(self._v * (o._v if isinstance(o, Decimal) else float(o)))", 10, "    def __truediv__(self, o): return Decimal(self._v / (o._v if isinstance(o, Decimal) else float(o)))", 10, "    def __mod__(self, o): return Decimal(self._v % (o._v if isinstance(o, Decimal) else float(o)))", 10, "    def __neg__(self): return Decimal(-self._v)", 10, "    def __abs__(self): return Decimal(abs(self._v))", 10, "    def __hash__(self): return hash(self._v)", 10, "class Context:", 10, "    def __init__(self, prec=28, rounding=ROUND_HALF_EVEN): self.prec = prec; self.rounding = rounding", 10, "_ctx = Context()", 10, "def getcontext(): return _ctx", 10, 0
+    byte "from collections import namedtuple", 10, "EVENT_READ = 1; EVENT_WRITE = 2", 10, "SelectorKey = namedtuple('SelectorKey', ['fileobj', 'fd', 'events', 'data'])", 10, "class BaseSelector:", 10, "    def __init__(self): self._map = {}", 10, "    def register(self, fileobj, events, data=None):", 10, "        fd = fileobj if isinstance(fileobj, int) else fileobj.fileno()", 10, "        k = SelectorKey(fileobj, fd, events, data); self._map[fd] = k; return k", 10, "    def unregister(self, fileobj):", 10, "        fd = fileobj if isinstance(fileobj, int) else fileobj.fileno()", 10, "        return self._map.pop(fd)", 10, "    def get_map(self): return self._map", 10, "    def select(self, timeout=None): return [(k, k.events) for k in self._map.values()]", 10, "    def close(self): self._map.clear()", 10, "    def __enter__(self): return self", 10, "    def __exit__(self, *a): self.close(); return False", 10, "SelectSelector = PollSelector = EpollSelector = DefaultSelector = BaseSelector", 10, 0
 _hstr_21484:
-    byte "atexit", 0
+    byte "decimal", 0
 _hstr_21494:
-    byte "_funcs = []", 10, "def register(func, *args, **kw): _funcs.append((func, args, kw)); return func", 10, "def unregister(func): _funcs[:] = [e for e in _funcs if e[0] != func]", 10, "def _run_exitfuncs():", 10, "    while _funcs:", 10, "        fn, a, kw = _funcs.pop()", 10, "        fn(*a, **kw)", 10, "def _ncallbacks(): return len(_funcs)", 10, "def _clear(): _funcs.clear()", 10, 0
+    byte "ROUND_HALF_EVEN = 'ROUND_HALF_EVEN'; ROUND_HALF_UP = 'ROUND_HALF_UP'; ROUND_DOWN = 'ROUND_DOWN'; ROUND_UP = 'ROUND_UP'; ROUND_FLOOR = 'ROUND_FLOOR'; ROUND_CEILING = 'ROUND_CEILING'", 10, "class DecimalException(ArithmeticError): pass", 10, "class InvalidOperation(DecimalException): pass", 10, "class DivisionByZero(DecimalException, ZeroDivisionError): pass", 10, "class Overflow(DecimalException): pass", 10, "class Decimal:", 10, "    def __init__(self, value='0'):", 10, "        if isinstance(value, Decimal): self._v = value._v; self._s = value._s", 10, "        else: self._s = str(value); self._v = float(self._s)", 10, "    def __float__(self): return self._v", 10, "    def __int__(self): return int(self._v)", 10, "    def __str__(self): return self._s", 10, "    def __repr__(self): return f'Decimal({self._s!r})'", 10, "    def __eq__(self, o): return self._v == (o._v if isinstance(o, Decimal) else float(o))", 10, "    def __lt__(self, o): return self._v < (o._v if isinstance(o, Decimal) else float(o))", 10, "    def __le__(self, o): return self._v <= (o._v if isinstance(o, Decimal) else float(o))", 10, "    def __gt__(self, o): return self._v > (o._v if isinstance(o, Decimal) else float(o))", 10, "    def __ge__(self, o): return self._v >= (o._v if isinstance(o, Decimal) else float(o))", 10, "    def __add__(self, o): return Decimal(self._v + (o._v if isinstance(o, Decimal) else float(o)))", 10, "    def __sub__(self, o): return Decimal(self._v - (o._v if isinstance(o, Decimal) else float(o)))", 10, "    def __mul__(self, o): return Decimal(self._v * (o._v if isinstance(o, Decimal) else float(o)))", 10, "    def __truediv__(self, o): return Decimal(self._v / (o._v if isinstance(o, Decimal) else float(o)))", 10, "    def __mod__(self, o): return Decimal(self._v % (o._v if isinstance(o, Decimal) else float(o)))", 10, "    def __neg__(self): return Decimal(-self._v)", 10, "    def __abs__(self): return Decimal(abs(self._v))", 10, "    def __hash__(self): return hash(self._v)", 10, "class Context:", 10, "    def __init__(self, prec=28, rounding=ROUND_HALF_EVEN): self.prec = prec; self.rounding = rounding", 10, "_ctx = Context()", 10, "def getcontext(): return _ctx", 10, 0
 _hstr_21503:
-    byte "contextvars", 0
+    byte "atexit", 0
 _hstr_21513:
-    byte "_MISSING = object()", 10, "class Token:", 10, "    MISSING = _MISSING", 10, "    def __init__(self, var, old_value): self.var = var; self.old_value = old_value", 10, "class ContextVar:", 10, "    def __init__(self, name, *, default=_MISSING): self.name = name; self._default = default; self._val = default", 10, "    def get(self, default=_MISSING):", 10, "        if self._val is not _MISSING: return self._val", 10, "        if default is not _MISSING: return default", 10, "        raise LookupError(self.name)", 10, "    def set(self, value): tok = Token(self, self._val); self._val = value; return tok", 10, "    def reset(self, token): self._val = token.old_value", 10, "class Context(dict):", 10, "    def run(self, fn, *args, **kw): return fn(*args, **kw)", 10, "    def copy(self): return Context(self)", 10, "def copy_context(): return Context()", 10, 0
+    byte "_funcs = []", 10, "def register(func, *args, **kw): _funcs.append((func, args, kw)); return func", 10, "def unregister(func): _funcs[:] = [e for e in _funcs if e[0] != func]", 10, "def _run_exitfuncs():", 10, "    while _funcs:", 10, "        fn, a, kw = _funcs.pop()", 10, "        fn(*a, **kw)", 10, "def _ncallbacks(): return len(_funcs)", 10, "def _clear(): _funcs.clear()", 10, 0
 _hstr_21522:
-    byte "_operator", 0
+    byte "contextvars", 0
 _hstr_21532:
-    byte "from operator import *", 10, "def _compare_digest(a, b):", 10, "    if type(a) is not type(b): raise TypeError('unsupported operand types')", 10, "    if len(a) != len(b): return False", 10, "    r = 0", 10, "    if isinstance(a, str):", 10, "        for i in range(len(a)): r |= ord(a[i]) ^ ord(b[i])", 10, "    else:", 10, "        for i in range(len(a)): r |= a[i] ^ b[i]", 10, "    return r == 0", 10, 0
+    byte "_MISSING = object()", 10, "class Token:", 10, "    MISSING = _MISSING", 10, "    def __init__(self, var, old_value): self.var = var; self.old_value = old_value", 10, "class ContextVar:", 10, "    def __init__(self, name, *, default=_MISSING): self.name = name; self._default = default; self._val = default", 10, "    def get(self, default=_MISSING):", 10, "        if self._val is not _MISSING: return self._val", 10, "        if default is not _MISSING: return default", 10, "        raise LookupError(self.name)", 10, "    def set(self, value): tok = Token(self, self._val); self._val = value; return tok", 10, "    def reset(self, token): self._val = token.old_value", 10, "class Context(dict):", 10, "    def run(self, fn, *args, **kw): return fn(*args, **kw)", 10, "    def copy(self): return Context(self)", 10, "def copy_context(): return Context()", 10, 0
 _hstr_21541:
-    byte "hmac", 0
+    byte "_operator", 0
 _hstr_21551:
-    byte "import hashlib as _hl", 10, "from _operator import _compare_digest as compare_digest", 10, "def _resolve_digest(dm):", 10, "    if callable(dm): return dm", 10, "    if isinstance(dm, str): return lambda d=b'': _hl.new(dm, d)", 10, "    return _hl.sha256", 10, "class HMAC:", 10, "    def __init__(self, key, msg=None, digestmod=''):", 10, "        self._dm = _resolve_digest(digestmod)", 10, "        bs = 128 if getattr(self._dm(), 'digest_size', 32) > 32 else 64", 10, "        self.block_size = bs", 10, "        if len(key) > bs: key = self._dm(key).digest()", 10, "        key = bytes(key) + b'", 92, "x00' * (bs - len(key))", 10, "        self._o = self._dm(bytes(b ^ 0x5c for b in key))", 10, "        self._i = self._dm(bytes(b ^ 0x36 for b in key))", 10, "        self.digest_size = self._i.digest_size", 10, "        self.name = 'hmac-' + getattr(self._i, 'name', 'sha256')", 10, "        if msg is not None: self.update(msg)", 10, "    def update(self, msg): self._i.update(msg)", 10, "    def copy(self):", 10, "        c = HMAC.__new__(HMAC); c._dm = self._dm; c.block_size = self.block_size; c._o = self._o.copy(); c._i = self._i.copy(); c.digest_size = self.digest_size; c.name = self.name; return c", 10, "    def digest(self):", 10, "        h = self._o.copy(); h.update(self._i.digest()); return h.digest()", 10, "    def hexdigest(self): return self.digest().hex()", 10, "def new(key, msg=None, digestmod=''): return HMAC(key, msg, digestmod)", 10, "def digest(key, msg, digest): return HMAC(key, msg, digest).digest()", 10, 0
+    byte "from operator import *", 10, "def _compare_digest(a, b):", 10, "    if type(a) is not type(b): raise TypeError('unsupported operand types')", 10, "    if len(a) != len(b): return False", 10, "    r = 0", 10, "    if isinstance(a, str):", 10, "        for i in range(len(a)): r |= ord(a[i]) ^ ord(b[i])", 10, "    else:", 10, "        for i in range(len(a)): r |= a[i] ^ b[i]", 10, "    return r == 0", 10, 0
 _hstr_21560:
-    byte "cmath", 0
+    byte "hmac", 0
 _hstr_21570:
-    byte "import math as _m", 10, "pi = _m.pi; e = _m.e; tau = _m.tau; inf = _m.inf; nan = _m.nan; infj = complex(0.0, _m.inf); nanj = complex(0.0, _m.nan)", 10, "def phase(z): z = complex(z); return _m.atan2(z.imag, z.real)", 10, "def polar(z): z = complex(z); return (_m.hypot(z.real, z.imag), _m.atan2(z.imag, z.real))", 10, "def rect(r, phi): return complex(r * _m.cos(phi), r * _m.sin(phi))", 10, "def exp(z): z = complex(z); r = _m.exp(z.real); return complex(r * _m.cos(z.imag), r * _m.sin(z.imag))", 10, "def log(z, base=None):", 10, "    z = complex(z); r = complex(_m.log(_m.hypot(z.real, z.imag)), _m.atan2(z.imag, z.real))", 10, "    return r if base is None else r / log(base)", 10, "def log10(z): return log(z) / _m.log(10.0)", 10, "def sqrt(z):", 10, "    z = complex(z); r = _m.hypot(z.real, z.imag)", 10, "    re = _m.sqrt(max(0.0, (r + z.real) * 0.5))", 10, "    im = _m.sqrt(max(0.0, (r - z.real) * 0.5))", 10, "    return complex(re, -im if z.imag < 0 else im)", 10, "def sin(z): z = complex(z); return complex(_m.sin(z.real) * _m.cosh(z.imag), _m.cos(z.real) * _m.sinh(z.imag))", 10, "def cos(z): z = complex(z); return complex(_m.cos(z.real) * _m.cosh(z.imag), -_m.sin(z.real) * _m.sinh(z.imag))", 10, "def tan(z): return sin(z) / cos(z)", 10, "def sinh(z): z = complex(z); return complex(_m.sinh(z.real) * _m.cos(z.imag), _m.cosh(z.real) * _m.sin(z.imag))", 10, "def cosh(z): z = complex(z); return complex(_m.cosh(z.real) * _m.cos(z.imag), _m.sinh(z.real) * _m.sin(z.imag))", 10, "def tanh(z): return sinh(z) / cosh(z)", 10, "def asin(z): z = complex(z); return -1j * log(1j * z + sqrt(1.0 - z * z))", 10, "def acos(z): return pi * 0.5 - asin(z)", 10, "def atan(z): z = complex(z); return -0.5j * log((1.0 + 1j * z) / (1.0 - 1j * z))", 10, "def asinh(z): z = complex(z); return log(z + sqrt(z * z + 1.0))", 10, "def acosh(z): z = complex(z); return log(z + sqrt(z - 1.0) * sqrt(z + 1.0))", 10, "def atanh(z): z = complex(z); return 0.5 * log((1.0 + z) / (1.0 - z))", 10, "def isnan(z): z = complex(z); return _m.isnan(z.real) or _m.isnan(z.imag)", 10, "def isinf(z): z = complex(z); return _m.isinf(z.real) or _m.isinf(z.imag)", 10, "def isfinite(z): z = complex(z); return _m.isfinite(z.real) and _m.isfinite(z.imag)", 10, "def isclose(a, b, *, rel_tol=1e-9, abs_tol=0.0): return abs(complex(a) - complex(b)) <= max(rel_tol * max(abs(complex(a)), abs(complex(b))), abs_tol)", 10, 0
+    byte "import hashlib as _hl", 10, "from _operator import _compare_digest as compare_digest", 10, "def _resolve_digest(dm):", 10, "    if callable(dm): return dm", 10, "    if isinstance(dm, str): return lambda d=b'': _hl.new(dm, d)", 10, "    return _hl.sha256", 10, "class HMAC:", 10, "    def __init__(self, key, msg=None, digestmod=''):", 10, "        self._dm = _resolve_digest(digestmod)", 10, "        bs = 128 if getattr(self._dm(), 'digest_size', 32) > 32 else 64", 10, "        self.block_size = bs", 10, "        if len(key) > bs: key = self._dm(key).digest()", 10, "        key = bytes(key) + b'", 92, "x00' * (bs - len(key))", 10, "        self._o = self._dm(bytes(b ^ 0x5c for b in key))", 10, "        self._i = self._dm(bytes(b ^ 0x36 for b in key))", 10, "        self.digest_size = self._i.digest_size", 10, "        self.name = 'hmac-' + getattr(self._i, 'name', 'sha256')", 10, "        if msg is not None: self.update(msg)", 10, "    def update(self, msg): self._i.update(msg)", 10, "    def copy(self):", 10, "        c = HMAC.__new__(HMAC); c._dm = self._dm; c.block_size = self.block_size; c._o = self._o.copy(); c._i = self._i.copy(); c.digest_size = self.digest_size; c.name = self.name; return c", 10, "    def digest(self):", 10, "        h = self._o.copy(); h.update(self._i.digest()); return h.digest()", 10, "    def hexdigest(self): return self.digest().hex()", 10, "def new(key, msg=None, digestmod=''): return HMAC(key, msg, digestmod)", 10, "def digest(key, msg, digest): return HMAC(key, msg, digest).digest()", 10, 0
 _hstr_21579:
-    byte "html.entities", 0
+    byte "cmath", 0
 _hstr_21589:
-    byte "name2codepoint = {'amp': 38, 'lt': 60, 'gt': 62, 'quot': 34, 'apos': 39, 'nbsp': 160, 'copy': 169, 'reg': 174, 'mdash': 8212, 'ndash': 8211, 'hellip': 8230, 'laquo': 171, 'raquo': 187}", 10, "codepoint2name = {v: k for k, v in name2codepoint.items()}", 10, "html5 = {k + ';': chr(v) for k, v in name2codepoint.items()}", 10, "html5.update({k: chr(v) for k, v in name2codepoint.items()})", 10, "entitydefs = {k: chr(v) for k, v in name2codepoint.items()}", 10, 0
+    byte "import math as _m", 10, "pi = _m.pi; e = _m.e; tau = _m.tau; inf = _m.inf; nan = _m.nan; infj = complex(0.0, _m.inf); nanj = complex(0.0, _m.nan)", 10, "def phase(z): z = complex(z); return _m.atan2(z.imag, z.real)", 10, "def polar(z): z = complex(z); return (_m.hypot(z.real, z.imag), _m.atan2(z.imag, z.real))", 10, "def rect(r, phi): return complex(r * _m.cos(phi), r * _m.sin(phi))", 10, "def exp(z): z = complex(z); r = _m.exp(z.real); return complex(r * _m.cos(z.imag), r * _m.sin(z.imag))", 10, "def log(z, base=None):", 10, "    z = complex(z); r = complex(_m.log(_m.hypot(z.real, z.imag)), _m.atan2(z.imag, z.real))", 10, "    return r if base is None else r / log(base)", 10, "def log10(z): return log(z) / _m.log(10.0)", 10, "def sqrt(z):", 10, "    z = complex(z); r = _m.hypot(z.real, z.imag)", 10, "    re = _m.sqrt(max(0.0, (r + z.real) * 0.5))", 10, "    im = _m.sqrt(max(0.0, (r - z.real) * 0.5))", 10, "    return complex(re, -im if z.imag < 0 else im)", 10, "def sin(z): z = complex(z); return complex(_m.sin(z.real) * _m.cosh(z.imag), _m.cos(z.real) * _m.sinh(z.imag))", 10, "def cos(z): z = complex(z); return complex(_m.cos(z.real) * _m.cosh(z.imag), -_m.sin(z.real) * _m.sinh(z.imag))", 10, "def tan(z): return sin(z) / cos(z)", 10, "def sinh(z): z = complex(z); return complex(_m.sinh(z.real) * _m.cos(z.imag), _m.cosh(z.real) * _m.sin(z.imag))", 10, "def cosh(z): z = complex(z); return complex(_m.cosh(z.real) * _m.cos(z.imag), _m.sinh(z.real) * _m.sin(z.imag))", 10, "def tanh(z): return sinh(z) / cosh(z)", 10, "def asin(z): z = complex(z); return -1j * log(1j * z + sqrt(1.0 - z * z))", 10, "def acos(z): return pi * 0.5 - asin(z)", 10, "def atan(z): z = complex(z); return -0.5j * log((1.0 + 1j * z) / (1.0 - 1j * z))", 10, "def asinh(z): z = complex(z); return log(z + sqrt(z * z + 1.0))", 10, "def acosh(z): z = complex(z); return log(z + sqrt(z - 1.0) * sqrt(z + 1.0))", 10, "def atanh(z): z = complex(z); return 0.5 * log((1.0 + z) / (1.0 - z))", 10, "def isnan(z): z = complex(z); return _m.isnan(z.real) or _m.isnan(z.imag)", 10, "def isinf(z): z = complex(z); return _m.isinf(z.real) or _m.isinf(z.imag)", 10, "def isfinite(z): z = complex(z); return _m.isfinite(z.real) and _m.isfinite(z.imag)", 10, "def isclose(a, b, *, rel_tol=1e-9, abs_tol=0.0): return abs(complex(a) - complex(b)) <= max(rel_tol * max(abs(complex(a)), abs(complex(b))), abs_tol)", 10, 0
 _hstr_21598:
-    byte "html", 0
+    byte "html.entities", 0
 _hstr_21608:
-    byte "import re as _re", 10, "import html.entities as entities", 10, "def escape(s, quote=True):", 10, "    s = s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')", 10, "    if quote: s = s.replace('", 34, "', '&quot;').replace(", 34, "'", 34, ", '&#x27;')", 10, "    return s", 10, "def _rep_ent(m):", 10, "    t = m.group(1)", 10, "    if t.startswith('#'):", 10, "        try: cp = int(t[2:], 16) if t[1] in 'xX' else int(t[1:])", 10, "        except ValueError: return m.group(0)", 10, "        return chr(cp) if 0 <= cp <= 0x10FFFF else m.group(0)", 10, "    return entities.html5.get(t + ';', entities.html5.get(t, m.group(0)))", 10, "def unescape(s):", 10, "    if '&' not in s: return s", 10, "    return _re.sub('&(#?[A-Za-z0-9]+);?', _rep_ent, s)", 10, 0
+    byte "name2codepoint = {'amp': 38, 'lt': 60, 'gt': 62, 'quot': 34, 'apos': 39, 'nbsp': 160, 'copy': 169, 'reg': 174, 'mdash': 8212, 'ndash': 8211, 'hellip': 8230, 'laquo': 171, 'raquo': 187}", 10, "codepoint2name = {v: k for k, v in name2codepoint.items()}", 10, "html5 = {k + ';': chr(v) for k, v in name2codepoint.items()}", 10, "html5.update({k: chr(v) for k, v in name2codepoint.items()})", 10, "entitydefs = {k: chr(v) for k, v in name2codepoint.items()}", 10, 0
 _hstr_21617:
-    byte "site", 0
+    byte "html", 0
 _hstr_21627:
-    byte "import os, sys", 10, "def addsitedir(sitedir):", 10, "    if sitedir not in sys.path: sys.path.append(sitedir)", 10, "    if os.path.isdir(sitedir):", 10, "        for fn in sorted(os.listdir(sitedir)):", 10, "            if fn.endswith('.pth'):", 10, "                for ln in open(os.path.join(sitedir, fn), 'r').read().splitlines():", 10, "                    ln = ln.strip()", 10, "                    if not ln or ln.startswith('#'): continue", 10, "                    if ln.startswith('import '): exec(ln)", 10, "                    else:", 10, "                        p = ln if os.path.isabs(ln) else os.path.join(sitedir, ln)", 10, "                        if p not in sys.path: sys.path.append(p)", 10, "def getsitepackages(): return [p for p in sys.path if 'site-packages' in p]", 10, 0
+    byte "import re as _re", 10, "import html.entities as entities", 10, "def escape(s, quote=True):", 10, "    s = s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')", 10, "    if quote: s = s.replace('", 34, "', '&quot;').replace(", 34, "'", 34, ", '&#x27;')", 10, "    return s", 10, "def _rep_ent(m):", 10, "    t = m.group(1)", 10, "    if t.startswith('#'):", 10, "        try: cp = int(t[2:], 16) if t[1] in 'xX' else int(t[1:])", 10, "        except ValueError: return m.group(0)", 10, "        return chr(cp) if 0 <= cp <= 0x10FFFF else m.group(0)", 10, "    return entities.html5.get(t + ';', entities.html5.get(t, m.group(0)))", 10, "def unescape(s):", 10, "    if '&' not in s: return s", 10, "    return _re.sub('&(#?[A-Za-z0-9]+);?', _rep_ent, s)", 10, 0
 _hstr_21636:
+    byte "site", 0
+_hstr_21646:
+    byte "import os, sys", 10, "def addsitedir(sitedir):", 10, "    if sitedir not in sys.path: sys.path.append(sitedir)", 10, "    if os.path.isdir(sitedir):", 10, "        for fn in sorted(os.listdir(sitedir)):", 10, "            if fn.endswith('.pth'):", 10, "                for ln in open(os.path.join(sitedir, fn), 'r').read().splitlines():", 10, "                    ln = ln.strip()", 10, "                    if not ln or ln.startswith('#'): continue", 10, "                    if ln.startswith('import '): exec(ln)", 10, "                    else:", 10, "                        p = ln if os.path.isabs(ln) else os.path.join(sitedir, ln)", 10, "                        if p not in sys.path: sys.path.append(p)", 10, "def getsitepackages(): return [p for p in sys.path if 'site-packages' in p]", 10, 0
+_hstr_21655:
     byte "ctypes", 0
-_hstr_21700:
+_hstr_21719:
     byte "_dlopen", 0
-_hstr_21711:
+_hstr_21730:
     byte "_dlsym", 0
-_hstr_21722:
+_hstr_21741:
     byte "_dlclose", 0
-_hstr_21733:
+_hstr_21752:
     byte "_ffi_call", 0
-_hstr_21744:
+_hstr_21763:
     byte "string_at", 0
-_hstr_21755:
+_hstr_21774:
     byte "_buf_addr", 0
-_hstr_21766:
+_hstr_21785:
     byte "_read_u64", 0
-_hstr_21773:
+_hstr_21792:
     byte "import struct as _st", 10, "class _CData:", 10, "    _size = 8; _rk = 0; _fp = False", 10, "    def __init__(self, v=0): self._buf = bytearray(8); self.value = v", 10, "    @property", 10, "    def value(self):", 10, "        if self._fp: return _st.unpack('<d', bytes(self._buf))[0]", 10, "        return _st.unpack('<q', bytes(self._buf))[0]", 10, "    @value.setter", 10, "    def value(self, v):", 10, "        b = _st.pack('<d', float(v)) if self._fp else _st.pack('<q', int(v) if v is not None else 0)", 10, "        for i in range(8): self._buf[i] = b[i]", 10, "class c_int(_CData): _size = 4; _rk = 3", 10, "class c_uint(_CData): _size = 4; _rk = 2", 10, "class c_long(_CData): _size = 8; _rk = 0", 10, "class c_ulong(_CData): _size = 8; _rk = 2", 10, "class c_int64(_CData): _size = 8; _rk = 0", 10, "class c_uint64(_CData): _size = 8; _rk = 2", 10, "class c_size_t(_CData): _size = 8; _rk = 2", 10, "class c_ssize_t(_CData): _size = 8; _rk = 0", 10, "class c_void_p(_CData): _size = 8; _rk = 2", 10, "class c_bool(_CData): _size = 1; _rk = 3", 10, "class c_double(_CData): _size = 8; _rk = 1; _fp = True", 10, "class c_float(_CData): _size = 4; _rk = 1; _fp = True", 10, "class c_char_p(_CData):", 10, "    _size = 8; _rk = 4", 10, "    def __init__(self, v=None): self._raw = (v + b'", 92, "x00') if isinstance(v, (bytes, bytearray)) else None; self.value = v", 10, "    @property", 10, "    def value(self): return self._v", 10, "    @value.setter", 10, "    def value(self, v): self._v = v; self._raw = (v + b'", 92, "x00') if isinstance(v, (bytes, bytearray)) else None", 10, "class _ByRef:", 10, "    def __init__(self, obj): self._obj = obj", 10, "def byref(obj): return _ByRef(obj)", 10, "def sizeof(x): return x._size if hasattr(x, '_size') else len(x)", 10, "class _StringBuf:", 10, "    def __init__(self, init, size=None):", 10, "        if isinstance(init, int): self._buf = bytearray(init)", 10, "        else:", 10, "            b = init if isinstance(init, (bytes, bytearray)) else init.encode('utf-8')", 10, "            n = size if size is not None else len(b) + 1", 10, "            self._buf = bytearray(n)", 10, "            for i in range(min(len(b), n)): self._buf[i] = b[i]", 10, "    @property", 10, "    def raw(self): return bytes(self._buf)", 10, "    @property", 10, "    def value(self):", 10, "        b = bytes(self._buf); z = b.find(b'", 92, "x00')", 10, "        return b if z < 0 else b[:z]", 10, "    def __len__(self): return len(self._buf)", 10, "def create_string_buffer(init, size=None): return _StringBuf(init, size)", 10, "class _FuncPtr:", 10, "    def __init__(self, addr, name=''): self._addr = addr; self.__name__ = name; self.argtypes = None; self.restype = c_int", 10, "    def __call__(self, *args):", 10, "        gp = []; fp = []; keep = []", 10, "        for i, a in enumerate(args):", 10, "            at = self.argtypes[i] if (self.argtypes and i < len(self.argtypes)) else None", 10, "            if isinstance(a, _ByRef): keep.append(a._obj._buf); gp.append(_buf_addr(a._obj._buf))", 10, "            elif isinstance(a, _StringBuf): keep.append(a._buf); gp.append(_buf_addr(a._buf))", 10, "            elif isinstance(a, c_char_p):", 10, "                if a._raw is None: gp.append(0)", 10, "                else: keep.append(a._raw); gp.append(_buf_addr(a._raw))", 10, "            elif isinstance(a, _CData):", 10, "                if a._fp: fp.append(float(a.value))", 10, "                else: gp.append(int(a.value))", 10, "            elif isinstance(a, (bytes, bytearray)):", 10, "                nb = bytes(a) + b'", 92, "x00'; keep.append(nb); gp.append(_buf_addr(nb))", 10, "            elif a is None: gp.append(0)", 10, "            elif (at is c_double or at is c_float) or (at is None and isinstance(a, float)): fp.append(float(a))", 10, "            else: gp.append(int(a))", 10, "        rt = self.restype", 10, "        if rt is None: _ffi_call(self._addr, gp, fp, 0); return None", 10, "        if rt is c_char_p:", 10, "            p = _ffi_call(self._addr, gp, fp, 2)", 10, "            return None if p == 0 else string_at(p)", 10, "        rk = rt._rk if hasattr(rt, '_rk') else 0", 10, "        r = _ffi_call(self._addr, gp, fp, rk)", 10, "        if rt is c_bool: return bool(r)", 10, "        return r", 10, "class CDLL:", 10, "    def __init__(self, name, mode=2): self._name = name; self._handle = _dlopen(name, mode)", 10, "    def __getattr__(self, name): f = _FuncPtr(_dlsym(self._handle, name), name); setattr(self, name, f); return f", 10, "class _LibraryLoader:", 10, "    def LoadLibrary(self, name): return CDLL(name)", 10, "    def __getattr__(self, name): return CDLL(name)", 10, "cdll = _LibraryLoader()", 10, 0
-_hstr_21870:
+_hstr_21890:
     byte "sys", 0
-_hstr_21886:
+_hstr_21906:
     byte "math", 0
-_hstr_21902:
+_hstr_21922:
     byte "json", 0
-_hstr_21918:
+_hstr_21938:
     byte "hashlib", 0
-_hstr_21934:
+_hstr_21954:
     byte "random", 0
-_hstr_21950:
+_hstr_21970:
     byte "struct", 0
-_hstr_21966:
+_hstr_21986:
     byte "time", 0
-_hstr_21982:
+_hstr_22002:
     byte "gc", 0
-_hstr_21998:
+_hstr_22018:
     byte "weakref", 0
-_hstr_22046:
+_hstr_22066:
     byte "_ref", 0
-_hstr_22053:
+_hstr_22073:
     byte "class ref:", 10, "    def __init__(self, obj, callback=None): self._r = _ref(obj, callback) if callback is not None else _ref(obj)", 10, "    def __call__(self): return self._r()", 10, "    def __eq__(self, o): return isinstance(o, ref) and self._r == o._r", 10, "    def __hash__(self): return hash(self._r)", 10, "    @classmethod", 10, "    def __class_getitem__(cls, item): return cls", 10, "class WeakValueDictionary:", 10, "    def __init__(self): self._d = {}", 10, "    def __setitem__(self, k, v): self._d[k] = ref(v)", 10, "    def __getitem__(self, k):", 10, "        v = self._d[k]()", 10, "        if v is None: del self._d[k]; raise KeyError(k)", 10, "        return v", 10, "    def get(self, k, default=None):", 10, "        r = self._d.get(k)", 10, "        if r is None: return default", 10, "        v = r()", 10, "        return default if v is None else v", 10, "    def __contains__(self, k): return self.get(k, None) is not None", 10, "    def __len__(self): return sum(1 for r in self._d.values() if r() is not None)", 10, "class WeakKeyDictionary:", 10, "    def __init__(self, d=None):", 10, "        self._d = {}", 10, "        if d: self.update(d)", 10, "    def __setitem__(self, k, v): self._d[id(k)] = (ref(k), v)", 10, "    def __getitem__(self, k):", 10, "        ent = self._d.get(id(k))", 10, "        if ent is None or ent[0]() is None: raise KeyError(k)", 10, "        return ent[1]", 10, "    def get(self, k, default=None):", 10, "        ent = self._d.get(id(k))", 10, "        return default if (ent is None or ent[0]() is None) else ent[1]", 10, "    def __delitem__(self, k): del self._d[id(k)]", 10, "    def __contains__(self, k):", 10, "        ent = self._d.get(id(k))", 10, "        return ent is not None and ent[0]() is not None", 10, "    def update(self, d):", 10, "        for k, v in d.items(): self[k] = v", 10, "    def keys(self): return [r() for r, _ in self._d.values() if r() is not None]", 10, "    def values(self): return [v for r, v in self._d.values() if r() is not None]", 10, "    def items(self): return [(r(), v) for r, v in self._d.values() if r() is not None]", 10, "    def __iter__(self): return iter(self.keys())", 10, "    def __len__(self): return len(self.keys())", 10, "class WeakMethod:", 10, "    def __init__(self, meth, callback=None):", 10, "        self._func = meth.__func__; self._self = ref(meth.__self__, callback)", 10, "    def __call__(self):", 10, "        s = self._self()", 10, "        if s is None: return None", 10, "        return self._func.__get__(s, type(s))", 10, "    def __eq__(self, o): return isinstance(o, WeakMethod) and self._func == o._func and self._self() is o._self()", 10, "    def __hash__(self): return hash((self._func, id(self._self())))", 10, "class finalize:", 10, "    def __init__(self, obj, func, *args, **kw): self._ref = ref(obj, lambda _: func(*args, **kw)); self._fn = func; self._a = args; self._kw = kw; self.alive = True", 10, "    def __call__(self):", 10, "        if self.alive: self.alive = False; return self._fn(*self._a, **self._kw)", 10, "    def detach(self): self.alive = False; return (self._ref(), self._fn, self._a, self._kw)", 10, 0
-_hstr_22099:
+_hstr_22119:
     byte "_chai_cbc", 0
-_hstr_22147:
+_hstr_22167:
     byte "compile_bytes", 0
-_hstr_22158:
+_hstr_22178:
     byte "exec_bytes", 0
 end
 // @hydro-provenance v1
 // @hydro-tool ver=0.1.0 commit=dev blake3=1fecd0f55bad9fa0cd510a00e60988dbb002b48aa86a0f06467a61b3ab5e7216 target=portable
-// @hydro-input kind=hydro path=bigint.hydro ver=1.0.0 blake3=81a52e5c36d9117aad570503aba2b23836cc6edda3856aaab67dc91f0350ac62
+// @hydro-input kind=hydro path=bigint.hydro ver=1.0.0 blake3=9a983633544a1dee590c50c5b9ab736eb105be3027bb5d0e83f0d1fdb6b61356
 // @hydro-input kind=hydro path=cbc.hydro ver=1.0.0 blake3=09c642ef4641f52d720b68c2913e8bd03aca066a464bec2f8e3db7796d69c09f
 // @hydro-input kind=asm path=chai/jit_rt.asm ver=1.0.0 blake3=68610e392a3af1a3b6667de327412f181a51de25dcf76c785a2ad7f53500c1a7
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
@@ -22774,6 +22795,6 @@ end
 // @hydro-input kind=asm path=std/math_f64.asm ver=1.0.0 blake3=7ba7e1bf3485eec78f467e8b45172b84264f8a0948fe7a03bac9b788eac79ace
 // @hydro-input kind=asm path=std/mem.asm ver=1.0.0 blake3=fd1f6813a4ebc53f61a3d3b344443c6f9a4699fafd712cd1757ffbb641b735e3
 // @hydro-input kind=asm path=std/unicode.asm ver=1.0.0 blake3=4d080e869c88b7bae7d0611c764a73d47c329d6d0ffd6d0c6d7739f5c36ab736
-// @hydro-input kind=hydro path=stdlib.hydro ver=1.0.0 blake3=4c159effcd2738e940abec07b2573ab951bb0e91b02b4120ade4e7fc5e21a2d8
-// @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=c2d6901948da96ef079660b04fea3196ef87ac4bd071157d84a7e91059c0768b
+// @hydro-input kind=hydro path=stdlib.hydro ver=1.0.0 blake3=0d541f71f49c96c1af2a42acbce0c21cdbf67f4ffe459d186cfdf35191a588cc
+// @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=c7a39f589084205c936586cf73d67a32cf349a1be23b68bfbd57fb4931c023cf
 // @hydro-provenance-end

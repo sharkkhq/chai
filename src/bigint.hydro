@@ -1263,6 +1263,55 @@ function _mont_mul64(ctx: *const MontCtx64, dst: *u64, a: *const u64, b: *const 
 	end
 end
 
+export function bi_modinv(vm: *core.VmState, a: *core.PyBigInt, m: *core.PyBigInt): (*core.PyBigInt, bool)
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, a as *core.GcHdr)
+	core.gc_root_push_obj(vm, m as *core.GcHdr)
+	local m_abs = m
+	if m.sign < 0 then
+		m_abs = bi_copy(vm, m, 1)
+		if (m_abs as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyBigInt, false end
+		core.gc_root_push_obj(vm, m_abs as *core.GcHdr)
+	end
+	if m_abs.len == 1 and m_abs.limbs[0] == 1 then
+		local z = bi_from_u64_signed(vm, 0, 1)
+		core.gc_root_restore(vm, rm)
+		return z, (z as u64) ~= 0
+	end
+	local _, r = bi_divmod_floor(vm, a, m_abs)
+	if (r as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyBigInt, false end
+	local old_r = m_abs
+	local old_t = bi_from_u64_signed(vm, 0, 1)
+	local t = bi_from_u64_signed(vm, 1, 1)
+	if (old_t as u64) == 0 or (t as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyBigInt, false end
+	while r.len > 0 do
+		local im = core.gc_root_mark(vm)
+		core.gc_root_push_obj(vm, old_r as *core.GcHdr)
+		core.gc_root_push_obj(vm, r as *core.GcHdr)
+		core.gc_root_push_obj(vm, old_t as *core.GcHdr)
+		core.gc_root_push_obj(vm, t as *core.GcHdr)
+		local q, nr = bi_divmod_floor(vm, old_r, r)
+		if (q as u64) == 0 or (nr as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyBigInt, false end
+		core.gc_root_push_obj(vm, q as *core.GcHdr)
+		core.gc_root_push_obj(vm, nr as *core.GcHdr)
+		local qt = bi_mul_raw(vm, q, t)
+		if (qt as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyBigInt, false end
+		core.gc_root_push_obj(vm, qt as *core.GcHdr)
+		local nt = bi_sub_raw(vm, old_t, qt)
+		if (nt as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyBigInt, false end
+		old_r = r; r = nr; old_t = t; t = nt
+		core.gc_root_restore(vm, im)
+	end
+	if old_r.len ~= 1 or old_r.limbs[0] ~= 1 or old_r.sign <= 0 then
+		core.gc_root_restore(vm, rm)
+		return 0 as *core.PyBigInt, false
+	end
+	core.gc_root_push_obj(vm, old_t as *core.GcHdr)
+	local _, inv = bi_divmod_floor(vm, old_t, m_abs)
+	core.gc_root_restore(vm, rm)
+	return inv, (inv as u64) ~= 0
+end
+
 export function bi_pow_mod_val(vm: *core.VmState, a: *core.PyBigInt, e: *core.PyBigInt, m: *core.PyBigInt): u64
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, a as *core.GcHdr)
