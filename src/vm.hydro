@@ -1333,6 +1333,28 @@ function _make_iter(vm: *core.VmState, target: u64, line: u32): u64
 		if h.kind == core.GC_ITER then
 			return target
 		end
+		if h.kind == core.GC_TYPE then
+			local tp = h as *core.PyType
+			if (tp.metaclass as u64) ~= 0 and tp.metaclass ~= vm.type_type then
+				local it_fn, has_it = _lookup_dunder(vm, tp.metaclass, "__iter__" as *const u8, 8)
+				if has_it then
+					local it_obj = _vm_call_sync_1(vm, it_fn, target, line)
+					if it_obj == core.VAL_EXC then return core.VAL_EXC end
+					if core.val_obj_kind(it_obj) == core.GC_ITER or core.val_obj_kind(it_obj) == core.GC_GENERATOR then return it_obj end
+					if core.val_obj_kind(it_obj) == core.GC_INSTANCE then
+						local rm = core.gc_root_mark(vm)
+						core.gc_root_push(vm, it_obj)
+						local it = core.gc_alloc(vm, sizeof(core.PyIter) as u64, core.GC_ITER) as *core.PyIter
+						core.gc_root_restore(vm, rm)
+						if (it as u64) == 0 then return core.VAL_EXC end
+						it.hdr.aux = core.ITER_CUSTOM
+						it.target = it_obj; it.index = 0
+						return core.val_from_obj(it as *core.GcHdr)
+					end
+					return core.vm_raise(vm, core.EXC_TYPE, "__iter__ returned non-iterator" as *const u8, line)
+				end
+			end
+		end
 		if h.kind == core.GC_INSTANCE then
 			local inst = h as *core.PyInstance
 			local it_fn, has_it = _lookup_dunder(vm, inst.cls, "__iter__" as *const u8, 8)
@@ -2488,9 +2510,24 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 		end
 	end
 
-	// String % printf-style formatting
+	// String & Bytes % printf-style formatting
 	if op == comp.OP_MOD and core.val_is_str(a) then
 		return _do_str_mod(vm, core.val_as_str(a), b, line)
+	end
+	if op == comp.OP_MOD and (core.val_obj_kind(a) == core.GC_BYTES or core.val_obj_kind(a) == core.GC_BYTEARRAY) then
+		local bs = core.val_as_gc(a) as *core.PyBytes
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, a); core.gc_root_push(vm, b)
+		local fs = core.str_new_bytes(vm, bs.data as *const u8, bs.len)
+		if (fs as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, fs as *core.GcHdr)
+		local res_v = _do_str_mod(vm, fs, b, line)
+		if res_v == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		local rs = core.val_as_str(res_v)
+		local nb = core.bytes_new(vm, rs.data as *const u8, rs.byte_len, core.val_obj_kind(a) == core.GC_BYTEARRAY)
+		core.gc_root_restore(vm, rm)
+		if (nb as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(nb as *core.GcHdr)
 	end
 
 	// String concatenation & repetition
@@ -4978,14 +5015,22 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		if argc == 0 then return core.val_from_i48(0) end
 		local v = args[0]
 		if argc == 2 then
-			if not core.val_is_str(v) or not core.val_is_int_or_bool(args[1]) then
+			local base_s = 0 as *core.PyStr
+			if core.val_is_str(v) then
+				base_s = core.val_as_str(v)
+			elseif core.val_obj_kind(v) == core.GC_BYTES or core.val_obj_kind(v) == core.GC_BYTEARRAY then
+				local bs = core.val_as_gc(v) as *core.PyBytes
+				base_s = core.str_new_bytes(vm, bs.data as *const u8, bs.len)
+				if (base_s as u64) == 0 then return core.VAL_EXC end
+			end
+			if (base_s as u64) == 0 or not core.val_is_int_or_bool(args[1]) then
 				return core.vm_raise(vm, core.EXC_TYPE, "int() base conversion requires str and int" as *const u8, line)
 			end
 			local base = core.val_as_i64(args[1])
 			if base ~= 0 and (base < 2 or base > 36) then
 				return core.vm_raise(vm, core.EXC_VALUE, "int() base must be >= 2 and <= 36, or 0" as *const u8, line)
 			end
-			local out, ok = _parse_py_int_str(vm, core.val_as_str(v), base)
+			local out, ok = _parse_py_int_str(vm, base_s, base)
 			if not ok then return core.vm_raise(vm, core.EXC_VALUE, "invalid literal for int()" as *const u8, line) end
 			return out
 		end
