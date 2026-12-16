@@ -4615,13 +4615,13 @@ cbc_decode:
 end
 
 // @hydro-provenance v1
-// @hydro-tool ver=0.1.0 commit=dev blake3=4dd942635e4e79f5797a130480826b4f2fdbdae831c602f5aded451151f6e0ce target=portable
+// @hydro-tool ver=0.1.0 commit=dev blake3=1fecd0f55bad9fa0cd510a00e60988dbb002b48aa86a0f06467a61b3ab5e7216 target=portable
 // @hydro-input kind=hydro path=cbc.hydro ver=1.0.0 blake3=659cb3993061275039164c9f8854c2bcfa8b3c5230959bd1022bb0a782d59128
-// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=50768cc50bdd14411507ce63fdc3461fb1f1579979b8af0d94ace7853e6a00af
-// @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=26a8e9330eb272265301f5bb02f34089ff2e323aed16c37fe39fd73a3e30cfc9
-// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=7dd3b9539bb1655446c52a311fc79ea9dce18ca67c3fa0ef1e8459ba3b129982
-// @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=9898502ff2fdfab69c77ef654aa346e40343bf784c24df6da308454e2f700afc
-// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=a82444b08c628c7dbd4232b478cdcff7da4a9f8bf00bba0a04e7eae5bf5f9362
+// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=445282d856cc3d8b1cec94eab8fb2b17e28e6fcbb089fde0f4e1774e6709d904
+// @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=ed3adf034f2c94954a15926c47f16e9757621c26752b2f3e99432c38f8b60a9b
+// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=809410ea545b89cfd37f170a17dcc589e5eb616545433171f6a01749c0dee282
+// @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=d595eb4bf79f22ca656d75b7423fd30bf97b31881ac53b73fc5f411f719156fa
+// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=d699b82b1b295bcb16348cffafca942887c79d220eb51857df4c3a2acdc0278f
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43
 // @hydro-input kind=asm path=std/math_f64.asm ver=1.0.0 blake3=7ba7e1bf3485eec78f467e8b45172b84264f8a0948fe7a03bac9b788eac79ace

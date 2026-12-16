@@ -4341,7 +4341,7 @@ _jp_parse_str:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u8[32], l3: u64, l6: u64, l8: u64, l9: u64, l10: u64, e0: u64, e1: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u8[32], l3: u64, l6: u64, l8: u64, l9: u64, l10: u64, e0: u64), align 16
             r_s0 := a0
         // @loc stdlib.hydro:605
             t0 = mem64[r_s0 + 24]
@@ -4669,24 +4669,21 @@ _jp_parse_str:
                 goto .L126
             end
         // @loc stdlib.hydro:639
-            movi @t0, 65536
-            mem64[stack + frame.e0] = t0
             t0 := r_s2
             t1 = 55296
             t0 -= t1
             t0:32 := t0:32
             t0 <<= 10
             t0:32 := t0:32
-            mem64[stack + frame.e1] = t0
+            mem64[stack + frame.e0] = t0
             t0 := r_s4
             t1 = 56320
             t0 -= t1
             t0:32 := t0:32
             t1 := t0
-            t0 = mem64[stack + frame.e1]
-            t0 |= t1
-            t1 := t0
             t0 = mem64[stack + frame.e0]
+            t0 |= t1
+            movi @t1, 65536
             t0 += t1
             t0:32 := t0:32
             r_s2 := t0
@@ -13095,29 +13092,11 @@ _call_random:
             t0 = mem64[stack + frame.l18]
             t1 := t0
             t0 = mem64[stack + frame.e0]
-            t1 &= 63
-            if t1 >=u 32 then
-                t0 <<= 32
-                t1 -= 32
-            end
-            if t1 >=u 16 then
-                t0 <<= 16
-                t1 -= 16
-            end
-            if t1 >=u 8 then
-                t0 <<= 8
-                t1 -= 8
-            end
-            if t1 >=u 4 then
-                t0 <<= 4
-                t1 -= 4
-            end
-            if t1 >=u 2 then
-                t0 <<= 2
-                t1 -= 2
-            end
-            if t1 >=u 1 then
-                t0 <<= 1
+            if_arch x86
+                mov rcx, @t1
+                shl @t0, cl
+            elseif_arch aarch64
+                lslv @t0, @t0, @t1
             end
             t0 -= 1
             mem64[stack + frame.l19] = t0
@@ -13695,29 +13674,11 @@ _put_int_endian:
             mem64[stack + frame.e0] = t0
             t0 := r_s4
             t1 := r_s1
-            t1 &= 63
-            if t1 >=u 32 then
-                t0 >>= 32
-                t1 -= 32
-            end
-            if t1 >=u 16 then
-                t0 >>= 16
-                t1 -= 16
-            end
-            if t1 >=u 8 then
-                t0 >>= 8
-                t1 -= 8
-            end
-            if t1 >=u 4 then
-                t0 >>= 4
-                t1 -= 4
-            end
-            if t1 >=u 2 then
-                t0 >>= 2
-                t1 -= 2
-            end
-            if t1 >=u 1 then
-                t0 >>= 1
+            if_arch x86
+                mov rcx, @t1
+                shr @t0, cl
+            elseif_arch aarch64
+                lsrv @t0, @t0, @t1
             end
             t1 = 255
             t0 &= t1
@@ -13793,29 +13754,11 @@ _get_int_endian:
             t0 <<= 3
             t1 := t0
             t0 = mem64[stack + frame.e1]
-            t1 &= 63
-            if t1 >=u 32 then
-                t0 <<= 32
-                t1 -= 32
-            end
-            if t1 >=u 16 then
-                t0 <<= 16
-                t1 -= 16
-            end
-            if t1 >=u 8 then
-                t0 <<= 8
-                t1 -= 8
-            end
-            if t1 >=u 4 then
-                t0 <<= 4
-                t1 -= 4
-            end
-            if t1 >=u 2 then
-                t0 <<= 2
-                t1 -= 2
-            end
-            if t1 >=u 1 then
-                t0 <<= 1
+            if_arch x86
+                mov rcx, @t1
+                shl @t0, cl
+            elseif_arch aarch64
+                lslv @t0, @t0, @t1
             end
             t1 := t0
             t0 = mem64[stack + frame.e0]
@@ -21786,16 +21729,16 @@ _hstr_21696:
     byte "exec_bytes", 0
 end
 // @hydro-provenance v1
-// @hydro-tool ver=0.1.0 commit=dev blake3=4dd942635e4e79f5797a130480826b4f2fdbdae831c602f5aded451151f6e0ce target=portable
-// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=50768cc50bdd14411507ce63fdc3461fb1f1579979b8af0d94ace7853e6a00af
-// @hydro-input kind=asm path=chai/cbc.asm ver=1.0.0 blake3=d2b75fd47a24544156f5e171d413f10c57daf1343fa197e5279eb7702f464cf7
-// @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=26a8e9330eb272265301f5bb02f34089ff2e323aed16c37fe39fd73a3e30cfc9
-// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=7dd3b9539bb1655446c52a311fc79ea9dce18ca67c3fa0ef1e8459ba3b129982
+// @hydro-tool ver=0.1.0 commit=dev blake3=1fecd0f55bad9fa0cd510a00e60988dbb002b48aa86a0f06467a61b3ab5e7216 target=portable
+// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=445282d856cc3d8b1cec94eab8fb2b17e28e6fcbb089fde0f4e1774e6709d904
+// @hydro-input kind=asm path=chai/cbc.asm ver=1.0.0 blake3=84e32b27e2bfeb9ef4f8e60f03bf7ac18a46b404bbf2e0986e4e4fd8a109173b
+// @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=ed3adf034f2c94954a15926c47f16e9757621c26752b2f3e99432c38f8b60a9b
+// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=809410ea545b89cfd37f170a17dcc589e5eb616545433171f6a01749c0dee282
 // @hydro-input kind=asm path=chai/jit_rt.asm ver=1.0.0 blake3=68610e392a3af1a3b6667de327412f181a51de25dcf76c785a2ad7f53500c1a7
-// @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=9898502ff2fdfab69c77ef654aa346e40343bf784c24df6da308454e2f700afc
-// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=a82444b08c628c7dbd4232b478cdcff7da4a9f8bf00bba0a04e7eae5bf5f9362
+// @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=d595eb4bf79f22ca656d75b7423fd30bf97b31881ac53b73fc5f411f719156fa
+// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=d699b82b1b295bcb16348cffafca942887c79d220eb51857df4c3a2acdc0278f
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
-// @hydro-input kind=asm path=chai/vm.asm ver=1.0.0 blake3=b8423074900a24a69844120ab64792b6d70a16d0b2c1742fded049d38c3b0dbb
+// @hydro-input kind=asm path=chai/vm.asm ver=1.0.0 blake3=b1a824bd6285f52788024147fb36b0416784392684101afa819d6eb9894474f7
 // @hydro-input kind=asm path=std/compress/bzip2.asm ver=1.0.0 blake3=8cc42106a0ca418e4cf58f4bca59ae88ab19606a59d43946e9f9353674f1aa6a
 // @hydro-input kind=asm path=std/compress/deflate.asm ver=1.0.0 blake3=16c935687b53547d24bfe4bc9b273b8ec3a05d8821a9e9f5df9da35b25ba85af
 // @hydro-input kind=asm path=std/compress/gzip.asm ver=1.0.0 blake3=b462ee6eb53c7c8de750a007a5f2865eb1015e5b783234ab4ac66d02f1e29751
