@@ -184,6 +184,13 @@ export struct PyStr
 	data:     *u8
 end
 
+export struct PyBigInt
+	hdr:   GcHdr
+	len:   u32
+	sign:  i32
+	limbs: *u32
+end
+
 export struct PyList
 	hdr:   GcHdr
 	items: *u64
@@ -488,6 +495,22 @@ end
 
 export function val_as_str(v: u64): *PyStr
 	return (v & PTR_MASK) as *PyStr
+end
+
+export function val_is_bigint(v: u64): bool
+	return (v & TAG_MASK) == TAG_BIGINT
+end
+
+export function val_from_bigint(bi: *PyBigInt): u64
+	return TAG_BIGINT | ((bi as u64) & PTR_MASK)
+end
+
+export function val_as_bigint(v: u64): *PyBigInt
+	return (v & PTR_MASK) as *PyBigInt
+end
+
+export function val_is_any_int(v: u64): bool
+	return val_is_int(v) or val_is_bigint(v) or val_is_bool(v)
 end
 
 export function val_is_obj(v: u64): bool
@@ -1277,6 +1300,11 @@ function _gc_free_obj(vm: *VmState, h: *GcHdr)
 		if (s.hdr.flags & (STR_FLAG_INLINE | STR_FLAG_EXTERNAL)) == 0 and (s.data as u64) ~= 0 then
 			raw_free(vm, s.data)
 		end
+	elseif k == GC_BIGINT then
+		local bi = h as *PyBigInt
+		if (bi.limbs as u64) ~= 0 then
+			raw_free(vm, bi.limbs as *u8)
+		end
 	elseif k == GC_LIST then
 		local lst = h as *PyList
 		if (lst.items as u64) ~= 0 then
@@ -1813,9 +1841,75 @@ export function val_truthy(v: u64): bool
 	return true
 end
 
+export function bigint_hash_raw(bi: *PyBigInt): i64
+	local acc: u64 = 0
+	local i = bi.len
+	while i > 0 do
+		i -= 1
+		local lo = (acc << 32) & M61_PRIME
+		local hi = acc >> 29
+		acc = lo + hi + (bi.limbs[i as u64] as u64)
+		while acc >= M61_PRIME do
+			acc -= M61_PRIME
+		end
+	end
+	local res = acc as i64
+	if bi.sign < 0 then res = -res end
+	if res == -1 then return -2 end
+	return res
+end
+
+function _bigint_eq_f64(bi: *PyBigInt, fbits: u64): bool
+	local exp_raw = (fbits >> 52) & 0x7FF
+	if exp_raw == 0x7FF or exp_raw == 0 then return false end
+	local fsign: i32 = 1
+	if (fbits >> 63) ~= 0 then fsign = -1 end
+	if bi.sign ~= fsign then return false end
+	local exp = (exp_raw as i64) - 1023
+	if exp < 47 then return false end // canonical BigInt has |bi| >= 2^47
+	local mant: u64 = (1 << 52) | (fbits & 0x000FFFFFFFFFFFFF)
+	// Strip trailing zero bits from mantissa so value is odd_mant * 2^tz_shift
+	local tz: u64 = 0
+	while (mant & 1) == 0 do
+		mant >>= 1
+		tz += 1
+	end
+	local total_shift = (exp - 52) + (tz as i64)
+	if total_shift < 0 then return false end // non-integer float
+	local sh = total_shift as u64
+	// Compare bi == mant << sh bit-for-bit
+	local w0 = (sh >> 5) as u32
+	local b0 = sh & 31
+	local i: u32 = 0
+	while i < w0 do
+		if i < bi.len and bi.limbs[i as u64] ~= 0 then return false end
+		i += 1
+	end
+	local m0 = (mant << b0) & 0xFFFFFFFF
+	local m1 = (mant >> (32 - b0)) & 0xFFFFFFFF
+	local m2: u64 = 0
+	if b0 > 0 then m2 = mant >> (64 - b0) end
+	local l0: u64 = 0
+	local l1: u64 = 0
+	local l2: u64 = 0
+	if w0 < bi.len then l0 = bi.limbs[w0 as u64] as u64 end
+	if w0 + 1 < bi.len then l1 = bi.limbs[(w0 + 1) as u64] as u64 end
+	if w0 + 2 < bi.len then l2 = bi.limbs[(w0 + 2) as u64] as u64 end
+	if l0 ~= m0 or l1 ~= m1 or l2 ~= m2 then return false end
+	local j = w0 + 3
+	while j < bi.len do
+		if bi.limbs[j as u64] ~= 0 then return false end
+		j += 1
+	end
+	return true
+end
+
 export function val_hash(vm: *VmState, v: u64): (i64, bool)
 	if val_is_int(v) then
 		return hash_i64(val_as_i64(v)), true
+	end
+	if val_is_bigint(v) then
+		return bigint_hash_raw(val_as_bigint(v)), true
 	end
 	if val_is_bool(v) then
 		return (v & 1) as i64, true
@@ -1886,7 +1980,19 @@ export function val_eq(vm: *VmState, a: u64, b: u64): bool
 		end
 		return true
 	end
-	// Numeric cross-type equality: int, bool, float
+	// Numeric cross-type equality: int, bool, BigInt, float
+	if val_is_bigint(a) and val_is_bigint(b) then
+		local ba = val_as_bigint(a)
+		local bb = val_as_bigint(b)
+		if ba.sign ~= bb.sign or ba.len ~= bb.len then return false end
+		return mem.eq(ba.limbs as *const u8, bb.limbs as *const u8, ((ba.len as u64) * 4) as usize)
+	end
+	if val_is_bigint(a) and val_is_float(b) then
+		return _bigint_eq_f64(val_as_bigint(a), b)
+	end
+	if val_is_float(a) and val_is_bigint(b) then
+		return _bigint_eq_f64(val_as_bigint(b), a)
+	end
 	if val_is_int_or_bool(a) and val_is_int_or_bool(b) then
 		return val_as_i64(a) == val_as_i64(b)
 	end
@@ -2241,18 +2347,42 @@ export function fmt_f64_python(bits: u64, dst: *u8, cap: u64): u64
 		return 3
 	end
 	local len = n as u64
-	// Python requires floats without '.' or 'e'/'E' to end with ".0" (e.g. 1.0, -0.0)
-	local has_dot_or_e = false
+	// Python requires:
+	//  - floats without '.' or 'e'/'E' end with ".0" (e.g. 1.0, -0.0)
+	//  - scientific notation always has explicit '+'/'-' and >= 2 exponent digits (e.g. 1e+30, 1e-05)
+	local has_dot = false
+	local e_pos: i64 = -1
 	local i: u64 = 0
 	while i < len do
 		local c = dst[i]
-		if c == 46 or c == 101 or c == 69 then
-			has_dot_or_e = true
+		if c == 46 then has_dot = true end
+		if c == 101 or c == 69 then
+			dst[i] = 101 // lowercase 'e'
+			e_pos = i as i64
 			break
 		end
 		i += 1
 	end
-	if not has_dot_or_e and len + 2 <= cap then
+	if e_pos >= 0 then
+		local ep = (e_pos as u64) + 1
+		// Insert '+' after 'e' if no sign present
+		if ep < len and dst[ep] ~= 43 and dst[ep] ~= 45 and len + 1 <= cap then
+			local j = len
+			while j > ep do
+				dst[j] = dst[j - 1]
+				j -= 1
+			end
+			dst[ep] = 43 // '+'
+			len += 1
+		end
+		// Pad single-digit exponent with leading '0' (e.g. e-5 -> e-05)
+		local dig_start = ep + 1
+		if dig_start < len and (len - dig_start) == 1 and len + 1 <= cap then
+			dst[len] = dst[dig_start]
+			dst[dig_start] = 48 // '0'
+			len += 1
+		end
+	elseif not has_dot and len + 2 <= cap then
 		dst[len] = 46 // '.'
 		dst[len + 1] = 48 // '0'
 		len += 2

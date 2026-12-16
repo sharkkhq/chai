@@ -29,6 +29,7 @@ import "std/mem.asm" as mem
 import "std/fmt_float.asm" as fmtf
 import "chai/rt.asm" as rt
 import "chai/core.asm" as core
+import "chai/bigint.asm" as bi
 import "chai/lexer.asm" as lex
 import "chai/parser.asm" as par
 import "chai/comp.asm" as comp
@@ -66,6 +67,7 @@ region rodata
 	emit comp.rodata
 	emit par.rodata
 	emit lex.rodata
+	emit bi.rodata
 	emit core.rodata
 	emit rt.rodata
 end
@@ -95,6 +97,7 @@ chai_init:
 	emit comp.text
 	emit par.text
 	emit lex.text
+	emit bi.text
 	emit core.text
 	emit rt.text
 	emit fmtf.text

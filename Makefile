@@ -24,6 +24,7 @@ endif
 
 CHAI_HYDRO_ASM := \
 	chai/core.asm \
+	chai/bigint.asm \
 	chai/lexer.asm \
 	chai/parser.asm \
 	chai/comp.asm \
@@ -31,7 +32,7 @@ CHAI_HYDRO_ASM := \
 
 CHAI_DEPS := chai/lib.asm chai/rt.asm $(CHAI_HYDRO_ASM)
 
-.PHONY: all hydro cli check test test-m0-a64 test-m0-x64 test-conformance-a64 test-conformance-x64 exe clean
+.PHONY: all hydro cli check test test-m0-a64 test-m0-x64 test-conformance-a64 test-conformance-x64 bench exe clean
 
 all: hydro check cli test exe
 
@@ -43,16 +44,19 @@ hydro: $(CHAI_HYDRO_ASM) tests/m0_core_test.asm
 chai/core.asm: src/core.hydro chai/rt.asm
 	$(HYDRO) compile -t portable $< -o $@
 
-chai/lexer.asm: src/lexer.hydro chai/core.asm chai/rt.asm
+chai/bigint.asm: src/bigint.hydro chai/core.asm chai/rt.asm
+	$(HYDRO) compile -t portable $< -o $@
+
+chai/lexer.asm: src/lexer.hydro chai/core.asm chai/bigint.asm chai/rt.asm
 	$(HYDRO) compile -t portable $< -o $@
 
 chai/parser.asm: src/parser.hydro chai/core.asm chai/lexer.asm
 	$(HYDRO) compile -t portable $< -o $@
 
-chai/comp.asm: src/comp.hydro chai/core.asm chai/parser.asm
+chai/comp.asm: src/comp.hydro chai/core.asm chai/bigint.asm chai/parser.asm
 	$(HYDRO) compile -t portable $< -o $@
 
-chai/vm.asm: src/vm.hydro chai/core.asm chai/rt.asm chai/lexer.asm chai/comp.asm
+chai/vm.asm: src/vm.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai/lexer.asm chai/comp.asm
 	$(HYDRO) compile -t portable $< -o $@
 
 tests/m0_core_test.asm: tests/m0_core_test.hydro chai/core.asm chai/rt.asm
@@ -94,6 +98,10 @@ test: test-m0-a64 test-m0-x64 test-conformance-a64 test-conformance-x64
 else
 test: test-m0-x64 test-conformance-x64
 endif
+
+# Cross-runtime benchmark suite vs host CPython 3
+bench: $(BUILD_DIR)/chai_a64
+	python3 bench/run_bench.py --bin ./$(BUILD_DIR)/chai_a64
 
 # Dual-arch freestanding strict-W^X EXE1 smoke binaries
 exe: $(CHAI_DEPS) tests/exe_smoke.asm | $(BUILD_DIR)

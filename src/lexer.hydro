@@ -6,6 +6,7 @@
 module_version 1, 0, 0
 
 import "chai/core.asm" as core
+import "chai/bigint.asm" as bi
 import "chai/rt.asm" as rt
 import "std/mem.asm" as mem
 
@@ -18,6 +19,7 @@ export const TOK_IDENT:     u32 = 4
 export const TOK_INT:       u32 = 5
 export const TOK_FLOAT:     u32 = 6
 export const TOK_STR:       u32 = 7
+export const TOK_BIGINT:    u32 = 8
 
 // Keywords (10..45)
 export const TOK_FALSE:     u32 = 10
@@ -535,9 +537,11 @@ function _lex_number(lex: *Lexer, tok: *Token): bool
 		end
 		if base ~= 0 then
 			lex.pos += 2
+			local dig_start = lex.pos
 			local acc: u64 = 0
 			local cnt: u32 = 0
 			local prev_us = false
+			local overflowed = false
 			while lex.pos < lex.len do
 				local c = lex.src[lex.pos]
 				if c == 95 then
@@ -555,12 +559,13 @@ function _lex_number(lex: *Lexer, tok: *Token): bool
 					end
 					prev_us = false
 					local du = d as u64
-					if acc > (0x0000800000000000 - du) / base then
-						core.vm_raise(lex.vm, core.EXC_OVERFLOW, "integer literal exceeds i48 range (BigInt in M1)" as *const u8, line)
-						tok.kind = TOK_ERROR
-						return false
+					if not overflowed then
+						if acc > (0x0000800000000000 - du) / base then
+							overflowed = true
+						else
+							acc = acc * base + du
+						end
 					end
-					acc = acc * base + du
 					cnt += 1
 					lex.pos += 1
 				end
@@ -569,6 +574,18 @@ function _lex_number(lex: *Lexer, tok: *Token): bool
 				core.vm_raise(lex.vm, core.EXC_SYNTAX, "invalid integer literal" as *const u8, line)
 				tok.kind = TOK_ERROR
 				return false
+			end
+			if overflowed then
+				local b, ok = bi.bi_parse_digits(lex.vm, ((lex.src as u64) + dig_start) as *const u8, lex.pos - dig_start, base as u32, false)
+				if not ok or (b as u64) == 0 then
+					tok.kind = TOK_ERROR
+					return false
+				end
+				core.gc_root_push_obj(lex.vm, b as *core.GcHdr)
+				tok.kind = TOK_BIGINT
+				tok.line = line
+				tok.f64_val = bi.bi_to_val(b)
+				return true
 			end
 			tok.kind = TOK_INT
 			tok.line = line
@@ -667,21 +684,33 @@ function _lex_number(lex: *Lexer, tok: *Token): bool
 		return true
 	end
 
-	// Decimal integer with strict overflow check (up to 2^47 so unary -I48_MIN works)
+	// Decimal integer: promote seamlessly to PyBigInt if > 2^47
 	local acc: u64 = 0
+	local overflowed = false
 	local i: u64 = 0
 	while i < span_len do
 		local c = span_ptr[i]
 		if c ~= 95 then
 			local d = (c - 48) as u64
 			if acc > (0x0000800000000000 - d) / 10 then
-				core.vm_raise(lex.vm, core.EXC_OVERFLOW, "integer literal exceeds i48 range (BigInt in M1)" as *const u8, line)
-				tok.kind = TOK_ERROR
-				return false
+				overflowed = true
+				break
 			end
 			acc = acc * 10 + d
 		end
 		i += 1
+	end
+	if overflowed then
+		local b, ok = bi.bi_parse_digits(lex.vm, span_ptr, span_len, 10, false)
+		if not ok or (b as u64) == 0 then
+			tok.kind = TOK_ERROR
+			return false
+		end
+		core.gc_root_push_obj(lex.vm, b as *core.GcHdr)
+		tok.kind = TOK_BIGINT
+		tok.line = line
+		tok.f64_val = bi.bi_to_val(b)
+		return true
 	end
 	tok.kind = TOK_INT
 	tok.line = line

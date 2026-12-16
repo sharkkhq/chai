@@ -428,6 +428,51 @@ except TypeError:
 # 7. Exact I48_MIN literal & int() parsing
 print(-140737488355328, int("-140737488355328"))
 """),
+
+    ("bigint_arbitrary_precision", """
+# Arbitrary-precision literals, arithmetic & demotion back to i48
+big = 18446744073709551616
+print(big, int("18446744073709551616"), 0x10000000000000000, round(1e20))
+print((1 << 100) - (1 << 100), (1 << 100) - ((1 << 100) - 42))
+print(-(-140737488355328), abs(-140737488355328))
+
+# Factorial(100) & 2**200
+f = 1
+for i in range(1, 101):
+    f *= i
+print(f)
+print(2 ** 200)
+
+# Multi-limb Knuth divmod across all 4 sign quadrants
+a = 10 ** 40 + 7
+b = 10 ** 25 + 3
+print(a // b, a % b, divmod(a, b))
+print((-a) // b, (-a) % b)
+print(a // (-b), a % (-b))
+print((-a) // (-b), (-a) % (-b))
+# Verify exact identity: q * b + r == a
+for x in [a, -a]:
+    for y in [b, -b]:
+        assert (x // y) * y + (x % y) == x
+
+# Shifts & two's-complement negative bitwise ops
+x = -(1 << 80) - 5
+y = (1 << 70) + 3
+print(x & y, x | y, x ^ y, ~x, x >> 1, x >> 81, y << 40)
+
+# Exact BigInt vs float comparison & M_61 unified hash
+p53 = 1 << 53
+print(p53 + 1 > float(p53), p53 == float(p53), p53 + 1 == float(p53))
+p100 = 1 << 100
+print(p100 == float(p100), hash(p100) == hash(float(p100)))
+d = {p100: "exact"}
+print(d[float(p100)])
+
+# Arbitrary-precision pow(a, b, m), hex/bin/oct, int(1e50), float(bigint)
+print(pow(3, 123456, 10 ** 30 + 7))
+print(hex(1 << 80), oct(-(1 << 65)), bin((1 << 70) + 5))
+print(int(1e40), float(10 ** 30), isinstance(p100, int), type(p100))
+"""),
 ]
 
 
@@ -537,24 +582,24 @@ def main():
             failed += 1
 
         r = run_cmd(chai_cmd + ["-c", "print(18446744073709551616)"])
-        if r.returncode != 0 and b"OverflowError" in r.stderr:
+        if r.returncode == 0 and r.stdout == b"18446744073709551616\n":
             passed += 1
         else:
-            print(f"FAIL [audit_lex_u64_wrap]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+            print(f"FAIL [audit_lex_bigint]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
             failed += 1
 
         r = run_cmd(chai_cmd + ["-c", "print(int('18446744073709551616'))"])
-        if r.returncode != 0 and b"OverflowError" in r.stderr:
+        if r.returncode == 0 and r.stdout == b"18446744073709551616\n":
             passed += 1
         else:
-            print(f"FAIL [audit_int_str_wrap]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+            print(f"FAIL [audit_int_str_bigint]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
             failed += 1
 
-        r = run_cmd(chai_cmd + ["-c", "print(round(1e20))"])
+        r = run_cmd(chai_cmd + ["-c", "print(round(float('inf')))"])
         if r.returncode != 0 and b"OverflowError" in r.stderr:
             passed += 1
         else:
-            print(f"FAIL [audit_round_ovf]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+            print(f"FAIL [audit_round_inf]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
             failed += 1
 
         r = run_cmd(chai_cmd + ["-c", "x = '\\x1'"])

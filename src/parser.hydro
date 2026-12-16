@@ -40,6 +40,7 @@ export const AST_BOOL_LIT:   u32 = 31
 export const AST_INT_LIT:    u32 = 32
 export const AST_FLOAT_LIT:  u32 = 33
 export const AST_STR_LIT:    u32 = 34
+export const AST_BIGINT_LIT: u32 = 51
 export const AST_NAME:       u32 = 35
 export const AST_UNARY:      u32 = 36
 export const AST_BINARY:     u32 = 37
@@ -701,6 +702,12 @@ function _parse_atom(p: *Parser): u32
 		_advance(p)
 		local id = _ast_new(p.arena, AST_INT_LIT, line)
 		if id ~= 0 then p.arena.nodes[id as u64].num_val = v as u64 end
+		return id
+	elseif k == lex.TOK_BIGINT then
+		local bv = p.cur.f64_val
+		_advance(p)
+		local id = _ast_new(p.arena, AST_BIGINT_LIT, line)
+		if id ~= 0 then p.arena.nodes[id as u64].num_val = bv end
 		return id
 	elseif k == lex.TOK_FLOAT then
 		local fb = p.cur.f64_val

@@ -6,6 +6,7 @@
 module_version 1, 0, 0
 
 import "chai/core.asm" as core
+import "chai/bigint.asm" as bi
 import "chai/parser.asm" as par
 import "std/mem.asm" as mem
 
@@ -1010,12 +1011,16 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 		else
 			local v, ok = core.val_from_i64_checked(iv)
 			if not ok then
-				_comp_err(c, "integer literal exceeds i48 range (BigInt in M1)" as *const u8, line)
-				return
+				local b = bi.bi_from_i64(c.vm, iv)
+				if (b as u64) == 0 then c.err = 1; return end
+				v = bi.bi_to_val(b)
 			end
 			local kidx = _add_const(c, v)
 			_emit(c, enc_abx(OP_LOAD_K, dst, kidx), line)
 		end
+	elseif k == par.AST_BIGINT_LIT then
+		local kidx = _add_const(c, n.num_val)
+		_emit(c, enc_abx(OP_LOAD_K, dst, kidx), line)
 	elseif k == par.AST_FLOAT_LIT then
 		local kidx = _add_const(c, n.num_val)
 		_emit(c, enc_abx(OP_LOAD_K, dst, kidx), line)

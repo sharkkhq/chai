@@ -6,6 +6,7 @@
 module_version 1, 0, 0
 
 import "chai/core.asm" as core
+import "chai/bigint.asm" as bi
 import "chai/rt.asm" as rt
 import "chai/lexer.asm" as lex
 import "chai/comp.asm" as comp
@@ -183,6 +184,11 @@ function _fmt_val_into(sb: *StrBuf, v: u64, is_repr: bool, depth: u32)
 		_sb_cstr(sb, "False" as *const u8)
 	elseif core.val_is_int(v) then
 		_sb_i64(sb, core.val_as_i64(v))
+	elseif core.val_is_bigint(v) then
+		local bs = bi.bi_to_str(sb.vm, core.val_as_bigint(v), 10, false)
+		if (bs as u64) ~= 0 then
+			_sb_append(sb, bs.data as *const u8, bs.byte_len as u64)
+		end
 	elseif core.val_is_float(v) then
 		local fbuf: [64]u8
 		local fn = core.fmt_f64_python(v, &fbuf[0], 64)
@@ -483,17 +489,47 @@ function _iter_next(vm: *core.VmState, it_val: u64, line: u32): u64
 	return core.VAL_STOP_ITER
 end
 
-// Compare a and b; returns (-1, 0, 1) and ok=true, or (0, false) on TypeError/NaN
+function _cmp_int_ord(a: i64, b: i64, op: u32): bool
+	if op == comp.OP_CMP_LT then return a < b end
+	if op == comp.OP_CMP_LE then return a <= b end
+	if op == comp.OP_CMP_GT then return a > b end
+	return a >= b
+end
+
+// Compare a and b; returns (result, ok)
 function _val_cmp_ord(vm: *core.VmState, a: u64, b: u64, op: u32, line: u32): (bool, bool)
 	if core.val_is_int_or_bool(a) and core.val_is_int_or_bool(b) then
-		local ia = core.val_as_i64(a)
-		local ib = core.val_as_i64(b)
-		if op == comp.OP_CMP_LT then return ia < ib, true end
-		if op == comp.OP_CMP_LE then return ia <= ib, true end
-		if op == comp.OP_CMP_GT then return ia > ib, true end
-		return ia >= ib, true
+		return _cmp_int_ord(core.val_as_i64(a), core.val_as_i64(b), op), true
 	end
-	if (core.val_is_float(a) or core.val_is_int_or_bool(a)) and (core.val_is_float(b) or core.val_is_int_or_bool(b)) then
+	if core.val_is_any_int(a) and core.val_is_any_int(b) then
+		local c: i32 = 0
+		if core.val_is_bigint(a) and core.val_is_bigint(b) then
+			c = bi.bi_cmp(core.val_as_bigint(a), core.val_as_bigint(b))
+		elseif core.val_is_bigint(a) then
+			c = bi.bi_cmp_i64(core.val_as_bigint(a), core.val_as_i64(b))
+		else
+			c = -bi.bi_cmp_i64(core.val_as_bigint(b), core.val_as_i64(a))
+		end
+		return _cmp_int_ord(c as i64, 0, op), true
+	end
+	if (core.val_is_float(a) or core.val_is_any_int(a)) and (core.val_is_float(b) or core.val_is_any_int(b)) then
+		if core.val_is_bigint(a) or core.val_is_bigint(b) then
+			local bval = a
+			local fval = b
+			local flip = false
+			if core.val_is_bigint(b) then bval = b; fval = a; flip = true end
+			local exp = fval & 0x7FF0000000000000
+			if exp == 0x7FF0000000000000 then
+				if (fval & 0x000FFFFFFFFFFFFF) ~= 0 then return false, true end // NaN
+				local c: i32 = -1 // finite < +inf
+				if (fval >> 63) ~= 0 then c = 1 end // finite > -inf
+				if flip then c = -c end
+				return _cmp_int_ord(c as i64, 0, op), true
+			end
+			local c = bi.bi_cmp_f64_finite(vm, core.val_as_bigint(bval), fval)
+			if flip then c = -c end
+			return _cmp_int_ord(c as i64, 0, op), true
+		end
 		local fa, _ = core.val_to_f64_bits(a)
 		local fb, _ = core.val_to_f64_bits(b)
 		if op == comp.OP_CMP_LT then return rt.f64_cmp_lt(fa, fb), true end
@@ -799,22 +835,122 @@ end
 // 3. Binary & Unary Operations
 // ============================================================================
 
+function _do_bigint_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push(vm, a)
+	core.gc_root_push(vm, b)
+	local ba = bi.bi_from_val(vm, a)
+	if (ba as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, ba as *core.GcHdr)
+	local bb = bi.bi_from_val(vm, b)
+	if (bb as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, bb as *core.GcHdr)
+
+	local res = 0 as *core.PyBigInt
+	if op == comp.OP_ADD then
+		res = bi.bi_add_raw(vm, ba, bb)
+	elseif op == comp.OP_SUB then
+		res = bi.bi_sub_raw(vm, ba, bb)
+	elseif op == comp.OP_MUL then
+		res = bi.bi_mul_raw(vm, ba, bb)
+	elseif op == comp.OP_TRUEDIV then
+		if bb.len == 0 then
+			core.gc_root_restore(vm, rm)
+			return core.vm_raise(vm, core.EXC_ZERO_DIV, "division by zero" as *const u8, line)
+		end
+		local fa, oka = bi.bi_to_f64(ba)
+		local fb, okb = bi.bi_to_f64(bb)
+		core.gc_root_restore(vm, rm)
+		if not oka or not okb then
+			return core.vm_raise(vm, core.EXC_OVERFLOW, "int too large to convert to float" as *const u8, line)
+		end
+		return core.val_from_f64_bits(rt.f64_div(fa, fb))
+	elseif op == comp.OP_FLOORDIV then
+		if bb.len == 0 then
+			core.gc_root_restore(vm, rm)
+			return core.vm_raise(vm, core.EXC_ZERO_DIV, "integer division or modulo by zero" as *const u8, line)
+		end
+		local q, _ = bi.bi_divmod_floor(vm, ba, bb)
+		res = q
+	elseif op == comp.OP_MOD then
+		if bb.len == 0 then
+			core.gc_root_restore(vm, rm)
+			return core.vm_raise(vm, core.EXC_ZERO_DIV, "integer modulo by zero" as *const u8, line)
+		end
+		local _, r = bi.bi_divmod_floor(vm, ba, bb)
+		res = r
+	elseif op == comp.OP_POW then
+		if bb.len > 0 and bb.sign < 0 then
+			if ba.len == 0 then
+				core.gc_root_restore(vm, rm)
+				return core.vm_raise(vm, core.EXC_ZERO_DIV, "0.0 cannot be raised to a negative power" as *const u8, line)
+			end
+			local fa, oka = bi.bi_to_f64(ba)
+			local fb, okb = bi.bi_to_f64(bb)
+			core.gc_root_restore(vm, rm)
+			if not oka or not okb then return core.vm_raise(vm, core.EXC_OVERFLOW, "int too large to convert to float" as *const u8, line) end
+			return core.val_from_f64_bits(rt.f64_pow(fa, fb))
+		end
+		local pv = bi.bi_pow_val(vm, ba, b)
+		core.gc_root_restore(vm, rm)
+		if pv == core.VAL_EXC and vm.status == core.STATUS_OK then
+			return core.vm_raise(vm, core.EXC_OVERFLOW, "exponent too large" as *const u8, line)
+		end
+		return pv
+	elseif op == comp.OP_LSHIFT then
+		if bb.len > 0 and bb.sign < 0 then
+			core.gc_root_restore(vm, rm)
+			return core.vm_raise(vm, core.EXC_VALUE, "negative shift count" as *const u8, line)
+		end
+		if ba.len == 0 then core.gc_root_restore(vm, rm); return core.val_from_i48(0) end
+		if core.val_is_bigint(b) then
+			core.gc_root_restore(vm, rm)
+			return core.vm_raise(vm, core.EXC_OVERFLOW, "shift count too large" as *const u8, line)
+		end
+		local sh = core.val_as_i64(b) as u64
+		if sh > 0x1000000 then
+			core.gc_root_restore(vm, rm)
+			return core.vm_raise(vm, core.EXC_MEMORY, "shift count too large" as *const u8, line)
+		end
+		res = bi.bi_shl_raw(vm, ba, sh)
+	elseif op == comp.OP_RSHIFT then
+		if bb.len > 0 and bb.sign < 0 then
+			core.gc_root_restore(vm, rm)
+			return core.vm_raise(vm, core.EXC_VALUE, "negative shift count" as *const u8, line)
+		end
+		if core.val_is_bigint(b) then
+			core.gc_root_restore(vm, rm)
+			if ba.len > 0 and ba.sign < 0 then return core.val_from_i48(-1) end
+			return core.val_from_i48(0)
+		end
+		res = bi.bi_shr_raw(vm, ba, core.val_as_i64(b) as u64)
+	elseif op == comp.OP_BITAND then
+		res = bi.bi_bitop_raw(vm, ba, bb, 0)
+	elseif op == comp.OP_BITOR then
+		res = bi.bi_bitop_raw(vm, ba, bb, 1)
+	elseif op == comp.OP_BITXOR then
+		res = bi.bi_bitop_raw(vm, ba, bb, 2)
+	end
+	core.gc_root_restore(vm, rm)
+	return bi.bi_to_val(res)
+end
+
 function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
-	// Fast path: int/bool op int/bool
+	// Fast path: int/bool op int/bool (seamlessly promotes to PyBigInt on any i48 overflow!)
 	if core.val_is_int_or_bool(a) and core.val_is_int_or_bool(b) then
 		local ia = core.val_as_i64(a)
 		local ib = core.val_as_i64(b)
 		if op == comp.OP_ADD then
 			local r, ok = core.i48_add(ia, ib)
-			if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "integer overflow (i48)" as *const u8, line) end
+			if not ok then return _do_bigint_binop(vm, op, a, b, line) end
 			return core.val_from_i48(r)
 		elseif op == comp.OP_SUB then
 			local r, ok = core.i48_sub(ia, ib)
-			if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "integer overflow (i48)" as *const u8, line) end
+			if not ok then return _do_bigint_binop(vm, op, a, b, line) end
 			return core.val_from_i48(r)
 		elseif op == comp.OP_MUL then
 			local r, ok = core.i48_mul(ia, ib)
-			if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "integer overflow (i48)" as *const u8, line) end
+			if not ok then return _do_bigint_binop(vm, op, a, b, line) end
 			return core.val_from_i48(r)
 		elseif op == comp.OP_TRUEDIV then
 			if ib == 0 then return core.vm_raise(vm, core.EXC_ZERO_DIV, "division by zero" as *const u8, line) end
@@ -822,7 +958,7 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 		elseif op == comp.OP_FLOORDIV then
 			local q, st = core.i48_floordiv(ia, ib)
 			if st == 1 then return core.vm_raise(vm, core.EXC_ZERO_DIV, "integer division or modulo by zero" as *const u8, line) end
-			if st == 2 then return core.vm_raise(vm, core.EXC_OVERFLOW, "integer overflow (i48)" as *const u8, line) end
+			if st == 2 then return _do_bigint_binop(vm, op, a, b, line) end
 			return core.val_from_i48(q)
 		elseif op == comp.OP_MOD then
 			local r, st = core.i48_mod(ia, ib)
@@ -839,13 +975,13 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 			while exp > 0 do
 				if (exp & 1) ~= 0 then
 					local nr, ok = core.i48_mul(res, base)
-					if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "integer power overflow (i48)" as *const u8, line) end
+					if not ok then return _do_bigint_binop(vm, op, a, b, line) end
 					res = nr
 				end
 				exp >>= 1
 				if exp > 0 then
 					local nb, ok = core.i48_mul(base, base)
-					if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "integer power overflow (i48)" as *const u8, line) end
+					if not ok then return _do_bigint_binop(vm, op, a, b, line) end
 					base = nb
 				end
 			end
@@ -853,10 +989,10 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 		elseif op == comp.OP_LSHIFT then
 			if ib < 0 then return core.vm_raise(vm, core.EXC_VALUE, "negative shift count" as *const u8, line) end
 			if ia == 0 or ib == 0 then return core.val_from_i48(ia) end
-			if ib >= 48 then return core.vm_raise(vm, core.EXC_OVERFLOW, "left shift overflow (i48)" as *const u8, line) end
+			if ib >= 48 then return _do_bigint_binop(vm, op, a, b, line) end
 			local r = ia << ib
 			if ((r << 16) >> 16) ~= r or (r >> ib) ~= ia then
-				return core.vm_raise(vm, core.EXC_OVERFLOW, "left shift overflow (i48)" as *const u8, line)
+				return _do_bigint_binop(vm, op, a, b, line)
 			end
 			return core.val_from_i48(r)
 		elseif op == comp.OP_RSHIFT then
@@ -875,10 +1011,31 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 		end
 	end
 
-	// Float arithmetic (mixed int/bool/float)
-	if (core.val_is_float(a) or core.val_is_int_or_bool(a)) and (core.val_is_float(b) or core.val_is_int_or_bool(b)) then
-		local fa, _ = core.val_to_f64_bits(a)
-		local fb, _ = core.val_to_f64_bits(b)
+	// BigInt op BigInt/int/bool
+	if core.val_is_any_int(a) and core.val_is_any_int(b) then
+		return _do_bigint_binop(vm, op, a, b, line)
+	end
+
+	// Float arithmetic (mixed int/bool/BigInt/float)
+	if (core.val_is_float(a) or core.val_is_any_int(a)) and (core.val_is_float(b) or core.val_is_any_int(b)) then
+		local fa: u64 = 0
+		local fb: u64 = 0
+		if core.val_is_bigint(a) then
+			local f, ok = bi.bi_to_f64(core.val_as_bigint(a))
+			if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "int too large to convert to float" as *const u8, line) end
+			fa = f
+		else
+			local f, _ = core.val_to_f64_bits(a)
+			fa = f
+		end
+		if core.val_is_bigint(b) then
+			local f, ok = bi.bi_to_f64(core.val_as_bigint(b))
+			if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "int too large to convert to float" as *const u8, line) end
+			fb = f
+		else
+			local f, _ = core.val_to_f64_bits(b)
+			fb = f
+		end
 		if op == comp.OP_ADD then return core.val_from_f64_bits(rt.f64_add(fa, fb)) end
 		if op == comp.OP_SUB then return core.val_from_f64_bits(rt.f64_sub(fa, fb)) end
 		if op == comp.OP_MUL then return core.val_from_f64_bits(rt.f64_mul(fa, fb)) end
@@ -1089,8 +1246,8 @@ export function vm_init_builtins(vm: *core.VmState)
 	_reg_builtin(vm, "NotImplementedError" as *const u8, NAT_EXC_BASE + core.EXC_NOT_IMPL)
 end
 
-// Returns (value, status): 0 = ok, 1 = ValueError, 2 = OverflowError
-function _parse_int_str(s: *core.PyStr, base: i64): (i64, u32)
+// Parse arbitrary-length integer string in base 0 or 2..36 -> (val, ok)
+function _parse_py_int_str(vm: *core.VmState, s: *core.PyStr, base: i64): (u64, bool)
 	local i: u32 = 0
 	local n = s.byte_len
 	while i < n and (s.data[i as u64] == 32 or s.data[i as u64] == 9 or s.data[i as u64] == 10 or s.data[i as u64] == 13) do
@@ -1116,43 +1273,14 @@ function _parse_int_str(s: *core.PyStr, base: i64): (i64, u32)
 	elseif base == 2 and i + 1 < n and s.data[i as u64] == 48 and (s.data[(i + 1) as u64] == 98 or s.data[(i + 1) as u64] == 66) then
 		i += 2
 	end
-	local ubase = base as u64
-	local uacc: u64 = 0
-	local digits: u32 = 0
-	local ovf = false
-	while i < n do
-		local c = s.data[i as u64]
-		if c == 95 then
-			i += 1
-		else
-			local d: i64 = -1
-			if c >= 48 and c <= 57 then d = (c - 48) as i64
-			elseif c >= 97 and c <= 122 then d = (c - 87) as i64
-			elseif c >= 65 and c <= 90 then d = (c - 55) as i64 end
-			if d < 0 or d >= base then break end
-			local du = d as u64
-			if uacc > (0x0000800000000000 - du) / ubase then
-				ovf = true
-			else
-				uacc = uacc * ubase + du
-			end
-			digits += 1
-			i += 1
-		end
+	local end_i = n
+	while end_i > i and (s.data[(end_i - 1) as u64] == 32 or s.data[(end_i - 1) as u64] == 9 or s.data[(end_i - 1) as u64] == 10 or s.data[(end_i - 1) as u64] == 13) do
+		end_i -= 1
 	end
-	while i < n and (s.data[i as u64] == 32 or s.data[i as u64] == 9 or s.data[i as u64] == 10 or s.data[i as u64] == 13) do
-		i += 1
-	end
-	if digits == 0 or i ~= n then return 0, 1 end
-	if ovf then return 0, 2 end
-	if neg then
-		if uacc == 0x0000800000000000 then
-			return core.I48_MIN, 0
-		end
-		return -(uacc as i64), 0
-	end
-	if uacc > (core.I48_MAX as u64) then return 0, 2 end
-	return uacc as i64, 0
+	if end_i <= i then return core.VAL_NONE, false end
+	local b, ok = bi.bi_parse_digits(vm, ((s.data as u64) + (i as u64)) as *const u8, (end_i - i) as u64, base as u32, neg)
+	if not ok or (b as u64) == 0 then return core.VAL_NONE, false end
+	return bi.bi_to_val(b), true
 end
 
 function _sort_list_inplace(vm: *core.VmState, lst: *core.PyList, line: u32): bool
@@ -1279,8 +1407,13 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			if h.kind == core.GC_TUPLE then return core.val_from_i48((h as *core.PyTuple).len as i64) end
 			if h.kind == core.GC_DICT then return core.val_from_i48((h as *core.PyDict).count as i64) end
 			if h.kind == core.GC_RANGE then
-				local out, ok = core.val_from_i64_checked((h as *core.PyRange).len)
-				if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "range length exceeds i48" as *const u8, line) end
+				local rlen = (h as *core.PyRange).len
+				local out, ok = core.val_from_i64_checked(rlen)
+				if not ok then
+					local b = bi.bi_from_i64(vm, rlen)
+					if (b as u64) == 0 then return core.VAL_EXC end
+					return bi.bi_to_val(b)
+				end
 				return out
 			end
 		end
@@ -1318,11 +1451,11 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			if base ~= 0 and (base < 2 or base > 36) then
 				return core.vm_raise(vm, core.EXC_VALUE, "int() base must be >= 2 and <= 36, or 0" as *const u8, line)
 			end
-			local r, pst = _parse_int_str(core.val_as_str(v), base)
-			if pst == 1 then return core.vm_raise(vm, core.EXC_VALUE, "invalid literal for int()" as *const u8, line) end
-			if pst == 2 then return core.vm_raise(vm, core.EXC_OVERFLOW, "int overflow (i48)" as *const u8, line) end
-			return core.val_from_i48(r)
+			local out, ok = _parse_py_int_str(vm, core.val_as_str(v), base)
+			if not ok then return core.vm_raise(vm, core.EXC_VALUE, "invalid literal for int()" as *const u8, line) end
+			return out
 		end
+		if core.val_is_bigint(v) then return v end
 		if core.val_is_int_or_bool(v) then return core.val_from_i48(core.val_as_i64(v)) end
 		if core.val_is_float(v) then
 			local exp = v & 0x7FF0000000000000
@@ -1332,20 +1465,17 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 				end
 				return core.vm_raise(vm, core.EXC_OVERFLOW, "cannot convert float infinity to integer" as *const u8, line)
 			end
-			// Check |v| < 2^47 (0x42E0000000000000 == 140737488355328.0)
-			if rt.f64_cmp_ge(v & 0x7FFFFFFFFFFFFFFF, 0x42E0000000000000) then
-				return core.vm_raise(vm, core.EXC_OVERFLOW, "float out of i48 range" as *const u8, line)
+			if rt.f64_cmp_lt(v & 0x7FFFFFFFFFFFFFFF, 0x42E0000000000000) then
+				return core.val_from_i48(rt.f64_to_i64(v))
 			end
-			local n = rt.f64_to_i64(v)
-			local out, fok = core.val_from_i64_checked(n)
-			if not fok then return core.vm_raise(vm, core.EXC_OVERFLOW, "float out of i48 range" as *const u8, line) end
-			return out
+			local b = bi.bi_from_f64_trunc(vm, v)
+			if (b as u64) == 0 then return core.VAL_EXC end
+			return bi.bi_to_val(b)
 		end
 		if core.val_is_str(v) then
-			local r, pst = _parse_int_str(core.val_as_str(v), 10)
-			if pst == 1 then return core.vm_raise(vm, core.EXC_VALUE, "invalid literal for int()" as *const u8, line) end
-			if pst == 2 then return core.vm_raise(vm, core.EXC_OVERFLOW, "int overflow (i48)" as *const u8, line) end
-			return core.val_from_i48(r)
+			local out, ok = _parse_py_int_str(vm, core.val_as_str(v), 10)
+			if not ok then return core.vm_raise(vm, core.EXC_VALUE, "invalid literal for int()" as *const u8, line) end
+			return out
 		end
 		return core.vm_raise(vm, core.EXC_TYPE, "int() argument must be a string or a number" as *const u8, line)
 
@@ -1354,6 +1484,11 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		local v = args[0]
 		if core.val_is_float(v) then return v end
 		if core.val_is_int_or_bool(v) then return core.val_from_f64_bits(rt.f64_from_i64(core.val_as_i64(v))) end
+		if core.val_is_bigint(v) then
+			local fb, ok = bi.bi_to_f64(core.val_as_bigint(v))
+			if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "int too large to convert to float" as *const u8, line) end
+			return fb
+		end
 		if core.val_is_str(v) then
 			local s = core.val_as_str(v)
 			if core.str_eq_bytes(s, "nan" as *const u8, 3) or core.str_eq_bytes(s, "NaN" as *const u8, 3) then return core.VAL_POS_QNAN end
@@ -1467,11 +1602,18 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 	elseif id == NAT_ABS then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "abs() takes exactly one argument" as *const u8, line) end
 		local v = args[0]
+		if core.val_is_bigint(v) then
+			local b = core.val_as_bigint(v)
+			if b.sign > 0 then return v end
+			return bi.bi_to_val(bi.bi_copy(vm, b, 1))
+		end
 		if core.val_is_int_or_bool(v) then
 			local n = core.val_as_i64(v)
 			if n < 0 then
 				local neg, ok = core.i48_neg(n)
-				if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "abs overflow (i48)" as *const u8, line) end
+				if not ok then
+					return bi.bi_to_val(bi.bi_from_u64_signed(vm, 0x0000800000000000, 1))
+				end
 				return core.val_from_i48(neg)
 			end
 			return core.val_from_i48(n)
@@ -1538,7 +1680,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		local s = "<class 'object'>" as *const u8
 		if v == core.VAL_NONE then s = "<class 'NoneType'>" as *const u8
 		elseif core.val_is_bool(v) then s = "<class 'bool'>" as *const u8
-		elseif core.val_is_int(v) then s = "<class 'int'>" as *const u8
+		elseif core.val_is_int(v) or core.val_is_bigint(v) then s = "<class 'int'>" as *const u8
 		elseif core.val_is_float(v) then s = "<class 'float'>" as *const u8
 		elseif core.val_is_str(v) then s = "<class 'str'>" as *const u8
 		elseif core.val_is_obj(v) then
@@ -1560,7 +1702,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		local t = args[1]
 		if core.val_obj_kind(t) == core.GC_NATIVE then
 			local tid = (core.val_as_gc(t) as *core.PyNative).native_id
-			if tid == NAT_INT then return core.val_from_bool(core.val_is_int_or_bool(v)) end
+			if tid == NAT_INT then return core.val_from_bool(core.val_is_any_int(v)) end
 			if tid == NAT_BOOL then return core.val_from_bool(core.val_is_bool(v)) end
 			if tid == NAT_FLOAT then return core.val_from_bool(core.val_is_float(v)) end
 			if tid == NAT_STR then return core.val_from_bool(core.val_is_str(v)) end
@@ -1593,7 +1735,15 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		return core.val_from_str(s)
 
 	elseif id == NAT_HEX or id == NAT_BIN or id == NAT_OCT then
-		if argc ~= 1 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "expected integer" as *const u8, line) end
+		if argc ~= 1 or not core.val_is_any_int(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "expected integer" as *const u8, line) end
+		if core.val_is_bigint(args[0]) then
+			local base: u32 = 16
+			if id == NAT_BIN then base = 2 end
+			if id == NAT_OCT then base = 8 end
+			local s = bi.bi_to_str(vm, core.val_as_bigint(args[0]), base, true)
+			if (s as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_str(s)
+		end
 		local n = core.val_as_i64(args[0])
 		local base: u64 = 16
 		local pfx: u8 = 120 // 'x'
@@ -1630,8 +1780,9 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		if not ok then return core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line) end
 		local out, fok = core.val_from_i64_checked(h)
 		if not fok then
-			// Fold 61-bit hash into i48 for M0 (full 64-bit hash in M1 with BigInt)
-			return core.val_from_i48(((h << 16) >> 16))
+			local b = bi.bi_from_i64(vm, h)
+			if (b as u64) == 0 then return core.VAL_EXC end
+			return bi.bi_to_val(b)
 		end
 		return out
 
@@ -1739,26 +1890,66 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 
 	elseif id == NAT_POW then
 		if argc == 2 then return _do_binop(vm, comp.OP_POW, args[0], args[1], line) end
-		if argc == 3 and core.val_is_int_or_bool(args[0]) and core.val_is_int_or_bool(args[1]) and core.val_is_int_or_bool(args[2]) then
+		if argc == 3 and core.val_is_any_int(args[0]) and core.val_is_any_int(args[1]) and core.val_is_any_int(args[2]) then
+			if core.val_is_bigint(args[0]) or core.val_is_bigint(args[1]) or core.val_is_bigint(args[2]) then
+				local rm = core.gc_root_mark(vm)
+				local ba = bi.bi_from_val(vm, args[0])
+				if (ba as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				core.gc_root_push_obj(vm, ba as *core.GcHdr)
+				local be = bi.bi_from_val(vm, args[1])
+				if (be as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				core.gc_root_push_obj(vm, be as *core.GcHdr)
+				local bm = bi.bi_from_val(vm, args[2])
+				if (bm as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				core.gc_root_push_obj(vm, bm as *core.GcHdr)
+				if bm.len == 0 then core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_VALUE, "pow() 3rd argument cannot be 0" as *const u8, line) end
+				if be.len > 0 and be.sign < 0 then core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_VALUE, "negative exponent with modulus not supported" as *const u8, line) end
+				local pv = bi.bi_pow_mod_val(vm, ba, be, bm)
+				core.gc_root_restore(vm, rm)
+				return pv
+			end
 			local base = core.val_as_i64(args[0])
 			local exp = core.val_as_i64(args[1])
 			local mod = core.val_as_i64(args[2])
 			if mod == 0 then return core.vm_raise(vm, core.EXC_VALUE, "pow() 3rd argument cannot be 0" as *const u8, line) end
-			if exp < 0 then return core.vm_raise(vm, core.EXC_VALUE, "negative exponent with modulus not supported in M0" as *const u8, line) end
+			if exp < 0 then return core.vm_raise(vm, core.EXC_VALUE, "negative exponent with modulus not supported" as *const u8, line) end
 			local res: i64 = 1 % mod
 			if res < 0 then res += mod end
 			local b, _ = core.i48_mod(base, mod)
 			while exp > 0 do
 				if (exp & 1) ~= 0 then
 					local prod, ok = core.i48_mul(res, b)
-					if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "pow mod overflow (i48)" as *const u8, line) end
+					if not ok then
+						// Fall back to BigInt modexp
+						local rm = core.gc_root_mark(vm)
+						local ba = bi.bi_from_val(vm, args[0])
+						core.gc_root_push_obj(vm, ba as *core.GcHdr)
+						local be = bi.bi_from_val(vm, args[1])
+						core.gc_root_push_obj(vm, be as *core.GcHdr)
+						local bm = bi.bi_from_val(vm, args[2])
+						core.gc_root_push_obj(vm, bm as *core.GcHdr)
+						local pv = bi.bi_pow_mod_val(vm, ba, be, bm)
+						core.gc_root_restore(vm, rm)
+						return pv
+					end
 					local r2, _ = core.i48_mod(prod, mod)
 					res = r2
 				end
 				exp >>= 1
 				if exp > 0 then
 					local sq, ok = core.i48_mul(b, b)
-					if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "pow mod overflow (i48)" as *const u8, line) end
+					if not ok then
+						local rm = core.gc_root_mark(vm)
+						local ba = bi.bi_from_val(vm, args[0])
+						core.gc_root_push_obj(vm, ba as *core.GcHdr)
+						local be = bi.bi_from_val(vm, args[1])
+						core.gc_root_push_obj(vm, be as *core.GcHdr)
+						local bm = bi.bi_from_val(vm, args[2])
+						core.gc_root_push_obj(vm, bm as *core.GcHdr)
+						local pv = bi.bi_pow_mod_val(vm, ba, be, bm)
+						core.gc_root_restore(vm, rm)
+						return pv
+					end
 					local b2, _ = core.i48_mod(sq, mod)
 					b = b2
 				end
@@ -1782,6 +1973,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 	elseif id == NAT_ROUND then
 		if argc < 1 then return core.vm_raise(vm, core.EXC_TYPE, "round() requires at least 1 argument" as *const u8, line) end
 		local v = args[0]
+		if core.val_is_bigint(v) then return v end
 		if core.val_is_int_or_bool(v) then return core.val_from_i48(core.val_as_i64(v)) end
 		if core.val_is_float(v) then
 			local exp = v & 0x7FF0000000000000
@@ -1791,8 +1983,11 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 				end
 				return core.vm_raise(vm, core.EXC_OVERFLOW, "cannot convert float infinity to integer" as *const u8, line)
 			end
-			if rt.f64_cmp_ge(v & 0x7FFFFFFFFFFFFFFF, 0x42E0000000000000) then
-				return core.vm_raise(vm, core.EXC_OVERFLOW, "float out of i48 range for round()" as *const u8, line)
+			// Any float with |v| >= 2^52 is ALREADY an exact integer -> convert directly via BigInt!
+			if rt.f64_cmp_ge(v & 0x7FFFFFFFFFFFFFFF, 0x4330000000000000) then
+				local b = bi.bi_from_f64_trunc(vm, v)
+				if (b as u64) == 0 then return core.VAL_EXC end
+				return bi.bi_to_val(b)
 			end
 			// Half-to-even rounding for round(f)
 			local fl = rt.f64_floor(v)
@@ -1805,7 +2000,11 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 				fi += 1
 			end
 			local out, ok = core.val_from_i64_checked(fi)
-			if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "round() overflow (i48)" as *const u8, line) end
+			if not ok then
+				local b = bi.bi_from_i64(vm, fi)
+				if (b as u64) == 0 then return core.VAL_EXC end
+				return bi.bi_to_val(b)
+			end
 			return out
 		end
 		return core.vm_raise(vm, core.EXC_TYPE, "round() unsupported type" as *const u8, line)
@@ -2498,15 +2697,23 @@ export function vm_exec_code(vm: *core.VmState, co: *core.PyCode): (u64, i32)
 			if r == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = r end
 		elseif op == comp.OP_UNARY_POS then
 			local v = vm.stack[(base + b) as u64]
-			if core.val_is_int_or_bool(v) then vm.stack[(base + a) as u64] = core.val_from_i48(core.val_as_i64(v))
+			if core.val_is_bigint(v) then vm.stack[(base + a) as u64] = v
+			elseif core.val_is_int_or_bool(v) then vm.stack[(base + a) as u64] = core.val_from_i48(core.val_as_i64(v))
 			elseif core.val_is_float(v) then vm.stack[(base + a) as u64] = v
 			else core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary +" as *const u8, line); exc_hit = true end
 		elseif op == comp.OP_UNARY_NEG then
 			local v = vm.stack[(base + b) as u64]
-			if core.val_is_int_or_bool(v) then
+			if core.val_is_bigint(v) then
+				local old = core.val_as_bigint(v)
+				local neg_b = bi.bi_copy(vm, old, -old.sign)
+				if (neg_b as u64) == 0 then exc_hit = true else vm.stack[(base + a) as u64] = bi.bi_to_val(neg_b) end
+			elseif core.val_is_int_or_bool(v) then
 				local neg, ok = core.i48_neg(core.val_as_i64(v))
-				if not ok then core.vm_raise(vm, core.EXC_OVERFLOW, "unary neg overflow (i48)" as *const u8, line); exc_hit = true
-				else vm.stack[(base + a) as u64] = core.val_from_i48(neg) end
+				if not ok then
+					vm.stack[(base + a) as u64] = bi.bi_to_val(bi.bi_from_u64_signed(vm, 0x0000800000000000, 1))
+				else
+					vm.stack[(base + a) as u64] = core.val_from_i48(neg)
+				end
 			elseif core.val_is_float(v) then
 				vm.stack[(base + a) as u64] = core.val_from_f64_bits(v ^ 0x8000000000000000)
 			else
@@ -2514,7 +2721,16 @@ export function vm_exec_code(vm: *core.VmState, co: *core.PyCode): (u64, i32)
 			end
 		elseif op == comp.OP_UNARY_INV then
 			local v = vm.stack[(base + b) as u64]
-			if core.val_is_int_or_bool(v) then
+			if core.val_is_bigint(v) then
+				// ~x == -(x + 1)
+				local one = bi.bi_from_u64_signed(vm, 1, 1)
+				local sum = bi.bi_add_raw(vm, core.val_as_bigint(v), one)
+				if (sum as u64) == 0 then exc_hit = true
+				else
+					sum.sign = -sum.sign
+					vm.stack[(base + a) as u64] = bi.bi_to_val(sum)
+				end
+			elseif core.val_is_int_or_bool(v) then
 				vm.stack[(base + a) as u64] = core.val_from_i48(~core.val_as_i64(v))
 			else
 				core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary ~" as *const u8, line); exc_hit = true
