@@ -1,0 +1,8 @@
+build/
+*.o
+*.lst
+*.map
+*.bin
+*.core
+__pycache__/
+*.pyc
