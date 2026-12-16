@@ -51,6 +51,12 @@ extern int PyArg_ParseTuple(PyObject *, const char *, ...);
 extern int PyObject_GetBuffer(PyObject *, Py_buffer *, int);
 extern void PyBuffer_Release(Py_buffer *);
 extern void PyErr_SetString(PyObject *, const char *);
+extern PyObject *PyObject_Str(PyObject *);
+extern PyObject *PyObject_GetAttrString(PyObject *, const char *);
+extern int PyObject_SetAttrString(PyObject *, const char *, PyObject *);
+extern PyObject *PyObject_CallObject(PyObject *, PyObject *);
+extern PyObject *Py_BuildValue(const char *, ...);
+extern long PyLong_AsLong(PyObject *);
 
 static PyObject *ext_add(PyObject *self, PyObject *args) {
     long a = 0, b = 0;
@@ -95,6 +101,25 @@ static PyObject *ext_fail(PyObject *self, PyObject *noargs) {
     PyErr_SetString(PyExc_ValueError, "boom from C abi3");
     return NULL;
 }
+static PyObject *ext_call_and_mutate(PyObject *self, PyObject *args) {
+    PyObject *fn = NULL, *obj = NULL;
+    if (!PyArg_ParseTuple(args, "OO", &fn, &obj)) return NULL;
+    PyObject *x = PyObject_GetAttrString(obj, "x");
+    if (!x) return NULL;
+    long xv = PyLong_AsLong(x);
+    Py_DecRef(x);
+    PyObject *call_args = Py_BuildValue("(l)", xv + 10);
+    PyObject *res = PyObject_CallObject(fn, call_args);
+    Py_DecRef(call_args);
+    if (!res) return NULL;
+    PyObject_SetAttrString(obj, "y", res);
+    PyObject *s = PyObject_Str(res);
+    Py_DecRef(res);
+    const char *cs = PyUnicode_AsUTF8(s);
+    PyObject *out = Py_BuildValue("(isd)", (int)xv, cs, 2.5);
+    Py_DecRef(s);
+    return out;
+}
 
 static PyMethodDef ext_methods[] = {
     {"add", ext_add, METH_VARARGS, ""},
@@ -103,6 +128,7 @@ static PyMethodDef ext_methods[] = {
     {"stress_pins", ext_stress_pins, METH_NOARGS, ""},
     {"xor_bytes", ext_xor_bytes, METH_VARARGS, ""},
     {"fail", ext_fail, METH_NOARGS, ""},
+    {"call_and_mutate", ext_call_and_mutate, METH_VARARGS, ""},
     {NULL, NULL, 0, NULL}
 };
 static PyModuleDef ext_module = {
@@ -165,6 +191,11 @@ try:
     ext.fail()
 except ValueError as e:
     print("ext_exc:", str(e))
+class Box:
+    def __init__(self, x): self.x = x; self.y = 0
+bx = Box(7)
+tup = ext.call_and_mutate(lambda v: v * 3, bx)
+print("ext_cb:", tup, bx.y)
 """
 
 def main():

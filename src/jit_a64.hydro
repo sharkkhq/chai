@@ -739,6 +739,108 @@ function _emit_set_subscr(e: *A64Emit, a: u32, b: u32, c: u32)
 	_patch_b_here(e, jdone)
 end
 
+function _emit_get_attr_ic(e: *A64Emit, pc: u32, a: u32, b: u32, c: u32)
+	local ic_addr = (&e.co.attr_ic[pc as u64]) as u64
+	// Fast path: R[b] is GC_INSTANCE, shape_id == ic.shape_id != 0, R[c] == ic.key_val, inst.dict == 0, no custom getattr/data_desc
+	_ldr64(e, 9, 20, b * 8)
+	_lsr_imm(e, 10, 9, 48)
+	_movz(e, 11, 0xFFFD, 0)
+	_cmp_rr(e, 10, 11)
+	local jm1 = _bcond_placeholder(e, CC_NE)
+	_ubfx48(e, 9, 9) // x9 = *PyInstance
+	_ldrb(e, 10, 9, offsetof(core.GcHdr, kind) as u32)
+	_cmp_imm32(e, 10, core.GC_INSTANCE as u32)
+	local jm2 = _bcond_placeholder(e, CC_NE)
+	_mov_imm64(e, 10, ic_addr) // x10 = *AttrIC
+	_ldr32(e, 11, 10, offsetof(core.AttrIC, shape_id) as u32)
+	local jm3 = _cbz_placeholder(e, 11, false)
+	_ldr32(e, 12, 9, offsetof(core.PyInstance, shape_id) as u32)
+	_cmp_rr32(e, 11, 12)
+	local jm4 = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 11, 10, offsetof(core.AttrIC, key_val) as u32)
+	_ldr64(e, 12, 20, c * 8)
+	_cmp_rr(e, 11, 12)
+	local jm5 = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 11, 9, offsetof(core.PyInstance, dict) as u32)
+	local jm6 = _cbz_placeholder(e, 11, true)
+	_ldr64(e, 11, 9, offsetof(core.PyInstance, cls) as u32)
+	_ldr32(e, 11, 11, offsetof(core.GcHdr, kind) as u32)
+	_mov_imm64(e, 12, ((core.TP_FLAG_HAS_GETATTRIB | core.TP_FLAG_DATA_DESC) as u64) << 16)
+	_and_rr(e, 11, 11, 12)
+	local jm7 = _cbz_placeholder(e, 11, true)
+	// Load inst + ic.slot_off
+	_ldr32(e, 11, 10, offsetof(core.AttrIC, slot_off) as u32)
+	_add_rr(e, 9, 9, 11)
+	_ldr64(e, 11, 9, 0)
+	_mov_imm64(e, 12, core.VAL_UNBOUND)
+	_cmp_rr(e, 11, 12)
+	local jm8 = _bcond_placeholder(e, CC_EQ)
+	_str64(e, 11, 20, a * 8)
+	local jhit = _b_placeholder(e)
+	// Slow path: call vm_jit_get_attr(vm, obj, attr, ic_addr)
+	_patch_b19_here(e, jm1); _patch_b19_here(e, jm2); _patch_b19_here(e, jm3); _patch_b19_here(e, jm4)
+	_patch_b19_here(e, jm5); _patch_b19_here(e, jm6); _patch_b19_here(e, jm7); _patch_b19_here(e, jm8)
+	_mov_rr(e, 0, 19)
+	_ldr64(e, 1, 20, b * 8)
+	_ldr64(e, 2, 20, c * 8)
+	_mov_imm64(e, 3, ic_addr)
+	_call_helper(e, offsetof(core.JitHelpers, get_attr) as u32)
+	_emit_check_exc(e)
+	_str64(e, 0, 20, a * 8)
+	_patch_b_here(e, jhit)
+end
+
+function _emit_set_attr_ic(e: *A64Emit, pc: u32, a: u32, b: u32, c: u32)
+	local ic_addr = (&e.co.attr_ic[pc as u64]) as u64
+	_ldr64(e, 9, 20, a * 8)
+	_lsr_imm(e, 10, 9, 48)
+	_movz(e, 11, 0xFFFD, 0)
+	_cmp_rr(e, 10, 11)
+	local jm1 = _bcond_placeholder(e, CC_NE)
+	_ubfx48(e, 9, 9) // x9 = *PyInstance
+	_ldrb(e, 10, 9, offsetof(core.GcHdr, kind) as u32)
+	_cmp_imm32(e, 10, core.GC_INSTANCE as u32)
+	local jm2 = _bcond_placeholder(e, CC_NE)
+	_mov_imm64(e, 10, ic_addr)
+	_ldr32(e, 11, 10, offsetof(core.AttrIC, shape_id) as u32)
+	local jm3 = _cbz_placeholder(e, 11, false)
+	_ldr32(e, 12, 9, offsetof(core.PyInstance, shape_id) as u32)
+	_cmp_rr32(e, 11, 12)
+	local jm4 = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 11, 10, offsetof(core.AttrIC, key_val) as u32)
+	_ldr64(e, 12, 20, c * 8)
+	_cmp_rr(e, 11, 12)
+	local jm5 = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 11, 9, offsetof(core.PyInstance, dict) as u32)
+	local jm6 = _cbz_placeholder(e, 11, true)
+	_ldr64(e, 11, 9, offsetof(core.PyInstance, cls) as u32)
+	_ldr32(e, 11, 11, offsetof(core.GcHdr, kind) as u32)
+	_mov_imm64(e, 12, ((core.TP_FLAG_HAS_SETATTR | core.TP_FLAG_DATA_DESC) as u64) << 16)
+	_and_rr(e, 11, 11, 12)
+	local jm7 = _cbz_placeholder(e, 11, true)
+	// Store R[b] directly into inst + ic.slot_off
+	_ldr32(e, 11, 10, offsetof(core.AttrIC, slot_off) as u32)
+	_add_rr(e, 9, 9, 11)
+	_ldr64(e, 11, 20, b * 8)
+	_str64(e, 11, 9, 0)
+	local jhit = _b_placeholder(e)
+	// Slow path: store R[c] into ic.req_key, call vm_jit_set_attr(vm, obj, val, ic_addr)
+	_patch_b19_here(e, jm1); _patch_b19_here(e, jm2); _patch_b19_here(e, jm3); _patch_b19_here(e, jm4)
+	_patch_b19_here(e, jm5); _patch_b19_here(e, jm6); _patch_b19_here(e, jm7)
+	_mov_imm64(e, 3, ic_addr)
+	_ldr64(e, 11, 20, c * 8)
+	_str64(e, 11, 3, offsetof(core.AttrIC, req_key) as u32)
+	_mov_rr(e, 0, 19)
+	_ldr64(e, 1, 20, a * 8)
+	_ldr64(e, 2, 20, b * 8)
+	_call_helper(e, offsetof(core.JitHelpers, set_attr) as u32)
+	local jok = _cbz_placeholder(e, 0, false)
+	local jex = _b_placeholder(e)
+	_add_patch(e, jex, 0xFFFFFFFE, PK_B, 0)
+	_patch_b19_here(e, jok)
+	_patch_b_here(e, jhit)
+end
+
 function _emit_load_global(e: *A64Emit, a: u32, bx: u32)
 	local name = e.co.names[bx as u64]
 	local key_val = core.val_from_str(name)
@@ -924,13 +1026,19 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	// Check if all ops are supported (enables direct native self-recursion!)
 	local all_supported = true
 	local any_osr = false
+	local has_attr = false
 	local pc: u32 = 0
 	while pc < imm.code_len do
 		local ins = imm.code[pc as u64]
 		local op = ins & 0xFF
 		if not _is_jit_supported_op(op) then all_supported = false end
 		if op == comp.OP_JMP and ((ins as i32) >> 8) < 0 then any_osr = true end
+		if op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR then has_attr = true end
 		pc += 1
+	end
+	if has_attr and (co.attr_ic as u64) == 0 then
+		co.attr_ic = core.raw_alloc_zero(vm, (imm.code_len as u64) * (sizeof(core.AttrIC) as u64)) as *core.AttrIC
+		if (co.attr_ic as u64) == 0 then return 0 end
 	end
 
 	local e: A64Emit
@@ -1228,22 +1336,9 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 		elseif op == comp.OP_SET_SUBSCR then
 			_emit_set_subscr(&e, a, b, c)
 		elseif op == comp.OP_GET_ATTR then
-			_mov_rr(&e, 0, 19)
-			_ldr64(&e, 1, 20, b * 8)
-			_ldr64(&e, 2, 20, c * 8)
-			_call_helper(&e, offsetof(core.JitHelpers, get_attr) as u32)
-			_emit_check_exc(&e)
-			_str64(&e, 0, 20, a * 8)
+			_emit_get_attr_ic(&e, pc, a, b, c)
 		elseif op == comp.OP_SET_ATTR then
-			_mov_rr(&e, 0, 19)
-			_ldr64(&e, 1, 20, a * 8)
-			_ldr64(&e, 2, 20, c * 8)
-			_ldr64(&e, 3, 20, b * 8)
-			_call_helper(&e, offsetof(core.JitHelpers, set_attr) as u32)
-			local jok = _cbz_placeholder(&e, 0, false)
-			local jex = _b_placeholder(&e)
-			_add_patch(&e, jex, 0xFFFFFFFE, PK_B, 0)
-			_patch_b19_here(&e, jok)
+			_emit_set_attr_ic(&e, pc, a, b, c)
 		elseif op == comp.OP_LIST_APPEND then
 			_mov_rr(&e, 0, 19)
 			_ldr64(&e, 1, 20, a * 8)

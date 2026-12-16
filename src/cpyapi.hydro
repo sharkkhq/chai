@@ -5,6 +5,7 @@
 import "chai/core.asm" as core
 import "chai/bigint.asm" as bi
 import "chai/rt.asm" as rt
+import "chai/vm.asm" as vm_m
 import "std/mem.asm" as mem
 
 // ---- Exact CPython 3.12 ABI Struct Layouts (LP64) ----
@@ -623,6 +624,113 @@ export function cpy_obj_length(ctx: *CpyState, o: *CpyObj): i64
 	if k == core.GC_BYTES or k == core.GC_BYTEARRAY then return (core.val_as_gc(v) as *core.PyBytes).len as i64 end
 	if k == core.GC_MEMVIEW then return (core.val_as_gc(v) as *core.PyMemView).len as i64 end
 	return -1
+end
+
+export function cpy_obj_str(ctx: *CpyState, o: *CpyObj, is_repr: u32): *CpyObj
+	if (o as u64) == 0 then return 0 as *CpyObj end
+	local s = vm_m.vm_val_to_str(ctx.vm, o.val, is_repr ~= 0)
+	if (s as u64) == 0 then ctx.err_active = 1; return 0 as *CpyObj end
+	return cpy_wrap(ctx, core.val_from_str(s))
+end
+
+export function cpy_obj_getattr_str(ctx: *CpyState, o: *CpyObj, name: *const u8): *CpyObj
+	if (o as u64) == 0 or (name as u64) == 0 then return 0 as *CpyObj end
+	local ns = core.str_intern(ctx.vm, name, _cstr_len(name))
+	if (ns as u64) == 0 then ctx.err_active = 1; return 0 as *CpyObj end
+	local r = vm_m.vm_jit_get_attr(ctx.vm, o.val, core.val_from_str(ns), 0)
+	if r == core.VAL_EXC then ctx.err_active = 1; return 0 as *CpyObj end
+	return cpy_wrap(ctx, r)
+end
+
+export function cpy_obj_setattr_str(ctx: *CpyState, o: *CpyObj, name: *const u8, v_o: *CpyObj): i32
+	if (o as u64) == 0 or (name as u64) == 0 then return -1 end
+	local ns = core.str_intern(ctx.vm, name, _cstr_len(name))
+	if (ns as u64) == 0 then ctx.err_active = 1; return -1 end
+	if not vm_m.vm_set_attr_str(ctx.vm, o.val, ns, cpy_unwrap(v_o)) then ctx.err_active = 1; return -1 end
+	return 0
+end
+
+export function cpy_obj_call_object(ctx: *CpyState, callee_o: *CpyObj, args_o: *CpyObj): *CpyObj
+	if (callee_o as u64) == 0 then return 0 as *CpyObj end
+	local aptr = 0 as *u64
+	local acnt: u32 = 0
+	if (args_o as u64) ~= 0 and args_o.val ~= core.VAL_NONE then
+		if core.val_obj_kind(args_o.val) ~= core.GC_TUPLE then
+			cpy_err_set_str(ctx, ctx.exc_base + 32, "argument list must be a tuple" as *const u8)
+			return 0 as *CpyObj
+		end
+		local t = core.val_as_gc(args_o.val) as *core.PyTuple
+		aptr = core.tuple_items(t)
+		acnt = t.len
+	end
+	local r = vm_m.vm_jit_call_gen(ctx.vm, callee_o.val, aptr, acnt)
+	if r == core.VAL_EXC then ctx.err_active = 1; return 0 as *CpyObj end
+	return cpy_wrap(ctx, r)
+end
+
+export function cpy_build_value(ctx: *CpyState, fmt: *const u8, gp_vals: *u64, fp_vals: *u64): *CpyObj
+	if (fmt as u64) == 0 or fmt[0] == 0 then return ctx.none_ptr as *CpyObj end
+	local rm = core.gc_root_mark(ctx.vm)
+	local lst = core.list_new(ctx.vm, 4)
+	if (lst as u64) == 0 then core.gc_root_restore(ctx.vm, rm); return 0 as *CpyObj end
+	core.gc_root_push_obj(ctx.vm, lst as *core.GcHdr)
+	local is_list = false
+	local force_tup = false
+	local fi: u32 = 0
+	if fmt[0] == 40 then force_tup = true; fi = 1
+	elseif fmt[0] == 91 then is_list = true; fi = 1 end
+	local gi: u32 = 0
+	local dpi: u32 = 0
+	while fmt[fi as u64] ~= 0 do
+		local c = fmt[fi as u64]
+		if c == 41 or c == 93 then break end
+		if c == 44 or c == 32 then fi += 1; continue end
+		local item = core.VAL_NONE
+		if c == 105 then // 'i'
+			local iv = (gp_vals[gi as u64] as i32) as i64; gi += 1
+			item = core.val_from_i48(iv)
+		elseif c == 108 or c == 76 or c == 110 then // 'l', 'L', 'n'
+			local iv = gp_vals[gi as u64] as i64; gi += 1
+			if iv >= core.I48_MIN and iv <= core.I48_MAX then item = core.val_from_i48(iv)
+			else
+				local sgn: i32 = 1; local mag = iv as u64
+				if iv < 0 then sgn = -1; mag = 0 - mag end
+				item = bi.bi_to_val(bi.bi_from_u64_signed(ctx.vm, mag, sgn))
+			end
+		elseif c == 100 then // 'd'
+			local fb = fp_vals[dpi as u64]; dpi += 1
+			item = core.val_from_f64_bits(fb)
+		elseif c == 115 then // 's'
+			local sp = gp_vals[gi as u64] as *const u8; gi += 1
+			if (sp as u64) == 0 then item = core.VAL_NONE
+			else
+				local ps = core.str_new_bytes(ctx.vm, sp, _cstr_len(sp))
+				if (ps as u64) ~= 0 then item = core.val_from_str(ps) end
+			end
+		elseif c == 79 or c == 78 then // 'O' or 'N'
+			local po = gp_vals[gi as u64] as *CpyObj; gi += 1
+			item = cpy_unwrap(po)
+			if c == 78 then cpy_dec_ref(ctx, po) end
+		end
+		core.list_push(ctx.vm, lst, item)
+		fi += 1
+	end
+	local res_v = core.VAL_NONE
+	if is_list then
+		res_v = core.val_from_obj(lst as *core.GcHdr)
+	elseif lst.len == 1 and not force_tup then
+		res_v = lst.items[0]
+	else
+		local t = core.tuple_new(ctx.vm, lst.len)
+		if (t as u64) ~= 0 then
+			local ti = core.tuple_items(t)
+			local i: u32 = 0
+			while i < lst.len do ti[i as u64] = lst.items[i as u64]; i += 1 end
+			res_v = core.val_from_obj(t as *core.GcHdr)
+		end
+	end
+	core.gc_root_restore(ctx.vm, rm)
+	return cpy_wrap(ctx, res_v)
 end
 
 export function cpy_obj_get_buffer(ctx: *CpyState, o: *CpyObj, view: *PyBufferC, flags: i32): i32

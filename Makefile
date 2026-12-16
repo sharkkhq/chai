@@ -70,7 +70,7 @@ chai/vm.asm: src/vm.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai/jit_rt.
 chai/stdlib.asm: src/stdlib.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai/comp.asm chai/cbc.asm chai/vm.asm
 	$(HYDRO) compile -t portable $< -o $@
 
-chai/cpyapi.asm: src/cpyapi.hydro chai/core.asm chai/bigint.asm chai/rt.asm
+chai/cpyapi.asm: src/cpyapi.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai/vm.asm
 	$(HYDRO) compile -t portable $< -o $@
 
 chai/jit_a64.asm: src/jit_a64.hydro chai/core.asm chai/comp.asm chai/jit_rt.asm

@@ -101,6 +101,12 @@ OFF_ERR_CLR  = s_PyErr_Clear - dyn_strtab
 OFF_MALLOC   = s_PyMem_Malloc - dyn_strtab
 OFF_CALLOC   = s_PyMem_Calloc - dyn_strtab
 OFF_FREE     = s_PyMem_Free - dyn_strtab
+OFF_OBJ_STR  = s_PyObject_Str - dyn_strtab
+OFF_OBJ_REPR = s_PyObject_Repr - dyn_strtab
+OFF_GETATTRS = s_PyObject_GetAttrString - dyn_strtab
+OFF_SETATTRS = s_PyObject_SetAttrString - dyn_strtab
+OFF_CALLOBJ  = s_PyObject_CallObject - dyn_strtab
+OFF_BUILDVAL = s_Py_BuildValue - dyn_strtab
 
 STRTAB_SZ    = dyn_strtab_end - dyn_strtab
 RELA_SZ      = dyn_rela_end - dyn_rela
@@ -111,10 +117,10 @@ interp_s:
 	emit dyn.interp
 interp_e:
 
-// Total symbols: 1 (undef) + 4 (imports) + 12 (objects) + 52 (functions) = 69
+// Total symbols: 1 (undef) + 4 (imports) + 12 (objects) + 59 (functions) = 76
 align 8
 dyn_hash:
-	dword 1, 69
+	dword 1, 76
 	dword 1
 	dword 0, 2, 3, 4, 5, 6, 7, 8, 9, 10
 	dword 11, 12, 13, 14, 15, 16, 17, 18, 19, 20
@@ -122,7 +128,8 @@ dyn_hash:
 	dword 31, 32, 33, 34, 35, 36, 37, 38, 39, 40
 	dword 41, 42, 43, 44, 45, 46, 47, 48, 49, 50
 	dword 51, 52, 53, 54, 55, 56, 57, 58, 59, 60
-	dword 61, 62, 63, 64, 65, 66, 67, 68, 0
+	dword 61, 62, 63, 64, 65, 66, 67, 68, 69, 70
+	dword 71, 72, 73, 74, 75, 0
 
 align 8
 dyn_symtab:
@@ -390,6 +397,30 @@ dyn_symtab:
 	byte dyn.ELF64_SYM_GLOBAL_FUNC, 0
 	word 1
 	qword sym_PyMem_Free, 0
+	dword OFF_OBJ_STR
+	byte dyn.ELF64_SYM_GLOBAL_FUNC, 0
+	word 1
+	qword sym_PyObject_Str, 0
+	dword OFF_OBJ_REPR
+	byte dyn.ELF64_SYM_GLOBAL_FUNC, 0
+	word 1
+	qword sym_PyObject_Repr, 0
+	dword OFF_GETATTRS
+	byte dyn.ELF64_SYM_GLOBAL_FUNC, 0
+	word 1
+	qword sym_PyObject_GetAttrString, 0
+	dword OFF_SETATTRS
+	byte dyn.ELF64_SYM_GLOBAL_FUNC, 0
+	word 1
+	qword sym_PyObject_SetAttrString, 0
+	dword OFF_CALLOBJ
+	byte dyn.ELF64_SYM_GLOBAL_FUNC, 0
+	word 1
+	qword sym_PyObject_CallObject, 0
+	dword OFF_BUILDVAL
+	byte dyn.ELF64_SYM_GLOBAL_FUNC, 0
+	word 1
+	qword sym_Py_BuildValue, 0
 
 align 8
 dyn_rela:
@@ -468,6 +499,12 @@ s_PyErr_Clear:               byte "PyErr_Clear", 0
 s_PyMem_Malloc:              byte "PyMem_Malloc", 0
 s_PyMem_Calloc:              byte "PyMem_Calloc", 0
 s_PyMem_Free:                byte "PyMem_Free", 0
+s_PyObject_Str:              byte "PyObject_Str", 0
+s_PyObject_Repr:             byte "PyObject_Repr", 0
+s_PyObject_GetAttrString:    byte "PyObject_GetAttrString", 0
+s_PyObject_SetAttrString:    byte "PyObject_SetAttrString", 0
+s_PyObject_CallObject:       byte "PyObject_CallObject", 0
+s_Py_BuildValue:             byte "Py_BuildValue", 0
 dyn_strtab_end:
 
 align 4
@@ -1040,6 +1077,96 @@ sym_PyMem_Free:
 			a1 := a0
 			addr @a0, cpy_ctx
 			invoke cpy.cpy_mem_free
+		end
+		ret
+	end
+align 4
+sym_PyObject_Str:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+		frame save abi.lr, align 16
+			a1 := a0
+			a2 = 0
+			addr @a0, cpy_ctx
+			invoke cpy.cpy_obj_str
+		end
+		ret
+	end
+align 4
+sym_PyObject_Repr:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+		frame save abi.lr, align 16
+			a1 := a0
+			a2 = 1
+			addr @a0, cpy_ctx
+			invoke cpy.cpy_obj_str
+		end
+		ret
+	end
+align 4
+sym_PyObject_GetAttrString:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+		frame save abi.lr, align 16
+			a2 := a1
+			a1 := a0
+			addr @a0, cpy_ctx
+			invoke cpy.cpy_obj_getattr_str
+		end
+		ret
+	end
+align 4
+sym_PyObject_SetAttrString:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
+		frame save abi.lr, align 16
+			a3 := a2
+			a2 := a1
+			a1 := a0
+			addr @a0, cpy_ctx
+			invoke cpy.cpy_obj_setattr_str
+		end
+		ret
+	end
+align 4
+sym_PyObject_CallObject:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+		frame save abi.lr, align 16
+			a2 := a1
+			a1 := a0
+			addr @a0, cpy_ctx
+			invoke cpy.cpy_obj_call_object
+		end
+		ret
+	end
+align 4
+sym_Py_BuildValue:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+		frame save abi.lr, locals(gp: u64[5], fp: u64[4]), align 16
+			mem64[stack + frame.gp + 0] = a1
+			mem64[stack + frame.gp + 8] = a2
+			mem64[stack + frame.gp + 16] = a3
+			mem64[stack + frame.gp + 24] = a4
+			mem64[stack + frame.gp + 32] = a5
+			if_arch aarch64
+				str d0, [sp, #frame.fp + 0]
+				str d1, [sp, #frame.fp + 8]
+				str d2, [sp, #frame.fp + 16]
+				str d3, [sp, #frame.fp + 24]
+			elseif_arch x86
+				movsd [rsp + frame.fp + 0], xmm0
+				movsd [rsp + frame.fp + 8], xmm1
+				movsd [rsp + frame.fp + 16], xmm2
+				movsd [rsp + frame.fp + 24], xmm3
+			end
+			a1 := a0
+			addr @a0, cpy_ctx
+			addr_stack @a2, frame.gp
+			addr_stack @a3, frame.fp
+			invoke cpy.cpy_build_value
 		end
 		ret
 	end

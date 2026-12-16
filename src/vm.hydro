@@ -3336,6 +3336,18 @@ function _parse_py_int_str(vm: *core.VmState, s: *core.PyStr, base: i64): (u64, 
 	return bi.bi_to_val(b), true
 end
 
+function _sort_cmp_lt(vm: *core.VmState, a: u64, b: u64, cmp_op: u32, line: u32): (bool, bool)
+	// Fast path for i48 integers (dominates numeric sorts like arr.sort())
+	if core.val_is_int(a) and core.val_is_int(b) then
+		local ia = core.val_as_i64(a)
+		local ib = core.val_as_i64(b)
+		if cmp_op == comp.OP_CMP_LT then return ia < ib, true end
+		return ia > ib, true
+	end
+	local r, ok = _val_cmp_ord(vm, a, b, cmp_op, line)
+	return r, ok
+end
+
 function _sort_list_keyed(vm: *core.VmState, lst: *core.PyList, key_fn: u64, reverse: bool, line: u32): bool
 	local n = lst.len
 	if n <= 1 then return true end
@@ -3357,31 +3369,104 @@ function _sort_list_keyed(vm: *core.VmState, lst: *core.PyList, key_fn: u64, rev
 			ki += 1
 		end
 	end
-	// Stable insertion sort (preserves order on equal keys!)
 	local cmp_op: u32 = comp.OP_CMP_LT
 	if reverse then cmp_op = comp.OP_CMP_GT end
-	local i: u32 = 1
-	while i < n do
-		local item = lst.items[i as u64]
-		local k_item = item
-		if (keys as u64) ~= 0 then k_item = keys.items[i as u64] end
-		local j: i64 = (i as i64) - 1
-		while j >= 0 do
-			local k_prev = lst.items[j as u64]
-			if (keys as u64) ~= 0 then k_prev = keys.items[j as u64] end
-			local swap, ok = _val_cmp_ord(vm, k_item, k_prev, cmp_op, line)
-			if not ok then core.gc_root_restore(vm, rm); return false end
-			if swap then
-				lst.items[(j + 1) as u64] = lst.items[j as u64]
-				if (keys as u64) ~= 0 then keys.items[(j + 1) as u64] = keys.items[j as u64] end
-				j -= 1
-			else
-				break
+
+	// 1. Insertion sort on small 16-element runs (O(N) on already-sorted / small lists)
+	local run: u32 = 16
+	local st: u32 = 0
+	while st < n do
+		local en = st + run
+		if en > n then en = n end
+		local i = st + 1
+		while i < en do
+			local item = lst.items[i as u64]
+			local k_item = item
+			if (keys as u64) ~= 0 then k_item = keys.items[i as u64] end
+			local j: i64 = (i as i64) - 1
+			while j >= (st as i64) do
+				local k_prev = lst.items[j as u64]
+				if (keys as u64) ~= 0 then k_prev = keys.items[j as u64] end
+				local swap, ok = _sort_cmp_lt(vm, k_item, k_prev, cmp_op, line)
+				if not ok then core.gc_root_restore(vm, rm); return false end
+				if swap then
+					lst.items[(j + 1) as u64] = lst.items[j as u64]
+					if (keys as u64) ~= 0 then keys.items[(j + 1) as u64] = keys.items[j as u64] end
+					j -= 1
+				else
+					break
+				end
 			end
+			lst.items[(j + 1) as u64] = item
+			if (keys as u64) ~= 0 then keys.items[(j + 1) as u64] = k_item end
+			i += 1
 		end
-		lst.items[(j + 1) as u64] = item
-		if (keys as u64) ~= 0 then keys.items[(j + 1) as u64] = k_item end
-		i += 1
+		st += run
+	end
+
+	// 2. Bottom-up stable merge sort for n > 16 (O(N log N), 100% stable!)
+	if n > run then
+		local tmp_v = core.raw_alloc(vm, (n as u64) * 8) as *u64
+		if (tmp_v as u64) == 0 then core.gc_root_restore(vm, rm); return false end
+		local tmp_k = 0 as *u64
+		if (keys as u64) ~= 0 then
+			tmp_k = core.raw_alloc(vm, (n as u64) * 8) as *u64
+			if (tmp_k as u64) == 0 then core.raw_free(vm, tmp_v as *u8); core.gc_root_restore(vm, rm); return false end
+		end
+		local width = run
+		while width < n do
+			local left: u32 = 0
+			while left < n do
+				local mid = left + width
+				if mid >= n then break end
+				local right = left + width * 2
+				if right > n then right = n end
+				local li = left
+				local ri = mid
+				local di = left
+				while li < mid and ri < right do
+					local kl = lst.items[li as u64]
+					local kr = lst.items[ri as u64]
+					if (keys as u64) ~= 0 then kl = keys.items[li as u64]; kr = keys.items[ri as u64] end
+					// Stable: take right ONLY if kr < kl (strictly less!)
+					local take_r, ok = _sort_cmp_lt(vm, kr, kl, cmp_op, line)
+					if not ok then
+						core.raw_free(vm, tmp_v as *u8)
+						if (tmp_k as u64) ~= 0 then core.raw_free(vm, tmp_k as *u8) end
+						core.gc_root_restore(vm, rm); return false
+					end
+					if take_r then
+						tmp_v[di as u64] = lst.items[ri as u64]
+						if (tmp_k as u64) ~= 0 then tmp_k[di as u64] = keys.items[ri as u64] end
+						ri += 1
+					else
+						tmp_v[di as u64] = lst.items[li as u64]
+						if (tmp_k as u64) ~= 0 then tmp_k[di as u64] = keys.items[li as u64] end
+						li += 1
+					end
+					di += 1
+				end
+				while li < mid do
+					tmp_v[di as u64] = lst.items[li as u64]
+					if (tmp_k as u64) ~= 0 then tmp_k[di as u64] = keys.items[li as u64] end
+					li += 1; di += 1
+				end
+				while ri < right do
+					tmp_v[di as u64] = lst.items[ri as u64]
+					if (tmp_k as u64) ~= 0 then tmp_k[di as u64] = keys.items[ri as u64] end
+					ri += 1; di += 1
+				end
+				local cnt = (right - left) as u64
+				mem.copy(((lst.items as u64) + (left as u64) * 8) as *u8, ((tmp_v as u64) + (left as u64) * 8) as *const u8, (cnt * 8) as usize)
+				if (tmp_k as u64) ~= 0 then
+					mem.copy(((keys.items as u64) + (left as u64) * 8) as *u8, ((tmp_k as u64) + (left as u64) * 8) as *const u8, (cnt * 8) as usize)
+				end
+				left += width * 2
+			end
+			width = width * 2
+		end
+		core.raw_free(vm, tmp_v as *u8)
+		if (tmp_k as u64) ~= 0 then core.raw_free(vm, tmp_k as *u8) end
 	end
 	core.gc_root_restore(vm, rm)
 	return true
@@ -8534,6 +8619,10 @@ export function vm_val_to_str(vm: *core.VmState, v: u64, is_repr: bool): *core.P
 	return val_to_str(vm, v, is_repr)
 end
 
+export function vm_set_attr_str(vm: *core.VmState, obj: u64, attr: *core.PyStr, val: u64): bool
+	return _do_set_attr(vm, obj, attr, val, 0)
+end
+
 export function vm_drain_finalizers(vm: *core.VmState)
 	if vm.fin_len == 0 then return end
 	local saved_st = vm.status
@@ -9272,12 +9361,46 @@ function _do_set_subscr(vm: *core.VmState, obj: u64, idx: u64, val: u64, line: u
 	return false
 end
 
-export function vm_jit_get_attr(vm: *core.VmState, obj: u64, attr_v: u64): u64
-	return _do_get_attr(vm, obj, core.val_as_str(attr_v), 0)
+export function vm_jit_get_attr(vm: *core.VmState, obj: u64, attr_v: u64, ic_ptr: u64): u64
+	local attr = core.val_as_str(attr_v)
+	local res = _do_get_attr(vm, obj, attr, 0)
+	if res ~= core.VAL_EXC and ic_ptr ~= 0 and core.val_obj_kind(obj) == core.GC_INSTANCE then
+		local inst = core.val_as_gc(obj) as *core.PyInstance
+		if inst.shape_id ~= 0 and (inst.dict as u64) == 0 and (inst.cls.hdr.flags & (core.TP_FLAG_HAS_GETATTRIB | core.TP_FLAG_DATA_DESC)) == 0 then
+			local sl = core.shape_lookup_slot(vm, inst.shape_id, attr)
+			if sl >= 0 and (sl as u32) < core.INLINE_SLOTS then
+				local ic = ic_ptr as *core.AttrIC
+				ic.shape_id = inst.shape_id
+				ic.slot_off = (sizeof(core.PyInstance) as u32) + ((sl as u32) * 8)
+				ic.key_val = attr_v
+			end
+		end
+	end
+	return res
 end
 
-export function vm_jit_set_attr(vm: *core.VmState, obj: u64, attr_v: u64, val: u64): u64
-	if _do_set_attr(vm, obj, core.val_as_str(attr_v), val, 0) then return 0 end
+export function vm_jit_set_attr(vm: *core.VmState, obj: u64, val: u64, ic_ptr: u64): u64
+	local ic = ic_ptr as *core.AttrIC
+	local attr_v = ic.req_key
+	local pre_shape: u32 = 0
+	if core.val_obj_kind(obj) == core.GC_INSTANCE then
+		pre_shape = (core.val_as_gc(obj) as *core.PyInstance).shape_id
+	end
+	local attr = core.val_as_str(attr_v)
+	if _do_set_attr(vm, obj, attr, val, 0) then
+		if pre_shape ~= 0 and core.val_obj_kind(obj) == core.GC_INSTANCE then
+			local inst = core.val_as_gc(obj) as *core.PyInstance
+			if inst.shape_id == pre_shape and (inst.dict as u64) == 0 and (inst.cls.hdr.flags & (core.TP_FLAG_HAS_SETATTR | core.TP_FLAG_DATA_DESC)) == 0 then
+				local sl = core.shape_lookup_slot(vm, inst.shape_id, attr)
+				if sl >= 0 and (sl as u32) < core.INLINE_SLOTS then
+					ic.shape_id = inst.shape_id
+					ic.slot_off = (sizeof(core.PyInstance) as u32) + ((sl as u32) * 8)
+					ic.key_val = attr_v
+				end
+			end
+		end
+		return 0
+	end
 	return 1
 end
 

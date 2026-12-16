@@ -347,6 +347,13 @@ export struct PyCodeImm
 	cls_cell_idx: u32  // 0xFFFF if no __class__ cell, else cell index in frame.cells
 end
 
+export struct AttrIC
+	shape_id: u32
+	slot_off: u32
+	key_val:  u64
+	req_key:  u64
+end
+
 export struct PyCode
 	hdr:          GcHdr
 	imm:          *PyCodeImm
@@ -363,6 +370,7 @@ export struct PyCode
 	hot_count:    u32
 	deopt_count:  u32
 	jit_code:     u64
+	attr_ic:      *AttrIC
 end
 
 export struct PyFunc
@@ -736,7 +744,8 @@ const assert(sizeof(PyStr) == 40)
 const assert(sizeof(PyDictEntry) == 24)
 const assert(sizeof(PyDict) == 48)
 const assert(sizeof(PyCodeImm) == 56)
-const assert(sizeof(PyCode) == 104)
+const assert(sizeof(AttrIC) == 24)
+const assert(sizeof(PyCode) == 112)
 const assert(sizeof(CallFrame) == 80)
 const assert(sizeof(PyInstance) == 48)
 const assert(sizeof(ShapeDesc) == 16)
@@ -1525,6 +1534,14 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 			_gc_mark_obj(vm, co.varnames[i as u64] as *GcHdr)
 			i += 1
 		end
+		if (co.attr_ic as u64) ~= 0 and (co.imm as u64) ~= 0 then
+			i = 0
+			while i < co.imm.code_len do
+				local kv = co.attr_ic[i as u64].key_val
+				if kv ~= 0 then _gc_mark_val(vm, kv) end
+				i += 1
+			end
+		end
 	elseif k == GC_FUNC then
 		local fn = h as *PyFunc
 		_gc_mark_obj(vm, fn.code as *GcHdr)
@@ -1743,6 +1760,7 @@ function _gc_free_obj(vm: *VmState, h: *GcHdr)
 		if (co.names as u64) ~= 0 then raw_free(vm, co.names as *u8) end
 		if (co.varnames as u64) ~= 0 then raw_free(vm, co.varnames as *u8) end
 		if (co.cell_slots as u64) ~= 0 then raw_free(vm, co.cell_slots as *u8) end
+		if (co.attr_ic as u64) ~= 0 then raw_free(vm, co.attr_ic as *u8) end
 	elseif k == GC_FUNC then
 		local fn = h as *PyFunc
 		if (fn.freevars as u64) ~= 0 then
