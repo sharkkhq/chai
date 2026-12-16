@@ -89,6 +89,10 @@ const NAT_STR_RFIND:     u32 = 326
 const NAT_OPEN:          u32 = 327
 const NAT_STR_LSTRIP:    u32 = 328
 const NAT_STR_RSTRIP:    u32 = 329
+const NAT_OBJ_NEW:       u32 = 330
+const NAT_TYPE_NEW:      u32 = 331
+const NAT_DICT_FROMKEYS: u32 = 332
+const NAT_BYTES_FROMHEX: u32 = 333
 
 // Builtin Exception Types (100 + EXC_*)
 const NAT_EXC_BASE:   u32 = 100
@@ -519,11 +523,15 @@ function _fmt_val_into(sb: *StrBuf, v: u64, is_repr: bool, depth: u32)
 				end
 			end
 			if not found_s then
-				_sb_cstr(sb, "<" as *const u8)
-				if (inst.cls.name as u64) ~= 0 then
-					_sb_append(sb, inst.cls.name.data as *const u8, inst.cls.name.byte_len as u64)
+				if inst.base_val ~= core.VAL_UNBOUND then
+					_fmt_val_into(sb, inst.base_val, is_repr, depth + 1)
+				else
+					_sb_cstr(sb, "<" as *const u8)
+					if (inst.cls.name as u64) ~= 0 then
+						_sb_append(sb, inst.cls.name.data as *const u8, inst.cls.name.byte_len as u64)
+					end
+					_sb_cstr(sb, " object>" as *const u8)
 				end
-				_sb_cstr(sb, " object>" as *const u8)
 			end
 		elseif h.kind == core.GC_BOUND_METHOD then
 			_sb_cstr(sb, "<bound method>" as *const u8)
@@ -688,6 +696,15 @@ end
 
 function _instantiate_type(vm: *core.VmState, tp: *core.PyType, cs: *CallSpec): u64
 	local line = cs.line
+	// Fast path for exact builtin types (int, str, list, dict, tuple, set, bytes, type, etc.)
+	if (tp.hdr.flags & core.TP_FLAG_BUILTIN_TYPE) ~= 0 and tp.builtin_id ~= 0 then
+		local nat: core.PyNative
+		nat.name = tp.name
+		nat.self_val = core.VAL_NONE
+		nat.native_id = tp.builtin_id
+		nat.flags = 0
+		return _call_native_kw(vm, &nat, cs)
+	end
 	// Exception types & subclasses construct a PyExc carrying `ex.cls = tp`!
 	if (tp.hdr.flags & core.TP_FLAG_IS_EXC) ~= 0 then
 		local rm = core.gc_root_mark(vm)
@@ -740,12 +757,13 @@ function _instantiate_type(vm: *core.VmState, tp: *core.PyType, cs: *CallSpec): 
 		return ex_val
 	end
 
-	// Check custom __new__(cls, *args, **kwargs)
+	// Check custom __new__(cls, *args, **kwargs) (skip default object.__new__ fast path unless overridden)
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, tp as *core.GcHdr)
 	local obj_val = core.VAL_NONE
 	local new_fn, has_new = _lookup_dunder(vm, tp, "__new__" as *const u8, 7)
-	if has_new then
+	local is_obj_new = has_new and core.val_obj_kind(new_fn) == core.GC_NATIVE and (core.val_as_gc(new_fn) as *core.PyNative).native_id == NAT_OBJ_NEW
+	if has_new and not is_obj_new then
 		local npos = cs.pos_argc + 1
 		local pbuf = core.raw_alloc(vm, (npos as u64) * 8) as *u64
 		if (pbuf as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
@@ -762,10 +780,22 @@ function _instantiate_type(vm: *core.VmState, tp: *core.PyType, cs: *CallSpec): 
 		local inst = core.inst_new(vm, tp)
 		if (inst as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		obj_val = core.val_from_obj(inst as *core.GcHdr)
+		core.gc_root_push(vm, obj_val)
+		// Subclass of a builtin type (e.g. class MyInt(int), class MyDict(dict)): construct base_val!
+		if tp.builtin_id ~= 0 then
+			local nat: core.PyNative
+			nat.name = tp.name
+			nat.self_val = core.VAL_NONE
+			nat.native_id = tp.builtin_id
+			nat.flags = 0
+			local bv = _call_native_kw(vm, &nat, cs)
+			if bv == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			inst.base_val = bv
+		end
 	end
 	core.gc_root_push(vm, obj_val)
 
-	// Call __init__(obj, *args, **kwargs) if obj is an instance of tp
+	// Call __init__(obj, *args, **kwargs) if obj is an instance of tp (or PyType created by a metaclass)
 	if core.val_obj_kind(obj_val) == core.GC_INSTANCE then
 		local inst = core.val_as_gc(obj_val) as *core.PyInstance
 		if core.type_issubclass(inst.cls, tp) then
@@ -780,10 +810,21 @@ function _instantiate_type(vm: *core.VmState, tp: *core.PyType, cs: *CallSpec): 
 					return core.vm_raise(vm, core.EXC_TYPE, "__init__() should return None" as *const u8, line)
 				end
 			elseif cs.pos_argc > 0 or cs.kw_cnt > 0 or ((cs.kw_dict as u64) ~= 0 and cs.kw_dict.count > 0) then
-				if not has_new then
+				if (not has_new or is_obj_new) and tp.builtin_id == 0 then
 					core.gc_root_restore(vm, rm)
 					return core.vm_raise(vm, core.EXC_TYPE, "object() takes no arguments" as *const u8, line)
 				end
+			end
+		end
+	elseif core.val_obj_kind(obj_val) == core.GC_TYPE and core.type_issubclass(tp, vm.type_type) then
+		local ntp = core.val_as_gc(obj_val) as *core.PyType
+		ntp.metaclass = tp
+		local init_fn, has_init = _lookup_dunder(vm, tp, "__init__" as *const u8, 8)
+		if has_init then
+			local bm = _make_bound_method(vm, init_fn, obj_val)
+			if bm ~= core.VAL_EXC then
+				local ir = _vm_call_sync(vm, bm, cs)
+				if ir == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			end
 		end
 	end
@@ -876,6 +917,14 @@ function _val_eq_vm(vm: *core.VmState, a: u64, b: u64, line: u32): (bool, bool)
 		end
 	end
 	if core.val_obj_kind(a) == core.GC_INSTANCE or core.val_obj_kind(b) == core.GC_INSTANCE then
+		local ua = a; local ub = b; local unwrapped = false
+		if core.val_obj_kind(a) == core.GC_INSTANCE and (core.val_as_gc(a) as *core.PyInstance).base_val ~= core.VAL_UNBOUND then
+			ua = (core.val_as_gc(a) as *core.PyInstance).base_val; unwrapped = true
+		end
+		if core.val_obj_kind(b) == core.GC_INSTANCE and (core.val_as_gc(b) as *core.PyInstance).base_val ~= core.VAL_UNBOUND then
+			ub = (core.val_as_gc(b) as *core.PyInstance).base_val; unwrapped = true
+		end
+		if unwrapped then local eq_r, ok_r = _val_eq_vm(vm, ua, ub, line); return eq_r, ok_r end
 		return a == b, true
 	end
 	return core.val_eq(vm, a, b), true
@@ -909,6 +958,15 @@ function _val_cmp_rich(vm: *core.VmState, a: u64, b: u64, op: u32, line: u32): u
 				if r ~= core.VAL_NOT_IMPL then return r end
 			end
 		end
+		// If either operand is a subclass of a builtin type without custom rich-cmp override, unwrap base_val!
+		local ua = a; local ub = b; local unwrapped = false
+		if core.val_obj_kind(a) == core.GC_INSTANCE and (core.val_as_gc(a) as *core.PyInstance).base_val ~= core.VAL_UNBOUND then
+			ua = (core.val_as_gc(a) as *core.PyInstance).base_val; unwrapped = true
+		end
+		if core.val_obj_kind(b) == core.GC_INSTANCE and (core.val_as_gc(b) as *core.PyInstance).base_val ~= core.VAL_UNBOUND then
+			ub = (core.val_as_gc(b) as *core.PyInstance).base_val; unwrapped = true
+		end
+		if unwrapped then return _val_cmp_rich(vm, ua, ub, op, line) end
 		if op == comp.OP_CMP_EQ then return core.val_from_bool(a == b) end
 		if op == comp.OP_CMP_NE then
 			local eq, ok = _val_eq_vm(vm, a, b, line)
@@ -960,6 +1018,7 @@ function _make_iter(vm: *core.VmState, target: u64, line: u32): u64
 				end
 				return core.vm_raise(vm, core.EXC_TYPE, "__iter__ returned non-iterator" as *const u8, line)
 			end
+			if inst.base_val ~= core.VAL_UNBOUND then return _make_iter(vm, inst.base_val, line) end
 		end
 		local kind: u32 = 0
 		if h.kind == core.GC_GENERATOR then
@@ -1510,6 +1569,18 @@ function _norm_slice(vm: *core.VmState, sl: *core.PySlice, n: i64, line: u32, ou
 end
 
 function _do_get_subscr(vm: *core.VmState, obj: u64, idx: u64, line: u32): u64
+	if core.val_obj_kind(obj) == core.GC_TYPE then
+		local tp = core.val_as_gc(obj) as *core.PyType
+		local cgf, ok = _lookup_dunder(vm, tp, "__class_getitem__" as *const u8, 17)
+		if ok then
+			local bound = _bind_descr_get(vm, cgf, core.VAL_UNBOUND, tp, line)
+			if bound == core.VAL_EXC then return core.VAL_EXC end
+			return _vm_call_sync_1(vm, bound, idx, line)
+		end
+		// Builtin generic aliases: list[int], dict[str, int], tuple[int, ...], set[str], type[T]
+		if (tp.hdr.flags & core.TP_FLAG_BUILTIN_TYPE) ~= 0 then return obj end
+		return core.vm_raise(vm, core.EXC_TYPE, "'type' object is not subscriptable" as *const u8, line)
+	end
 	if core.val_is_str(obj) then
 		local s = core.val_as_str(obj)
 		local n = s.len as i64
@@ -1670,6 +1741,7 @@ function _do_get_subscr(vm: *core.VmState, obj: u64, idx: u64, line: u32): u64
 			local inst = h as *core.PyInstance
 			local gf, ok = _lookup_dunder(vm, inst.cls, "__getitem__" as *const u8, 11)
 			if ok then return _vm_call_sync_2(vm, gf, obj, idx, line) end
+			if inst.base_val ~= core.VAL_UNBOUND then return _do_get_subscr(vm, inst.base_val, idx, line) end
 		elseif h.kind == core.GC_RANGE then
 			local r = h as *core.PyRange
 			if not core.val_is_int_or_bool(idx) then
@@ -2168,7 +2240,186 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 		end
 	end
 
+	// Subclass of builtin type fallback: unwrap inst.base_val if no custom dunder handled the op!
+	if core.val_obj_kind(a) == core.GC_INSTANCE or core.val_obj_kind(b) == core.GC_INSTANCE then
+		local ua = a; local ub = b; local unwrapped = false
+		if core.val_obj_kind(a) == core.GC_INSTANCE and (core.val_as_gc(a) as *core.PyInstance).base_val ~= core.VAL_UNBOUND then
+			ua = (core.val_as_gc(a) as *core.PyInstance).base_val; unwrapped = true
+		end
+		if core.val_obj_kind(b) == core.GC_INSTANCE and (core.val_as_gc(b) as *core.PyInstance).base_val ~= core.VAL_UNBOUND then
+			ub = (core.val_as_gc(b) as *core.PyInstance).base_val; unwrapped = true
+		end
+		if unwrapped then return _do_binop(vm, op, ua, ub, line) end
+	end
 	return core.vm_raise(vm, core.EXC_TYPE, "unsupported operand type(s) for binary operator" as *const u8, line)
+end
+
+function _do_build_class(vm: *core.VmState, body_fn: *core.PyFunc, cname: *core.PyStr, bases_raw: *core.PyTuple, kw_val: u64, line: u32): u64
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, body_fn as *core.GcHdr)
+	core.gc_root_push_obj(vm, cname as *core.GcHdr)
+	core.gc_root_push_obj(vm, bases_raw as *core.GcHdr)
+	core.gc_root_push(vm, kw_val)
+	local bases = bases_raw
+	if bases.len == 0 then
+		bases = core.tuple_new(vm, 1)
+		if (bases as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.tuple_items(bases)[0] = core.val_from_obj(vm.type_object as *core.GcHdr)
+	else
+		local bi_i: u32 = 0
+		while bi_i < bases.len do
+			if core.val_obj_kind(core.tuple_items(bases)[bi_i as u64]) ~= core.GC_TYPE then
+				core.gc_root_restore(vm, rm)
+				return core.vm_raise(vm, core.EXC_TYPE, "class base must be a type" as *const u8, line)
+			end
+			bi_i += 1
+		end
+	end
+	core.gc_root_push_obj(vm, bases as *core.GcHdr)
+
+	// Determine metaclass: explicit `metaclass=...` kwarg or most-derived base.metaclass
+	local meta = vm.type_type
+	local kw_d = 0 as *core.PyDict
+	if core.val_obj_kind(kw_val) == core.GC_DICT then
+		kw_d = core.val_as_gc(kw_val) as *core.PyDict
+		local mk = core.str_intern(vm, "metaclass" as *const u8, 9)
+		local mv, has_m = core.dict_get_str(vm, kw_d, mk)
+		if has_m then
+			if core.val_obj_kind(mv) ~= core.GC_TYPE then
+				core.gc_root_restore(vm, rm)
+				return core.vm_raise(vm, core.EXC_TYPE, "metaclass must be a type" as *const u8, line)
+			end
+			meta = core.val_as_gc(mv) as *core.PyType
+			core.dict_del(vm, kw_d, core.val_from_str(mk))
+		end
+	end
+	local bi_i: u32 = 0
+	while bi_i < bases.len do
+		local bt = core.val_as_gc(core.tuple_items(bases)[bi_i as u64]) as *core.PyType
+		local bm = bt.metaclass
+		if (bm as u64) ~= 0 and bm ~= meta then
+			if core.type_issubclass(bm, meta) then meta = bm
+			elseif not core.type_issubclass(meta, bm) then
+				core.gc_root_restore(vm, rm)
+				return core.vm_raise(vm, core.EXC_TYPE, "metaclass conflict" as *const u8, line)
+			end
+		end
+		bi_i += 1
+	end
+	core.gc_root_push_obj(vm, meta as *core.GcHdr)
+
+	// Prepare namespace (call meta.__prepare__ if defined)
+	local ns = 0 as *core.PyDict
+	if meta ~= vm.type_type then
+		local pf, has_p = _lookup_dunder(vm, meta, "__prepare__" as *const u8, 11)
+		if has_p then
+			local bound_p = _bind_descr_get(vm, pf, core.VAL_UNBOUND, meta, line)
+			if bound_p == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			local pv = _vm_call_sync_2(vm, bound_p, core.val_from_str(cname), core.val_from_obj(bases as *core.GcHdr), line)
+			if pv == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			if core.val_obj_kind(pv) == core.GC_DICT then ns = core.val_as_gc(pv) as *core.PyDict end
+		end
+	end
+	if (ns as u64) == 0 then
+		ns = core.dict_new(vm)
+		if (ns as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	end
+	core.gc_root_push_obj(vm, ns as *core.GcHdr)
+	local anns = core.dict_new(vm)
+	if (anns as u64) ~= 0 then
+		core.dict_set_str(vm, ns, core.str_intern(vm, "__annotations__" as *const u8, 15), core.val_from_obj(anns as *core.GcHdr))
+	end
+
+	// Execute class body frame with fr.locals = ns and capture `__class__` cell (cells[0])
+	local stop_d = vm.frame_top
+	local cs0: CallSpec
+	cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
+	cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
+	cs0.ret_reg = 0; cs0.line = line
+	local _, ok_cb = _push_func_frame_spec(vm, body_fn, &cs0)
+	if not ok_cb then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	local cfr = &vm.frames[(vm.frame_top - 1) as u64]
+	cfr.locals = ns
+	local cls_cell = 0 as *core.PyCell
+	if cfr.ncells > 0 and (cfr.cells as u64) ~= 0 then
+		cls_cell = cfr.cells[0]
+		core.gc_root_push_obj(vm, cls_cell as *core.GcHdr)
+	end
+	local _, cst = _vm_run_loop(vm, stop_d)
+	if cst ~= core.STATUS_OK then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+
+	// Construct the class object via metaclass(cname, bases, ns, **kw) or default type_new
+	local tp_val = core.VAL_NONE
+	if meta == vm.type_type then
+		local tp = core.type_new(vm, cname, bases, ns)
+		if (tp as u64) == 0 then
+			core.gc_root_restore(vm, rm)
+			return core.vm_raise(vm, core.EXC_TYPE, "Cannot create a consistent method resolution order (MRO)" as *const u8, line)
+		end
+		tp_val = core.val_from_obj(tp as *core.GcHdr)
+	else
+		local args3: [3]u64
+		args3[0] = core.val_from_str(cname)
+		args3[1] = core.val_from_obj(bases as *core.GcHdr)
+		args3[2] = core.val_from_obj(ns as *core.GcHdr)
+		local mcs: CallSpec
+		mcs.pos_args = &args3[0]; mcs.pos_argc = 3
+		mcs.kw_names = 0 as *u64; mcs.kw_vals = 0 as *u64; mcs.kw_dict = kw_d; mcs.kw_cnt = 0
+		mcs.ret_reg = 0; mcs.line = line
+		tp_val = _instantiate_type(vm, meta, &mcs)
+		if tp_val == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	end
+	core.gc_root_push(vm, tp_val)
+	if (cls_cell as u64) ~= 0 then cls_cell.val = tp_val end
+
+	// Post-creation hooks on PyType: __set_name__ (PEP 487) and __init_subclass__ (PEP 487)!
+	if core.val_obj_kind(tp_val) == core.GC_TYPE then
+		local tp = core.val_as_gc(tp_val) as *core.PyType
+		// 1. Call __set_name__(descr, cls, attr_name) for every attribute in tp.dict whose type defines __set_name__
+		local di: u32 = 0
+		while di < tp.dict.ent_len do
+			local ent = &tp.dict.entries[di as u64]
+			if ent.key ~= core.VAL_UNBOUND and core.val_is_str(ent.key) and core.val_obj_kind(ent.val) == core.GC_INSTANCE then
+				local dv = ent.val
+				local di_inst = core.val_as_gc(dv) as *core.PyInstance
+				local snf, has_sn = _lookup_dunder(vm, di_inst.cls, "__set_name__" as *const u8, 12)
+				if has_sn then
+					local snr = _vm_call_sync_3(vm, snf, dv, tp_val, ent.key, line)
+					if snr == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				end
+			end
+			di += 1
+		end
+		// 2. Call __init_subclass__(cls, **kw) on first parent in tp.mro[1:] that defines it!
+		if (tp.mro as u64) ~= 0 and tp.mro.len > 1 then
+			local mitems = core.tuple_items(tp.mro)
+			local is_name = core.str_intern(vm, "__init_subclass__" as *const u8, 17)
+			local mi: u32 = 1
+			while mi < tp.mro.len do
+				local pt = core.val_as_gc(mitems[mi as u64]) as *core.PyType
+				local isf, has_is = core.dict_get_str(vm, pt.dict, is_name)
+				if has_is then
+					// Implicitly a classmethod in Python 3 (PEP 487): unwrap GC_CLASSMETHOD if wrapped, bind to tp!
+					local fn_v = isf
+					if core.val_obj_kind(isf) == core.GC_CLASSMETHOD then
+						fn_v = (core.val_as_gc(isf) as *core.PyWrapDesc).func
+					end
+					local a1: [1]u64
+					a1[0] = tp_val
+					local ics: CallSpec
+					ics.pos_args = &a1[0]; ics.pos_argc = 1
+					ics.kw_names = 0 as *u64; ics.kw_vals = 0 as *u64; ics.kw_dict = kw_d; ics.kw_cnt = 0
+					ics.ret_reg = 0; ics.line = line
+					local isr = _vm_call_sync(vm, fn_v, &ics)
+					if isr == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+					break
+				end
+				mi += 1
+			end
+		end
+	end
+	core.gc_root_restore(vm, rm)
+	return tp_val
 end
 
 // ============================================================================
@@ -2719,22 +2970,110 @@ function _reg_exc_type(vm: *core.VmState, name_cstr: *const u8, base_tp: *core.P
 	return tp
 end
 
+function _reg_builtin_type(vm: *core.VmState, name_cstr: *const u8, base_tp: *core.PyType, nat_id: u32, pub: bool): *core.PyType
+	local s = core.str_new_cstr(vm, name_cstr)
+	if (s as u64) == 0 then return 0 as *core.PyType end
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, s as *core.GcHdr)
+	local bases = core.tuple_new(vm, 1)
+	if (bases as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyType end
+	core.tuple_items(bases)[0] = core.val_from_obj(base_tp as *core.GcHdr)
+	local ns = core.dict_new(vm)
+	if (ns as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyType end
+	local tp = core.type_new(vm, s, bases, ns)
+	if (tp as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyType end
+	tp.hdr.flags = tp.hdr.flags | core.TP_FLAG_BUILTIN_TYPE
+	tp.builtin_id = nat_id
+	if pub then
+		core.dict_set_str(vm, vm.builtins, s, core.val_from_obj(tp as *core.GcHdr))
+	end
+	core.gc_root_restore(vm, rm)
+	return tp
+end
+
+function _val_type(vm: *core.VmState, v: u64): *core.PyType
+	local bt = vm.btypes
+	if v == core.VAL_NONE then return bt.tp_none end
+	if core.val_is_bool(v) then return bt.tp_bool end
+	if core.val_is_int(v) or core.val_is_bigint(v) then return bt.tp_int end
+	if core.val_is_float(v) then return bt.tp_float end
+	if core.val_is_str(v) then return bt.tp_str end
+	if core.val_is_obj(v) then
+		local h = core.val_as_gc(v)
+		local k = h.kind
+		if k == core.GC_INSTANCE then return (h as *core.PyInstance).cls
+		elseif k == core.GC_TYPE then
+			local m = (h as *core.PyType).metaclass
+			if (m as u64) ~= 0 then return m end
+			return vm.type_type
+		elseif k == core.GC_EXC then
+			local ec = (h as *core.PyExc).cls
+			if (ec as u64) ~= 0 then return ec end
+			return vm.type_object
+		elseif k == core.GC_LIST then return bt.tp_list
+		elseif k == core.GC_TUPLE then return bt.tp_tuple
+		elseif k == core.GC_DICT then return bt.tp_dict
+		elseif k == core.GC_SET then return bt.tp_set
+		elseif k == core.GC_FROZENSET then return bt.tp_frozenset
+		elseif k == core.GC_BYTES then return bt.tp_bytes
+		elseif k == core.GC_BYTEARRAY then return bt.tp_bytearray
+		elseif k == core.GC_RANGE then return bt.tp_range
+		elseif k == core.GC_SLICE then return bt.tp_slice
+		elseif k == core.GC_FUNC then return bt.tp_func
+		elseif k == core.GC_BOUND_METHOD then return bt.tp_method
+		elseif k == core.GC_NATIVE then return bt.tp_builtin_fn
+		elseif k == core.GC_MODULE then return bt.tp_module
+		elseif k == core.GC_GENERATOR then
+			if ((h as *core.PyGenerator).code.imm.flags & core.CODE_FLAG_COROUTINE) ~= 0 then return bt.tp_coro end
+			return bt.tp_gen
+		end
+	end
+	return vm.type_object
+end
+
 export function vm_init_builtins(vm: *core.VmState)
+	// Bootstrap BuiltinTypes table & real PyType singletons for all Python builtin types!
+	vm.btypes = core.raw_alloc_zero(vm, sizeof(core.BuiltinTypes) as u64) as *core.BuiltinTypes
+	local bt = vm.btypes
+	vm.type_object.metaclass = vm.type_type
+	vm.type_type.metaclass = vm.type_type
+	vm.type_type.hdr.flags = vm.type_type.hdr.flags | core.TP_FLAG_BUILTIN_TYPE
+	vm.type_type.builtin_id = NAT_TYPE
+	core.dict_set_str(vm, vm.type_object.dict, core.str_intern(vm, "__new__" as *const u8, 7), _make_native(vm, core.str_intern(vm, "__new__" as *const u8, 7), NAT_OBJ_NEW, core.VAL_NONE))
+	core.dict_set_str(vm, vm.type_type.dict, core.str_intern(vm, "__new__" as *const u8, 7), _make_native(vm, core.str_intern(vm, "__new__" as *const u8, 7), NAT_TYPE_NEW, core.VAL_NONE))
+	core.dict_set_str(vm, vm.builtins, core.str_intern(vm, "type" as *const u8, 4), core.val_from_obj(vm.type_type as *core.GcHdr))
+
+	bt.tp_int = _reg_builtin_type(vm, "int" as *const u8, vm.type_object, NAT_INT, true)
+	bt.tp_bool = _reg_builtin_type(vm, "bool" as *const u8, bt.tp_int, NAT_BOOL, true)
+	bt.tp_float = _reg_builtin_type(vm, "float" as *const u8, vm.type_object, NAT_FLOAT, true)
+	bt.tp_str = _reg_builtin_type(vm, "str" as *const u8, vm.type_object, NAT_STR, true)
+	bt.tp_list = _reg_builtin_type(vm, "list" as *const u8, vm.type_object, NAT_LIST, true)
+	bt.tp_tuple = _reg_builtin_type(vm, "tuple" as *const u8, vm.type_object, NAT_TUPLE, true)
+	bt.tp_dict = _reg_builtin_type(vm, "dict" as *const u8, vm.type_object, NAT_DICT, true)
+	bt.tp_set = _reg_builtin_type(vm, "set" as *const u8, vm.type_object, NAT_SET, true)
+	bt.tp_frozenset = _reg_builtin_type(vm, "frozenset" as *const u8, vm.type_object, NAT_FROZENSET, true)
+	bt.tp_bytes = _reg_builtin_type(vm, "bytes" as *const u8, vm.type_object, NAT_BYTES, true)
+	bt.tp_bytearray = _reg_builtin_type(vm, "bytearray" as *const u8, vm.type_object, NAT_BYTEARRAY, true)
+	bt.tp_range = _reg_builtin_type(vm, "range" as *const u8, vm.type_object, NAT_RANGE, true)
+	bt.tp_slice = _reg_builtin_type(vm, "slice" as *const u8, vm.type_object, NAT_SLICE, true)
+	bt.tp_none = _reg_builtin_type(vm, "NoneType" as *const u8, vm.type_object, 0, false)
+	bt.tp_func = _reg_builtin_type(vm, "function" as *const u8, vm.type_object, 0, false)
+	bt.tp_method = _reg_builtin_type(vm, "method" as *const u8, vm.type_object, 0, false)
+	bt.tp_builtin_fn = _reg_builtin_type(vm, "builtin_function_or_method" as *const u8, vm.type_object, 0, false)
+	bt.tp_module = _reg_builtin_type(vm, "module" as *const u8, vm.type_object, 0, false)
+	bt.tp_gen = _reg_builtin_type(vm, "generator" as *const u8, vm.type_object, 0, false)
+	bt.tp_coro = _reg_builtin_type(vm, "coroutine" as *const u8, vm.type_object, 0, false)
+
+	// Class/static helper methods on builtin types (dict.fromkeys, bytes.fromhex)
+	core.dict_set_str(vm, bt.tp_dict.dict, core.str_intern(vm, "fromkeys" as *const u8, 8), _make_native(vm, core.str_intern(vm, "fromkeys" as *const u8, 8), NAT_DICT_FROMKEYS, core.VAL_NONE))
+	core.dict_set_str(vm, bt.tp_bytes.dict, core.str_intern(vm, "fromhex" as *const u8, 7), _make_native(vm, core.str_intern(vm, "fromhex" as *const u8, 7), NAT_BYTES_FROMHEX, core.VAL_NONE))
+
 	_reg_builtin(vm, "print" as *const u8, NAT_PRINT)
 	_reg_builtin(vm, "len" as *const u8, NAT_LEN)
-	_reg_builtin(vm, "range" as *const u8, NAT_RANGE)
-	_reg_builtin(vm, "int" as *const u8, NAT_INT)
-	_reg_builtin(vm, "float" as *const u8, NAT_FLOAT)
-	_reg_builtin(vm, "str" as *const u8, NAT_STR)
-	_reg_builtin(vm, "bool" as *const u8, NAT_BOOL)
-	_reg_builtin(vm, "list" as *const u8, NAT_LIST)
-	_reg_builtin(vm, "tuple" as *const u8, NAT_TUPLE)
-	_reg_builtin(vm, "dict" as *const u8, NAT_DICT)
 	_reg_builtin(vm, "abs" as *const u8, NAT_ABS)
 	_reg_builtin(vm, "min" as *const u8, NAT_MIN)
 	_reg_builtin(vm, "max" as *const u8, NAT_MAX)
 	_reg_builtin(vm, "sum" as *const u8, NAT_SUM)
-	_reg_builtin(vm, "type" as *const u8, NAT_TYPE)
 	_reg_builtin(vm, "isinstance" as *const u8, NAT_ISINSTANCE)
 	_reg_builtin(vm, "ord" as *const u8, NAT_ORD)
 	_reg_builtin(vm, "chr" as *const u8, NAT_CHR)
@@ -2756,12 +3095,7 @@ export function vm_init_builtins(vm: *core.VmState)
 	_reg_builtin(vm, "callable" as *const u8, NAT_CALLABLE)
 	_reg_builtin(vm, "iter" as *const u8, NAT_ITER)
 	_reg_builtin(vm, "next" as *const u8, NAT_NEXT)
-	_reg_builtin(vm, "slice" as *const u8, NAT_SLICE)
 	_reg_builtin(vm, "open" as *const u8, NAT_OPEN)
-	_reg_builtin(vm, "set" as *const u8, NAT_SET)
-	_reg_builtin(vm, "frozenset" as *const u8, NAT_FROZENSET)
-	_reg_builtin(vm, "bytes" as *const u8, NAT_BYTES)
-	_reg_builtin(vm, "bytearray" as *const u8, NAT_BYTEARRAY)
 	_reg_builtin(vm, "property" as *const u8, NAT_PROPERTY)
 	_reg_builtin(vm, "classmethod" as *const u8, NAT_CLASSMETHOD)
 	_reg_builtin(vm, "staticmethod" as *const u8, NAT_STATICMETHOD)
@@ -2974,6 +3308,10 @@ function _do_get_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 				local gf, ok = _lookup_dunder(vm, cls, "__getattr__" as *const u8, 11)
 				if ok then return _vm_call_sync_2(vm, gf, obj, core.val_from_str(attr), line) end
 			end
+			// Subclass of builtin type: delegate attribute/method lookup to underlying base_val!
+			if inst.base_val ~= core.VAL_UNBOUND then
+				return _do_get_attr_builtin(vm, inst.base_val, attr, line)
+			end
 			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_SLICE then
 			local sl = h as *core.PySlice
@@ -3032,10 +3370,20 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			if core.str_eq_bytes(attr, "__bases__" as *const u8, 9) then return core.val_from_obj(tp.bases as *core.GcHdr) end
 			if core.str_eq_bytes(attr, "__mro__" as *const u8, 7) then return core.val_from_obj(tp.mro as *core.GcHdr) end
 			if core.str_eq_bytes(attr, "__dict__" as *const u8, 8) then return core.val_from_obj(tp.dict as *core.GcHdr) end
-			if core.str_eq_bytes(attr, "__class__" as *const u8, 9) then return core.val_from_obj(vm.type_type as *core.GcHdr) end
+			if core.str_eq_bytes(attr, "__class__" as *const u8, 9) then
+				if (tp.metaclass as u64) ~= 0 then return core.val_from_obj(tp.metaclass as *core.GcHdr) end
+				return core.val_from_obj(vm.type_type as *core.GcHdr)
+			end
 			local descr, found = core.type_lookup_mro(vm, tp, attr)
 			if found then
 				return _bind_descr_get(vm, descr, core.VAL_UNBOUND, tp, line)
+			end
+			// Fallback: consult metaclass MRO for custom metaclass attributes/methods!
+			if (tp.metaclass as u64) ~= 0 and tp.metaclass ~= vm.type_type then
+				local md, mfound = core.type_lookup_mro(vm, tp.metaclass, attr)
+				if mfound then
+					return _bind_descr_get(vm, md, obj, tp.metaclass, line)
+				end
 			end
 			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_SUPER then
@@ -3391,21 +3739,7 @@ function _check_isinstance(v: u64, cls_or_tup: u64, vm: *core.VmState): bool
 	if core.val_obj_kind(cls_or_tup) == core.GC_TYPE then
 		local tp = core.val_as_gc(cls_or_tup) as *core.PyType
 		if tp == vm.type_object then return true end
-		if tp == vm.type_type then return core.val_obj_kind(v) == core.GC_TYPE end
-		if core.val_obj_kind(v) == core.GC_INSTANCE then
-			return core.type_issubclass((core.val_as_gc(v) as *core.PyInstance).cls, tp)
-		end
-		if core.val_obj_kind(v) == core.GC_EXC then
-			local ex = core.val_as_gc(v) as *core.PyExc
-			if (ex.cls as u64) ~= 0 then
-				return core.type_issubclass(ex.cls, tp)
-			end
-			if (tp.hdr.flags & core.TP_FLAG_BUILTIN_EXC) ~= 0 then
-				if tp.exc_kind == core.EXC_EXCEPTION then return true end
-				return ex.kind == tp.exc_kind
-			end
-		end
-		return false
+		return core.type_issubclass(_val_type(vm, v), tp)
 	end
 	if core.val_obj_kind(cls_or_tup) == core.GC_NATIVE then
 		local tid = (core.val_as_gc(cls_or_tup) as *core.PyNative).native_id
@@ -3497,6 +3831,11 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 					if not core.val_is_any_int(r) then return core.vm_raise(vm, core.EXC_TYPE, "__len__ should return int" as *const u8, line) end
 					if core.val_is_int_or_bool(r) and core.val_as_i64(r) < 0 then return core.vm_raise(vm, core.EXC_VALUE, "__len__() should return >= 0" as *const u8, line) end
 					return r
+				end
+				if inst.base_val ~= core.VAL_UNBOUND then
+					local tmp: [1]u64
+					tmp[0] = inst.base_val
+					return _call_native(vm, nat, &tmp[0], 1, line)
 				end
 			end
 			if h.kind == core.GC_RANGE then
@@ -3799,39 +4138,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			return core.val_from_obj(tp as *core.GcHdr)
 		end
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "type() takes 1 or 3 arguments" as *const u8, line) end
-		local v = args[0]
-		if core.val_obj_kind(v) == core.GC_INSTANCE then
-			return core.val_from_obj((core.val_as_gc(v) as *core.PyInstance).cls as *core.GcHdr)
-		end
-		if core.val_obj_kind(v) == core.GC_TYPE then
-			return core.val_from_obj(vm.type_type as *core.GcHdr)
-		end
-		if core.val_obj_kind(v) == core.GC_EXC and ((core.val_as_gc(v) as *core.PyExc).cls as u64) ~= 0 then
-			return core.val_from_obj((core.val_as_gc(v) as *core.PyExc).cls as *core.GcHdr)
-		end
-		local s = "<class 'object'>" as *const u8
-		if v == core.VAL_NONE then s = "<class 'NoneType'>" as *const u8
-		elseif core.val_is_bool(v) then s = "<class 'bool'>" as *const u8
-		elseif core.val_is_int(v) or core.val_is_bigint(v) then s = "<class 'int'>" as *const u8
-		elseif core.val_is_float(v) then s = "<class 'float'>" as *const u8
-		elseif core.val_is_str(v) then s = "<class 'str'>" as *const u8
-		elseif core.val_is_obj(v) then
-			local k = core.val_as_gc(v).kind
-			if k == core.GC_LIST then s = "<class 'list'>" as *const u8
-			elseif k == core.GC_TUPLE then s = "<class 'tuple'>" as *const u8
-			elseif k == core.GC_DICT then s = "<class 'dict'>" as *const u8
-			elseif k == core.GC_SET then s = "<class 'set'>" as *const u8
-			elseif k == core.GC_FROZENSET then s = "<class 'frozenset'>" as *const u8
-			elseif k == core.GC_BYTES then s = "<class 'bytes'>" as *const u8
-			elseif k == core.GC_BYTEARRAY then s = "<class 'bytearray'>" as *const u8
-			elseif k == core.GC_RANGE then s = "<class 'range'>" as *const u8
-			elseif k == core.GC_FUNC then s = "<class 'function'>" as *const u8
-			elseif k == core.GC_BOUND_METHOD then s = "<class 'method'>" as *const u8
-			elseif k == core.GC_NATIVE then s = "<class 'builtin_function_or_method'>" as *const u8 end
-		end
-		local ps = core.str_new_cstr(vm, s)
-		if (ps as u64) == 0 then return core.VAL_EXC end
-		return core.val_from_str(ps)
+		return core.val_from_obj(_val_type(vm, args[0]) as *core.GcHdr)
 
 	elseif id == NAT_ISINSTANCE then
 		if argc ~= 2 then return core.vm_raise(vm, core.EXC_TYPE, "isinstance() takes 2 arguments" as *const u8, line) end
@@ -5304,6 +5611,73 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		cs.kw_names = 0 as *u64; cs.kw_vals = 0 as *u64; cs.kw_dict = 0 as *core.PyDict; cs.kw_cnt = 0
 		cs.ret_reg = 0; cs.line = line
 		return _vm_call_sync(vm, open_fn, &cs)
+	elseif id == NAT_OBJ_NEW then
+		if argc < 1 or core.val_obj_kind(args[0]) ~= core.GC_TYPE then
+			return core.vm_raise(vm, core.EXC_TYPE, "object.__new__(X): X is not a type object" as *const u8, line)
+		end
+		local ctp = core.val_as_gc(args[0]) as *core.PyType
+		local inst = core.inst_new(vm, ctp)
+		if (inst as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(inst as *core.GcHdr)
+	elseif id == NAT_TYPE_NEW then
+		// type.__new__(mcls, name, bases, namespace)
+		if argc ~= 4 or core.val_obj_kind(args[0]) ~= core.GC_TYPE or not core.val_is_str(args[1]) or core.val_obj_kind(args[2]) ~= core.GC_TUPLE or core.val_obj_kind(args[3]) ~= core.GC_DICT then
+			return core.vm_raise(vm, core.EXC_TYPE, "type.__new__() takes (mcls, str, tuple, dict)" as *const u8, line)
+		end
+		local mcls = core.val_as_gc(args[0]) as *core.PyType
+		local bases = core.val_as_gc(args[2]) as *core.PyTuple
+		if bases.len == 0 then
+			bases = core.tuple_new(vm, 1)
+			if (bases as u64) == 0 then return core.VAL_EXC end
+			core.tuple_items(bases)[0] = core.val_from_obj(vm.type_object as *core.GcHdr)
+		end
+		local ntp = core.type_new(vm, core.val_as_str(args[1]), bases, core.val_as_gc(args[3]) as *core.PyDict)
+		if (ntp as u64) == 0 then return core.vm_raise(vm, core.EXC_TYPE, "Cannot create a consistent method resolution order (MRO)" as *const u8, line) end
+		ntp.metaclass = mcls
+		return core.val_from_obj(ntp as *core.GcHdr)
+	elseif id == NAT_DICT_FROMKEYS then
+		if argc < 1 or argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "fromkeys() takes 1 or 2 arguments" as *const u8, line) end
+		local fv = core.VAL_NONE
+		if argc == 2 then fv = args[1] end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, args[0]); core.gc_root_push(vm, fv)
+		local d = core.dict_new(vm)
+		if (d as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, d as *core.GcHdr)
+		local it = _make_iter(vm, args[0], line)
+		if it == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push(vm, it)
+		while true do
+			local item = _iter_next(vm, it, line)
+			if item == core.VAL_STOP_ITER then break end
+			if item == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			if not core.dict_set(vm, d, item, fv) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		end
+		core.gc_root_restore(vm, rm)
+		return core.val_from_obj(d as *core.GcHdr)
+	elseif id == NAT_BYTES_FROMHEX then
+		if argc ~= 1 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "fromhex() argument must be str" as *const u8, line) end
+		local s = core.val_as_str(args[0])
+		local buf = core.raw_alloc(vm, (s.byte_len as u64) / 2 + 2)
+		if (buf as u64) == 0 then return core.VAL_EXC end
+		local out: u32 = 0
+		local i: u32 = 0
+		while i < s.byte_len do
+			local c = s.data[i as u64]
+			if c == 32 or c == 9 or c == 10 or c == 13 then i += 1; continue end
+			if i + 1 >= s.byte_len then core.raw_free(vm, buf); return core.vm_raise(vm, core.EXC_VALUE, "non-hexadecimal number found in fromhex()" as *const u8, line) end
+			local c1 = s.data[(i + 1) as u64]
+			local h0: i32 = -1; local h1: i32 = -1
+			if c >= 48 and c <= 57 then h0 = (c - 48) as i32 elseif c >= 97 and c <= 102 then h0 = (c - 87) as i32 elseif c >= 65 and c <= 70 then h0 = (c - 55) as i32 end
+			if c1 >= 48 and c1 <= 57 then h1 = (c1 - 48) as i32 elseif c1 >= 97 and c1 <= 102 then h1 = (c1 - 87) as i32 elseif c1 >= 65 and c1 <= 70 then h1 = (c1 - 55) as i32 end
+			if h0 < 0 or h1 < 0 then core.raw_free(vm, buf); return core.vm_raise(vm, core.EXC_VALUE, "non-hexadecimal number found in fromhex()" as *const u8, line) end
+			buf[out as u64] = (((h0 << 4) | h1) as u8)
+			out += 1; i += 2
+		end
+		local bs = core.bytes_new(vm, buf as *const u8, out, false)
+		core.raw_free(vm, buf)
+		if (bs as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(bs as *core.GcHdr)
 	elseif id == NAT_GEN_SEND then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "send() takes exactly 1 argument" as *const u8, line) end
 		return _gen_resume(vm, core.val_as_gc(nat.self_val) as *core.PyGenerator, args[0], 0, line)
@@ -6998,71 +7372,9 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			local body_fn = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyFunc
 			local cname = core.val_as_str(vm.stack[(base + b + 1) as u64])
 			local bases_raw = core.val_as_gc(vm.stack[(base + b + 2) as u64]) as *core.PyTuple
-			local rm = core.gc_root_mark(vm)
-			core.gc_root_push_obj(vm, body_fn as *core.GcHdr)
-			core.gc_root_push_obj(vm, cname as *core.GcHdr)
-			core.gc_root_push_obj(vm, bases_raw as *core.GcHdr)
-			local bases = bases_raw
-			if bases.len == 0 then
-				bases = core.tuple_new(vm, 1)
-				if (bases as u64) == 0 then core.gc_root_restore(vm, rm); exc_hit = true
-				else core.tuple_items(bases)[0] = core.val_from_obj(vm.type_object as *core.GcHdr) end
-			else
-				local bi_i: u32 = 0
-				while bi_i < bases.len do
-					if core.val_obj_kind(core.tuple_items(bases)[bi_i as u64]) ~= core.GC_TYPE then
-						core.vm_raise(vm, core.EXC_TYPE, "class base must be a type" as *const u8, line)
-						exc_hit = true; break
-					end
-					bi_i += 1
-				end
-			end
-			if not exc_hit then
-				core.gc_root_push_obj(vm, bases as *core.GcHdr)
-				local ns = core.dict_new(vm)
-				if (ns as u64) == 0 then core.gc_root_restore(vm, rm); exc_hit = true
-				else
-					core.gc_root_push_obj(vm, ns as *core.GcHdr)
-					// Pre-populate class body's __annotations__ dict (PEP 526)
-					local anns = core.dict_new(vm)
-					if (anns as u64) ~= 0 then
-						core.dict_set_str(vm, ns, core.str_intern(vm, "__annotations__" as *const u8, 15), core.val_from_obj(anns as *core.GcHdr))
-					end
-					// Run class body frame with fr.locals = ns and capture its `__class__` cell (cells[0])
-					local stop_d = vm.frame_top
-					local cs0: CallSpec
-					cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
-					cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
-					cs0.ret_reg = 0; cs0.line = line
-					local _, ok_cb = _push_func_frame_spec(vm, body_fn, &cs0)
-					if not ok_cb then
-						core.gc_root_restore(vm, rm); exc_hit = true
-					else
-						local cfr = &vm.frames[(vm.frame_top - 1) as u64]
-						cfr.locals = ns
-						local cls_cell = 0 as *core.PyCell
-						if cfr.ncells > 0 and (cfr.cells as u64) ~= 0 then
-							cls_cell = cfr.cells[0]
-							core.gc_root_push_obj(vm, cls_cell as *core.GcHdr)
-						end
-						local _, cst = _vm_run_loop(vm, stop_d)
-						if cst ~= core.STATUS_OK then
-							core.gc_root_restore(vm, rm); exc_hit = true
-						else
-							local tp = core.type_new(vm, cname, bases, ns)
-							if (tp as u64) == 0 then
-								core.vm_raise(vm, core.EXC_TYPE, "Cannot create a consistent method resolution order (MRO)" as *const u8, line)
-								core.gc_root_restore(vm, rm); exc_hit = true
-							else
-								local tp_val = core.val_from_obj(tp as *core.GcHdr)
-								if (cls_cell as u64) ~= 0 then cls_cell.val = tp_val end
-								vm.stack[(base + a) as u64] = tp_val
-								core.gc_root_restore(vm, rm)
-							end
-						end
-					end
-				end
-			end
+			local kw_val = vm.stack[(base + b + 3) as u64]
+			local res_tp = _do_build_class(vm, body_fn, cname, bases_raw, kw_val, line)
+			if res_tp == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = res_tp end
 		elseif op == comp.OP_WITH_ENTER then
 			// Look up __enter__ and __exit__ strictly on type(ctx).__mro__ AND bind descriptors!
 			local ctx = vm.stack[(base + b) as u64]
@@ -8114,6 +8426,7 @@ function _do_set_subscr(vm: *core.VmState, obj: u64, idx: u64, val: u64, line: u
 		local inst = core.val_as_gc(obj) as *core.PyInstance
 		local sf, ok = _lookup_dunder(vm, inst.cls, "__setitem__" as *const u8, 11)
 		if ok then return _vm_call_sync_3(vm, sf, obj, idx, val, line) ~= core.VAL_EXC end
+		if inst.base_val ~= core.VAL_UNBOUND then return _do_set_subscr(vm, inst.base_val, idx, val, line) end
 	end
 	core.vm_raise(vm, core.EXC_TYPE, "object does not support item assignment" as *const u8, line)
 	return false

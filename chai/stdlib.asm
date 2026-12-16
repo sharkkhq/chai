@@ -7295,10 +7295,10 @@ _rng_next_u64:
         frame save abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64, e1: u64), align 16
             r_s1 := a0
         // @loc stdlib.hydro:927
-            t0 = mem64[r_s1 + 424]
+            t0 = mem64[r_s1 + 432]
             r_s2 := t0
         // @loc stdlib.hydro:928
-            t0 = mem64[r_s1 + 432]
+            t0 = mem64[r_s1 + 440]
             r_s0 := t0
         // @loc stdlib.hydro:929
             t0 := r_s2
@@ -7324,7 +7324,7 @@ _rng_next_u64:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 ~= t1
-            mem64[r_s1 + 424] = t0
+            mem64[r_s1 + 432] = t0
         // @loc stdlib.hydro:932
             t0 := r_s0
             t0 <<= 37
@@ -7334,7 +7334,7 @@ _rng_next_u64:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 |= t1
-            mem64[r_s1 + 432] = t0
+            mem64[r_s1 + 440] = t0
         // @loc stdlib.hydro:933
             t0 := r_s3
             r0 := t0
@@ -7465,7 +7465,7 @@ _call_random:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 ~= t1
-            mem64[r_s0 + 424] = t0
+            mem64[r_s0 + 432] = t0
         // @loc stdlib.hydro:947
             movi @t0, 11400714819323198485
             r_s3 += t0
@@ -7499,18 +7499,18 @@ _call_random:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 ~= t1
-            mem64[r_s0 + 432] = t0
+            mem64[r_s0 + 440] = t0
         // @loc stdlib.hydro:951
-            t0 = mem64[r_s0 + 424]
-            if t0 ~= 0 then
-                goto .L195
-            end
             t0 = mem64[r_s0 + 432]
             if t0 ~= 0 then
                 goto .L195
             end
+            t0 = mem64[r_s0 + 440]
+            if t0 ~= 0 then
+                goto .L195
+            end
             t0 = 1
-            mem64[r_s0 + 424] = t0
+            mem64[r_s0 + 432] = t0
             .L195:
         // @loc stdlib.hydro:952
             movi @t0, 18444773748872577024
@@ -10260,12 +10260,12 @@ stdlib_call_native:
         // @loc stdlib.hydro:1263
             if r_s1 == 1090 then
         // @loc stdlib.hydro:1264
-            t0 = mem64[r_s0 + 504]
+            t0 = mem64[r_s0 + 512]
             if t0 ~= 0 then
         // @loc stdlib.hydro:1265
-            t0 = mem64[r_s0 + 504]
+            t0 = mem64[r_s0 + 512]
             a0 := t0
-            t0 = mem64[r_s0 + 464]
+            t0 = mem64[r_s0 + 472]
             a1 := t0
             invoke rt.call1
             t0 := r0
@@ -10291,12 +10291,12 @@ stdlib_call_native:
         // @loc stdlib.hydro:1269
             if r_s1 == 1091 then
         // @loc stdlib.hydro:1270
-            t0 = mem64[r_s0 + 512]
+            t0 = mem64[r_s0 + 520]
             if t0 ~= 0 then
         // @loc stdlib.hydro:1271
-            t0 = mem64[r_s0 + 512]
+            t0 = mem64[r_s0 + 520]
             a0 := t0
-            t0 = mem64[r_s0 + 464]
+            t0 = mem64[r_s0 + 472]
             a1 := t0
             invoke rt.call1
             t0 := r0
@@ -10322,12 +10322,12 @@ stdlib_call_native:
         // @loc stdlib.hydro:1275
             if r_s1 == 1092 then
         // @loc stdlib.hydro:1276
-            t0 = mem64[r_s0 + 504]
+            t0 = mem64[r_s0 + 512]
             if t0 ~= 0 then
         // @loc stdlib.hydro:1277
-            t0 = mem64[r_s0 + 504]
+            t0 = mem64[r_s0 + 512]
             a0 := t0
-            t0 = mem64[r_s0 + 464]
+            t0 = mem64[r_s0 + 472]
             a1 := t0
             invoke rt.call1
             t0 := r0
@@ -10364,12 +10364,12 @@ stdlib_call_native:
         // @loc stdlib.hydro:1282
             if r_s1 == 1093 then
         // @loc stdlib.hydro:1283
-            t0 = mem64[r_s0 + 512]
+            t0 = mem64[r_s0 + 520]
             if t0 ~= 0 then
         // @loc stdlib.hydro:1284
-            t0 = mem64[r_s0 + 512]
+            t0 = mem64[r_s0 + 520]
             a0 := t0
-            t0 = mem64[r_s0 + 464]
+            t0 = mem64[r_s0 + 472]
             a1 := t0
             invoke rt.call1
             t0 := r0
@@ -10782,7 +10782,7 @@ stdlib_call_native:
             goto .ret
             .L314:
         // @loc stdlib.hydro:1346
-            t0 = mem64[r_s0 + 528]
+            t0 = mem64[r_s0 + 536]
             if t0 == 0 then
             a0 := r_s0
             a1 = 20
@@ -10840,7 +10840,7 @@ stdlib_call_native:
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
         // @loc stdlib.hydro:1352
-            t0 = mem64[r_s0 + 528]
+            t0 = mem64[r_s0 + 536]
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -10946,7 +10946,7 @@ stdlib_call_native:
             goto .ret
             .L318:
         // @loc stdlib.hydro:1366
-            t0 = mem64[r_s0 + 536]
+            t0 = mem64[r_s0 + 544]
             if t0 == 0 then
             a0 := r_s0
             a1 = 20
@@ -11010,7 +11010,7 @@ stdlib_call_native:
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
         // @loc stdlib.hydro:1373
-            t0 = mem64[r_s0 + 536]
+            t0 = mem64[r_s0 + 544]
             a0 := t0
             t0 = mem64[stack + frame.l32]
             a1 := t0
@@ -14128,16 +14128,16 @@ _hstr_13662:
     byte "exec_bytes", 0
 end
 // @hydro-provenance v1
-// @hydro-tool ver=0.1.0 commit=dev blake3=8dc0dee7316021414150b68abb0265486bd4df9cac86bce0f15b1c8bb2003fba target=portable
-// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=426cfe123f9a3dd5982e1be3c6a76700ca717f52be982a8fe004cd3565b65e6b
-// @hydro-input kind=asm path=chai/cbc.asm ver=1.0.0 blake3=dd1d3110782a07093e1176b5af19fa1219bb2973584336415523ddb1723235d8
-// @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=66583a824655dc4d6c1b060f779e68de9c2febdabcbcffae91ee97fb22d6aec7
-// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=2a432a076e019dfb9dd885f3a19523bf6fc681e6f219fa8b434a3bcf23f9d096
+// @hydro-tool ver=0.1.0 commit=dev blake3=e2fd94b9bb23d66e4dca7fef99d646556e421ae7c63da8b9ae5be4d861ae1d8b target=portable
+// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=4ca290e324e4d8ea3d89e43a9cde3ee3f4140bf4fc62b9850281c59b4d194b33
+// @hydro-input kind=asm path=chai/cbc.asm ver=1.0.0 blake3=441a0f7be4ee718474ea09035d2e115e591d2ec0a58e60c92baa1e024a12796a
+// @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=ed9b20b1f86da44ad194e602086ac40d993c0194c6fca8aed5687a1d3efef805
+// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=4ce3ffe3ba67420ad0c2f503c05ac5445810955bd4c950f79212d552cb9dc90c
 // @hydro-input kind=asm path=chai/jit_rt.asm ver=1.0.0 blake3=68610e392a3af1a3b6667de327412f181a51de25dcf76c785a2ad7f53500c1a7
-// @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=9a1684b7aafd83024b1e85b5c72b644328966bdc96c643d4e80835f51764e00e
-// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=739e34558d3854e024b0de5becb49cdc51bd314996f1f06fa28462381c459a9a
+// @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=316cb90db4e7f0c09b1344c428d41143704f0431e7a0981431e3435345817202
+// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=79e99fc6eae6def96302a1bb3f70ad891ff52c6e7c4ca3fa8fa034404e8f1390
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
-// @hydro-input kind=asm path=chai/vm.asm ver=1.0.0 blake3=549ffa1a5885ccdef2f823f538bcd1385eadfc611537bccf29a5b3fc6d2278d8
+// @hydro-input kind=asm path=chai/vm.asm ver=1.0.0 blake3=ab4b41a480e0bf4ba6d1707216e8424ebc336fe5e273e4a9194bf63afcabb4af
 // @hydro-input kind=asm path=std/crypto/sha256.asm ver=1.0.0 blake3=211ac8ebb9ff1f2524b28f859dd51f2d34f477c8dc05dfa68db90a7e2e1b56df
 // @hydro-input kind=asm path=std/crypto/sha512.asm ver=1.0.0 blake3=c330a69d81b069af0367621f562405ec0e1b448fa3900d9c79128f11428eb8df
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43

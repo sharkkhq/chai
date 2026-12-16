@@ -133,6 +133,7 @@ export const TP_FLAG_DATA_DESC:     u16 = 64
 export const TP_FLAG_NONDATA_DESC:  u16 = 128
 export const TP_FLAG_HAS_DEL:       u16 = 256
 export const GC_FLAG_FINALIZED:     u16 = 512
+export const TP_FLAG_BUILTIN_TYPE:  u16 = 1024
 
 // ---- GC Mark States ----
 export const GC_WHITE: u8 = 0
@@ -387,10 +388,36 @@ export struct PyType
 	bases:      *PyTuple
 	mro:        *PyTuple
 	dict:       *PyDict
+	metaclass:  *PyType
 	inst_shape: u32
 	dict_shape: u32
 	exc_kind:   u32
 	builtin_id: u32
+end
+
+export struct BuiltinTypes
+	tp_int:        *PyType
+	tp_bool:       *PyType
+	tp_float:      *PyType
+	tp_str:        *PyType
+	tp_list:       *PyType
+	tp_tuple:      *PyType
+	tp_dict:       *PyType
+	tp_set:        *PyType
+	tp_frozenset:  *PyType
+	tp_bytes:      *PyType
+	tp_bytearray:  *PyType
+	tp_range:      *PyType
+	tp_slice:      *PyType
+	tp_none:       *PyType
+	tp_func:       *PyType
+	tp_method:     *PyType
+	tp_builtin_fn: *PyType
+	tp_module:     *PyType
+	tp_gen:        *PyType
+	tp_coro:       *PyType
+	tp_complex:    *PyType
+	tp_memview:    *PyType
 end
 
 export struct PyExc
@@ -411,6 +438,7 @@ export struct PyInstance
 	hdr:      GcHdr
 	cls:      *PyType
 	dict:     *PyDict
+	base_val: u64
 	shape_id: u32
 	pad0:     u32
 	// followed inline by slots: [INLINE_SLOTS]u64 (64 bytes)
@@ -595,6 +623,7 @@ export struct VmState
 	jit_active:      u32
 	type_object:     *PyType
 	type_type:       *PyType
+	btypes:          *BuiltinTypes
 	custom_hash_fn:  u64
 	custom_eq_fn:    u64
 	stdlib_load_fn:  u64
@@ -643,7 +672,7 @@ const assert(sizeof(PyDict) == 48)
 const assert(sizeof(PyCodeImm) == 56)
 const assert(sizeof(PyCode) == 104)
 const assert(sizeof(CallFrame) == 80)
-const assert(sizeof(PyInstance) == 40)
+const assert(sizeof(PyInstance) == 48)
 const assert(sizeof(ShapeDesc) == 16)
 const assert(sizeof(ShapeTrans) == 16)
 const assert(sizeof(VmState) <= 768)
@@ -1463,10 +1492,12 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 		_gc_mark_obj(vm, tp.bases as *GcHdr)
 		_gc_mark_obj(vm, tp.mro as *GcHdr)
 		_gc_mark_obj(vm, tp.dict as *GcHdr)
+		_gc_mark_obj(vm, tp.metaclass as *GcHdr)
 	elseif k == GC_INSTANCE then
 		local inst = h as *PyInstance
 		_gc_mark_obj(vm, inst.cls as *GcHdr)
 		_gc_mark_obj(vm, inst.dict as *GcHdr)
+		_gc_mark_val(vm, inst.base_val)
 		if (inst.dict as u64) == 0 then
 			local slots = ((inst as u64) + (sizeof(PyInstance) as u64)) as *u64
 			local si: u32 = 0
@@ -1720,6 +1751,31 @@ export function gc_collect(vm: *VmState)
 	_gc_mark_obj(vm, vm.empty_tuple as *GcHdr)
 	_gc_mark_obj(vm, vm.type_object as *GcHdr)
 	_gc_mark_obj(vm, vm.type_type as *GcHdr)
+	if (vm.btypes as u64) ~= 0 then
+		local bt = vm.btypes
+		_gc_mark_obj(vm, bt.tp_int as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_bool as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_float as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_str as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_list as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_tuple as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_dict as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_set as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_frozenset as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_bytes as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_bytearray as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_range as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_slice as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_none as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_func as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_method as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_builtin_fn as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_module as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_gen as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_coro as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_complex as *GcHdr)
+		_gc_mark_obj(vm, bt.tp_memview as *GcHdr)
+	end
 	_gc_mark_val(vm, vm.cur_exc)
 
 	// Mark shape key strings
@@ -3239,6 +3295,7 @@ export function inst_new(vm: *VmState, cls: *PyType): *PyInstance
 	local inst = h as *PyInstance
 	inst.cls = cls
 	inst.dict = 0 as *PyDict
+	inst.base_val = VAL_UNBOUND
 	inst.shape_id = cls.inst_shape
 	local slots = inst_slots(inst)
 	local i: u32 = 0
@@ -3430,7 +3487,7 @@ export function type_compute_mro(vm: *VmState, cls: *PyType): bool
 end
 
 function _type_refresh_one(vm: *VmState, cls: *PyType)
-	local flags: u16 = cls.hdr.flags & (TP_FLAG_IS_EXC | TP_FLAG_BUILTIN_EXC)
+	local flags: u16 = cls.hdr.flags & (TP_FLAG_IS_EXC | TP_FLAG_BUILTIN_EXC | TP_FLAG_BUILTIN_TYPE)
 	local m = cls.mro
 	if (m as u64) == 0 then cls.hdr.flags = flags; return end
 	local items = tuple_items(m)
@@ -3440,6 +3497,9 @@ function _type_refresh_one(vm: *VmState, cls: *PyType)
 		if (t.hdr.flags & TP_FLAG_IS_EXC) ~= 0 then
 			flags = flags | TP_FLAG_IS_EXC
 			if cls.exc_kind == 0 and t.exc_kind ~= 0 then cls.exc_kind = t.exc_kind end
+		end
+		if cls.builtin_id == 0 and t.builtin_id ~= 0 and t ~= vm.type_type then
+			cls.builtin_id = t.builtin_id
 		end
 		if (t.dict as u64) ~= 0 and t.dict.count > 0 then
 			local _, h1 = dict_get_str(vm, t.dict, str_intern(vm, "__getattr__" as *const u8, 11))
@@ -3491,6 +3551,7 @@ export function type_new(vm: *VmState, name: *PyStr, bases: *PyTuple, ns: *PyDic
 	tp.name = name
 	tp.bases = bases
 	tp.dict = ns
+	tp.metaclass = vm.type_type
 	tp.inst_shape = shape_new_root(vm)
 	tp.dict_shape = shape_new_root(vm)
 	if not type_compute_mro(vm, tp) then

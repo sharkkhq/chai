@@ -1980,7 +1980,18 @@ function _parse_class(p: *Parser, dec_start: u32, dec_cnt: u32): u32
 		local mark = p.arena.scr_len
 		if p.cur.kind ~= lex.TOK_RPAREN then
 			while p.err == 0 do
-				_scr_push(p.arena, _parse_expr(p))
+				local aline = p.cur.line
+				if p.cur.kind == lex.TOK_IDENT and _peek_kind(p) == lex.TOK_ASSIGN then
+					local kname = p.cur.str_val
+					_advance(p) // ident
+					_advance(p) // '='
+					local kv = _parse_expr(p)
+					local kid = _ast_new(p.arena, AST_KWARG, aline)
+					if kid ~= 0 then p.arena.nodes[kid as u64].str_val = kname; p.arena.nodes[kid as u64].a = kv end
+					_scr_push(p.arena, kid)
+				else
+					_scr_push(p.arena, _parse_expr(p))
+				end
 				if p.cur.kind == lex.TOK_COMMA then
 					_advance(p)
 					if p.cur.kind == lex.TOK_RPAREN then break end

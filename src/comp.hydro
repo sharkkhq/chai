@@ -2580,9 +2580,9 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 		_comp_free(&sub)
 		if (body_co as u64) == 0 then c.err = 1; c.reg_top = saved; return end
 
-		// Build class: R[cb]=body_fn, R[cb+1]=name_str, R[cb+2]=bases_tuple
+		// Build class: R[cb]=body_fn, R[cb+1]=name_str, R[cb+2]=bases_tuple, R[cb+3]=kw_dict (or None)
 		local cls_r = _alloc_reg(c)
-		local cb = _alloc_regs(c, 3)
+		local cb = _alloc_regs(c, 4)
 		local code_r = _alloc_reg(c)
 		local none_r = _alloc_reg(c)
 		local ckidx = _add_const(c, core.val_from_internal(body_co as *core.GcHdr))
@@ -2591,18 +2591,49 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 		_emit(c, enc_abc(OP_MAKE_FUNC, cb, code_r, none_r), line)
 		local nkidx = _add_const(c, core.val_from_str(n.str_val))
 		_emit(c, enc_abx(OP_LOAD_K, cb + 1, nkidx), line)
-		if n.b > 0 then
-			local bbase = _alloc_regs(c, n.b)
-			local bi_i: u32 = 0
+		local pos_cnt: u32 = 0
+		local kw_cnt: u32 = 0
+		local bi_i: u32 = 0
+		while bi_i < n.b do
+			local an = &c.arena.nodes[c.arena.items[(n.a + bi_i) as u64] as u64]
+			if an.kind == par.AST_KWARG then kw_cnt += 1 else pos_cnt += 1 end
+			bi_i += 1
+		end
+		if pos_cnt > 0 then
+			local bbase = _alloc_regs(c, pos_cnt)
+			local pi: u32 = 0
+			bi_i = 0
 			while bi_i < n.b do
-				_compile_expr(c, c.arena.items[(n.a + bi_i) as u64], bbase + bi_i)
+				local aid = c.arena.items[(n.a + bi_i) as u64]
+				if c.arena.nodes[aid as u64].kind ~= par.AST_KWARG then
+					_compile_expr(c, aid, bbase + pi)
+					pi += 1
+				end
 				bi_i += 1
 			end
-			_emit(c, enc_abc(OP_BUILD_TUPLE, cb + 2, bbase, n.b), line)
+			_emit(c, enc_abc(OP_BUILD_TUPLE, cb + 2, bbase, pos_cnt), line)
 		else
 			_emit(c, enc_abc(OP_BUILD_TUPLE, cb + 2, 0, 0), line)
 		end
-		_emit(c, enc_abc(OP_BUILD_CLASS, cls_r, cb, 0), line)
+		if kw_cnt > 0 then
+			local kbase = _alloc_regs(c, kw_cnt * 2)
+			local ki: u32 = 0
+			bi_i = 0
+			while bi_i < n.b do
+				local an = &c.arena.nodes[c.arena.items[(n.a + bi_i) as u64] as u64]
+				if an.kind == par.AST_KWARG then
+					local kkidx = _add_const(c, core.val_from_str(an.str_val))
+					_emit(c, enc_abx(OP_LOAD_K, kbase + ki * 2, kkidx), an.line)
+					_compile_expr(c, an.a, kbase + ki * 2 + 1)
+					ki += 1
+				end
+				bi_i += 1
+			end
+			_emit(c, enc_abc(OP_BUILD_DICT, cb + 3, kbase, kw_cnt), line)
+		else
+			_emit(c, enc_abc(OP_LOAD_NONE, cb + 3, 0, 0), line)
+		end
+		_emit(c, enc_abc(OP_BUILD_CLASS, cls_r, cb, kw_cnt), line)
 		if dcnt > 0 then
 			local call_base = _alloc_regs(c, 2)
 			local di = dcnt

@@ -1600,6 +1600,76 @@ class MathTest(unittest.TestCase):
 MathTest().run_all()
 print("unittest_ok:", isinstance(sys.argv, list), "PATH" in os.environ, os.getenv("PATH") is not None)
 """),
+
+    ("m6_builtin_types_metaclasses_hooks", r"""
+# 1. Real PyType singletons for all builtins + bool subclasses int + type(int) is type
+print(type(1) is int, isinstance(1, type(1)), isinstance([], type([])), type(int) is type)
+print(issubclass(bool, int), isinstance(True, int), type(None) is type(None))
+print(dict.fromkeys(["a", "b"], 0), bytes.fromhex("63686169"))
+
+# 2. Subclassing builtin types (int, dict, list, str)
+class MyInt(int):
+    def double(self): return self * 2
+mi = MyInt(5)
+print(isinstance(mi, int), isinstance(mi, MyInt), mi + 1, mi == 5, mi < 10, mi.double())
+
+class MyDict(dict):
+    def total(self): return sum(self.values())
+md = MyDict(a=10, b=20)
+md["c"] = 30
+print(isinstance(md, dict), md["a"], len(md), md.total(), sorted(md.keys()))
+
+class MyList(list):
+    def push2(self, x): self.append(x); self.append(x)
+ml = MyList([1, 2])
+ml.push2(3)
+print(isinstance(ml, list), len(ml), list(ml))
+
+# 3. Custom metaclass + type.__new__ + object.__new__
+class Meta(type):
+    def __new__(mcls, name, bases, ns):
+        ns["tagged_by_meta"] = name.upper()
+        return super().__new__(mcls, name, bases, ns)
+    def meta_hello(cls):
+        return "meta:" + cls.__name__
+
+class Widget(metaclass=Meta):
+    pass
+class SubWidget(Widget):
+    pass
+print(Widget.tagged_by_meta, SubWidget.tagged_by_meta, type(Widget) is Meta, SubWidget.meta_hello())
+
+class CustomNew:
+    def __new__(cls, x):
+        obj = object.__new__(cls)
+        obj.val = x * 3
+        return obj
+print(CustomNew(7).val)
+
+# 4. PEP 487 __init_subclass__ + __set_name__ + __class_getitem__
+sub_log = []
+class Base:
+    def __init_subclass__(cls, **kw):
+        sub_log.append((cls.__name__, kw))
+class Child(Base, role="worker", level=2):
+    pass
+print("init_sub:", sub_log)
+
+class NamedField:
+    def __set_name__(self, owner, name):
+        self.owner_name = owner.__name__
+        self.attr_name = name
+class Model:
+    title = NamedField()
+    count = NamedField()
+print("set_name:", Model.__dict__["title"].owner_name, Model.__dict__["title"].attr_name, Model.__dict__["count"].attr_name)
+
+class Box:
+    @classmethod
+    def __class_getitem__(cls, item):
+        return (cls.__name__, item.__name__)
+print("getitem:", Box[int], list[int] is not None, dict[str, int] is not None)
+"""),
 ]
 
 

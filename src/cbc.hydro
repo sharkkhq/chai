@@ -366,8 +366,10 @@ export function cbc_verify_code(co: *core.PyCode, dep: u32): bool
 			if a >= nregs or b + c >= nregs then return false end
 		elseif op == comp.OP_CALL_KW then
 			if a >= nregs or b + c + 1 >= nregs then return false end
-		elseif op == comp.OP_CALL_EX or op == comp.OP_BUILD_SLICE or op == comp.OP_BUILD_CLASS then
+		elseif op == comp.OP_CALL_EX or op == comp.OP_BUILD_SLICE then
 			if a >= nregs or b + 2 >= nregs then return false end
+		elseif op == comp.OP_BUILD_CLASS then
+			if a >= nregs or b + 3 >= nregs then return false end
 		elseif op == comp.OP_BUILD_LIST or op == comp.OP_BUILD_TUPLE or op == comp.OP_BUILD_SET or op == comp.OP_STR_JOIN then
 			if a >= nregs or (c > 0 and b + c - 1 >= nregs) then return false end
 		elseif op == comp.OP_BUILD_DICT then
