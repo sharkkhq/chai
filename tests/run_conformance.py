@@ -542,6 +542,69 @@ print("%s=%d (%.2f) %04x %X %% %r" % ("val", 255, 3.14159, 26, 26, "hi"))
 print("%-6s|%6d" % ("ok", 9))
 print("%(who)s: %(score)d" % {"who": "Chai", "score": 100})
 """),
+
+    ("kwargs_call_ex_and_multiclause_comp", r"""
+# Full def signature: pos, defaults, *args, kwonly, kwdefaults, **kwargs
+def full(a, b=10, *args, c, d=20, **kwargs):
+    return (a, b, args, c, d, kwargs)
+
+print(full(1, c=3))
+print(full(1, 2, 3, 4, c=5, d=6, x=7, y=8))
+print(full(b=2, a=1, c=3, extra="ok"))
+
+# Bare '*' keyword-only separator
+def kwonly_fn(x, *, scale=2, offset=0):
+    return x * scale + offset
+print(kwonly_fn(5), kwonly_fn(5, offset=1, scale=3))
+
+# Call-site *args & **kwargs unpacking (CALL_EX)
+pos = [1, 2, 3, 4]
+kw = {"c": 9, "z": 99}
+print(full(*pos, **kw))
+print(kwonly_fn(*(10,), **{"scale": 4, "offset": -1}))
+
+# Error cases on bad kwargs
+for bad in [
+    lambda: full(1),
+    lambda: full(1, a=2, c=3),
+    lambda: kwonly_fn(1, nope=2),
+]:
+    try:
+        bad()
+        print("UNEXPECTED")
+    except TypeError:
+        print("type_err_ok")
+
+# Builtins with kwargs & re-entrant Python key=fn callbacks
+print("a", "b", "c", sep="-", end="!\n")
+words = ["pear", "fig", "apple", "kiwi", "banana"]
+print(sorted(words, key=len))
+print(sorted(words, key=len, reverse=True))
+nums = [-5, 2, -1, 4, -3]
+nums.sort(key=lambda v: v * v)
+print(nums)
+print(min(words, key=len), max(words, key=len), min([], default="empty"))
+print(dict(a=1, b=2), int("ff", base=16), list(enumerate(["x", "y"], start=10)))
+print("{who} v{ver:.1f}".format(who="Chai", ver=1.0))
+
+# Exception inside re-entrant key=fn caught by outer try/except
+def bad_key(x):
+    if x == 3:
+        raise ValueError("boom3")
+    return x
+try:
+    sorted([1, 2, 3, 4], key=bad_key)
+except ValueError as e:
+    print("caught_key_exc:", e)
+
+# Multi-clause list, set & dict comprehensions
+grid = [(x, y) for x in range(3) for y in range(3) if x != y if (x + y) % 2 == 1]
+print(grid)
+sgrid = {x * 10 + y for x in range(1, 3) for y in range(1, 4) if y != 2}
+print(sorted(sgrid))
+dgrid = {(x, y): x * y for x in range(1, 3) for y in range(1, 3)}
+print(dgrid)
+"""),
 ]
 
 

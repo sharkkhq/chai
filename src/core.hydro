@@ -135,9 +135,10 @@ export const ITER_SET:       u32 = 13
 export const ITER_BYTES:     u32 = 14
 
 // ---- Code Flags ----
-export const CODE_FLAG_MODULE:  u32 = 1
-export const CODE_FLAG_IMM_RO:  u32 = 2
-export const CODE_FLAG_VARARGS: u32 = 4
+export const CODE_FLAG_MODULE:      u32 = 1
+export const CODE_FLAG_IMM_RO:      u32 = 2
+export const CODE_FLAG_VARARGS:     u32 = 4
+export const CODE_FLAG_VARKEYWORDS: u32 = 8
 
 // ---- Exception Handler Kinds ----
 export const HANDLER_EXCEPT:  u32 = 1
@@ -322,14 +323,15 @@ export struct PyCode
 end
 
 export struct PyFunc
-	hdr:      GcHdr
-	code:     *PyCode
-	globals:  *PyDict
-	defaults: *PyTuple
-	freevars: **PyCell
-	name:     *PyStr
-	free_len: u32
-	pad0:     u32
+	hdr:        GcHdr
+	code:       *PyCode
+	globals:    *PyDict
+	defaults:   *PyTuple
+	kwdefaults: *PyDict
+	freevars:   **PyCell
+	name:       *PyStr
+	free_len:   u32
+	pad0:       u32
 end
 
 export struct PyNative
@@ -1237,6 +1239,7 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 		_gc_mark_obj(vm, fn.code as *GcHdr)
 		_gc_mark_obj(vm, fn.globals as *GcHdr)
 		_gc_mark_obj(vm, fn.defaults as *GcHdr)
+		_gc_mark_obj(vm, fn.kwdefaults as *GcHdr)
 		_gc_mark_obj(vm, fn.name as *GcHdr)
 		local i: u32 = 0
 		while i < fn.free_len do
