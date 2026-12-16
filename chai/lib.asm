@@ -78,7 +78,7 @@ align 4
 chai_init:
 	do
 		let vm_p @ abi.s0
-		let a0 @ abi.arg0, r0 @ abi.ret0
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, r0 @ abi.ret0
 		frame save abi.lr, abi.s0, align 16
 			vm_p := a0
 			invoke core.core_init
@@ -87,6 +87,10 @@ chai_init:
 			end
 			a0 := vm_p
 			invoke vm.vm_init_builtins
+			a0 := vm_p
+			addr @a1, vm.vm_custom_hash_cb
+			addr @a2, vm.vm_custom_eq_cb
+			invoke core.core_set_custom_hooks
 			r0 = 0
 		.done:
 		end

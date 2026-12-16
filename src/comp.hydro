@@ -111,6 +111,18 @@ export const OP_MATCH_CLASS:   u32 = 85  // iABC:  R[A] = isinstance(R[B], R[C])
 export const OP_HAS_ATTR:      u32 = 86  // iABC:  R[A] = hasattr(R[B], R[C])
 export const OP_MATCH_POS_ATTR: u32 = 87 // iABC:  R[A] = getattr(R[B], __match_args__[C]) or VAL_UNBOUND
 export const OP_DICT_COPY_EX:  u32 = 88  // iABC:  R[A] = copy of dict R[B] excluding keys in tuple R[C]
+export const OP_INPLACE_ADD:   u32 = 89  // iABC:  R[A] = R[B] += R[C] (dispatches __iadd__ -> __add__)
+export const OP_INPLACE_SUB:   u32 = 90
+export const OP_INPLACE_MUL:   u32 = 91
+export const OP_INPLACE_TDIV:  u32 = 92
+export const OP_INPLACE_FDIV:  u32 = 93
+export const OP_INPLACE_MOD:   u32 = 94
+export const OP_INPLACE_POW:   u32 = 95
+export const OP_INPLACE_LSH:   u32 = 96
+export const OP_INPLACE_RSH:   u32 = 97
+export const OP_INPLACE_AND:   u32 = 98
+export const OP_INPLACE_XOR:   u32 = 99
+export const OP_INPLACE_OR:    u32 = 100
 
 // ---- Scope Variable Kinds ----
 const VAR_LOCAL:    u32 = 1
@@ -196,6 +208,8 @@ struct Compiler
 	comp_names:  [32]*core.PyStr
 	comp_regs:   [32]u32
 	comp_len:    u32
+	in_cls_comp: u32
+	cls_cell_ix: u32
 end
 
 region text
@@ -227,6 +241,7 @@ function _comp_init(c: *Compiler, vm: *core.VmState, arena: *par.AstArena, paren
 	c.arena = arena
 	c.parent = parent
 	c.is_module = is_module
+	c.cls_cell_ix = 0xFFFF
 end
 
 function _comp_free(c: *Compiler)
@@ -1275,7 +1290,11 @@ function _compile_func_obj(c: *Compiler, name: *core.PyStr, node_id: u32, is_exp
 	if c.is_class ~= 0 then
 		local cls_sym = core.str_intern(c.vm, "__class__" as *const u8, 9)
 		if _sym_find(&sub, cls_sym) < 0 then
-			_resolve_free(&sub, cls_sym)
+			local cs_slot = _resolve_free(&sub, cls_sym)
+			if cs_slot >= 0 then sub.cls_cell_ix = cs_slot as u32 end
+		else
+			local ex = _sym_find(&sub, cls_sym)
+			sub.cls_cell_ix = sub.syms[ex as u64].slot
 		end
 	end
 
@@ -1344,6 +1363,13 @@ function _compile_comp_body(c: *Compiler, comp_node_id: u32, dst: u32, clause_st
 	// Evaluate clause iterable BEFORE binding this clause's target var (for outermost clause, in enclosing scope!)
 	_compile_expr(c, cl.b, iter_r)
 	_emit(c, enc_abc(OP_GET_ITER, iter_r, iter_r, 0), cl.line)
+	// Inside a class body, comprehension body does NOT see class-body locals (exact Python 3 scope rule)
+	local saved_is_cls = c.is_class
+	local saved_cls_comp = c.in_cls_comp
+	if saved_is_cls ~= 0 then
+		c.is_class = 0
+		c.in_cls_comp = 1
+	end
 	local saved_comp = c.comp_len
 	_comp_bind_target_vars(c, cl.a)
 	local loop_pc = c.code_len
@@ -1372,6 +1398,8 @@ function _compile_comp_body(c: *Compiler, comp_node_id: u32, dst: u32, clause_st
 	_emit(c, enc_sj(OP_JMP, back_rel), cl.line)
 	_patch_jmp(c, jexit, c.code_len)
 	c.comp_len = saved_comp
+	c.is_class = saved_is_cls
+	c.in_cls_comp = saved_cls_comp
 	c.reg_top = saved
 end
 
@@ -1413,6 +1441,10 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 	elseif k == par.AST_NAME then
 		_compile_load_name(c, n.str_val, dst, line)
 	elseif k == par.AST_NAMED_EXPR then
+		if c.in_cls_comp ~= 0 then
+			_comp_err(c, "assignment expression within a comprehension cannot be used in a class body" as *const u8, line)
+			return
+		end
 		_compile_expr(c, n.a, dst)
 		_compile_store_name(c, n.str_val, dst, line)
 	elseif k == par.AST_UNARY then
@@ -2027,12 +2059,13 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 	elseif k == par.AST_AUG_ASSIGN then
 		local tn = &c.arena.nodes[n.a as u64]
 		local saved = c.reg_top
+		local iop = (_binop_to_opcode(n.op) - OP_ADD) + OP_INPLACE_ADD
 		if tn.kind == par.AST_NAME then
 			local cur_r = _alloc_reg(c)
 			local rhs_r = _alloc_reg(c)
 			_compile_load_name(c, tn.str_val, cur_r, line)
 			_compile_expr(c, n.b, rhs_r)
-			_emit(c, enc_abc(_binop_to_opcode(n.op), cur_r, cur_r, rhs_r), line)
+			_emit(c, enc_abc(iop, cur_r, cur_r, rhs_r), line)
 			_compile_store_name(c, tn.str_val, cur_r, line)
 		elseif tn.kind == par.AST_SUBSCRIPT then
 			// Evaluate obj and idx ONCE!
@@ -2044,7 +2077,7 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			_compile_expr(c, tn.b, idx_r)
 			_emit(c, enc_abc(OP_GET_SUBSCR, cur_r, obj_r, idx_r), line)
 			_compile_expr(c, n.b, rhs_r)
-			_emit(c, enc_abc(_binop_to_opcode(n.op), cur_r, cur_r, rhs_r), line)
+			_emit(c, enc_abc(iop, cur_r, cur_r, rhs_r), line)
 			_emit(c, enc_abc(OP_SET_SUBSCR, obj_r, idx_r, cur_r), line)
 		elseif tn.kind == par.AST_ATTR then
 			// Evaluate obj ONCE for `obj.attr += rhs`
@@ -2057,7 +2090,7 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			_emit(c, enc_abx(OP_LOAD_K, attr_r, kidx), line)
 			_emit(c, enc_abc(OP_GET_ATTR, cur_r, obj_r, attr_r), line)
 			_compile_expr(c, n.b, rhs_r)
-			_emit(c, enc_abc(_binop_to_opcode(n.op), cur_r, cur_r, rhs_r), line)
+			_emit(c, enc_abc(iop, cur_r, cur_r, rhs_r), line)
 			_emit(c, enc_abc(OP_SET_ATTR, obj_r, cur_r, attr_r), line)
 		else
 			_comp_err(c, "unsupported augmented assignment target" as *const u8, line)
@@ -2496,6 +2529,7 @@ function _build_code_obj(c: *Compiler, name: *core.PyStr): *core.PyCode
 	imm.ncells = c.ncells as u16
 	imm.nfree = c.nfree as u16
 	imm.flags = c.flags
+	imm.cls_cell_idx = c.cls_cell_ix
 	if c.is_module ~= 0 then
 		imm.flags = imm.flags | core.CODE_FLAG_MODULE
 	end

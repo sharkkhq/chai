@@ -321,7 +321,7 @@ export struct PyCodeImm
 	ncells:       u16
 	nfree:        u16
 	flags:        u32
-	pad0:         u32
+	cls_cell_idx: u32  // 0xFFFF if no __class__ cell, else cell index in frame.cells
 end
 
 export struct PyCode
@@ -383,6 +383,7 @@ export struct PyExc
 	tb:        *PyStr
 	cls:       *PyType
 	args:      *PyTuple
+	dict:      *PyDict
 	cause:     u64
 	context:   u64
 end
@@ -511,9 +512,11 @@ export struct VmState
 	trans_cap:       u32
 	trans_len:       u32
 	type_epoch:      u32
-	pad_shape:       u32
+	eq_depth:        u32
 	type_object:     *PyType
 	type_type:       *PyType
+	custom_hash_fn:  u64
+	custom_eq_fn:    u64
 
 	// Output capture buffer (optional embedder buffer)
 	out_buf:         *u8
@@ -1356,6 +1359,7 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 		_gc_mark_obj(vm, ex.tb as *GcHdr)
 		_gc_mark_obj(vm, ex.cls as *GcHdr)
 		_gc_mark_obj(vm, ex.args as *GcHdr)
+		_gc_mark_obj(vm, ex.dict as *GcHdr)
 		_gc_mark_val(vm, ex.cause)
 		_gc_mark_val(vm, ex.context)
 	elseif k == GC_TYPE then
@@ -2269,7 +2273,15 @@ export function val_hash(vm: *VmState, v: u64): (i64, bool)
 			local res = acc as i64
 			if res == -1 then res = -2 end
 			return res, true
-		elseif h.kind == GC_FUNC or h.kind == GC_NATIVE or h.kind == GC_CODE or h.kind == GC_TYPE or h.kind == GC_INSTANCE or h.kind == GC_BOUND_METHOD or h.kind == GC_PROPERTY or h.kind == GC_CLASSMETHOD or h.kind == GC_STATICMETHOD or h.kind == GC_SUPER or h.kind == GC_EXC then
+		elseif h.kind == GC_INSTANCE then
+			if vm.custom_hash_fn ~= 0 then
+				local ch, cok = rt.call2_ret2(vm.custom_hash_fn, vm as u64, v)
+				return ch as i64, cok ~= 0
+			end
+			local ptr_h = ((v & PTR_MASK) >> 4) as i64
+			if ptr_h == -1 then ptr_h = -2 end
+			return ptr_h, true
+		elseif h.kind == GC_FUNC or h.kind == GC_NATIVE or h.kind == GC_CODE or h.kind == GC_TYPE or h.kind == GC_BOUND_METHOD or h.kind == GC_PROPERTY or h.kind == GC_CLASSMETHOD or h.kind == GC_STATICMETHOD or h.kind == GC_SUPER or h.kind == GC_EXC then
 			local ptr_h = ((v & PTR_MASK) >> 4) as i64
 			if ptr_h == -1 then ptr_h = -2 end
 			return ptr_h, true
@@ -2285,6 +2297,23 @@ export function val_eq(vm: *VmState, a: u64, b: u64): bool
 			return rt.f64_cmp_eq(a, b)
 		end
 		return true
+	end
+	if val_is_str(a) and val_is_str(b) then
+		return str_eq(val_as_str(a), val_as_str(b))
+	end
+	if vm.eq_depth >= 64 then
+		local saved_d = vm.eq_depth
+		vm.eq_depth = 0
+		vm_raise(vm, EXC_RECURSION, "maximum recursion depth exceeded in comparison" as *const u8, 0)
+		vm.eq_depth = saved_d
+		return false
+	end
+	// Custom instance __eq__ dispatch via VM hook
+	if vm.custom_eq_fn ~= 0 and (val_obj_kind(a) == GC_INSTANCE or val_obj_kind(b) == GC_INSTANCE) then
+		vm.eq_depth += 1
+		local r = rt.call3(vm.custom_eq_fn, vm as u64, a, b)
+		vm.eq_depth -= 1
+		return r ~= 0
 	end
 	// Numeric cross-type equality: int, bool, BigInt, float
 	if val_is_bigint(a) and val_is_bigint(b) then
@@ -2342,15 +2371,18 @@ export function val_eq(vm: *VmState, a: u64, b: u64): bool
 			local la = ha as *PyList
 			local lb = hb as *PyList
 			if la.len ~= lb.len then return false end
+			vm.eq_depth += 1
 			local i: u32 = 0
 			while i < la.len do
 				local va = la.items[i as u64]
 				local vb = lb.items[i as u64]
 				if va ~= vb and not val_eq(vm, va, vb) then
+					vm.eq_depth -= 1
 					return false
 				end
 				i += 1
 			end
+			vm.eq_depth -= 1
 			return true
 		elseif ha.kind == GC_TUPLE then
 			local ta = ha as *PyTuple
@@ -2358,32 +2390,38 @@ export function val_eq(vm: *VmState, a: u64, b: u64): bool
 			if ta.len ~= tb.len then return false end
 			local ia = tuple_items(ta)
 			local ib = tuple_items(tb)
+			vm.eq_depth += 1
 			local i: u32 = 0
 			while i < ta.len do
 				local va = ia[i as u64]
 				local vb = ib[i as u64]
 				if va ~= vb and not val_eq(vm, va, vb) then
+					vm.eq_depth -= 1
 					return false
 				end
 				i += 1
 			end
+			vm.eq_depth -= 1
 			return true
 		elseif ha.kind == GC_DICT then
 			local da = ha as *PyDict
 			local db = hb as *PyDict
 			if da.count ~= db.count then return false end
+			vm.eq_depth += 1
 			local i: u32 = 0
 			while i < da.ent_len do
 				local ent = &da.entries[i as u64]
 				if ent.key ~= VAL_UNBOUND then
 					local bv, found = dict_get(vm, db, ent.key)
-					if not found then return false end
+					if not found then vm.eq_depth -= 1; return false end
 					if ent.val ~= bv and not val_eq(vm, ent.val, bv) then
+						vm.eq_depth -= 1
 						return false
 					end
 				end
 				i += 1
 			end
+			vm.eq_depth -= 1
 			return true
 		elseif ha.kind == GC_RANGE then
 			local ra = ha as *PyRange
@@ -3154,7 +3192,7 @@ export function type_compute_mro(vm: *VmState, cls: *PyType): bool
 	return true
 end
 
-export function type_refresh_flags(vm: *VmState, cls: *PyType)
+function _type_refresh_one(vm: *VmState, cls: *PyType)
 	local flags: u16 = cls.hdr.flags & (TP_FLAG_IS_EXC | TP_FLAG_BUILTIN_EXC)
 	local m = cls.mro
 	if (m as u64) == 0 then cls.hdr.flags = flags; return end
@@ -3170,11 +3208,11 @@ export function type_refresh_flags(vm: *VmState, cls: *PyType)
 			local _, h1 = dict_get_str(vm, t.dict, str_intern(vm, "__getattr__" as *const u8, 11))
 			if h1 then flags = flags | TP_FLAG_HAS_GETATTR end
 			local _, h2 = dict_get_str(vm, t.dict, str_intern(vm, "__getattribute__" as *const u8, 16))
-			if h2 then flags = flags | TP_FLAG_HAS_GETATTRIB end
+			if h2 and t ~= vm.type_object then flags = flags | TP_FLAG_HAS_GETATTRIB end
 			local _, h3 = dict_get_str(vm, t.dict, str_intern(vm, "__setattr__" as *const u8, 11))
-			if h3 then flags = flags | TP_FLAG_HAS_SETATTR end
+			if h3 and t ~= vm.type_object then flags = flags | TP_FLAG_HAS_SETATTR end
 			local _, h4 = dict_get_str(vm, t.dict, str_intern(vm, "__delattr__" as *const u8, 11))
-			if h4 then flags = flags | TP_FLAG_HAS_DELATTR end
+			if h4 and t ~= vm.type_object then flags = flags | TP_FLAG_HAS_DELATTR end
 			local _, h5 = dict_get_str(vm, t.dict, str_intern(vm, "__set__" as *const u8, 7))
 			local _, h6 = dict_get_str(vm, t.dict, str_intern(vm, "__delete__" as *const u8, 10))
 			if h5 or h6 then flags = flags | TP_FLAG_DATA_DESC end
@@ -3184,6 +3222,21 @@ export function type_refresh_flags(vm: *VmState, cls: *PyType)
 		i += 1
 	end
 	cls.hdr.flags = flags
+end
+
+export function type_refresh_flags(vm: *VmState, cls: *PyType)
+	_type_refresh_one(vm, cls)
+	// Propagate flag changes to all live subclasses whose MRO includes `cls`!
+	local cur = vm.gc_objects
+	while (cur as u64) ~= 0 do
+		if cur.kind == GC_TYPE then
+			local sub = cur as *PyType
+			if sub ~= cls and type_issubclass(sub, cls) then
+				_type_refresh_one(vm, sub)
+			end
+		end
+		cur = cur.next
+	end
 	vm.type_epoch += 1
 end
 
@@ -3404,6 +3457,17 @@ export function vm_raise(vm: *VmState, kind: u32, msg_cstr: *const u8, line: u32
 	ex.type_name = tname
 	ex.msg = mstr
 	ex.tb = 0 as *PyStr
+	ex.cls = 0 as *PyType
+	ex.args = 0 as *PyTuple
+	ex.dict = 0 as *PyDict
+	ex.cause = VAL_NONE
+	ex.context = VAL_NONE
+	if (vm.builtins as u64) ~= 0 and (tname as u64) ~= 0 then
+		local bt, bf = dict_get_str(vm, vm.builtins, tname)
+		if bf and val_obj_kind(bt) == GC_TYPE then
+			ex.cls = val_as_gc(bt) as *PyType
+		end
+	end
 	vm.cur_exc = val_from_obj(h)
 	if kind == EXC_SYNTAX then
 		vm.status = STATUS_SYNTAX_ERR
@@ -3432,6 +3496,17 @@ export function vm_raise_str(vm: *VmState, kind: u32, mstr: *PyStr, line: u32): 
 	ex.type_name = tname
 	ex.msg = mstr
 	ex.tb = 0 as *PyStr
+	ex.cls = 0 as *PyType
+	ex.args = 0 as *PyTuple
+	ex.dict = 0 as *PyDict
+	ex.cause = VAL_NONE
+	ex.context = VAL_NONE
+	if (vm.builtins as u64) ~= 0 and (tname as u64) ~= 0 then
+		local bt, bf = dict_get_str(vm, vm.builtins, tname)
+		if bf and val_obj_kind(bt) == GC_TYPE then
+			ex.cls = val_as_gc(bt) as *PyType
+		end
+	end
 	vm.cur_exc = val_from_obj(h)
 	if kind == EXC_SYNTAX then
 		vm.status = STATUS_SYNTAX_ERR
@@ -3564,6 +3639,11 @@ end
 
 export function core_set_max_memory(vm: *VmState, max_bytes: u64)
 	vm.max_memory = max_bytes
+end
+
+export function core_set_custom_hooks(vm: *VmState, hash_fn: u64, eq_fn: u64)
+	vm.custom_hash_fn = hash_fn
+	vm.custom_eq_fn = eq_fn
 end
 
 export function core_set_hash_seed(vm: *VmState, k0: u64, k1: u64)

@@ -906,6 +906,153 @@ samples = [
 ]
 print([classify(s) for s in samples])
 """),
+
+    ("m2_audit_regressions", r"""
+# 1. Self-referential list repr & equality (no SIGSEGV!)
+a = []; a.append(a)
+b = []; b.append(b)
+print(repr(a))
+try:
+    _ = (a == b)
+except RecursionError:
+    print("self_eq_rec_ok")
+
+# 2. 3-arg type() rejects non-type bases (no SIGSEGV!)
+try:
+    type("X", (123,), {})
+except TypeError:
+    print("type_bad_base_ok")
+
+# 3. Custom __hash__ & __eq__ in dict/set + unhashable enforcement
+class Key:
+    def __init__(self, v): self.v = v
+    def __hash__(self): return self.v * 7 + 1
+    def __eq__(self, o): return isinstance(o, Key) and self.v == o.v
+d = {Key(1): "one", Key(2): "two"}
+s = {Key(1), Key(1), Key(2)}
+print(d[Key(1)], d[Key(2)], len(s), Key(2) in s)
+
+class Unhashable:
+    def __eq__(self, o): return True
+try:
+    _ = {Unhashable(): 1}
+except TypeError:
+    print("unhashable_ok")
+
+# 4. Parent class mutation propagates flags to existing subclasses
+class P: pass
+class Q(P): pass
+q = Q()
+P.__getattr__ = lambda self, nm: "from_P:" + nm
+print(q.hello)
+
+# 5. with + return when __exit__ raises must call __exit__ ONCE!
+wlog = []
+class BoomCM:
+    def __enter__(self): return self
+    def __exit__(self, *a):
+        wlog.append("exit")
+        raise RuntimeError("boom")
+def wf():
+    with BoomCM():
+        return 42
+try:
+    wf()
+except RuntimeError:
+    wlog.append("caught")
+print(wlog)
+
+# 6. @staticmethod __enter__ / __exit__ descriptor binding
+class StaticCM:
+    @staticmethod
+    def __enter__(): return "static_ok"
+    @staticmethod
+    def __exit__(*a): return False
+with StaticCM() as sv:
+    print(sv)
+
+# 7. 0-arg super() immune to other captured class variables
+class Other:
+    def f(self): return "WRONG"
+class Base:
+    def f(self): return "Base_OK"
+def make_sub(T):
+    class Sub(Base):
+        def f(self):
+            def inner(): return T
+            return super().f()
+    return Sub
+print(make_sub(Other)().f())
+
+# 8. Custom exception __init__ + attrs + type(builtin_exc) + __suppress_context__
+class MyExc(Exception):
+    def __init__(self, a, b):
+        self.a = a
+        self.b = b
+try:
+    raise MyExc(10, 20) from ValueError("cause")
+except MyExc as e:
+    print(e.a, e.b, e.__suppress_context__, type(e).__name__)
+try:
+    1 / 0
+except ZeroDivisionError as e:
+    print(type(e).__name__, e.__suppress_context__)
+
+# 9. object.__getattribute__ / __setattr__ delegation
+class Deleg:
+    def __getattribute__(self, nm):
+        return object.__getattribute__(self, nm)
+    def __setattr__(self, nm, v):
+        object.__setattr__(self, nm, v * 3)
+dg = Deleg()
+dg.x = 7
+print(dg.x)
+
+# 10. Rich comparison non-bool return + __ne__ + __iadd__ + slice attrs
+class RichA:
+    def __lt__(self, o): return NotImplemented
+    def __ne__(self, o): return "custom_ne"
+class RichB:
+    def __gt__(self, o): return "B_gt"
+print(RichA() < RichB(), RichA() != RichB())
+
+class Acc:
+    def __init__(self, v): self.v = v
+    def __iadd__(self, o): self.v += o; return self
+ac = Acc(10)
+ac += 5
+print(ac.v)
+
+class SliceBox:
+    def __getitem__(self, k): return (k.start, k.stop, k.step)
+print(SliceBox()[1:5:2])
+
+# 11. match/case range + TypeError on invalid class / missing __match_args__
+match range(2):
+    case [r0, r1]:
+        print("range_match", r0, r1)
+class NoMA:
+    def __init__(self, x): self.x = x
+try:
+    match NoMA(1):
+        case NoMA(v): pass
+except TypeError:
+    print("no_match_args_ok")
+X = 123
+try:
+    match 1:
+        case X(): pass
+except TypeError:
+    print("bad_match_cls_ok")
+
+# 12. Class-body comprehension scope isolation
+try:
+    class ScopedCls:
+        x = 5
+        y = [x for _ in range(2)]
+except NameError:
+    print("cls_comp_isolated_ok")
+"""),
 ]
 
 
