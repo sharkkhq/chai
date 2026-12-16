@@ -8888,24 +8888,30 @@ function _import_single(vm: *core.VmState, mod_name: *core.PyStr, line: u32): u6
 	// 1. Check sys.modules cache
 	local cached, found = core.dict_get_str(vm, vm.modules, mod_name)
 	if found then return cached end
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, mod_name as *core.GcHdr)
 	// 2. Try native / frozen stdlib hook
 	if vm.stdlib_load_fn ~= 0 then
 		local sv = rt.call2(vm.stdlib_load_fn, vm as u64, mod_name as u64)
-		if sv == core.VAL_EXC then return core.VAL_EXC end
+		if sv == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		if sv ~= core.VAL_UNBOUND then
+			core.gc_root_push(vm, sv)
 			core.dict_set_str(vm, vm.modules, mod_name, sv)
+			core.gc_root_restore(vm, rm)
 			return sv
 		end
 	end
 	// 3. Try filesystem search along sys.path
 	local fv = _try_load_file_module(vm, mod_name, line)
-	if fv ~= core.VAL_UNBOUND then return fv end
+	if fv ~= core.VAL_UNBOUND then core.gc_root_restore(vm, rm); return fv end
 	// 3b. Try native CPython abi3 / .so extension hook (when running under chai_dyn)
 	if vm.cpy_load_fn ~= 0 then
 		local cv = rt.call3(vm.cpy_load_fn, vm as u64, 0, mod_name as u64)
-		if cv == core.VAL_EXC then return core.VAL_EXC end
+		if cv == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		if cv ~= core.VAL_UNBOUND then
+			core.gc_root_push(vm, cv)
 			core.dict_set_str(vm, vm.modules, mod_name, cv)
+			core.gc_root_restore(vm, rm)
 			return cv
 		end
 	end
@@ -8916,6 +8922,7 @@ function _import_single(vm: *core.VmState, mod_name: *core.PyStr, line: u32): u6
 	_sb_append(&sb, mod_name.data as *const u8, mod_name.byte_len as u64)
 	_sb_push(&sb, 39)
 	local ms = _sb_finish(&sb)
+	core.gc_root_restore(vm, rm)
 	return core.vm_raise_str(vm, core.EXC_MODULE_NOT_FOUND, ms, line)
 end
 
@@ -9005,16 +9012,22 @@ function _do_import_from(vm: *core.VmState, mod_val: u64, attr: *core.PyStr, lin
 		_sb_append(&sb, attr.data as *const u8, attr.byte_len as u64)
 		local sub_name = _sb_finish(&sb)
 		if (sub_name as u64) ~= 0 then
+			local rm = core.gc_root_mark(vm)
+			core.gc_root_push(vm, mod_val)
+			core.gc_root_push_obj(vm, attr as *core.GcHdr)
+			core.gc_root_push_obj(vm, sub_name as *core.GcHdr)
 			local sm = _import_single(vm, sub_name, line)
 			if sm ~= core.VAL_EXC then
+				core.gc_root_push(vm, sm)
 				core.dict_set_str(vm, md.dict, attr, sm)
+				core.gc_root_restore(vm, rm)
 				return sm
 			end
 			// ONLY swallow ModuleNotFoundError for THIS exact sub_name; propagate transitive ModuleNotFoundError!
-			if vm.status == core.STATUS_FUEL or vm.status == core.STATUS_OOM then return core.VAL_EXC end
-			if core.val_obj_kind(vm.cur_exc) ~= core.GC_EXC then return core.VAL_EXC end
+			if vm.status == core.STATUS_FUEL or vm.status == core.STATUS_OOM then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			if core.val_obj_kind(vm.cur_exc) ~= core.GC_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			local ex = core.val_as_gc(vm.cur_exc) as *core.PyExc
-			if ex.kind ~= core.EXC_MODULE_NOT_FOUND then return core.VAL_EXC end
+			if ex.kind ~= core.EXC_MODULE_NOT_FOUND then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			// Verify ex.msg matches "No module named '<sub_name>'"
 			local exp_sb: StrBuf
 			_sb_init(&exp_sb, vm)
@@ -9022,6 +9035,7 @@ function _do_import_from(vm: *core.VmState, mod_val: u64, attr: *core.PyStr, lin
 			_sb_append(&exp_sb, sub_name.data as *const u8, sub_name.byte_len as u64)
 			_sb_push(&exp_sb, 39)
 			local exp_ms = _sb_finish(&exp_sb)
+			core.gc_root_restore(vm, rm)
 			if (ex.msg as u64) == 0 or (exp_ms as u64) == 0 or not core.str_eq(ex.msg, exp_ms) then
 				return core.VAL_EXC
 			end
