@@ -394,6 +394,9 @@ export struct PyNative
 	flags:     u32
 end
 
+export const NAT_ID_LEN: u32 = 2
+export const NAT_ID_ORD: u32 = 17
+
 export struct PyType
 	hdr:        GcHdr
 	name:       *PyStr
@@ -2421,8 +2424,10 @@ export function str_concat(vm: *VmState, a: *PyStr, b: *PyStr): *PyStr
 	end
 	s.len = a.len + b.len
 	s.byte_len = total
-	mem.copy(s.data, a.data as *const u8, a.byte_len as usize)
-	mem.copy(((s.data as u64) + (a.byte_len as u64)) as *u8, b.data as *const u8, b.byte_len as usize)
+	if a.byte_len == 1 then s.data[0] = a.data[0]
+	else mem.copy(s.data, a.data as *const u8, a.byte_len as usize) end
+	if b.byte_len == 1 then s.data[a.byte_len as u64] = b.data[0]
+	else mem.copy(((s.data as u64) + (a.byte_len as u64)) as *u8, b.data as *const u8, b.byte_len as usize) end
 	s.data[total as u64] = 0
 	gc_root_restore(vm, rm)
 	return s
@@ -3293,7 +3298,7 @@ export function set_add_hashed(vm: *VmState, st: *PySet, key: u64, h: i64): bool
 	gc_root_push_obj(vm, st as *GcHdr)
 	gc_root_push(vm, key)
 	if st.idx_cap == 0 then
-		if not _set_resize(vm, st, 8) then gc_root_restore(vm, rm); return false end
+		if not _set_resize(vm, st, 24) then gc_root_restore(vm, rm); return false end
 	end
 	local mask = st.idx_cap - 1
 	local slot = (h as u32) & mask

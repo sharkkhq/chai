@@ -17,6 +17,7 @@ import "std/fmt_float.asm" as fmtf
 // ---- Builtin Function Native IDs ----
 const NAT_PRINT:      u32 = 1
 const NAT_LEN:        u32 = 2
+const assert(NAT_LEN == core.NAT_ID_LEN)
 const NAT_RANGE:      u32 = 3
 const NAT_INT:        u32 = 4
 const NAT_FLOAT:      u32 = 5
@@ -32,6 +33,7 @@ const NAT_SUM:        u32 = 14
 const NAT_TYPE:       u32 = 15
 const NAT_ISINSTANCE: u32 = 16
 const NAT_ORD:        u32 = 17
+const assert(NAT_ORD == core.NAT_ID_ORD)
 const NAT_CHR:        u32 = 18
 const NAT_REPR:       u32 = 19
 const NAT_HEX:        u32 = 20
@@ -3736,12 +3738,43 @@ function _parse_py_int_str(vm: *core.VmState, s: *core.PyStr, base: i64): (u64, 
 end
 
 function _sort_cmp_lt(vm: *core.VmState, a: u64, b: u64, cmp_op: u32, line: u32): (bool, bool)
-	// Fast path for i48 integers (dominates numeric sorts like arr.sort())
+	// Fast path 1: i48 integers (dominates numeric sorts like arr.sort())
 	if core.val_is_int(a) and core.val_is_int(b) then
 		local ia = core.val_as_i64(a)
 		local ib = core.val_as_i64(b)
 		if cmp_op == comp.OP_CMP_LT then return ia < ib, true end
 		return ia > ib, true
+	end
+	// Fast path 2: strings
+	if core.val_is_str(a) and core.val_is_str(b) then
+		local c = core.str_cmp(core.val_as_str(a), core.val_as_str(b))
+		if cmp_op == comp.OP_CMP_LT then return c < 0, true end
+		return c > 0, true
+	end
+	// Fast path 3: 2-tuples of (i48, str/i48) (dominates key=lambda kv: (kv[1], kv[0])!)
+	if core.val_obj_kind(a) == core.GC_TUPLE and core.val_obj_kind(b) == core.GC_TUPLE then
+		local ta = core.val_as_gc(a) as *core.PyTuple
+		local tb = core.val_as_gc(b) as *core.PyTuple
+		if ta.len == 2 and tb.len == 2 then
+			local ia = core.tuple_items(ta)
+			local ib = core.tuple_items(tb)
+			if core.val_is_int(ia[0]) and core.val_is_int(ib[0]) then
+				local a0 = core.val_as_i64(ia[0]); local b0 = core.val_as_i64(ib[0])
+				if a0 ~= b0 then
+					if cmp_op == comp.OP_CMP_LT then return a0 < b0, true end
+					return a0 > b0, true
+				end
+				if core.val_is_str(ia[1]) and core.val_is_str(ib[1]) then
+					local c = core.str_cmp(core.val_as_str(ia[1]), core.val_as_str(ib[1]))
+					if cmp_op == comp.OP_CMP_LT then return c < 0, true end
+					return c > 0, true
+				elseif core.val_is_int(ia[1]) and core.val_is_int(ib[1]) then
+					local a1 = core.val_as_i64(ia[1]); local b1 = core.val_as_i64(ib[1])
+					if cmp_op == comp.OP_CMP_LT then return a1 < b1, true end
+					return a1 > b1, true
+				end
+			end
+		end
 	end
 	local r, ok = _val_cmp_ord(vm, a, b, cmp_op, line)
 	return r, ok
@@ -7774,17 +7807,43 @@ function _call_native_kw(vm: *core.VmState, nat: *core.PyNative, cs: *CallSpec):
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "sorted() takes 1 positional argument" as *const u8, line) end
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, key_fn)
-		local lst = core.list_new(vm, 4)
+		local src_k = core.val_obj_kind(args[0])
+		local est_cap: u32 = 8
+		if src_k == core.GC_LIST then est_cap = (core.val_as_gc(args[0]) as *core.PyList).len
+		elseif src_k == core.GC_TUPLE then est_cap = (core.val_as_gc(args[0]) as *core.PyTuple).len
+		elseif src_k == core.GC_SET or src_k == core.GC_FROZENSET then est_cap = (core.val_as_gc(args[0]) as *core.PySet).count
+		elseif src_k == core.GC_ITER then
+			local sit = core.val_as_gc(args[0]) as *core.PyIter
+			if sit.hdr.aux == core.ITER_DICT_ITMS or sit.hdr.aux == core.ITER_DICT_KEYS or sit.hdr.aux == core.ITER_DICT_VALS then
+				est_cap = (core.val_as_gc(sit.target) as *core.PyDict).count
+			end
+		end
+		local lst = core.list_new(vm, est_cap)
 		if (lst as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		core.gc_root_push_obj(vm, lst as *core.GcHdr)
-		local it = _make_iter(vm, args[0], line)
-		if it == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-		core.gc_root_push(vm, it)
-		while true do
-			local item = _iter_next(vm, it, line)
-			if item == core.VAL_STOP_ITER then break end
-			if item == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-			if not core.list_push(vm, lst, item) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		if src_k == core.GC_ITER and (core.val_as_gc(args[0]) as *core.PyIter).hdr.aux == core.ITER_DICT_ITMS then
+			local sit = core.val_as_gc(args[0]) as *core.PyIter
+			local d = core.val_as_gc(sit.target) as *core.PyDict
+			core.gc_root_push(vm, sit.target)
+			while (sit.index as u32) < d.ent_len do
+				local ent = &d.entries[sit.index as u64]
+				sit.index += 1
+				if ent.key ~= core.VAL_UNBOUND then
+					local tup = core.tuple_new_2(vm, ent.key, ent.val)
+					if (tup as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+					if not core.list_push(vm, lst, core.val_from_obj(tup as *core.GcHdr)) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				end
+			end
+		else
+			local it = _make_iter(vm, args[0], line)
+			if it == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			core.gc_root_push(vm, it)
+			while true do
+				local item = _iter_next(vm, it, line)
+				if item == core.VAL_STOP_ITER then break end
+				if item == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				if not core.list_push(vm, lst, item) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			end
 		end
 		if not _sort_list_keyed(vm, lst, key_fn, rev, line) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		core.gc_root_restore(vm, rm)

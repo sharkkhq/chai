@@ -4617,11 +4617,11 @@ end
 // @hydro-provenance v1
 // @hydro-tool ver=0.1.0 commit=dev blake3=4dd942635e4e79f5797a130480826b4f2fdbdae831c602f5aded451151f6e0ce target=portable
 // @hydro-input kind=hydro path=cbc.hydro ver=1.0.0 blake3=659cb3993061275039164c9f8854c2bcfa8b3c5230959bd1022bb0a782d59128
-// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=ecaf7e957f5a1f6712ac6ee05fbb8ecfa52977fa9be37ef5864fc40ed36ada26
-// @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=c91ab07221a1fc990ada5f5b9e13f9d4a8c9d4b2ff2b221949116a7aa4ad201a
-// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=48998027fb8ebfe1776a015f253f04ec3a6e488fce477a87a13e30f073592254
-// @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=1e25090e7cf75711a69db8d13b242130038848313ecabd418ac1772d150761fc
-// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=6b6385c4e16af26628b23ef7c79fd7f964a7fe72a62395fb170342a1887e5466
+// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=219403e6cc3a7892d6ae1285629944528bda4d86d7b573f631b04b2cbeab15a8
+// @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=b586f30fe546bc0189bfb3a22123e8b553c78dfcd700810652dc26e7b9e8d276
+// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=347a12f4df6264a9b0f7884f94321b3828061a87c7bc3aad28389f7000f5a2e5
+// @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=37d88a8d5ff43c9924a2422c87521590488a31b700970fb6a0a1eb33d0403095
+// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=61081655f5dc22bf7a6ba396a3ae0422b1e359ac5519b140a9cee18aeccf032b
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43
 // @hydro-input kind=asm path=std/math_f64.asm ver=1.0.0 blake3=7ba7e1bf3485eec78f467e8b45172b84264f8a0948fe7a03bac9b788eac79ace
