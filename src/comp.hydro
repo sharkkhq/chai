@@ -1,0 +1,1728 @@
+// src/comp.hydro — Scope Analyzer, 32-Bit Register VM Compiler & Disassembler
+// Emits 32-bit fixed-width Register VM bytecode (iABC / iABx / iAsBx / isJ) into
+// immutable PyCodeImm + per-VM PyCode, with zero-cost ExcHandler tables,
+// PEP 709 inlined list comprehensions, indexed cell/freevar closures, and OP_EXT reserved.
+
+module_version 1, 0, 0
+
+import "chai/core.asm" as core
+import "chai/parser.asm" as par
+import "std/mem.asm" as mem
+
+// ============================================================================
+// 1. 32-Bit Register VM Opcodes
+// ============================================================================
+
+export const OP_NOP:          u32 = 0
+export const OP_EXT:          u32 = 1   // Reserved operand-widening prefix
+export const OP_MOVE:         u32 = 2   // iABC:  R[A] = R[B]
+export const OP_LOAD_K:       u32 = 3   // iABx:  R[A] = consts[Bx]
+export const OP_LOAD_NONE:    u32 = 4   // iABC:  R[A] = None
+export const OP_LOAD_BOOL:    u32 = 5   // iABC:  R[A] = bool(B)
+export const OP_LOAD_INT:     u32 = 6   // iAsBx: R[A] = i48(sBx)
+export const OP_LOAD_UNBOUND: u32 = 7   // iABC:  R[A] = VAL_UNBOUND
+export const OP_CHECK_LOCAL:  u32 = 8   // iABx:  if R[A]==UNBOUND raise UnboundLocalError(varnames[Bx])
+export const OP_LOAD_GLOBAL:  u32 = 9   // iABx:  R[A] = globals/builtins[names[Bx]]
+export const OP_STORE_GLOBAL: u32 = 10  // iABx:  globals[names[Bx]] = R[A]
+export const OP_DEL_GLOBAL:   u32 = 11  // iABx:  del globals[names[Bx]]
+export const OP_LOAD_DEREF:   u32 = 12  // iABC:  R[A] = cells[B].val
+export const OP_STORE_DEREF:  u32 = 13  // iABC:  cells[B].val = R[A]
+export const OP_DEL_DEREF:    u32 = 14  // iABC:  cells[B].val = VAL_UNBOUND
+
+export const OP_ADD:          u32 = 15  // iABC:  R[A] = R[B] + R[C]
+export const OP_SUB:          u32 = 16
+export const OP_MUL:          u32 = 17
+export const OP_TRUEDIV:      u32 = 18
+export const OP_FLOORDIV:     u32 = 19
+export const OP_MOD:          u32 = 20
+export const OP_POW:          u32 = 21
+export const OP_LSHIFT:       u32 = 22
+export const OP_RSHIFT:       u32 = 23
+export const OP_BITAND:       u32 = 24
+export const OP_BITXOR:       u32 = 25
+export const OP_BITOR:        u32 = 26
+
+export const OP_UNARY_POS:    u32 = 27  // iABC:  R[A] = +R[B]
+export const OP_UNARY_NEG:    u32 = 28
+export const OP_UNARY_INV:    u32 = 29
+export const OP_UNARY_NOT:    u32 = 30
+
+export const OP_CMP_LT:       u32 = 31  // iABC:  R[A] = R[B] < R[C]
+export const OP_CMP_LE:       u32 = 32
+export const OP_CMP_GT:       u32 = 33
+export const OP_CMP_GE:       u32 = 34
+export const OP_CMP_EQ:       u32 = 35
+export const OP_CMP_NE:       u32 = 36
+export const OP_CMP_IN:       u32 = 37
+export const OP_CMP_NOT_IN:   u32 = 38
+export const OP_CMP_IS:       u32 = 39
+export const OP_CMP_IS_NOT:   u32 = 40
+
+export const OP_JMP:          u32 = 41  // isJ:   pc += sJ
+export const OP_JMP_FALSE:    u32 = 42  // iAsBx: if not truthy(R[A]) pc += sBx
+export const OP_JMP_TRUE:     u32 = 43  // iAsBx: if truthy(R[A]) pc += sBx
+
+export const OP_GET_ITER:     u32 = 44  // iABC:  R[A] = iter(R[B])
+export const OP_FOR_ITER:     u32 = 45  // iAsBx: v = next(R[A]); if STOP_ITER pc += sBx else R[A+1] = v
+
+export const OP_BUILD_LIST:   u32 = 46  // iABC:  R[A] = list(R[B..B+C-1])
+export const OP_BUILD_TUPLE:  u32 = 47  // iABC:  R[A] = tuple(R[B..B+C-1])
+export const OP_BUILD_DICT:   u32 = 48  // iABC:  R[A] = dict(C pairs at R[B..B+2C-1])
+export const OP_LIST_APPEND:  u32 = 49  // iABC:  R[A].append(R[B])
+export const OP_BUILD_SLICE:  u32 = 50  // iABC:  R[A] = slice(R[B], R[B+1], R[B+2])
+
+export const OP_GET_SUBSCR:   u32 = 51  // iABC:  R[A] = R[B][R[C]]
+export const OP_SET_SUBSCR:   u32 = 52  // iABC:  R[A][R[B]] = R[C]
+export const OP_DEL_SUBSCR:   u32 = 53  // iABC:  del R[A][R[B]]
+export const OP_GET_ATTR:     u32 = 54  // iABC:  R[A] = getattr(R[B], names[C])
+export const OP_SET_ATTR:     u32 = 55  // iABC:  setattr(R[A], names[C], R[B])
+export const OP_UNPACK_SEQ:   u32 = 56  // iABC:  R[A..A+C-1] = unpack(R[B], C)
+
+export const OP_MAKE_FUNC:    u32 = 57  // iABC:  R[A] = func(consts[B], defaults=R[C])
+export const OP_CALL:         u32 = 58  // iABC:  R[A] = call(R[B], argc=C, args=R[B+1..B+C])
+export const OP_RETURN:       u32 = 59  // iABC:  return R[A]
+export const OP_RAISE:        u32 = 60  // iABC:  raise R[A] (B=1 -> bare re-raise)
+export const OP_ASSERT:       u32 = 61  // iABC:  if not truthy(R[A]) raise AssertionError(R[B] if C=1)
+export const OP_EXC_MATCH:    u32 = 62  // iABC:  R[A] = exc_matches(R[B], R[C])
+export const OP_POP_EXCEPT:   u32 = 63  // iABC:  pop active exception on frame
+
+// ---- Instruction Encoding Helpers ----
+export function enc_abc(op: u32, a: u32, b: u32, c: u32): u32
+	return (op & 0xFF) | ((a & 0xFF) << 8) | ((b & 0xFF) << 16) | ((c & 0xFF) << 24)
+end
+
+export function enc_abx(op: u32, a: u32, bx: u32): u32
+	return (op & 0xFF) | ((a & 0xFF) << 8) | ((bx & 0xFFFF) << 16)
+end
+
+export function enc_asbx(op: u32, a: u32, sbx: i32): u32
+	return (op & 0xFF) | ((a & 0xFF) << 8) | (((sbx as u32) & 0xFFFF) << 16)
+end
+
+export function enc_sj(op: u32, sj: i32): u32
+	return (op & 0xFF) | (((sj as u32) & 0xFFFFFF) << 8)
+end
+
+// ---- Scope Variable Kinds ----
+const VAR_LOCAL:    u32 = 1
+const VAR_CELL:     u32 = 2
+const VAR_FREE:     u32 = 3
+const VAR_GLOBAL:   u32 = 4
+const VAR_NONLOCAL: u32 = 5
+
+struct SymInfo
+	name:     *core.PyStr
+	kind:     u32
+	slot:     u32  // reg index for LOCAL, cell_idx for CELL/FREE
+	param_ix: u32  // 0xFFFF if not a param, else parameter register index
+	par_cell: u32  // for FREE: parent frame cell index
+end
+
+struct LoopCtx
+	continue_pc: u32
+	break_start: u32
+	break_count: u32
+end
+
+struct Compiler
+	vm:          *core.VmState
+	arena:       *par.AstArena
+	parent:      *Compiler
+	is_module:   u32
+	arg_count:   u32
+	flags:       u32
+	err:         u32
+
+	// Bytecode & line info
+	code:        *u32
+	lines:       *u32
+	code_len:    u32
+	code_cap:    u32
+
+	// Exception handlers
+	handlers:    *core.ExcHandler
+	hdl_len:     u32
+	hdl_cap:     u32
+
+	// Constants & names
+	consts:      *u64
+	const_len:   u32
+	const_cap:   u32
+	names:       **core.PyStr
+	name_len:    u32
+	name_cap:    u32
+
+	// Scope symbol table
+	syms:        *SymInfo
+	sym_len:     u32
+	sym_cap:     u32
+	nlocals:     u32
+	ncells:      u32
+	nfree:       u32
+
+	// Register allocation
+	reg_top:     u32
+	max_regs:    u32
+
+	// Loop context & break patch list
+	loops:       *LoopCtx
+	loop_len:    u32
+	loop_cap:    u32
+	breaks:      *u32
+	brk_len:     u32
+	brk_cap:     u32
+end
+
+region text
+
+// ============================================================================
+// 2. Compiler Buffer Management
+// ============================================================================
+
+function _comp_init(c: *Compiler, vm: *core.VmState, arena: *par.AstArena, parent: *Compiler, is_module: u32)
+	mem.zero(c as *u8, sizeof(Compiler) as usize)
+	c.vm = vm
+	c.arena = arena
+	c.parent = parent
+	c.is_module = is_module
+end
+
+function _comp_free(c: *Compiler)
+	if (c.code as u64) ~= 0 then core.raw_free(c.vm, c.code as *u8) end
+	if (c.lines as u64) ~= 0 then core.raw_free(c.vm, c.lines as *u8) end
+	if (c.handlers as u64) ~= 0 then core.raw_free(c.vm, c.handlers as *u8) end
+	if (c.consts as u64) ~= 0 then core.raw_free(c.vm, c.consts as *u8) end
+	if (c.names as u64) ~= 0 then core.raw_free(c.vm, c.names as *u8) end
+	if (c.syms as u64) ~= 0 then core.raw_free(c.vm, c.syms as *u8) end
+	if (c.loops as u64) ~= 0 then core.raw_free(c.vm, c.loops as *u8) end
+	if (c.breaks as u64) ~= 0 then core.raw_free(c.vm, c.breaks as *u8) end
+end
+
+function _comp_err(c: *Compiler, msg: *const u8, line: u32)
+	if c.err == 0 then
+		core.vm_raise(c.vm, core.EXC_SYNTAX, msg, line)
+		c.err = 1
+	end
+end
+
+function _emit(c: *Compiler, ins: u32, line: u32): u32
+	if c.err ~= 0 then return 0 end
+	if c.code_len >= c.code_cap then
+		local ncap = c.code_cap * 2
+		if ncap < 64 then ncap = 64 end
+		local nc = core.raw_alloc(c.vm, (ncap as u64) * 4) as *u32
+		local nl = core.raw_alloc(c.vm, (ncap as u64) * 4) as *u32
+		if (nc as u64) == 0 or (nl as u64) == 0 then
+			if (nc as u64) ~= 0 then core.raw_free(c.vm, nc as *u8) end
+			if (nl as u64) ~= 0 then core.raw_free(c.vm, nl as *u8) end
+			c.err = 1
+			return 0
+		end
+		if c.code_len > 0 then
+			mem.copy(nc as *u8, c.code as *const u8, ((c.code_len as u64) * 4) as usize)
+			mem.copy(nl as *u8, c.lines as *const u8, ((c.code_len as u64) * 4) as usize)
+			core.raw_free(c.vm, c.code as *u8)
+			core.raw_free(c.vm, c.lines as *u8)
+		end
+		c.code = nc
+		c.lines = nl
+		c.code_cap = ncap
+	end
+	local pc = c.code_len
+	c.code[pc as u64] = ins
+	c.lines[pc as u64] = line
+	c.code_len += 1
+	return pc
+end
+
+function _patch_jmp(c: *Compiler, pc: u32, target: u32)
+	if c.err ~= 0 then return end
+	local rel = (target as i32) - ((pc + 1) as i32)
+	local ins = c.code[pc as u64]
+	local op = ins & 0xFF
+	if op == OP_JMP then
+		c.code[pc as u64] = enc_sj(op, rel)
+	else
+		local a = (ins >> 8) & 0xFF
+		if rel < -32768 or rel > 32767 then
+			_comp_err(c, "jump offset out of 16-bit range" as *const u8, c.lines[pc as u64])
+			return
+		end
+		c.code[pc as u64] = enc_asbx(op, a, rel)
+	end
+end
+
+function _add_handler(c: *Compiler, start_pc: u32, end_pc: u32, target_pc: u32, exc_reg: u32, kind: u32)
+	if c.err ~= 0 then return end
+	if c.hdl_len >= c.hdl_cap then
+		local ncap = c.hdl_cap * 2
+		if ncap < 8 then ncap = 8 end
+		local nh = core.raw_alloc(c.vm, (ncap as u64) * (sizeof(core.ExcHandler) as u64)) as *core.ExcHandler
+		if (nh as u64) == 0 then c.err = 1; return end
+		if c.hdl_len > 0 then
+			mem.copy(nh as *u8, c.handlers as *const u8, ((c.hdl_len as u64) * (sizeof(core.ExcHandler) as u64)) as usize)
+			core.raw_free(c.vm, c.handlers as *u8)
+		end
+		c.handlers = nh
+		c.hdl_cap = ncap
+	end
+	local h = &c.handlers[c.hdl_len as u64]
+	h.start_pc = start_pc
+	h.end_pc = end_pc
+	h.target_pc = target_pc
+	h.flags_reg = (exc_reg & 0xFFFF) | ((kind & 0xFFFF) << 16)
+	c.hdl_len += 1
+end
+
+function _add_const(c: *Compiler, v: u64): u32
+	if c.err ~= 0 then return 0 end
+	// Deduplicate identical constant bits (except floats where +0.0/-0.0 differ by bit pattern, which is exact)
+	local i: u32 = 0
+	while i < c.const_len do
+		if c.consts[i as u64] == v then
+			return i
+		end
+		i += 1
+	end
+	if c.const_len >= c.const_cap then
+		local ncap = c.const_cap * 2
+		if ncap < 16 then ncap = 16 end
+		local nb = core.raw_alloc(c.vm, (ncap as u64) * 8) as *u64
+		if (nb as u64) == 0 then c.err = 1; return 0 end
+		if c.const_len > 0 then
+			mem.copy(nb as *u8, c.consts as *const u8, ((c.const_len as u64) * 8) as usize)
+			core.raw_free(c.vm, c.consts as *u8)
+		end
+		c.consts = nb
+		c.const_cap = ncap
+	end
+	core.gc_root_push(c.vm, v)
+	local idx = c.const_len
+	c.consts[idx as u64] = v
+	c.const_len += 1
+	return idx
+end
+
+function _add_name(c: *Compiler, s: *core.PyStr): u32
+	if c.err ~= 0 then return 0 end
+	local i: u32 = 0
+	while i < c.name_len do
+		if core.str_eq(c.names[i as u64], s) then
+			return i
+		end
+		i += 1
+	end
+	if c.name_len >= c.name_cap then
+		local ncap = c.name_cap * 2
+		if ncap < 16 then ncap = 16 end
+		local nb = core.raw_alloc(c.vm, (ncap as u64) * 8) as **core.PyStr
+		if (nb as u64) == 0 then c.err = 1; return 0 end
+		if c.name_len > 0 then
+			mem.copy(nb as *u8, c.names as *const u8, ((c.name_len as u64) * 8) as usize)
+			core.raw_free(c.vm, c.names as *u8)
+		end
+		c.names = nb
+		c.name_cap = ncap
+	end
+	local idx = c.name_len
+	c.names[idx as u64] = s
+	c.name_len += 1
+	return idx
+end
+
+function _alloc_reg(c: *Compiler): u32
+	local r = c.reg_top
+	if r >= 250 then
+		_comp_err(c, "register limit exceeded in function (OP_EXT pending)" as *const u8, 1)
+		return 0
+	end
+	c.reg_top += 1
+	if c.reg_top > c.max_regs then
+		c.max_regs = c.reg_top
+	end
+	return r
+end
+
+function _alloc_regs(c: *Compiler, n: u32): u32
+	local base = c.reg_top
+	if base + n >= 250 then
+		_comp_err(c, "register limit exceeded in function" as *const u8, 1)
+		return 0
+	end
+	c.reg_top += n
+	if c.reg_top > c.max_regs then
+		c.max_regs = c.reg_top
+	end
+	return base
+end
+
+// ============================================================================
+// 3. Scope Analysis (LOCAL / CELL / FREE / GLOBAL / NONLOCAL)
+// ============================================================================
+
+function _sym_find(c: *Compiler, name: *core.PyStr): i32
+	local i: u32 = 0
+	while i < c.sym_len do
+		if core.str_eq(c.syms[i as u64].name, name) then
+			return i as i32
+		end
+		i += 1
+	end
+	return -1
+end
+
+function _sym_add(c: *Compiler, name: *core.PyStr, kind: u32, param_ix: u32): i32
+	local ex = _sym_find(c, name)
+	if ex >= 0 then
+		return ex
+	end
+	if c.sym_len >= c.sym_cap then
+		local ncap = c.sym_cap * 2
+		if ncap < 16 then ncap = 16 end
+		local nb = core.raw_alloc(c.vm, (ncap as u64) * (sizeof(SymInfo) as u64)) as *SymInfo
+		if (nb as u64) == 0 then c.err = 1; return -1 end
+		if c.sym_len > 0 then
+			mem.copy(nb as *u8, c.syms as *const u8, ((c.sym_len as u64) * (sizeof(SymInfo) as u64)) as usize)
+			core.raw_free(c.vm, c.syms as *u8)
+		end
+		c.syms = nb
+		c.sym_cap = ncap
+	end
+	local idx = c.sym_len
+	c.sym_len += 1
+	local s = &c.syms[idx as u64]
+	s.name = name
+	s.kind = kind
+	s.slot = 0
+	s.param_ix = param_ix
+	s.par_cell = 0
+	return idx as i32
+end
+
+function _scan_target_binds(c: *Compiler, node_id: u32)
+	if node_id == 0 then return end
+	local n = &c.arena.nodes[node_id as u64]
+	if n.kind == par.AST_NAME then
+		local ex = _sym_find(c, n.str_val)
+		if ex < 0 then
+			_sym_add(c, n.str_val, VAR_LOCAL, 0xFFFF)
+		end
+	elseif n.kind == par.AST_TUPLE or n.kind == par.AST_LIST then
+		local i: u32 = 0
+		while i < n.b do
+			_scan_target_binds(c, c.arena.items[(n.a + i) as u64])
+			i += 1
+		end
+	end
+end
+
+// Pass 1a: collect explicit global/nonlocal declarations first
+function _scan_decls(c: *Compiler, node_id: u32)
+	if node_id == 0 then return end
+	local n = &c.arena.nodes[node_id as u64]
+	local k = n.kind
+	if k == par.AST_DEF or k == par.AST_LAMBDA then
+		return
+	elseif k == par.AST_GLOBAL then
+		local i: u32 = 0
+		while i < n.b do
+			local nid = c.arena.items[(n.a + i) as u64]
+			local nm = c.arena.nodes[nid as u64].str_val
+			local ex = _sym_find(c, nm)
+			if ex < 0 then _sym_add(c, nm, VAR_GLOBAL, 0xFFFF)
+			else c.syms[ex as u64].kind = VAR_GLOBAL end
+			i += 1
+		end
+	elseif k == par.AST_NONLOCAL then
+		local i: u32 = 0
+		while i < n.b do
+			local nid = c.arena.items[(n.a + i) as u64]
+			local nm = c.arena.nodes[nid as u64].str_val
+			local ex = _sym_find(c, nm)
+			if ex < 0 then _sym_add(c, nm, VAR_NONLOCAL, 0xFFFF)
+			else c.syms[ex as u64].kind = VAR_NONLOCAL end
+			i += 1
+		end
+	elseif k == par.AST_MODULE or k == par.AST_BLOCK then
+		local i: u32 = 0
+		while i < n.b do
+			_scan_decls(c, c.arena.items[(n.a + i) as u64])
+			i += 1
+		end
+	elseif k == par.AST_IF or k == par.AST_WHILE then
+		_scan_decls(c, n.b)
+		_scan_decls(c, n.c)
+	elseif k == par.AST_FOR then
+		_scan_decls(c, n.c)
+		_scan_decls(c, n.d)
+	elseif k == par.AST_TRY then
+		_scan_decls(c, n.a)
+		local i: u32 = 0
+		while i < n.c do
+			local hid = c.arena.items[(n.b + i) as u64]
+			_scan_decls(c, c.arena.nodes[hid as u64].b)
+			i += 1
+		end
+		_scan_decls(c, n.flags)
+		_scan_decls(c, n.d)
+	end
+end
+
+// Pass 1b: collect all assigned local bindings in this function
+function _scan_locals(c: *Compiler, node_id: u32)
+	if node_id == 0 then return end
+	local n = &c.arena.nodes[node_id as u64]
+	local k = n.kind
+	if k == par.AST_DEF then
+		// The function's name is bound in the enclosing scope; do NOT descend into its body
+		local ex = _sym_find(c, n.str_val)
+		if ex < 0 then _sym_add(c, n.str_val, VAR_LOCAL, 0xFFFF) end
+		return
+	elseif k == par.AST_LAMBDA then
+		return
+	elseif k == par.AST_ASSIGN then
+		local i: u32 = 0
+		while i < n.b do
+			_scan_target_binds(c, c.arena.items[(n.a + i) as u64])
+			i += 1
+		end
+	elseif k == par.AST_AUG_ASSIGN then
+		_scan_target_binds(c, n.a)
+	elseif k == par.AST_FOR then
+		_scan_target_binds(c, n.a)
+		_scan_locals(c, n.c)
+		_scan_locals(c, n.d)
+	elseif k == par.AST_DEL then
+		local i: u32 = 0
+		while i < n.b do
+			local t = c.arena.items[(n.a + i) as u64]
+			if c.arena.nodes[t as u64].kind == par.AST_NAME then
+				_scan_target_binds(c, t)
+			end
+			i += 1
+		end
+	elseif k == par.AST_MODULE or k == par.AST_BLOCK then
+		local i: u32 = 0
+		while i < n.b do
+			_scan_locals(c, c.arena.items[(n.a + i) as u64])
+			i += 1
+		end
+	elseif k == par.AST_IF or k == par.AST_WHILE then
+		_scan_locals(c, n.b)
+		_scan_locals(c, n.c)
+	elseif k == par.AST_TRY then
+		_scan_locals(c, n.a)
+		local i: u32 = 0
+		while i < n.c do
+			local hid = c.arena.items[(n.b + i) as u64]
+			local hn = &c.arena.nodes[hid as u64]
+			if (hn.str_val as u64) ~= 0 then
+				local ex = _sym_find(c, hn.str_val)
+				if ex < 0 then _sym_add(c, hn.str_val, VAR_LOCAL, 0xFFFF) end
+			end
+			_scan_locals(c, hn.b)
+			i += 1
+		end
+		_scan_locals(c, n.flags)
+		_scan_locals(c, n.d)
+	end
+end
+
+// Pass 1c: walk nested def/lambda bodies to find any names they capture from this scope
+function _scan_nested_captures(c: *Compiler, node_id: u32, inside_nested: bool)
+	if node_id == 0 then return end
+	local n = &c.arena.nodes[node_id as u64]
+	local k = n.kind
+	if k == par.AST_NAME then
+		if inside_nested then
+			local ex = _sym_find(c, n.str_val)
+			if ex >= 0 and c.syms[ex as u64].kind == VAR_LOCAL then
+				c.syms[ex as u64].kind = VAR_CELL
+			end
+		end
+		return
+	elseif k == par.AST_DEF then
+		// Default expressions execute in enclosing scope; body executes in nested scope
+		local i: u32 = 0
+		while i < n.b do
+			local pid = c.arena.items[(n.a + i) as u64]
+			_scan_nested_captures(c, c.arena.nodes[pid as u64].a, inside_nested)
+			i += 1
+		end
+		_scan_nested_captures(c, n.c, true)
+		return
+	elseif k == par.AST_LAMBDA then
+		local i: u32 = 0
+		while i < n.b do
+			local pid = c.arena.items[(n.a + i) as u64]
+			_scan_nested_captures(c, c.arena.nodes[pid as u64].a, inside_nested)
+			i += 1
+		end
+		_scan_nested_captures(c, n.c, true)
+		return
+	elseif k == par.AST_NONLOCAL then
+		if inside_nested then
+			local i: u32 = 0
+			while i < n.b do
+				local nid = c.arena.items[(n.a + i) as u64]
+				local ex = _sym_find(c, c.arena.nodes[nid as u64].str_val)
+				if ex >= 0 and c.syms[ex as u64].kind == VAR_LOCAL then
+					c.syms[ex as u64].kind = VAR_CELL
+				end
+				i += 1
+			end
+		end
+		return
+	elseif k == par.AST_MODULE or k == par.AST_BLOCK or k == par.AST_LIST or k == par.AST_TUPLE or k == par.AST_DEL then
+		local i: u32 = 0
+		while i < n.b do
+			_scan_nested_captures(c, c.arena.items[(n.a + i) as u64], inside_nested)
+			i += 1
+		end
+	elseif k == par.AST_DICT then
+		local i: u32 = 0
+		while i < n.b * 2 do
+			_scan_nested_captures(c, c.arena.items[(n.a + i) as u64], inside_nested)
+			i += 1
+		end
+	elseif k == par.AST_ASSIGN then
+		local i: u32 = 0
+		while i < n.b do
+			_scan_nested_captures(c, c.arena.items[(n.a + i) as u64], inside_nested)
+			i += 1
+		end
+		_scan_nested_captures(c, n.c, inside_nested)
+	elseif k == par.AST_CALL then
+		_scan_nested_captures(c, n.a, inside_nested)
+		local i: u32 = 0
+		while i < n.c do
+			_scan_nested_captures(c, c.arena.items[(n.b + i) as u64], inside_nested)
+			i += 1
+		end
+	elseif k == par.AST_COMPARE then
+		_scan_nested_captures(c, n.a, inside_nested)
+		local i: u32 = 0
+		while i < n.c do
+			local pid = c.arena.items[(n.b + i) as u64]
+			_scan_nested_captures(c, c.arena.nodes[pid as u64].a, inside_nested)
+			i += 1
+		end
+	elseif k == par.AST_TRY then
+		_scan_nested_captures(c, n.a, inside_nested)
+		local i: u32 = 0
+		while i < n.c do
+			local hid = c.arena.items[(n.b + i) as u64]
+			local hn = &c.arena.nodes[hid as u64]
+			_scan_nested_captures(c, hn.a, inside_nested)
+			_scan_nested_captures(c, hn.b, inside_nested)
+			i += 1
+		end
+		_scan_nested_captures(c, n.flags, inside_nested)
+		_scan_nested_captures(c, n.d, inside_nested)
+	else
+		// Generic children a, b, c, d for expressions & statements
+		if k == par.AST_EXPR_STMT or k == par.AST_RETURN or k == par.AST_RAISE or k == par.AST_UNARY or k == par.AST_ATTR then
+			_scan_nested_captures(c, n.a, inside_nested)
+		elseif k == par.AST_AUG_ASSIGN or k == par.AST_ASSERT or k == par.AST_BINARY or k == par.AST_BOOLOP or k == par.AST_SUBSCRIPT then
+			_scan_nested_captures(c, n.a, inside_nested)
+			_scan_nested_captures(c, n.b, inside_nested)
+		elseif k == par.AST_IF or k == par.AST_WHILE or k == par.AST_IFEXPR or k == par.AST_SLICE then
+			_scan_nested_captures(c, n.a, inside_nested)
+			_scan_nested_captures(c, n.b, inside_nested)
+			_scan_nested_captures(c, n.c, inside_nested)
+		elseif k == par.AST_FOR or k == par.AST_LISTCOMP then
+			_scan_nested_captures(c, n.a, inside_nested)
+			_scan_nested_captures(c, n.b, inside_nested)
+			_scan_nested_captures(c, n.c, inside_nested)
+			_scan_nested_captures(c, n.d, inside_nested)
+		end
+	end
+end
+
+// Resolve a free variable from parent compiler chain; returns cell index in `c` or -1 if global
+function _resolve_free(c: *Compiler, name: *core.PyStr): i32
+	if (c.parent as u64) == 0 or c.parent.is_module ~= 0 then
+		return -1
+	end
+	local p = c.parent
+	local pix = _sym_find(p, name)
+	local p_cell_idx: i32 = -1
+	if pix >= 0 then
+		local pk = p.syms[pix as u64].kind
+		if pk == VAR_CELL or pk == VAR_FREE then
+			p_cell_idx = p.syms[pix as u64].slot as i32
+		elseif pk == VAR_LOCAL then
+			// Promote parent local to cell (should already be promoted by _scan_nested_captures)
+			p.syms[pix as u64].kind = VAR_CELL
+			p.syms[pix as u64].slot = p.ncells
+			p_cell_idx = p.ncells as i32
+			p.ncells += 1
+		else
+			return -1
+		end
+	else
+		p_cell_idx = _resolve_free(p, name)
+		if p_cell_idx < 0 then
+			return -1
+		end
+	end
+	local idx = _sym_add(c, name, VAR_FREE, 0xFFFF)
+	if idx < 0 then return -1 end
+	local my_slot = c.ncells + c.nfree
+	c.syms[idx as u64].kind = VAR_FREE
+	c.syms[idx as u64].slot = my_slot
+	c.syms[idx as u64].par_cell = p_cell_idx as u32
+	c.nfree += 1
+	return my_slot as i32
+end
+
+// Assign local register slots & cell indices after scope scanning
+function _assign_slots(c: *Compiler)
+	// First: reserve registers 0..arg_count-1 for parameters
+	c.reg_top = c.arg_count
+	c.max_regs = c.arg_count
+	local i: u32 = 0
+	while i < c.sym_len do
+		local s = &c.syms[i as u64]
+		if s.kind == VAR_LOCAL then
+			if s.param_ix ~= 0xFFFF then
+				s.slot = s.param_ix
+			else
+				s.slot = _alloc_reg(c)
+			end
+			c.nlocals += 1
+		elseif s.kind == VAR_CELL then
+			s.slot = c.ncells
+			c.ncells += 1
+		end
+		i += 1
+	end
+	// Resolve explicit nonlocal declarations into FREE slots
+	i = 0
+	while i < c.sym_len do
+		local s = &c.syms[i as u64]
+		if s.kind == VAR_NONLOCAL then
+			local fslot = _resolve_free(c, s.name)
+			if fslot < 0 then
+				_comp_err(c, "no binding for nonlocal variable found" as *const u8, 1)
+				return
+			end
+			s.kind = VAR_FREE
+			s.slot = fslot as u32
+		end
+		i += 1
+	end
+	// Initialize non-parameter local registers to VAL_UNBOUND at function entry
+	i = 0
+	while i < c.sym_len do
+		local s = &c.syms[i as u64]
+		if s.kind == VAR_LOCAL and s.param_ix == 0xFFFF then
+			_emit(c, enc_abc(OP_LOAD_UNBOUND, s.slot, 0, 0), 1)
+		end
+		i += 1
+	end
+end
+
+// ============================================================================
+// 4. Expression & Statement Codegen
+// ============================================================================
+
+function _compile_load_name(c: *Compiler, name: *core.PyStr, dst: u32, line: u32)
+	if c.is_module == 0 then
+		local idx = _sym_find(c, name)
+		if idx >= 0 then
+			local s = &c.syms[idx as u64]
+			if s.kind == VAR_LOCAL then
+				_emit(c, enc_abx(OP_CHECK_LOCAL, s.slot, _add_name(c, name)), line)
+				if dst ~= s.slot then
+					_emit(c, enc_abc(OP_MOVE, dst, s.slot, 0), line)
+				end
+				return
+			elseif s.kind == VAR_CELL or s.kind == VAR_FREE then
+				_emit(c, enc_abc(OP_LOAD_DEREF, dst, s.slot, 0), line)
+				return
+			end
+		else
+			local fslot = _resolve_free(c, name)
+			if fslot >= 0 then
+				_emit(c, enc_abc(OP_LOAD_DEREF, dst, fslot as u32, 0), line)
+				return
+			end
+		end
+	end
+	local nidx = _add_name(c, name)
+	_emit(c, enc_abx(OP_LOAD_GLOBAL, dst, nidx), line)
+end
+
+function _compile_store_name(c: *Compiler, name: *core.PyStr, src: u32, line: u32)
+	if c.is_module == 0 then
+		local idx = _sym_find(c, name)
+		if idx >= 0 then
+			local s = &c.syms[idx as u64]
+			if s.kind == VAR_LOCAL then
+				if src ~= s.slot then
+					_emit(c, enc_abc(OP_MOVE, s.slot, src, 0), line)
+				end
+				return
+			elseif s.kind == VAR_CELL or s.kind == VAR_FREE then
+				_emit(c, enc_abc(OP_STORE_DEREF, src, s.slot, 0), line)
+				return
+			end
+		end
+	end
+	local nidx = _add_name(c, name)
+	_emit(c, enc_abx(OP_STORE_GLOBAL, src, nidx), line)
+end
+
+function _compile_store_target(c: *Compiler, target_id: u32, val_reg: u32, line: u32)
+	local n = &c.arena.nodes[target_id as u64]
+	if n.kind == par.AST_NAME then
+		_compile_store_name(c, n.str_val, val_reg, line)
+	elseif n.kind == par.AST_SUBSCRIPT then
+		local saved = c.reg_top
+		local obj_r = _alloc_reg(c)
+		local idx_r = _alloc_reg(c)
+		_compile_expr(c, n.a, obj_r)
+		_compile_expr(c, n.b, idx_r)
+		_emit(c, enc_abc(OP_SET_SUBSCR, obj_r, idx_r, val_reg), line)
+		c.reg_top = saved
+	elseif n.kind == par.AST_ATTR then
+		local saved = c.reg_top
+		local obj_r = _alloc_reg(c)
+		_compile_expr(c, n.a, obj_r)
+		local nidx = _add_name(c, n.str_val)
+		_emit(c, enc_abc(OP_SET_ATTR, obj_r, val_reg, nidx), line)
+		c.reg_top = saved
+	elseif n.kind == par.AST_TUPLE or n.kind == par.AST_LIST then
+		local cnt = n.b
+		local saved = c.reg_top
+		local base = _alloc_regs(c, cnt)
+		_emit(c, enc_abc(OP_UNPACK_SEQ, base, val_reg, cnt), line)
+		local i: u32 = 0
+		while i < cnt do
+			_compile_store_target(c, c.arena.items[(n.a + i) as u64], base + i, line)
+			i += 1
+		end
+		c.reg_top = saved
+	else
+		_comp_err(c, "cannot assign to expression" as *const u8, line)
+	end
+end
+
+function _binop_to_opcode(op: u32): u32
+	if op == par.BIN_ADD then return OP_ADD end
+	if op == par.BIN_SUB then return OP_SUB end
+	if op == par.BIN_MUL then return OP_MUL end
+	if op == par.BIN_TRUEDIV then return OP_TRUEDIV end
+	if op == par.BIN_FLOORDIV then return OP_FLOORDIV end
+	if op == par.BIN_MOD then return OP_MOD end
+	if op == par.BIN_POW then return OP_POW end
+	if op == par.BIN_LSHIFT then return OP_LSHIFT end
+	if op == par.BIN_RSHIFT then return OP_RSHIFT end
+	if op == par.BIN_BITAND then return OP_BITAND end
+	if op == par.BIN_BITXOR then return OP_BITXOR end
+	if op == par.BIN_BITOR then return OP_BITOR end
+	return OP_ADD
+end
+
+function _cmpop_to_opcode(op: u32): u32
+	if op == par.CMP_LT then return OP_CMP_LT end
+	if op == par.CMP_LE then return OP_CMP_LE end
+	if op == par.CMP_GT then return OP_CMP_GT end
+	if op == par.CMP_GE then return OP_CMP_GE end
+	if op == par.CMP_EQ then return OP_CMP_EQ end
+	if op == par.CMP_NE then return OP_CMP_NE end
+	if op == par.CMP_IN then return OP_CMP_IN end
+	if op == par.CMP_NOT_IN then return OP_CMP_NOT_IN end
+	if op == par.CMP_IS then return OP_CMP_IS end
+	if op == par.CMP_IS_NOT then return OP_CMP_IS_NOT end
+	return OP_CMP_EQ
+end
+
+function _compile_func_obj(c: *Compiler, name: *core.PyStr, node_id: u32, is_expr_body: bool, dst: u32)
+	local fn_node = &c.arena.nodes[node_id as u64]
+	local pstart = fn_node.a
+	local pcnt = fn_node.b
+	local body_id = fn_node.c
+	local line = fn_node.line
+	// Evaluate default argument expressions in ENCLOSING scope first (Python semantics!)
+	local def_cnt: u32 = 0
+	local i: u32 = 0
+	while i < pcnt do
+		local pid = c.arena.items[(pstart + i) as u64]
+		if c.arena.nodes[pid as u64].a ~= 0 then
+			def_cnt += 1
+		end
+		i += 1
+	end
+	local saved = c.reg_top
+	local defs_r = _alloc_reg(c)
+	if def_cnt > 0 then
+		local base = _alloc_regs(c, def_cnt)
+		local di: u32 = 0
+		i = 0
+		while i < pcnt do
+			local pid = c.arena.items[(pstart + i) as u64]
+			local def_e = c.arena.nodes[pid as u64].a
+			if def_e ~= 0 then
+				_compile_expr(c, def_e, base + di)
+				di += 1
+			end
+			i += 1
+		end
+		_emit(c, enc_abc(OP_BUILD_TUPLE, defs_r, base, def_cnt), line)
+	else
+		_emit(c, enc_abc(OP_LOAD_NONE, defs_r, 0, 0), line)
+	end
+
+	// Compile child PyCode
+	local sub: Compiler
+	_comp_init(&sub, c.vm, c.arena, c, 0)
+	local pos_cnt: u32 = 0
+	i = 0
+	while i < pcnt do
+		local pid = c.arena.items[(pstart + i) as u64]
+		local pn = &c.arena.nodes[pid as u64]
+		if pn.flags ~= 0 then
+			sub.flags = sub.flags | core.CODE_FLAG_VARARGS
+		end
+		_sym_add(&sub, pn.str_val, VAR_LOCAL, pos_cnt)
+		pos_cnt += 1
+		i += 1
+	end
+	sub.arg_count = pos_cnt
+
+	_scan_decls(&sub, body_id)
+	_scan_locals(&sub, body_id)
+	_scan_nested_captures(&sub, body_id, false)
+	_assign_slots(&sub)
+
+	if is_expr_body then
+		local r = _alloc_reg(&sub)
+		_compile_expr(&sub, body_id, r)
+		_emit(&sub, enc_abc(OP_RETURN, r, 0, 0), line)
+	else
+		_compile_stmt(&sub, body_id)
+		local r_none = _alloc_reg(&sub)
+		_emit(&sub, enc_abc(OP_LOAD_NONE, r_none, 0, 0), line)
+		_emit(&sub, enc_abc(OP_RETURN, r_none, 0, 0), line)
+	end
+
+	if sub.err ~= 0 then
+		c.err = 1
+		_comp_free(&sub)
+		c.reg_top = saved
+		return
+	end
+
+	local fn_code = _build_code_obj(&sub, name)
+	_comp_free(&sub)
+	if (fn_code as u64) == 0 then
+		c.err = 1
+		c.reg_top = saved
+		return
+	end
+	local kidx = _add_const(c, core.val_from_internal(fn_code as *core.GcHdr))
+	_emit(c, enc_abc(OP_MAKE_FUNC, dst, kidx, defs_r), line)
+	c.reg_top = saved
+end
+
+function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
+	if c.err ~= 0 or node_id == 0 then return end
+	local n = &c.arena.nodes[node_id as u64]
+	local k = n.kind
+	local line = n.line
+
+	if k == par.AST_NONE_LIT then
+		_emit(c, enc_abc(OP_LOAD_NONE, dst, 0, 0), line)
+	elseif k == par.AST_BOOL_LIT then
+		_emit(c, enc_abc(OP_LOAD_BOOL, dst, n.num_val as u32, 0), line)
+	elseif k == par.AST_INT_LIT then
+		local iv = n.num_val as i64
+		if iv >= -32768 and iv <= 32767 then
+			_emit(c, enc_asbx(OP_LOAD_INT, dst, iv as i32), line)
+		else
+			local v, ok = core.val_from_i64_checked(iv)
+			if not ok then
+				_comp_err(c, "integer literal exceeds i48 range (BigInt in M1)" as *const u8, line)
+				return
+			end
+			local kidx = _add_const(c, v)
+			_emit(c, enc_abx(OP_LOAD_K, dst, kidx), line)
+		end
+	elseif k == par.AST_FLOAT_LIT then
+		local kidx = _add_const(c, n.num_val)
+		_emit(c, enc_abx(OP_LOAD_K, dst, kidx), line)
+	elseif k == par.AST_STR_LIT then
+		local kidx = _add_const(c, core.val_from_str(n.str_val))
+		_emit(c, enc_abx(OP_LOAD_K, dst, kidx), line)
+	elseif k == par.AST_NAME then
+		_compile_load_name(c, n.str_val, dst, line)
+	elseif k == par.AST_UNARY then
+		local saved = c.reg_top
+		local sub_r = _alloc_reg(c)
+		_compile_expr(c, n.a, sub_r)
+		local op = OP_UNARY_POS
+		if n.op == par.UN_NEG then op = OP_UNARY_NEG
+		elseif n.op == par.UN_INV then op = OP_UNARY_INV
+		elseif n.op == par.UN_NOT then op = OP_UNARY_NOT end
+		_emit(c, enc_abc(op, dst, sub_r, 0), line)
+		c.reg_top = saved
+	elseif k == par.AST_BINARY then
+		local saved = c.reg_top
+		local r1 = _alloc_reg(c)
+		local r2 = _alloc_reg(c)
+		_compile_expr(c, n.a, r1)
+		_compile_expr(c, n.b, r2)
+		_emit(c, enc_abc(_binop_to_opcode(n.op), dst, r1, r2), line)
+		c.reg_top = saved
+	elseif k == par.AST_BOOLOP then
+		_compile_expr(c, n.a, dst)
+		local jmp_op = OP_JMP_FALSE
+		if n.op == par.BOOL_OR then jmp_op = OP_JMP_TRUE end
+		local jpc = _emit(c, enc_asbx(jmp_op, dst, 0), line)
+		_compile_expr(c, n.b, dst)
+		_patch_jmp(c, jpc, c.code_len)
+	elseif k == par.AST_IFEXPR then
+		local saved = c.reg_top
+		local cr = _alloc_reg(c)
+		_compile_expr(c, n.a, cr)
+		local jf = _emit(c, enc_asbx(OP_JMP_FALSE, cr, 0), line)
+		c.reg_top = saved
+		_compile_expr(c, n.b, dst)
+		local je = _emit(c, enc_sj(OP_JMP, 0), line)
+		_patch_jmp(c, jf, c.code_len)
+		_compile_expr(c, n.c, dst)
+		_patch_jmp(c, je, c.code_len)
+	elseif k == par.AST_COMPARE then
+		local saved = c.reg_top
+		local lhs_r = _alloc_reg(c)
+		local rhs_r = _alloc_reg(c)
+		_compile_expr(c, n.a, lhs_r)
+		local cnt = n.c
+		if cnt == 1 then
+			local pid = c.arena.items[n.b as u64]
+			local pn = &c.arena.nodes[pid as u64]
+			_compile_expr(c, pn.a, rhs_r)
+			_emit(c, enc_abc(_cmpop_to_opcode(pn.op), dst, lhs_r, rhs_r), line)
+		else
+			// Chained comparison: a < b < c evaluates b ONCE and short-circuits on False!
+			local fail_jmps_base = c.brk_len
+			local i: u32 = 0
+			while i < cnt do
+				local pid = c.arena.items[(n.b + i) as u64]
+				local pn = &c.arena.nodes[pid as u64]
+				_compile_expr(c, pn.a, rhs_r)
+				_emit(c, enc_abc(_cmpop_to_opcode(pn.op), dst, lhs_r, rhs_r), line)
+				if i + 1 < cnt then
+					local jf = _emit(c, enc_asbx(OP_JMP_FALSE, dst, 0), line)
+					_push_brk(c, jf)
+					_emit(c, enc_abc(OP_MOVE, lhs_r, rhs_r, 0), line)
+				end
+				i += 1
+			end
+			local end_pc = c.code_len
+			while c.brk_len > fail_jmps_base do
+				c.brk_len -= 1
+				_patch_jmp(c, c.breaks[c.brk_len as u64], end_pc)
+			end
+		end
+		c.reg_top = saved
+	elseif k == par.AST_LIST or k == par.AST_TUPLE then
+		local cnt = n.b
+		local saved = c.reg_top
+		local base = _alloc_regs(c, cnt)
+		local i: u32 = 0
+		while i < cnt do
+			_compile_expr(c, c.arena.items[(n.a + i) as u64], base + i)
+			i += 1
+		end
+		local op = OP_BUILD_LIST
+		if k == par.AST_TUPLE then op = OP_BUILD_TUPLE end
+		_emit(c, enc_abc(op, dst, base, cnt), line)
+		c.reg_top = saved
+	elseif k == par.AST_DICT then
+		local pairs = n.b
+		local saved = c.reg_top
+		local base = _alloc_regs(c, pairs * 2)
+		local i: u32 = 0
+		while i < pairs * 2 do
+			_compile_expr(c, c.arena.items[(n.a + i) as u64], base + i)
+			i += 1
+		end
+		_emit(c, enc_abc(OP_BUILD_DICT, dst, base, pairs), line)
+		c.reg_top = saved
+	elseif k == par.AST_SLICE then
+		local saved = c.reg_top
+		local base = _alloc_regs(c, 3)
+		if n.a ~= 0 then _compile_expr(c, n.a, base) else _emit(c, enc_abc(OP_LOAD_NONE, base, 0, 0), line) end
+		if n.b ~= 0 then _compile_expr(c, n.b, base + 1) else _emit(c, enc_abc(OP_LOAD_NONE, base + 1, 0, 0), line) end
+		if n.c ~= 0 then _compile_expr(c, n.c, base + 2) else _emit(c, enc_abc(OP_LOAD_NONE, base + 2, 0, 0), line) end
+		_emit(c, enc_abc(OP_BUILD_SLICE, dst, base, 0), line)
+		c.reg_top = saved
+	elseif k == par.AST_SUBSCRIPT then
+		local saved = c.reg_top
+		local obj_r = _alloc_reg(c)
+		local idx_r = _alloc_reg(c)
+		_compile_expr(c, n.a, obj_r)
+		_compile_expr(c, n.b, idx_r)
+		_emit(c, enc_abc(OP_GET_SUBSCR, dst, obj_r, idx_r), line)
+		c.reg_top = saved
+	elseif k == par.AST_ATTR then
+		local saved = c.reg_top
+		local obj_r = _alloc_reg(c)
+		_compile_expr(c, n.a, obj_r)
+		local nidx = _add_name(c, n.str_val)
+		_emit(c, enc_abc(OP_GET_ATTR, dst, obj_r, nidx), line)
+		c.reg_top = saved
+	elseif k == par.AST_CALL then
+		local argc = n.c
+		local saved = c.reg_top
+		local base = _alloc_regs(c, argc + 1)
+		_compile_expr(c, n.a, base)
+		local i: u32 = 0
+		while i < argc do
+			_compile_expr(c, c.arena.items[(n.b + i) as u64], base + 1 + i)
+			i += 1
+		end
+		_emit(c, enc_abc(OP_CALL, dst, base, argc), line)
+		c.reg_top = saved
+	elseif k == par.AST_LAMBDA then
+		local lname = core.str_intern(c.vm, "<lambda>" as *const u8, 8)
+		_compile_func_obj(c, lname, node_id, true, dst)
+	elseif k == par.AST_LISTCOMP then
+		// PEP 709 Inlined List Comprehension: zero closure allocation!
+		local saved = c.reg_top
+		_emit(c, enc_abc(OP_BUILD_LIST, dst, 0, 0), line)
+		local iter_r = _alloc_reg(c)
+		local item_r = _alloc_reg(c)
+		local elt_r = _alloc_reg(c)
+		_compile_expr(c, n.c, iter_r)
+		_emit(c, enc_abc(OP_GET_ITER, iter_r, iter_r, 0), line)
+		local loop_pc = c.code_len
+		local jexit = _emit(c, enc_asbx(OP_FOR_ITER, iter_r, 0), line)
+		_compile_store_target(c, n.b, item_r, line)
+		if n.d ~= 0 then
+			local cond_r = _alloc_reg(c)
+			_compile_expr(c, n.d, cond_r)
+			local jskip = _emit(c, enc_asbx(OP_JMP_FALSE, cond_r, 0), line)
+			_compile_expr(c, n.a, elt_r)
+			_emit(c, enc_abc(OP_LIST_APPEND, dst, elt_r, 0), line)
+			_patch_jmp(c, jskip, c.code_len)
+		else
+			_compile_expr(c, n.a, elt_r)
+			_emit(c, enc_abc(OP_LIST_APPEND, dst, elt_r, 0), line)
+		end
+		local back_rel = (loop_pc as i32) - ((c.code_len + 1) as i32)
+		_emit(c, enc_sj(OP_JMP, back_rel), line)
+		_patch_jmp(c, jexit, c.code_len)
+		c.reg_top = saved
+	end
+end
+
+function _push_brk(c: *Compiler, pc: u32)
+	if c.brk_len >= c.brk_cap then
+		local ncap = c.brk_cap * 2
+		if ncap < 32 then ncap = 32 end
+		local nb = core.raw_alloc(c.vm, (ncap as u64) * 4) as *u32
+		if (nb as u64) == 0 then c.err = 1; return end
+		if c.brk_len > 0 then
+			mem.copy(nb as *u8, c.breaks as *const u8, ((c.brk_len as u64) * 4) as usize)
+			core.raw_free(c.vm, c.breaks as *u8)
+		end
+		c.breaks = nb
+		c.brk_cap = ncap
+	end
+	c.breaks[c.brk_len as u64] = pc
+	c.brk_len += 1
+end
+
+function _push_loop(c: *Compiler, cont_pc: u32)
+	if c.loop_len >= c.loop_cap then
+		local ncap = c.loop_cap * 2
+		if ncap < 8 then ncap = 8 end
+		local nb = core.raw_alloc(c.vm, (ncap as u64) * (sizeof(LoopCtx) as u64)) as *LoopCtx
+		if (nb as u64) == 0 then c.err = 1; return end
+		if c.loop_len > 0 then
+			mem.copy(nb as *u8, c.loops as *const u8, ((c.loop_len as u64) * (sizeof(LoopCtx) as u64)) as usize)
+			core.raw_free(c.vm, c.loops as *u8)
+		end
+		c.loops = nb
+		c.loop_cap = ncap
+	end
+	local lp = &c.loops[c.loop_len as u64]
+	lp.continue_pc = cont_pc
+	lp.break_start = c.brk_len
+	lp.break_count = 0
+	c.loop_len += 1
+end
+
+function _pop_loop(c: *Compiler, after_loop_pc: u32)
+	c.loop_len -= 1
+	local lp = &c.loops[c.loop_len as u64]
+	while c.brk_len > lp.break_start do
+		c.brk_len -= 1
+		_patch_jmp(c, c.breaks[c.brk_len as u64], after_loop_pc)
+	end
+end
+
+function _compile_stmt(c: *Compiler, node_id: u32)
+	if c.err ~= 0 or node_id == 0 then return end
+	local n = &c.arena.nodes[node_id as u64]
+	local k = n.kind
+	local line = n.line
+
+	if k == par.AST_MODULE or k == par.AST_BLOCK then
+		local i: u32 = 0
+		while i < n.b and c.err == 0 do
+			_compile_stmt(c, c.arena.items[(n.a + i) as u64])
+			i += 1
+		end
+	elseif k == par.AST_PASS or k == par.AST_GLOBAL or k == par.AST_NONLOCAL then
+		// No runtime instructions
+	elseif k == par.AST_EXPR_STMT then
+		local saved = c.reg_top
+		local tmp = _alloc_reg(c)
+		_compile_expr(c, n.a, tmp)
+		c.reg_top = saved
+	elseif k == par.AST_ASSIGN then
+		// Evaluate RHS once, then store targets left-to-right (Python semantics!)
+		local saved = c.reg_top
+		local rhs_r = _alloc_reg(c)
+		_compile_expr(c, n.c, rhs_r)
+		local i: u32 = 0
+		while i < n.b do
+			_compile_store_target(c, c.arena.items[(n.a + i) as u64], rhs_r, line)
+			i += 1
+		end
+		c.reg_top = saved
+	elseif k == par.AST_AUG_ASSIGN then
+		local tn = &c.arena.nodes[n.a as u64]
+		local saved = c.reg_top
+		if tn.kind == par.AST_NAME then
+			local cur_r = _alloc_reg(c)
+			local rhs_r = _alloc_reg(c)
+			_compile_load_name(c, tn.str_val, cur_r, line)
+			_compile_expr(c, n.b, rhs_r)
+			_emit(c, enc_abc(_binop_to_opcode(n.op), cur_r, cur_r, rhs_r), line)
+			_compile_store_name(c, tn.str_val, cur_r, line)
+		elseif tn.kind == par.AST_SUBSCRIPT then
+			// Evaluate obj and idx ONCE!
+			local obj_r = _alloc_reg(c)
+			local idx_r = _alloc_reg(c)
+			local cur_r = _alloc_reg(c)
+			local rhs_r = _alloc_reg(c)
+			_compile_expr(c, tn.a, obj_r)
+			_compile_expr(c, tn.b, idx_r)
+			_emit(c, enc_abc(OP_GET_SUBSCR, cur_r, obj_r, idx_r), line)
+			_compile_expr(c, n.b, rhs_r)
+			_emit(c, enc_abc(_binop_to_opcode(n.op), cur_r, cur_r, rhs_r), line)
+			_emit(c, enc_abc(OP_SET_SUBSCR, obj_r, idx_r, cur_r), line)
+		else
+			_comp_err(c, "unsupported augmented assignment target" as *const u8, line)
+		end
+		c.reg_top = saved
+	elseif k == par.AST_IF then
+		local saved = c.reg_top
+		local cr = _alloc_reg(c)
+		_compile_expr(c, n.a, cr)
+		local jf = _emit(c, enc_asbx(OP_JMP_FALSE, cr, 0), line)
+		c.reg_top = saved
+		_compile_stmt(c, n.b)
+		if n.c ~= 0 then
+			local je = _emit(c, enc_sj(OP_JMP, 0), line)
+			_patch_jmp(c, jf, c.code_len)
+			_compile_stmt(c, n.c)
+			_patch_jmp(c, je, c.code_len)
+		else
+			_patch_jmp(c, jf, c.code_len)
+		end
+	elseif k == par.AST_WHILE then
+		local loop_pc = c.code_len
+		_push_loop(c, loop_pc)
+		local saved = c.reg_top
+		local cr = _alloc_reg(c)
+		_compile_expr(c, n.a, cr)
+		local jexit = _emit(c, enc_asbx(OP_JMP_FALSE, cr, 0), line)
+		c.reg_top = saved
+		_compile_stmt(c, n.b)
+		local back_rel = (loop_pc as i32) - ((c.code_len + 1) as i32)
+		_emit(c, enc_sj(OP_JMP, back_rel), line)
+		_patch_jmp(c, jexit, c.code_len)
+		if n.c ~= 0 then
+			_compile_stmt(c, n.c)
+		end
+		_pop_loop(c, c.code_len)
+	elseif k == par.AST_FOR then
+		local saved = c.reg_top
+		local iter_r = _alloc_reg(c)
+		local item_r = _alloc_reg(c) // MUST be iter_r + 1 for OP_FOR_ITER!
+		_compile_expr(c, n.b, iter_r)
+		_emit(c, enc_abc(OP_GET_ITER, iter_r, iter_r, 0), line)
+		local loop_pc = c.code_len
+		_push_loop(c, loop_pc)
+		local jexit = _emit(c, enc_asbx(OP_FOR_ITER, iter_r, 0), line)
+		_compile_store_target(c, n.a, item_r, line)
+		_compile_stmt(c, n.c)
+		local back_rel = (loop_pc as i32) - ((c.code_len + 1) as i32)
+		_emit(c, enc_sj(OP_JMP, back_rel), line)
+		_patch_jmp(c, jexit, c.code_len)
+		if n.d ~= 0 then
+			_compile_stmt(c, n.d)
+		end
+		_pop_loop(c, c.code_len)
+		c.reg_top = saved
+	elseif k == par.AST_BREAK then
+		if c.loop_len == 0 then
+			_comp_err(c, "'break' outside loop" as *const u8, line)
+			return
+		end
+		local jpc = _emit(c, enc_sj(OP_JMP, 0), line)
+		_push_brk(c, jpc)
+	elseif k == par.AST_CONTINUE then
+		if c.loop_len == 0 then
+			_comp_err(c, "'continue' not properly in loop" as *const u8, line)
+			return
+		end
+		local lp = &c.loops[(c.loop_len - 1) as u64]
+		local rel = (lp.continue_pc as i32) - ((c.code_len + 1) as i32)
+		_emit(c, enc_sj(OP_JMP, rel), line)
+	elseif k == par.AST_DEF then
+		local saved = c.reg_top
+		local fn_r = _alloc_reg(c)
+		_compile_func_obj(c, n.str_val, node_id, false, fn_r)
+		_compile_store_name(c, n.str_val, fn_r, line)
+		c.reg_top = saved
+	elseif k == par.AST_RETURN then
+		if c.is_module ~= 0 then
+			_comp_err(c, "'return' outside function" as *const u8, line)
+			return
+		end
+		local saved = c.reg_top
+		local r = _alloc_reg(c)
+		if n.a ~= 0 then
+			_compile_expr(c, n.a, r)
+		else
+			_emit(c, enc_abc(OP_LOAD_NONE, r, 0, 0), line)
+		end
+		_emit(c, enc_abc(OP_RETURN, r, 0, 0), line)
+		c.reg_top = saved
+	elseif k == par.AST_ASSERT then
+		local saved = c.reg_top
+		local tr = _alloc_reg(c)
+		local mr = _alloc_reg(c)
+		_compile_expr(c, n.a, tr)
+		local has_m: u32 = 0
+		if n.b ~= 0 then
+			_compile_expr(c, n.b, mr)
+			has_m = 1
+		end
+		_emit(c, enc_abc(OP_ASSERT, tr, mr, has_m), line)
+		c.reg_top = saved
+	elseif k == par.AST_DEL then
+		local i: u32 = 0
+		while i < n.b do
+			local tid = c.arena.items[(n.a + i) as u64]
+			local tn = &c.arena.nodes[tid as u64]
+			if tn.kind == par.AST_NAME then
+				if c.is_module == 0 then
+					local idx = _sym_find(c, tn.str_val)
+					if idx >= 0 then
+						local s = &c.syms[idx as u64]
+						if s.kind == VAR_LOCAL then
+							_emit(c, enc_abx(OP_CHECK_LOCAL, s.slot, _add_name(c, tn.str_val)), line)
+							_emit(c, enc_abc(OP_LOAD_UNBOUND, s.slot, 0, 0), line)
+						elseif s.kind == VAR_CELL or s.kind == VAR_FREE then
+							_emit(c, enc_abc(OP_DEL_DEREF, 0, s.slot, 0), line)
+						else
+							_emit(c, enc_abx(OP_DEL_GLOBAL, 0, _add_name(c, tn.str_val)), line)
+						end
+					else
+						_emit(c, enc_abx(OP_DEL_GLOBAL, 0, _add_name(c, tn.str_val)), line)
+					end
+				else
+					_emit(c, enc_abx(OP_DEL_GLOBAL, 0, _add_name(c, tn.str_val)), line)
+				end
+			elseif tn.kind == par.AST_SUBSCRIPT then
+				local saved = c.reg_top
+				local obj_r = _alloc_reg(c)
+				local idx_r = _alloc_reg(c)
+				_compile_expr(c, tn.a, obj_r)
+				_compile_expr(c, tn.b, idx_r)
+				_emit(c, enc_abc(OP_DEL_SUBSCR, obj_r, idx_r, 0), line)
+				c.reg_top = saved
+			else
+				_comp_err(c, "cannot delete expression" as *const u8, line)
+			end
+			i += 1
+		end
+	elseif k == par.AST_RAISE then
+		local saved = c.reg_top
+		local r = _alloc_reg(c)
+		if n.a ~= 0 then
+			_compile_expr(c, n.a, r)
+			_emit(c, enc_abc(OP_RAISE, r, 0, 0), line)
+		else
+			_emit(c, enc_abc(OP_RAISE, r, 1, 0), line)
+		end
+		c.reg_top = saved
+	elseif k == par.AST_TRY then
+		// Zero-cost exception table: happy path executes 0 try-setup instructions!
+		local saved = c.reg_top
+		local exc_r = _alloc_reg(c)
+		local try_start = c.code_len
+		_compile_stmt(c, n.a)
+		local try_end = c.code_len
+		// Happy path: run else block if present, then jump over except handlers
+		if n.flags ~= 0 then
+			_compile_stmt(c, n.flags)
+		end
+		local j_done_try = _emit(c, enc_sj(OP_JMP, 0), line)
+
+		if n.c > 0 then
+			local h_entry = c.code_len
+			_add_handler(c, try_start, try_end, h_entry, exc_r, core.HANDLER_EXCEPT)
+			local done_mark = c.brk_len
+			local i: u32 = 0
+			while i < n.c do
+				local hid = c.arena.items[(n.b + i) as u64]
+				local hn = &c.arena.nodes[hid as u64]
+				local j_next: u32 = 0
+				if hn.a ~= 0 then
+					local type_r = _alloc_reg(c)
+					local match_r = _alloc_reg(c)
+					_compile_expr(c, hn.a, type_r)
+					_emit(c, enc_abc(OP_EXC_MATCH, match_r, exc_r, type_r), hn.line)
+					j_next = _emit(c, enc_asbx(OP_JMP_FALSE, match_r, 0), hn.line)
+				end
+				if (hn.str_val as u64) ~= 0 then
+					_compile_store_name(c, hn.str_val, exc_r, hn.line)
+				end
+				_compile_stmt(c, hn.b)
+				// Python 3 deletes `except E as e:` variable at end of handler
+				if (hn.str_val as u64) ~= 0 then
+					local ur = _alloc_reg(c)
+					_emit(c, enc_abc(OP_LOAD_UNBOUND, ur, 0, 0), hn.line)
+					_compile_store_name(c, hn.str_val, ur, hn.line)
+				end
+				_emit(c, enc_abc(OP_POP_EXCEPT, 0, 0, 0), hn.line)
+				local j_exit = _emit(c, enc_sj(OP_JMP, 0), hn.line)
+				_push_brk(c, j_exit)
+				if j_next ~= 0 then
+					_patch_jmp(c, j_next, c.code_len)
+				end
+				i += 1
+			end
+			// No handler matched -> re-raise active exception!
+			_emit(c, enc_abc(OP_RAISE, exc_r, 1, 0), line)
+			local after_except = c.code_len
+			while c.brk_len > done_mark do
+				c.brk_len -= 1
+				_patch_jmp(c, c.breaks[c.brk_len as u64], after_except)
+			end
+		end
+
+		_patch_jmp(c, j_done_try, c.code_len)
+		if n.d ~= 0 then
+			// Finally block: run on normal path; also attach HANDLER_FINALLY for unwinding path
+			local fin_start = c.code_len
+			_compile_stmt(c, n.d)
+			local j_after_fin = _emit(c, enc_sj(OP_JMP, 0), line)
+			local fin_exc_entry = c.code_len
+			_add_handler(c, try_start, fin_start, fin_exc_entry, exc_r, core.HANDLER_FINALLY)
+			_compile_stmt(c, n.d)
+			_emit(c, enc_abc(OP_RAISE, exc_r, 1, 0), line)
+			_patch_jmp(c, j_after_fin, c.code_len)
+		end
+		c.reg_top = saved
+	end
+end
+
+// ============================================================================
+// 5. Finalize PyCodeImm + PyCode & Top-Level Entrypoint
+// ============================================================================
+
+function _build_code_obj(c: *Compiler, name: *core.PyStr): *core.PyCode
+	local rm = core.gc_root_mark(c.vm)
+	core.gc_root_push_obj(c.vm, name as *core.GcHdr)
+	local co = core.gc_alloc(c.vm, sizeof(core.PyCode) as u64, core.GC_CODE) as *core.PyCode
+	if (co as u64) == 0 then
+		core.gc_root_restore(c.vm, rm)
+		return 0 as *core.PyCode
+	end
+	core.gc_root_push_obj(c.vm, co as *core.GcHdr)
+
+	local imm = core.raw_alloc_zero(c.vm, sizeof(core.PyCodeImm) as u64) as *core.PyCodeImm
+	if (imm as u64) == 0 then
+		core.gc_root_restore(c.vm, rm)
+		return 0 as *core.PyCode
+	end
+	co.imm = imm
+	co.name = name
+	co.filename = core.str_intern(c.vm, "<string>" as *const u8, 8)
+
+	if c.code_len > 0 then
+		imm.code = core.raw_alloc(c.vm, (c.code_len as u64) * 4) as *u32
+		imm.lines = core.raw_alloc(c.vm, (c.code_len as u64) * 4) as *u32
+		if (imm.code as u64) == 0 or (imm.lines as u64) == 0 then
+			core.gc_root_restore(c.vm, rm)
+			return 0 as *core.PyCode
+		end
+		mem.copy(imm.code as *u8, c.code as *const u8, ((c.code_len as u64) * 4) as usize)
+		mem.copy(imm.lines as *u8, c.lines as *const u8, ((c.code_len as u64) * 4) as usize)
+		imm.code_len = c.code_len
+	end
+	if c.hdl_len > 0 then
+		imm.handlers = core.raw_alloc(c.vm, (c.hdl_len as u64) * (sizeof(core.ExcHandler) as u64)) as *core.ExcHandler
+		if (imm.handlers as u64) == 0 then
+			core.gc_root_restore(c.vm, rm)
+			return 0 as *core.PyCode
+		end
+		mem.copy(imm.handlers as *u8, c.handlers as *const u8, ((c.hdl_len as u64) * (sizeof(core.ExcHandler) as u64)) as usize)
+		imm.handler_len = c.hdl_len
+	end
+
+	imm.arg_count = c.arg_count as u16
+	local nr = c.max_regs
+	if nr < 4 then nr = 4 end
+	imm.nregs = nr as u16
+	imm.ncells = c.ncells as u16
+	imm.nfree = c.nfree as u16
+	imm.flags = c.flags
+	if c.is_module ~= 0 then
+		imm.flags = imm.flags | core.CODE_FLAG_MODULE
+	end
+
+	if c.const_len > 0 then
+		co.consts = core.raw_alloc(c.vm, (c.const_len as u64) * 8) as *u64
+		if (co.consts as u64) == 0 then core.gc_root_restore(c.vm, rm); return 0 as *core.PyCode end
+		mem.copy(co.consts as *u8, c.consts as *const u8, ((c.const_len as u64) * 8) as usize)
+		co.const_len = c.const_len
+	end
+	if c.name_len > 0 then
+		co.names = core.raw_alloc(c.vm, (c.name_len as u64) * 8) as **core.PyStr
+		if (co.names as u64) == 0 then core.gc_root_restore(c.vm, rm); return 0 as *core.PyCode end
+		mem.copy(co.names as *u8, c.names as *const u8, ((c.name_len as u64) * 8) as usize)
+		co.name_len = c.name_len
+	end
+
+	// Build cell_slots: [0..ncells-1] = param_ix (or 0xFFFF); [ncells..ncells+nfree-1] = parent cell_idx
+	local total_cm = c.ncells + c.nfree
+	if total_cm > 0 then
+		co.cell_slots = core.raw_alloc(c.vm, (total_cm as u64) * 2) as *u16
+		if (co.cell_slots as u64) == 0 then core.gc_root_restore(c.vm, rm); return 0 as *core.PyCode end
+		co.cell_map_len = total_cm
+		local i: u32 = 0
+		while i < total_cm do
+			co.cell_slots[i as u64] = 0xFFFF
+			i += 1
+		end
+		i = 0
+		while i < c.sym_len do
+			local s = &c.syms[i as u64]
+			if s.kind == VAR_CELL then
+				co.cell_slots[s.slot as u64] = s.param_ix as u16
+			elseif s.kind == VAR_FREE then
+				co.cell_slots[s.slot as u64] = s.par_cell as u16
+			end
+			i += 1
+		end
+	end
+
+	core.gc_root_restore(c.vm, rm)
+	return co
+end
+
+export function compile_source(vm: *core.VmState, src: *const u8, len: u64): *core.PyCode
+	local rm = core.gc_root_mark(vm)
+	local arena: par.AstArena
+	if not par.ast_init(&arena, vm) then
+		core.gc_root_restore(vm, rm)
+		return 0 as *core.PyCode
+	end
+	local mod_id, ok = par.parse_module(vm, &arena, src, len)
+	if not ok then
+		par.ast_free(&arena)
+		core.gc_root_restore(vm, rm)
+		return 0 as *core.PyCode
+	end
+
+	local c: Compiler
+	_comp_init(&c, vm, &arena, 0 as *Compiler, 1)
+	_compile_stmt(&c, mod_id)
+	local r_none = _alloc_reg(&c)
+	_emit(&c, enc_abc(OP_LOAD_NONE, r_none, 0, 0), 1)
+	_emit(&c, enc_abc(OP_RETURN, r_none, 0, 0), 1)
+
+	local co = 0 as *core.PyCode
+	if c.err == 0 then
+		local mname = core.str_intern(vm, "<module>" as *const u8, 8)
+		co = _build_code_obj(&c, mname)
+	end
+	_comp_free(&c)
+	par.ast_free(&arena)
+	core.gc_root_restore(vm, rm)
+	return co
+end
+
+// ============================================================================
+// 6. Human-Readable Bytecode Disassembler (`--disasm`)
+// ============================================================================
+
+function _op_name(op: u32): *const u8
+	if op == OP_NOP then return "NOP" as *const u8 end
+	if op == OP_EXT then return "EXT" as *const u8 end
+	if op == OP_MOVE then return "MOVE" as *const u8 end
+	if op == OP_LOAD_K then return "LOAD_K" as *const u8 end
+	if op == OP_LOAD_NONE then return "LOAD_NONE" as *const u8 end
+	if op == OP_LOAD_BOOL then return "LOAD_BOOL" as *const u8 end
+	if op == OP_LOAD_INT then return "LOAD_INT" as *const u8 end
+	if op == OP_LOAD_UNBOUND then return "LOAD_UNBOUND" as *const u8 end
+	if op == OP_CHECK_LOCAL then return "CHECK_LOCAL" as *const u8 end
+	if op == OP_LOAD_GLOBAL then return "LOAD_GLOBAL" as *const u8 end
+	if op == OP_STORE_GLOBAL then return "STORE_GLOBAL" as *const u8 end
+	if op == OP_DEL_GLOBAL then return "DEL_GLOBAL" as *const u8 end
+	if op == OP_LOAD_DEREF then return "LOAD_DEREF" as *const u8 end
+	if op == OP_STORE_DEREF then return "STORE_DEREF" as *const u8 end
+	if op == OP_DEL_DEREF then return "DEL_DEREF" as *const u8 end
+	if op == OP_ADD then return "ADD" as *const u8 end
+	if op == OP_SUB then return "SUB" as *const u8 end
+	if op == OP_MUL then return "MUL" as *const u8 end
+	if op == OP_TRUEDIV then return "TRUEDIV" as *const u8 end
+	if op == OP_FLOORDIV then return "FLOORDIV" as *const u8 end
+	if op == OP_MOD then return "MOD" as *const u8 end
+	if op == OP_POW then return "POW" as *const u8 end
+	if op == OP_LSHIFT then return "LSHIFT" as *const u8 end
+	if op == OP_RSHIFT then return "RSHIFT" as *const u8 end
+	if op == OP_BITAND then return "BITAND" as *const u8 end
+	if op == OP_BITXOR then return "BITXOR" as *const u8 end
+	if op == OP_BITOR then return "BITOR" as *const u8 end
+	if op == OP_UNARY_POS then return "UNARY_POS" as *const u8 end
+	if op == OP_UNARY_NEG then return "UNARY_NEG" as *const u8 end
+	if op == OP_UNARY_INV then return "UNARY_INV" as *const u8 end
+	if op == OP_UNARY_NOT then return "UNARY_NOT" as *const u8 end
+	if op == OP_CMP_LT then return "CMP_LT" as *const u8 end
+	if op == OP_CMP_LE then return "CMP_LE" as *const u8 end
+	if op == OP_CMP_GT then return "CMP_GT" as *const u8 end
+	if op == OP_CMP_GE then return "CMP_GE" as *const u8 end
+	if op == OP_CMP_EQ then return "CMP_EQ" as *const u8 end
+	if op == OP_CMP_NE then return "CMP_NE" as *const u8 end
+	if op == OP_CMP_IN then return "CMP_IN" as *const u8 end
+	if op == OP_CMP_NOT_IN then return "CMP_NOT_IN" as *const u8 end
+	if op == OP_CMP_IS then return "CMP_IS" as *const u8 end
+	if op == OP_CMP_IS_NOT then return "CMP_IS_NOT" as *const u8 end
+	if op == OP_JMP then return "JMP" as *const u8 end
+	if op == OP_JMP_FALSE then return "JMP_FALSE" as *const u8 end
+	if op == OP_JMP_TRUE then return "JMP_TRUE" as *const u8 end
+	if op == OP_GET_ITER then return "GET_ITER" as *const u8 end
+	if op == OP_FOR_ITER then return "FOR_ITER" as *const u8 end
+	if op == OP_BUILD_LIST then return "BUILD_LIST" as *const u8 end
+	if op == OP_BUILD_TUPLE then return "BUILD_TUPLE" as *const u8 end
+	if op == OP_BUILD_DICT then return "BUILD_DICT" as *const u8 end
+	if op == OP_LIST_APPEND then return "LIST_APPEND" as *const u8 end
+	if op == OP_BUILD_SLICE then return "BUILD_SLICE" as *const u8 end
+	if op == OP_GET_SUBSCR then return "GET_SUBSCR" as *const u8 end
+	if op == OP_SET_SUBSCR then return "SET_SUBSCR" as *const u8 end
+	if op == OP_DEL_SUBSCR then return "DEL_SUBSCR" as *const u8 end
+	if op == OP_GET_ATTR then return "GET_ATTR" as *const u8 end
+	if op == OP_SET_ATTR then return "SET_ATTR" as *const u8 end
+	if op == OP_UNPACK_SEQ then return "UNPACK_SEQ" as *const u8 end
+	if op == OP_MAKE_FUNC then return "MAKE_FUNC" as *const u8 end
+	if op == OP_CALL then return "CALL" as *const u8 end
+	if op == OP_RETURN then return "RETURN" as *const u8 end
+	if op == OP_RAISE then return "RAISE" as *const u8 end
+	if op == OP_ASSERT then return "ASSERT" as *const u8 end
+	if op == OP_EXC_MATCH then return "EXC_MATCH" as *const u8 end
+	if op == OP_POP_EXCEPT then return "POP_EXCEPT" as *const u8 end
+	return "UNKNOWN" as *const u8
+end
+
+function _write_cstr(vm: *core.VmState, s: *const u8)
+	local n: u64 = 0
+	while s[n] ~= 0 do n += 1 end
+	core.vm_write_out(vm, s, n)
+end
+
+function _write_int(vm: *core.VmState, v: i64)
+	local buf: [32]u8
+	local n = core.fmt_i64_dec(v, &buf[0])
+	core.vm_write_out(vm, &buf[0] as *const u8, n)
+end
+
+export function comp_disasm_code(vm: *core.VmState, co: *core.PyCode)
+	_write_cstr(vm, "=== code " as *const u8)
+	if (co.name as u64) ~= 0 then
+		core.vm_write_out(vm, co.name.data as *const u8, co.name.byte_len as u64)
+	end
+	_write_cstr(vm, " (regs=" as *const u8)
+	_write_int(vm, co.imm.nregs as i64)
+	_write_cstr(vm, ", args=" as *const u8)
+	_write_int(vm, co.imm.arg_count as i64)
+	_write_cstr(vm, ", cells=" as *const u8)
+	_write_int(vm, co.imm.ncells as i64)
+	_write_cstr(vm, ", free=" as *const u8)
+	_write_int(vm, co.imm.nfree as i64)
+	_write_cstr(vm, ") ===\n" as *const u8)
+
+	local pc: u32 = 0
+	while pc < co.imm.code_len do
+		local ins = co.imm.code[pc as u64]
+		local op = ins & 0xFF
+		local a = (ins >> 8) & 0xFF
+		local b = (ins >> 16) & 0xFF
+		local c = (ins >> 24) & 0xFF
+		local bx = (ins >> 16) & 0xFFFF
+		local sbx = (ins as i32) >> 16
+		local sj = (ins as i32) >> 8
+
+		_write_cstr(vm, "  " as *const u8)
+		_write_int(vm, pc as i64)
+		_write_cstr(vm, " [L" as *const u8)
+		_write_int(vm, co.imm.lines[pc as u64] as i64)
+		_write_cstr(vm, "] " as *const u8)
+		_write_cstr(vm, _op_name(op))
+		if op == OP_JMP then
+			_write_cstr(vm, " -> " as *const u8)
+			_write_int(vm, ((pc + 1) as i64) + (sj as i64))
+		elseif op == OP_JMP_FALSE or op == OP_JMP_TRUE or op == OP_FOR_ITER then
+			_write_cstr(vm, " R" as *const u8)
+			_write_int(vm, a as i64)
+			_write_cstr(vm, " -> " as *const u8)
+			_write_int(vm, ((pc + 1) as i64) + (sbx as i64))
+		elseif op == OP_LOAD_INT then
+			_write_cstr(vm, " R" as *const u8)
+			_write_int(vm, a as i64)
+			_write_cstr(vm, ", " as *const u8)
+			_write_int(vm, sbx as i64)
+		elseif op == OP_LOAD_K or op == OP_LOAD_GLOBAL or op == OP_STORE_GLOBAL or op == OP_DEL_GLOBAL or op == OP_CHECK_LOCAL then
+			_write_cstr(vm, " R" as *const u8)
+			_write_int(vm, a as i64)
+			_write_cstr(vm, ", #" as *const u8)
+			_write_int(vm, bx as i64)
+		else
+			_write_cstr(vm, " R" as *const u8)
+			_write_int(vm, a as i64)
+			_write_cstr(vm, ", " as *const u8)
+			_write_int(vm, b as i64)
+			_write_cstr(vm, ", " as *const u8)
+			_write_int(vm, c as i64)
+		end
+		_write_cstr(vm, "\n" as *const u8)
+		pc += 1
+	end
+
+	// Recursively disassemble nested functions in const pool
+	local i: u32 = 0
+	while i < co.const_len do
+		local cv = co.consts[i as u64]
+		if (cv & core.TAG_MASK) == core.TAG_INTERNAL then
+			local h = core.val_as_gc(cv)
+			if h.kind == core.GC_CODE then
+				comp_disasm_code(vm, h as *core.PyCode)
+			end
+		end
+		i += 1
+	end
+end
+
+end
