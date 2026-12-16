@@ -739,7 +739,7 @@ function _parse_call_args(p: *Parser): (u32, u32)
 				_scr_push(p.arena, kid)
 			else
 				local arg = _parse_expr(p)
-				if p.err == 0 and p.cur.kind == lex.TOK_FOR and p.arena.scr_len == mark then
+				if p.err == 0 and (p.cur.kind == lex.TOK_FOR or p.cur.kind == lex.TOK_ASYNC) and p.arena.scr_len == mark then
 					local cst, ccnt = _parse_comp_clauses(p)
 					local gid = _ast_new(p.arena, AST_GENEXPR, aline)
 					if gid ~= 0 then
@@ -766,9 +766,11 @@ end
 
 function _parse_comp_clauses(p: *Parser): (u32, u32)
 	local mark = p.arena.scr_len
-	while p.err == 0 and p.cur.kind == lex.TOK_FOR do
+	while p.err == 0 and (p.cur.kind == lex.TOK_FOR or p.cur.kind == lex.TOK_ASYNC) do
 		local cline = p.cur.line
-		_advance(p)
+		local is_async: u32 = 0
+		if p.cur.kind == lex.TOK_ASYNC then is_async = 1; _advance(p) end
+		_expect(p, lex.TOK_FOR, "expected 'for' in comprehension" as *const u8)
 		local target = _parse_target_list(p)
 		_expect(p, lex.TOK_IN, "expected 'in' in comprehension" as *const u8)
 		local iter_e = _parse_or(p)
@@ -784,6 +786,7 @@ function _parse_comp_clauses(p: *Parser): (u32, u32)
 			p.arena.nodes[cid as u64].b = iter_e
 			p.arena.nodes[cid as u64].c = cst
 			p.arena.nodes[cid as u64].d = ccnt
+			p.arena.nodes[cid as u64].flags = is_async
 		end
 		_scr_push(p.arena, cid)
 	end
@@ -1295,7 +1298,7 @@ function _parse_atom(p: *Parser): u32
 			return _ast_new(p.arena, AST_TUPLE, line)
 		end
 		local first = _parse_star_expr(p)
-		if p.err == 0 and p.cur.kind == lex.TOK_FOR then
+		if p.err == 0 and (p.cur.kind == lex.TOK_FOR or p.cur.kind == lex.TOK_ASYNC) then
 			local cst, ccnt = _parse_comp_clauses(p)
 			_expect(p, lex.TOK_RPAREN, "expected ')' after generator expression" as *const u8)
 			local gid = _ast_new(p.arena, AST_GENEXPR, line)
@@ -1329,8 +1332,8 @@ function _parse_atom(p: *Parser): u32
 			return _ast_new(p.arena, AST_LIST, line)
 		end
 		local first = _parse_star_expr(p)
-		// List comprehension: [expr for target in iter (if cond)* ...]
-		if p.cur.kind == lex.TOK_FOR then
+		// List comprehension: [expr (async)? for target in iter (if cond)* ...]
+		if p.cur.kind == lex.TOK_FOR or p.cur.kind == lex.TOK_ASYNC then
 			local cst, ccnt = _parse_comp_clauses(p)
 			_expect(p, lex.TOK_RBRACK, "expected ']' after list comprehension" as *const u8)
 			local id = _ast_new(p.arena, AST_LISTCOMP, line)
@@ -1394,7 +1397,7 @@ function _parse_atom(p: *Parser): u32
 			// Dict literal or dict comprehension `{k: v for ...}`
 			_advance(p)
 			local first_v = _parse_expr(p)
-			if p.cur.kind == lex.TOK_FOR then
+			if p.cur.kind == lex.TOK_FOR or p.cur.kind == lex.TOK_ASYNC then
 				local cst, ccnt = _parse_comp_clauses(p)
 				_expect(p, lex.TOK_RBRACE, "expected '}' after dict comprehension" as *const u8)
 				local id = _ast_new(p.arena, AST_DICTCOMP, line)
@@ -1431,7 +1434,7 @@ function _parse_atom(p: *Parser): u32
 			local id = _ast_new(p.arena, AST_DICT, line)
 			if id ~= 0 then p.arena.nodes[id as u64].a = st; p.arena.nodes[id as u64].b = pairs end
 			return id
-		elseif p.cur.kind == lex.TOK_FOR then
+		elseif p.cur.kind == lex.TOK_FOR or p.cur.kind == lex.TOK_ASYNC then
 			// Set comprehension `{x for x in iter ...}`
 			local cst, ccnt = _parse_comp_clauses(p)
 			_expect(p, lex.TOK_RBRACE, "expected '}' after set comprehension" as *const u8)

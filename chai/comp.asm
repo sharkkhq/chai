@@ -24189,7 +24189,7 @@ end
 // @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=81549f4b668632c66cfdebb6e8f08ca384e4aaf20223d207bc17be865cefa226
 // @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=87bbd01418f29c8d194a85612ff9fa67cca04b15722c873657b23b9e0e9f9715
 // @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=5c0962892d9673622e9d225923addc463f0cf6d4f85e43aa8035b2186a36b8a4
-// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=f73360e3bb0e8f3033295c657874d0b2b6b18dda3b9c425f512a0a36e3b99e1e
+// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=1f6976480bfb7f29c7476d0be2e9047401c73a0b8b0cf42e3ef62cc329ef6adc
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
 // @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=6adf1f300c0e02736884c251acec89359b29ac2523a322ba10bd507a5547f7a5
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43

@@ -113,6 +113,12 @@ const NAT_INT_BITLEN:    u32 = 370
 const NAT_B_MAKETRANS:   u32 = 371
 const NAT_B_TRANSLATE:   u32 = 372
 const NAT_STR_RSPLIT:    u32 = 373
+const NAT_NOOP_INIT:     u32 = 374
+const NAT_D_GETITEM:     u32 = 375
+const NAT_D_SETITEM:     u32 = 376
+const NAT_D_LEN:         u32 = 377
+const NAT_D_ITER:        u32 = 378
+const NAT_D_GET:         u32 = 379
 const NAT_STR_SPLITLINES: u32 = 344
 const NAT_STR_PART:      u32 = 345
 const NAT_STR_RPART:     u32 = 346
@@ -3251,6 +3257,14 @@ export function vm_init_builtins(vm: *core.VmState)
 	_reg_unbound(vm, bt.tp_str, "splitlines" as *const u8, 10); _reg_unbound(vm, bt.tp_str, "translate" as *const u8, 9)
 	_reg_unbound(vm, bt.tp_str, "capitalize" as *const u8, 10); _reg_unbound(vm, bt.tp_str, "title" as *const u8, 5)
 	_reg_unbound(vm, bt.tp_str, "partition" as *const u8, 9); _reg_unbound(vm, bt.tp_str, "rpartition" as *const u8, 10)
+	_reg_unbound(vm, bt.tp_str, "ljust" as *const u8, 5); _reg_unbound(vm, bt.tp_str, "rjust" as *const u8, 5)
+	_reg_unbound(vm, bt.tp_str, "center" as *const u8, 6); _reg_unbound(vm, bt.tp_str, "zfill" as *const u8, 5)
+	_reg_unbound(vm, bt.tp_str, "swapcase" as *const u8, 8); _reg_unbound(vm, bt.tp_str, "casefold" as *const u8, 8)
+	_reg_unbound(vm, bt.tp_str, "expandtabs" as *const u8, 10); _reg_unbound(vm, bt.tp_str, "count" as *const u8, 5)
+	_reg_unbound(vm, bt.tp_str, "removeprefix" as *const u8, 12); _reg_unbound(vm, bt.tp_str, "removesuffix" as *const u8, 12)
+	_reg_unbound(vm, bt.tp_str, "isalnum" as *const u8, 7); _reg_unbound(vm, bt.tp_str, "isalpha" as *const u8, 7)
+	_reg_unbound(vm, bt.tp_str, "isdigit" as *const u8, 7); _reg_unbound(vm, bt.tp_str, "islower" as *const u8, 7)
+	_reg_unbound(vm, bt.tp_str, "isupper" as *const u8, 7); _reg_unbound(vm, bt.tp_str, "isspace" as *const u8, 7)
 	_reg_unbound(vm, bt.tp_list, "append" as *const u8, 6); _reg_unbound(vm, bt.tp_list, "extend" as *const u8, 6)
 	_reg_unbound(vm, bt.tp_list, "pop" as *const u8, 3); _reg_unbound(vm, bt.tp_list, "sort" as *const u8, 4)
 	_reg_unbound(vm, bt.tp_dict, "get" as *const u8, 3); _reg_unbound(vm, bt.tp_dict, "update" as *const u8, 6)
@@ -3259,6 +3273,19 @@ export function vm_init_builtins(vm: *core.VmState)
 	_reg_unbound(vm, bt.tp_dict, "setdefault" as *const u8, 10); _reg_unbound(vm, bt.tp_dict, "copy" as *const u8, 4)
 	_reg_unbound(vm, bt.tp_bytes, "decode" as *const u8, 6); _reg_unbound(vm, bt.tp_bytes, "translate" as *const u8, 9)
 	_reg_unbound(vm, bt.tp_set, "add" as *const u8, 3); _reg_unbound(vm, bt.tp_set, "update" as *const u8, 6)
+	// Core protocol dunders on builtin types (type.__init__, object.__init__, __getitem__, __setitem__, __len__, __iter__)
+	local s_init = core.str_intern(vm, "__init__" as *const u8, 8)
+	core.dict_set_str(vm, vm.type_type.dict, s_init, _make_native(vm, s_init, NAT_NOOP_INIT, core.VAL_NONE))
+	core.dict_set_str(vm, vm.type_object.dict, s_init, _make_native(vm, s_init, NAT_NOOP_INIT, core.VAL_NONE))
+	local s_sa = core.str_intern(vm, "__setattr__" as *const u8, 11)
+	core.dict_set_str(vm, vm.type_object.dict, s_sa, _make_native(vm, s_sa, NAT_SETATTR, core.VAL_NONE))
+	local s_ga = core.str_intern(vm, "__getattribute__" as *const u8, 16)
+	core.dict_set_str(vm, vm.type_object.dict, s_ga, _make_native(vm, s_ga, NAT_GETATTR, core.VAL_NONE))
+	_reg_unbound(vm, bt.tp_str, "__getitem__" as *const u8, 11); _reg_unbound(vm, bt.tp_str, "__len__" as *const u8, 7); _reg_unbound(vm, bt.tp_str, "__iter__" as *const u8, 8)
+	_reg_unbound(vm, bt.tp_list, "__getitem__" as *const u8, 11); _reg_unbound(vm, bt.tp_list, "__setitem__" as *const u8, 11); _reg_unbound(vm, bt.tp_list, "__len__" as *const u8, 7); _reg_unbound(vm, bt.tp_list, "__iter__" as *const u8, 8)
+	_reg_unbound(vm, bt.tp_tuple, "__getitem__" as *const u8, 11); _reg_unbound(vm, bt.tp_tuple, "__len__" as *const u8, 7); _reg_unbound(vm, bt.tp_tuple, "__iter__" as *const u8, 8)
+	_reg_unbound(vm, bt.tp_dict, "__getitem__" as *const u8, 11); _reg_unbound(vm, bt.tp_dict, "__setitem__" as *const u8, 11); _reg_unbound(vm, bt.tp_dict, "__len__" as *const u8, 7); _reg_unbound(vm, bt.tp_dict, "__iter__" as *const u8, 8)
+	_reg_unbound(vm, bt.tp_bytes, "__getitem__" as *const u8, 11); _reg_unbound(vm, bt.tp_bytes, "__len__" as *const u8, 7); _reg_unbound(vm, bt.tp_bytes, "__iter__" as *const u8, 8)
 
 	_reg_builtin(vm, "exec" as *const u8, NAT_EXEC)
 	_reg_builtin(vm, "eval" as *const u8, NAT_EVAL)
@@ -3584,6 +3611,9 @@ function _bind_descr_get(vm: *core.VmState, descr: u64, obj: u64, owner_tp: *cor
 			end
 			return _do_get_attr_builtin(vm, recv, nat.name, line)
 		end
+		if obj ~= core.VAL_UNBOUND and (nat.native_id == NAT_SETATTR or nat.native_id == NAT_GETATTR) then
+			return _make_bound_method(vm, descr, obj)
+		end
 		return descr
 	elseif dk == core.GC_CLASSMETHOD then
 		local wd = core.val_as_gc(descr) as *core.PyWrapDesc
@@ -3769,6 +3799,11 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			if core.str_eq_bytes(attr, "getter" as *const u8, 6) then return _make_native(vm, attr, NAT_PROP_GETTER, obj) end
 			if core.str_eq_bytes(attr, "setter" as *const u8, 6) then return _make_native(vm, attr, NAT_PROP_SETTER, obj) end
 			if core.str_eq_bytes(attr, "deleter" as *const u8, 7) then return _make_native(vm, attr, NAT_PROP_DELETER, obj) end
+			if core.str_eq_bytes(attr, "__get__" as *const u8, 7) then return _make_native(vm, attr, NAT_D_GET, obj) end
+		elseif h.kind == core.GC_CLASSMETHOD or h.kind == core.GC_STATICMETHOD then
+			local wd = h as *core.PyWrapDesc
+			if core.str_eq_bytes(attr, "__func__" as *const u8, 8) then return wd.func end
+			if core.str_eq_bytes(attr, "__get__" as *const u8, 7) then return _make_native(vm, attr, NAT_D_GET, obj) end
 		elseif h.kind == core.GC_GENERATOR then
 			local gn = h as *core.PyGenerator
 			local is_coro = (gn.code.imm.flags & core.CODE_FLAG_COROUTINE) ~= 0
@@ -3811,6 +3846,7 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 				if ff then return fv end
 			end
 			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) or core.str_eq_bytes(attr, "__qualname__" as *const u8, 12) then return core.val_from_str(fn.name) end
+			if core.str_eq_bytes(attr, "__get__" as *const u8, 7) then return _make_native(vm, attr, NAT_D_GET, obj) end
 			if core.str_eq_bytes(attr, "__doc__" as *const u8, 7) then return core.VAL_NONE end
 			if core.str_eq_bytes(attr, "__module__" as *const u8, 10) then
 				if (fn.globals as u64) ~= 0 then
@@ -3851,6 +3887,7 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) or core.str_eq_bytes(attr, "__qualname__" as *const u8, 12) then return core.val_from_str(nat.name) end
 			if core.str_eq_bytes(attr, "__doc__" as *const u8, 7) then return core.VAL_NONE end
 			if core.str_eq_bytes(attr, "__module__" as *const u8, 10) then return core.val_from_str(core.str_intern(vm, "builtins" as *const u8, 8)) end
+			if core.str_eq_bytes(attr, "__get__" as *const u8, 7) then return _make_native(vm, attr, NAT_D_GET, obj) end
 			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_EXC then
 			local ex = h as *core.PyExc
@@ -3913,9 +3950,16 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 		if core.str_eq_bytes(attr, "isalpha" as *const u8, 7) then return _make_native(vm, attr, NAT_STR_ISALPHA, obj) end
 		if core.str_eq_bytes(attr, "encode" as *const u8, 6) then return _make_native(vm, attr, NAT_STR_ENCODE, obj) end
 		if core.str_eq_bytes(attr, "format" as *const u8, 6) then return _make_native(vm, attr, NAT_STR_FORMAT, obj) end
+		if core.str_eq_bytes(attr, "__getitem__" as *const u8, 11) then return _make_native(vm, attr, NAT_D_GETITEM, obj) end
+		if core.str_eq_bytes(attr, "__len__" as *const u8, 7) then return _make_native(vm, attr, NAT_D_LEN, obj) end
+		if core.str_eq_bytes(attr, "__iter__" as *const u8, 8) then return _make_native(vm, attr, NAT_D_ITER, obj) end
 	elseif core.val_is_obj(obj) then
 		local h = core.val_as_gc(obj)
 		if h.kind == core.GC_LIST then
+			if core.str_eq_bytes(attr, "__getitem__" as *const u8, 11) then return _make_native(vm, attr, NAT_D_GETITEM, obj) end
+			if core.str_eq_bytes(attr, "__setitem__" as *const u8, 11) then return _make_native(vm, attr, NAT_D_SETITEM, obj) end
+			if core.str_eq_bytes(attr, "__len__" as *const u8, 7) then return _make_native(vm, attr, NAT_D_LEN, obj) end
+			if core.str_eq_bytes(attr, "__iter__" as *const u8, 8) then return _make_native(vm, attr, NAT_D_ITER, obj) end
 			if core.str_eq_bytes(attr, "append" as *const u8, 6) then return _make_native(vm, attr, NAT_LST_APPEND, obj) end
 			if core.str_eq_bytes(attr, "pop" as *const u8, 3) then return _make_native(vm, attr, NAT_LST_POP, obj) end
 			if core.str_eq_bytes(attr, "extend" as *const u8, 6) then return _make_native(vm, attr, NAT_LST_EXTEND, obj) end
@@ -3937,7 +3981,14 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			if core.str_eq_bytes(attr, "update" as *const u8, 6) then return _make_native(vm, attr, NAT_DICT_UPDATE, obj) end
 			if core.str_eq_bytes(attr, "setdefault" as *const u8, 10) then return _make_native(vm, attr, NAT_DICT_SETDEF, obj) end
 			if core.str_eq_bytes(attr, "__contains__" as *const u8, 12) then return _make_native(vm, attr, NAT_CONTAINS, obj) end
+			if core.str_eq_bytes(attr, "__getitem__" as *const u8, 11) then return _make_native(vm, attr, NAT_D_GETITEM, obj) end
+			if core.str_eq_bytes(attr, "__setitem__" as *const u8, 11) then return _make_native(vm, attr, NAT_D_SETITEM, obj) end
+			if core.str_eq_bytes(attr, "__len__" as *const u8, 7) then return _make_native(vm, attr, NAT_D_LEN, obj) end
+			if core.str_eq_bytes(attr, "__iter__" as *const u8, 8) then return _make_native(vm, attr, NAT_D_ITER, obj) end
 		elseif h.kind == core.GC_TUPLE then
+			if core.str_eq_bytes(attr, "__getitem__" as *const u8, 11) then return _make_native(vm, attr, NAT_D_GETITEM, obj) end
+			if core.str_eq_bytes(attr, "__len__" as *const u8, 7) then return _make_native(vm, attr, NAT_D_LEN, obj) end
+			if core.str_eq_bytes(attr, "__iter__" as *const u8, 8) then return _make_native(vm, attr, NAT_D_ITER, obj) end
 			if core.str_eq_bytes(attr, "count" as *const u8, 5) then return _make_native(vm, attr, NAT_TUP_COUNT, obj) end
 			if core.str_eq_bytes(attr, "index" as *const u8, 5) then return _make_native(vm, attr, NAT_TUP_INDEX, obj) end
 		elseif h.kind == core.GC_SET or h.kind == core.GC_FROZENSET then
@@ -5578,6 +5629,28 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(lst as *core.GcHdr)
+	elseif id == NAT_NOOP_INIT then
+		return core.VAL_NONE
+	elseif id == NAT_D_GETITEM then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "__getitem__() takes 1 argument" as *const u8, line) end
+		return _do_get_subscr(vm, nat.self_val, args[0], line)
+	elseif id == NAT_D_SETITEM then
+		if argc ~= 2 then return core.vm_raise(vm, core.EXC_TYPE, "__setitem__() takes 2 arguments" as *const u8, line) end
+		if not _do_set_subscr(vm, nat.self_val, args[0], args[1], line) then return core.VAL_EXC end
+		return core.VAL_NONE
+	elseif id == NAT_D_LEN then
+		local a0: [1]u64; a0[0] = nat.self_val
+		local ln: core.PyNative; ln.native_id = NAT_LEN; ln.self_val = core.VAL_NONE
+		return _call_native(vm, &ln, &a0[0], 1, line)
+	elseif id == NAT_D_ITER then
+		return _make_iter(vm, nat.self_val, line)
+	elseif id == NAT_D_GET then
+		if argc < 1 then return core.vm_raise(vm, core.EXC_TYPE, "__get__() takes 1 or 2 arguments" as *const u8, line) end
+		local obj = args[0]
+		if obj == core.VAL_NONE then obj = core.VAL_UNBOUND end
+		local owner = _val_type(vm, args[0])
+		if argc >= 2 and core.val_obj_kind(args[1]) == core.GC_TYPE then owner = core.val_as_gc(args[1]) as *core.PyType end
+		return _bind_descr_get(vm, nat.self_val, obj, owner, line)
 	end
 	return core.VAL_NONE
 end
@@ -5841,7 +5914,7 @@ end
 
 function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: u32, line: u32): u64
 	local id = nat.native_id
-	if id >= NAT_EXEC and id <= NAT_MV_TOLIST or id == NAT_CONTAINS or id == NAT_DICT_SETDEF or id == core.NAT_CPY_CFUNC or (id >= NAT_UNBOUND_METH and id <= NAT_STR_RSPLIT) then
+	if id >= NAT_EXEC and id <= NAT_MV_TOLIST or id == NAT_CONTAINS or id == NAT_DICT_SETDEF or id == core.NAT_CPY_CFUNC or (id >= NAT_UNBOUND_METH and id <= NAT_D_GET) then
 		return _call_native_ext(vm, nat, args, argc, line)
 	end
 	if id >= NAT_STR_SPLITLINES and id <= NAT_STR_EXPANDTABS then
@@ -7227,6 +7300,8 @@ function _call_native_kw(vm: *core.VmState, nat: *core.PyNative, cs: *CallSpec):
 		if argc >= 1 then na[0] = args[0] elseif has_ln then na[0] = ln_v else na[0] = core.val_from_i48(1) end
 		if argc >= 2 then na[1] = args[1] elseif has_bo then na[1] = bo_v else na[1] = core.val_from_str(core.str_intern(vm, "big" as *const u8, 3)) end
 		return _call_native_ext(vm, nat, &na[0], 2, line)
+	elseif id == NAT_NOOP_INIT then
+		return core.VAL_NONE
 
 	elseif id == NAT_INT then
 		local bv, has_b = _cs_get_kw(vm, cs, "base" as *const u8, 4)
