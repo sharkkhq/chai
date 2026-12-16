@@ -83,6 +83,8 @@ const NAT_GEN_THROW:     u32 = 321
 const NAT_GEN_CLOSE:     u32 = 322
 const NAT_GEN_ITER:      u32 = 323
 const NAT_GEN_NEXT:      u32 = 324
+const NAT_SLICE:         u32 = 325
+const NAT_STR_RFIND:     u32 = 326
 
 // Builtin Exception Types (100 + EXC_*)
 const NAT_EXC_BASE:   u32 = 100
@@ -2730,6 +2732,7 @@ export function vm_init_builtins(vm: *core.VmState)
 	_reg_builtin(vm, "callable" as *const u8, NAT_CALLABLE)
 	_reg_builtin(vm, "iter" as *const u8, NAT_ITER)
 	_reg_builtin(vm, "next" as *const u8, NAT_NEXT)
+	_reg_builtin(vm, "slice" as *const u8, NAT_SLICE)
 	_reg_builtin(vm, "set" as *const u8, NAT_SET)
 	_reg_builtin(vm, "frozenset" as *const u8, NAT_FROZENSET)
 	_reg_builtin(vm, "bytes" as *const u8, NAT_BYTES)
@@ -3067,6 +3070,19 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			if mf then return mv end
 			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) then return core.val_from_str(md.name) end
 			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
+		elseif h.kind == core.GC_FUNC then
+			local fn = h as *core.PyFunc
+			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) then return core.val_from_str(fn.name) end
+			if core.str_eq_bytes(attr, "__dict__" as *const u8, 8) then
+				if (fn.dict as u64) == 0 then fn.dict = core.dict_new(vm) end
+				if (fn.dict as u64) == 0 then return core.VAL_EXC end
+				return core.val_from_obj(fn.dict as *core.GcHdr)
+			end
+			if (fn.dict as u64) ~= 0 then
+				local fv, ff = core.dict_get_str(vm, fn.dict, attr)
+				if ff then return fv end
+			end
+			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_EXC then
 			local ex = h as *core.PyExc
 			if core.str_eq_bytes(attr, "args" as *const u8, 4) then
@@ -3093,6 +3109,7 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 		if core.str_eq_bytes(attr, "startswith" as *const u8, 10) then return _make_native(vm, attr, NAT_STR_STARTSWITH, obj) end
 		if core.str_eq_bytes(attr, "endswith" as *const u8, 8) then return _make_native(vm, attr, NAT_STR_ENDSWITH, obj) end
 		if core.str_eq_bytes(attr, "find" as *const u8, 4) then return _make_native(vm, attr, NAT_STR_FIND, obj) end
+		if core.str_eq_bytes(attr, "rfind" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_RFIND, obj) end
 		if core.str_eq_bytes(attr, "count" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_COUNT, obj) end
 		if core.str_eq_bytes(attr, "isdigit" as *const u8, 7) then return _make_native(vm, attr, NAT_STR_ISDIGIT, obj) end
 		if core.str_eq_bytes(attr, "isalpha" as *const u8, 7) then return _make_native(vm, attr, NAT_STR_ISALPHA, obj) end
@@ -3226,6 +3243,19 @@ function _do_set_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, va
 		elseif h.kind == core.GC_MODULE then
 			local md = h as *core.PyModule
 			return core.dict_set_str(vm, md.dict, attr, val)
+		elseif h.kind == core.GC_FUNC then
+			local fn = h as *core.PyFunc
+			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) and core.val_is_str(val) then
+				fn.name = core.val_as_str(val); return true
+			end
+			if (fn.dict as u64) == 0 then
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push(vm, obj); core.gc_root_push(vm, val); core.gc_root_push_obj(vm, attr as *core.GcHdr)
+				fn.dict = core.dict_new(vm)
+				core.gc_root_restore(vm, rm)
+				if (fn.dict as u64) == 0 then return false end
+			end
+			return core.dict_set_str(vm, fn.dict, attr, val)
 		end
 	end
 	core.vm_raise(vm, core.EXC_ATTR, "object has no writable attributes" as *const u8, line)
@@ -3370,6 +3400,15 @@ end
 
 function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: u32, line: u32): u64
 	local id = nat.native_id
+
+	// Stdlib native functions (id >= 1000) dispatched via vm.stdlib_call_fn hook
+	if id >= 1000 and vm.stdlib_call_fn ~= 0 then
+		local sca: core.StdCallArgs
+		sca.args = args
+		sca.argc = argc
+		sca.line = line
+		return rt.call3(vm.stdlib_call_fn, vm as u64, nat as u64, &sca as u64)
+	end
 
 	// Builtin exception constructors: e.g. ValueError("msg")
 	if id >= NAT_EXC_BASE and id < 200 then
@@ -4048,17 +4087,46 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		return core.val_from_obj(tup as *core.GcHdr)
 
 	elseif id == NAT_ROUND then
-		if argc < 1 then return core.vm_raise(vm, core.EXC_TYPE, "round() requires at least 1 argument" as *const u8, line) end
+		if argc < 1 or argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "round() takes 1 or 2 arguments" as *const u8, line) end
 		local v = args[0]
+		local has_nd = (argc == 2 and args[1] ~= core.VAL_NONE)
+		local nd: i64 = 0
+		if has_nd then
+			if not core.val_is_int_or_bool(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "round() ndigits must be int" as *const u8, line) end
+			nd = core.val_as_i64(args[1])
+		end
 		if core.val_is_bigint(v) then return v end
 		if core.val_is_int_or_bool(v) then return core.val_from_i48(core.val_as_i64(v)) end
 		if core.val_is_float(v) then
 			local exp = v & 0x7FF0000000000000
 			if exp == 0x7FF0000000000000 then
+				if has_nd then return v end
 				if (v & 0x000FFFFFFFFFFFFF) ~= 0 then
 					return core.vm_raise(vm, core.EXC_VALUE, "cannot convert float NaN to integer" as *const u8, line)
 				end
 				return core.vm_raise(vm, core.EXC_OVERFLOW, "cannot convert float infinity to integer" as *const u8, line)
+			end
+			if has_nd then
+				local scale: u64 = 0x3FF0000000000000 // 1.0
+				local abs_nd = nd
+				if abs_nd < 0 then abs_nd = 0 - abs_nd end
+				if abs_nd <= 22 then
+					local si: i64 = 0
+					while si < abs_nd do scale = rt.f64_mul(scale, 0x4024000000000000); si += 1 end
+				else
+					scale = rt.f64_pow(0x4024000000000000, rt.f64_from_i64(abs_nd))
+				end
+				local scaled = v
+				if nd >= 0 then scaled = rt.f64_mul(v, scale) else scaled = rt.f64_div(v, scale) end
+				local fl = rt.f64_floor(scaled)
+				local diff = rt.f64_sub(scaled, fl)
+				local half: u64 = 0x3FE0000000000000
+				local fi = rt.f64_to_i64(fl)
+				if rt.f64_cmp_gt(diff, half) then fi += 1
+				elseif rt.f64_cmp_eq(diff, half) and ((fi & 1) ~= 0) then fi += 1 end
+				local r_f = rt.f64_from_i64(fi)
+				if nd >= 0 then return core.val_from_f64_bits(rt.f64_div(r_f, scale)) end
+				return core.val_from_f64_bits(rt.f64_mul(r_f, scale))
 			end
 			// Any float with |v| >= 2^52 is ALREADY an exact integer -> convert directly via BigInt!
 			if rt.f64_cmp_ge(v & 0x7FFFFFFFFFFFFFFF, 0x4330000000000000) then
@@ -4498,17 +4566,53 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local off: u64 = 0
 		if id == NAT_STR_ENDSWITH then off = (s.byte_len - p.byte_len) as u64 end
 		return core.val_from_bool(mem.eq(((s.data as u64) + off) as *const u8, p.data as *const u8, p.byte_len as usize))
-	elseif id == NAT_STR_FIND or id == NAT_STR_COUNT then
-		if argc ~= 1 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "expected str" as *const u8, line) end
+	elseif id == NAT_STR_FIND or id == NAT_STR_RFIND or id == NAT_STR_COUNT then
+		if argc < 1 or argc > 3 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "expected str" as *const u8, line) end
 		local s = core.val_as_str(nat.self_val)
 		local sub = core.val_as_str(args[0])
+		local st_cp: i64 = 0
+		local en_cp: i64 = s.len as i64
+		if argc >= 2 and args[1] ~= core.VAL_NONE then
+			if not core.val_is_int_or_bool(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "slice indices must be integers" as *const u8, line) end
+			st_cp = core.val_as_i64(args[1])
+			if st_cp < 0 then st_cp += s.len as i64; if st_cp < 0 then st_cp = 0 end end
+		end
+		if argc == 3 and args[2] ~= core.VAL_NONE then
+			if not core.val_is_int_or_bool(args[2]) then return core.vm_raise(vm, core.EXC_TYPE, "slice indices must be integers" as *const u8, line) end
+			en_cp = core.val_as_i64(args[2])
+			if en_cp < 0 then en_cp += s.len as i64; if en_cp < 0 then en_cp = 0 end end
+		end
+		if en_cp > (s.len as i64) then en_cp = s.len as i64 end
+		if st_cp > en_cp then
+			if id == NAT_STR_COUNT then return core.val_from_i48(0) end
+			return core.val_from_i48(-1)
+		end
+		local st_b: u32 = st_cp as u32
+		local en_b: u32 = en_cp as u32
+		if s.hdr.aux ~= core.STR_KIND_ASCII then
+			st_b = core.utf8_cp_offset(s.data as *const u8, s.byte_len, st_cp as u32)
+			en_b = core.utf8_cp_offset(s.data as *const u8, s.byte_len, en_cp as u32)
+		end
 		if sub.byte_len == 0 then
-			if id == NAT_STR_FIND then return core.val_from_i48(0) end
-			return core.val_from_i48((s.len + 1) as i64)
+			if id == NAT_STR_FIND then return core.val_from_i48(st_cp) end
+			if id == NAT_STR_RFIND then return core.val_from_i48(en_cp) end
+			return core.val_from_i48((en_cp - st_cp) + 1)
+		end
+		if id == NAT_STR_RFIND then
+			if sub.byte_len > en_b - st_b then return core.val_from_i48(-1) end
+			local ri: i64 = (en_b - sub.byte_len) as i64
+			while ri >= (st_b as i64) do
+				if mem.eq(((s.data as u64) + (ri as u64)) as *const u8, sub.data as *const u8, sub.byte_len as usize) then
+					if s.hdr.aux == core.STR_KIND_ASCII then return core.val_from_i48(ri) end
+					return core.val_from_i48(core.utf8_cp_len(s.data as *const u8, ri as u32) as i64)
+				end
+				ri -= 1
+			end
+			return core.val_from_i48(-1)
 		end
 		local cnt: i64 = 0
-		local i: u32 = 0
-		while i + sub.byte_len <= s.byte_len do
+		local i: u32 = st_b
+		while i + sub.byte_len <= en_b do
 			if mem.eq(((s.data as u64) + (i as u64)) as *const u8, sub.data as *const u8, sub.byte_len as usize) then
 				if id == NAT_STR_FIND then
 					if s.hdr.aux == core.STR_KIND_ASCII then return core.val_from_i48(i as i64) end
@@ -5121,6 +5225,20 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		return nat.self_val
 	elseif id == NAT_GEN_NEXT then
 		return _gen_resume(vm, core.val_as_gc(nat.self_val) as *core.PyGenerator, core.VAL_NONE, 0, line)
+	elseif id == NAT_SLICE then
+		if argc < 1 or argc > 3 then return core.vm_raise(vm, core.EXC_TYPE, "slice() takes 1 to 3 arguments" as *const u8, line) end
+		local st = core.VAL_NONE
+		local sp = args[0]
+		local step = core.VAL_NONE
+		if argc >= 2 then st = args[0]; sp = args[1] end
+		if argc == 3 then step = args[2] end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, st); core.gc_root_push(vm, sp); core.gc_root_push(vm, step)
+		local sl = core.gc_alloc(vm, sizeof(core.PySlice) as u64, core.GC_SLICE) as *core.PySlice
+		core.gc_root_restore(vm, rm)
+		if (sl as u64) == 0 then return core.VAL_EXC end
+		sl.start = st; sl.stop = sp; sl.step = step
+		return core.val_from_obj(sl as *core.GcHdr)
 	elseif id == NAT_GEN_SEND then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "send() takes exactly 1 argument" as *const u8, line) end
 		return _gen_resume(vm, core.val_as_gc(nat.self_val) as *core.PyGenerator, args[0], 0, line)
@@ -6071,6 +6189,7 @@ export function vm_exec_code(vm: *core.VmState, co: *core.PyCode): (u64, i32)
 	if (fn as u64) == 0 then
 		return core.VAL_EXC, core.STATUS_OOM
 	end
+	core.dict_set_str(vm, vm.globals, core.str_intern(vm, "__name__" as *const u8, 8), core.val_from_str(core.str_intern(vm, "__main__" as *const u8, 8)))
 	fn.code = co
 	fn.globals = vm.globals
 	fn.defaults = 0 as *core.PyTuple
@@ -7210,6 +7329,16 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				core.gc_root_restore(vm, rm)
 				vm.stack[(base + a) as u64] = core.val_from_obj(nd as *core.GcHdr)
 			end
+		elseif op == comp.OP_IMPORT_NAME then
+			local mname = core.val_as_str(vm.stack[(base + b) as u64])
+			local mv = _do_import_name(vm, fr, mname, c, line)
+			if mv == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = mv end
+		elseif op == comp.OP_IMPORT_FROM then
+			local aname = core.val_as_str(vm.stack[(base + c) as u64])
+			local av = _do_import_from(vm, vm.stack[(base + b) as u64], aname, line)
+			if av == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = av end
+		elseif op == comp.OP_IMPORT_STAR then
+			if not _do_import_star(vm, fr, vm.stack[(base + a) as u64], line) then exc_hit = true end
 		end
 
 		if exc_hit or vm.status ~= core.STATUS_OK then
@@ -7220,6 +7349,306 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 	end
 
 	return ret_val, core.STATUS_OK
+end
+
+export function vm_make_native(vm: *core.VmState, name: *core.PyStr, id: u32, self_val: u64): u64
+	return _make_native(vm, name, id, self_val)
+end
+
+export function vm_call_1(vm: *core.VmState, callee: u64, a0: u64, line: u32): u64
+	return _vm_call_sync_1(vm, callee, a0, line)
+end
+
+export function vm_call_2(vm: *core.VmState, callee: u64, a0: u64, a1: u64, line: u32): u64
+	return _vm_call_sync_2(vm, callee, a0, a1, line)
+end
+
+export function vm_make_iter(vm: *core.VmState, target: u64, line: u32): u64
+	return _make_iter(vm, target, line)
+end
+
+export function vm_iter_next(vm: *core.VmState, it: u64, line: u32): u64
+	return _iter_next(vm, it, line)
+end
+
+export function vm_val_truthy(vm: *core.VmState, v: u64, line: u32): (bool, bool)
+	local r, ok = _val_truthy_vm(vm, v, line)
+	return r, ok
+end
+
+export function vm_val_to_str(vm: *core.VmState, v: u64, is_repr: bool): *core.PyStr
+	return val_to_str(vm, v, is_repr)
+end
+
+export function vm_eval_in_dict(vm: *core.VmState, src: *const u8, len: u64, mod_dict: *core.PyDict): i32
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, mod_dict as *core.GcHdr)
+	local co = comp.compile_source(vm, src, len)
+	if (co as u64) == 0 then
+		core.gc_root_restore(vm, rm)
+		if vm.status == core.STATUS_OK then vm.status = core.STATUS_SYNTAX_ERR end
+		return vm.status
+	end
+	core.gc_root_push_obj(vm, co as *core.GcHdr)
+	local fn = core.gc_alloc(vm, sizeof(core.PyFunc) as u64, core.GC_FUNC) as *core.PyFunc
+	if (fn as u64) == 0 then core.gc_root_restore(vm, rm); return core.STATUS_OOM end
+	fn.code = co
+	fn.globals = mod_dict
+	fn.defaults = 0 as *core.PyTuple
+	fn.kwdefaults = 0 as *core.PyDict
+	fn.freevars = 0 as **core.PyCell
+	fn.name = co.name
+	fn.free_len = 0
+	core.gc_root_push_obj(vm, fn as *core.GcHdr)
+	local stop_d = vm.frame_top
+	local _, ok_p = _push_func_frame(vm, fn, 0, 0, 0, 1)
+	if not ok_p then core.gc_root_restore(vm, rm); return vm.status end
+	local _, st = _vm_run_loop(vm, stop_d)
+	core.gc_root_restore(vm, rm)
+	return st
+end
+
+function _try_load_file_module(vm: *core.VmState, mod_name: *core.PyStr, line: u32): u64
+	if vm.read_file_fn == 0 or (vm.sys_path as u64) == 0 then return core.VAL_UNBOUND end
+	// Build relative path replacing '.' with '/'
+	local rlen = mod_name.byte_len as u64
+	local rel = core.raw_alloc(vm, rlen + 1)
+	if (rel as u64) == 0 then return core.VAL_EXC end
+	local ri: u64 = 0
+	while ri < rlen do
+		local ch = mod_name.data[ri]
+		if ch == 46 then rel[ri] = 47 else rel[ri] = ch end
+		ri += 1
+	end
+	rel[rlen] = 0
+
+	local pi: u32 = 0
+	while pi < vm.sys_path.len do
+		local pv = vm.sys_path.items[pi as u64]
+		if core.val_is_str(pv) then
+			local dir = core.val_as_str(pv)
+			// Try <dir>/<rel>.py then <dir>/<rel>/__init__.py
+			local attempt: u32 = 0
+			while attempt < 2 do
+				local sb: StrBuf
+				_sb_init(&sb, vm)
+				if dir.byte_len > 0 then
+					_sb_append(&sb, dir.data as *const u8, dir.byte_len as u64)
+					if dir.data[(dir.byte_len - 1) as u64] ~= 47 then _sb_push(&sb, 47) end
+				end
+				_sb_append(&sb, rel as *const u8, rlen)
+				if attempt == 0 then _sb_cstr(&sb, ".py" as *const u8)
+				else _sb_cstr(&sb, "/__init__.py" as *const u8) end
+				_sb_push(&sb, 0)
+				local buf_u, flen_u = rt.call3_ret2(vm.read_file_fn, vm as u64, sb.ptr as u64, sb.len - 1)
+				local flen = flen_u as i64
+				if flen >= 0 and buf_u ~= 0 then
+					local fpath_s = core.str_new_bytes(vm, sb.ptr as *const u8, (sb.len - 1) as u32)
+					_sb_free(&sb)
+					core.raw_free(vm, rel)
+					local rm = core.gc_root_mark(vm)
+					core.gc_root_push_obj(vm, mod_name as *core.GcHdr)
+					if (fpath_s as u64) ~= 0 then core.gc_root_push_obj(vm, fpath_s as *core.GcHdr) end
+					local m = core.module_new(vm, mod_name)
+					if (m as u64) == 0 then core.raw_free(vm, buf_u as *u8); core.gc_root_restore(vm, rm); return core.VAL_EXC end
+					local mv = core.val_from_obj(m as *core.GcHdr)
+					core.gc_root_push(vm, mv)
+					if (fpath_s as u64) ~= 0 then
+						core.dict_set_str(vm, m.dict, core.str_intern(vm, "__file__" as *const u8, 8), core.val_from_str(fpath_s))
+					end
+					if attempt == 1 then
+						core.dict_set_str(vm, m.dict, core.str_intern(vm, "__package__" as *const u8, 11), core.val_from_str(mod_name))
+					end
+					// Register in sys.modules BEFORE executing (supports circular imports!)
+					core.dict_set_str(vm, vm.modules, mod_name, mv)
+					local st = vm_eval_in_dict(vm, buf_u as *const u8, flen as u64, m.dict)
+					core.raw_free(vm, buf_u as *u8)
+					core.gc_root_restore(vm, rm)
+					if st ~= core.STATUS_OK then
+						core.dict_del(vm, vm.modules, core.val_from_str(mod_name))
+						return core.VAL_EXC
+					end
+					return mv
+				end
+				_sb_free(&sb)
+				attempt += 1
+			end
+		end
+		pi += 1
+	end
+	core.raw_free(vm, rel)
+	return core.VAL_UNBOUND
+end
+
+function _import_single(vm: *core.VmState, mod_name: *core.PyStr, line: u32): u64
+	// 1. Check sys.modules cache
+	local cached, found = core.dict_get_str(vm, vm.modules, mod_name)
+	if found then return cached end
+	// 2. Try native / frozen stdlib hook
+	if vm.stdlib_load_fn ~= 0 then
+		local sv = rt.call2(vm.stdlib_load_fn, vm as u64, mod_name as u64)
+		if sv == core.VAL_EXC then return core.VAL_EXC end
+		if sv ~= core.VAL_UNBOUND then
+			core.dict_set_str(vm, vm.modules, mod_name, sv)
+			return sv
+		end
+	end
+	// 3. Try filesystem search along sys.path
+	local fv = _try_load_file_module(vm, mod_name, line)
+	if fv ~= core.VAL_UNBOUND then return fv end
+	// 4. ModuleNotFoundError
+	local sb: StrBuf
+	_sb_init(&sb, vm)
+	_sb_cstr(&sb, "No module named '" as *const u8)
+	_sb_append(&sb, mod_name.data as *const u8, mod_name.byte_len as u64)
+	_sb_push(&sb, 39)
+	local ms = _sb_finish(&sb)
+	return core.vm_raise_str(vm, core.EXC_MODULE_NOT_FOUND, ms, line)
+end
+
+function _do_import_name(vm: *core.VmState, fr: *core.CallFrame, mod_name: *core.PyStr, flags_or_lvl: u32, line: u32): u64
+	local ret_top = (flags_or_lvl == 0xFF)
+	local level: u32 = 0
+	if not ret_top then level = flags_or_lvl end
+
+	local full_name = mod_name
+	if level > 0 then
+		// Relative import using caller's __package__ (or __name__)
+		local pkg_v, has_p = core.dict_get_str(vm, fr.globals, core.str_intern(vm, "__package__" as *const u8, 11))
+		if not has_p or not core.val_is_str(pkg_v) or core.val_as_str(pkg_v).byte_len == 0 then
+			return core.vm_raise(vm, core.EXC_IMPORT, "attempted relative import with no known parent package" as *const u8, line)
+		end
+		local pkg = core.val_as_str(pkg_v)
+		local keep_len = pkg.byte_len
+		local up = level - 1
+		while up > 0 do
+			while keep_len > 0 and pkg.data[(keep_len - 1) as u64] ~= 46 do keep_len -= 1 end
+			if keep_len == 0 then
+				return core.vm_raise(vm, core.EXC_IMPORT, "attempted relative import beyond top-level package" as *const u8, line)
+			end
+			keep_len -= 1
+			up -= 1
+		end
+		local sb: StrBuf
+		_sb_init(&sb, vm)
+		_sb_append(&sb, pkg.data as *const u8, keep_len as u64)
+		if mod_name.byte_len > 0 then
+			_sb_push(&sb, 46)
+			_sb_append(&sb, mod_name.data as *const u8, mod_name.byte_len as u64)
+		end
+		full_name = _sb_finish(&sb)
+		if (full_name as u64) == 0 then return core.VAL_EXC end
+	end
+
+	// Check if dotted (e.g. a.b.c): import each prefix and attach child to parent!
+	local has_dot = false
+	local i: u32 = 0
+	while i < full_name.byte_len do
+		if full_name.data[i as u64] == 46 then has_dot = true; break end
+		i += 1
+	end
+	if not has_dot then
+		return _import_single(vm, full_name, line)
+	end
+
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, full_name as *core.GcHdr)
+	local top_mod = core.VAL_UNBOUND
+	local prev_mod = core.VAL_UNBOUND
+	local seg_start: u32 = 0
+	i = 0
+	while i <= full_name.byte_len do
+		if i == full_name.byte_len or full_name.data[i as u64] == 46 then
+			local pref = core.str_intern(vm, full_name.data as *const u8, i)
+			if (pref as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			local cm = _import_single(vm, pref, line)
+			if cm == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			core.gc_root_push(vm, cm)
+			if top_mod == core.VAL_UNBOUND then top_mod = cm end
+			if prev_mod ~= core.VAL_UNBOUND and core.val_obj_kind(prev_mod) == core.GC_MODULE then
+				local seg_s = core.str_intern(vm, ((full_name.data as u64) + (seg_start as u64)) as *const u8, i - seg_start)
+				core.dict_set_str(vm, (core.val_as_gc(prev_mod) as *core.PyModule).dict, seg_s, cm)
+			end
+			prev_mod = cm
+			seg_start = i + 1
+		end
+		i += 1
+	end
+	core.gc_root_restore(vm, rm)
+	if ret_top then return top_mod end
+	return prev_mod
+end
+
+function _do_import_from(vm: *core.VmState, mod_val: u64, attr: *core.PyStr, line: u32): u64
+	if core.val_obj_kind(mod_val) == core.GC_MODULE then
+		local md = core.val_as_gc(mod_val) as *core.PyModule
+		local v, ok = core.dict_get_str(vm, md.dict, attr)
+		if ok then return v end
+		// Try importing submodule `<mod.name>.<attr>`
+		local sb: StrBuf
+		_sb_init(&sb, vm)
+		_sb_append(&sb, md.name.data as *const u8, md.name.byte_len as u64)
+		_sb_push(&sb, 46)
+		_sb_append(&sb, attr.data as *const u8, attr.byte_len as u64)
+		local sub_name = _sb_finish(&sb)
+		if (sub_name as u64) ~= 0 then
+			local sm = _import_single(vm, sub_name, line)
+			if sm ~= core.VAL_EXC then
+				core.dict_set_str(vm, md.dict, attr, sm)
+				return sm
+			end
+			vm.cur_exc = core.VAL_NONE
+			vm.status = core.STATUS_OK
+		end
+	end
+	local sb2: StrBuf
+	_sb_init(&sb2, vm)
+	_sb_cstr(&sb2, "cannot import name '" as *const u8)
+	_sb_append(&sb2, attr.data as *const u8, attr.byte_len as u64)
+	_sb_push(&sb2, 39)
+	local ms = _sb_finish(&sb2)
+	return core.vm_raise_str(vm, core.EXC_IMPORT, ms, line)
+end
+
+function _do_import_star(vm: *core.VmState, fr: *core.CallFrame, mod_val: u64, line: u32): bool
+	if core.val_obj_kind(mod_val) ~= core.GC_MODULE then
+		core.vm_raise(vm, core.EXC_TYPE, "import * requires a module" as *const u8, line)
+		return false
+	end
+	local md = core.val_as_gc(mod_val) as *core.PyModule
+	local target_d = fr.globals
+	if (fr.locals as u64) ~= 0 then target_d = fr.locals end
+	// Respect __all__ if defined!
+	local all_v, has_all = core.dict_get_str(vm, md.dict, core.str_intern(vm, "__all__" as *const u8, 7))
+	if has_all then
+		local it = _make_iter(vm, all_v, line)
+		if it == core.VAL_EXC then return false end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, it)
+		while true do
+			local nm = _iter_next(vm, it, line)
+			if nm == core.VAL_STOP_ITER then break end
+			if nm == core.VAL_EXC then core.gc_root_restore(vm, rm); return false end
+			if core.val_is_str(nm) then
+				local av, ok = core.dict_get_str(vm, md.dict, core.val_as_str(nm))
+				if ok then core.dict_set_str(vm, target_d, core.val_as_str(nm), av) end
+			end
+		end
+		core.gc_root_restore(vm, rm)
+		return true
+	end
+	local i: u32 = 0
+	while i < md.dict.ent_len do
+		local ent = &md.dict.entries[i as u64]
+		if ent.key ~= core.VAL_UNBOUND and core.val_is_str(ent.key) then
+			local ks = core.val_as_str(ent.key)
+			if ks.byte_len > 0 and ks.data[0] ~= 95 then // skip leading '_'
+				core.dict_set_hashed(vm, target_d, ent.key, ent.val, ent.hash)
+			end
+		end
+		i += 1
+	end
+	return true
 end
 
 export function vm_eval(vm: *core.VmState, src: *const u8, len: u64, disasm_only: u32): (u64, i32)

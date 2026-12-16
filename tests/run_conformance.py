@@ -1149,6 +1149,136 @@ def drive_coro(c):
 
 print(drive_coro(outer_coro()))
 """),
+
+    ("stdlib_native_and_frozen", r"""
+# 1. sys & gc
+import sys, gc
+print("sys" in sys.modules, sys.version_info[0], sys.getrecursionlimit() >= 64)
+print(gc.isenabled(), gc.collect() >= 0)
+
+# 2. math
+import math
+from math import pi, sqrt, gcd, lcm, factorial, comb, perm, isqrt
+print(round(math.sin(pi / 6), 6), round(math.cos(pi / 3), 6), round(math.atan2(1, 1), 6))
+print(math.floor(-2.3), math.ceil(-2.3), math.trunc(-2.7), math.isclose(0.1 + 0.2, 0.3))
+print(gcd(48, 18, 30), lcm(4, 6, 15), factorial(10), comb(10, 3), perm(5, 3), isqrt(1000))
+print(math.isnan(math.nan), math.isinf(math.inf), math.isfinite(42.5), math.prod([2, 3, 4, 5]))
+
+# 3. json round-trip
+import json
+data = {"name": "chai", "nums": [1, -42, 3.5, True, False, None], "nested": {"ok": "hi\n\"world\""}}
+s = json.dumps(data)
+back = json.loads(s)
+print(back == data, json.loads('{"u": "\\u0041\\u00e9"}'))
+
+# 4. hashlib (FIPS 180-4 SHA-256 / SHA-384 / SHA-512)
+import hashlib
+h = hashlib.sha256(b"hello")
+h.update(b" world")
+print(h.hexdigest())
+print(hashlib.sha384(b"chai").hexdigest()[:16], hashlib.sha512(b"chai").hexdigest()[:16])
+
+# 5. struct pack / unpack / calcsize
+import struct
+raw = struct.pack(">HId?4s", 0x1234, 0xDEADBEEF, 3.25, True, b"ab")
+print(struct.calcsize(">HId?4s"), len(raw), struct.unpack(">HId?4s", raw))
+
+# 6. random (deterministic with seed + invariants)
+import random
+random.seed(12345)
+r1 = [random.randint(1, 100) for _ in range(5)]
+random.seed(12345)
+r2 = [random.randint(1, 100) for _ in range(5)]
+xs = [1, 2, 3, 4, 5]
+random.shuffle(xs)
+print(r1 == r2, sorted(xs) == [1, 2, 3, 4, 5], len(random.sample(range(20), 5)))
+
+# 7. itertools
+import itertools as it
+print(list(it.islice(it.count(10, 3), 5)))
+print(list(it.chain([1, 2], (3, 4), range(5, 7))))
+print(list(it.accumulate([1, 2, 3, 4])))
+print(list(it.combinations([1, 2, 3, 4], 2)))
+print(list(it.permutations([1, 2, 3], 2)))
+print(list(it.pairwise([10, 20, 30, 40])))
+print(list(it.zip_longest([1, 2], ["a", "b", "c"], fillvalue=0)))
+
+# 8. functools + operator
+import functools, operator
+print(functools.reduce(operator.mul, [1, 2, 3, 4, 5]))
+add10 = functools.partial(operator.add, 10)
+print(add10(32))
+@functools.lru_cache(maxsize=32)
+def fib(n):
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+print(fib(20))
+
+# 9. collections + heapq + bisect
+from collections import deque, defaultdict, Counter, namedtuple
+import heapq, bisect
+dq = deque([1, 2, 3], maxlen=3)
+dq.append(4)
+dq.rotate(1)
+print(list(dq))
+dd = defaultdict(list)
+dd["a"].append(1); dd["a"].append(2)
+print(dd["a"])
+c = Counter("abracadabra")
+print(c.most_common(2), c.total())
+Pt = namedtuple("Pt", "x y")
+p = Pt(3, 4)
+print(p.x, p.y, repr(p))
+h = [5, 1, 8, 3, 2]
+heapq.heapify(h)
+print([heapq.heappop(h) for _ in range(len(h))])
+arr = [10, 20, 30, 40]
+print(bisect.bisect_left(arr, 25), bisect.bisect_right(arr, 30))
+
+# 10. base64, copy, io, contextlib, statistics, fractions, os.path
+import base64, copy, io, contextlib, statistics, fractions, os.path
+enc = base64.b64encode(b"Chai Python 3!")
+print(enc, base64.b64decode(enc))
+orig = [[1, 2], {"a": [3]}]
+dc = copy.deepcopy(orig)
+dc[0].append(99)
+print(orig[0], dc[0])
+sio = io.StringIO()
+sio.write("line1\nline2\n")
+sio.seek(0)
+print(sio.readline(), sio.read())
+clog = []
+@contextlib.contextmanager
+def tag(nm):
+    clog.append("enter:" + nm)
+    try: yield nm.upper()
+    finally: clog.append("exit:" + nm)
+with tag("db") as v:
+    clog.append("use:" + v)
+with contextlib.suppress(ZeroDivisionError):
+    _ = 1 / 0
+print(clog)
+print(statistics.mean([2, 4, 4, 4, 5, 5, 7, 9]), statistics.median([1, 3, 5, 7]))
+f1 = fractions.Fraction(1, 3) + fractions.Fraction(1, 6)
+print(str(f1), repr(f1))
+print(os.path.join("/usr", "local", "bin"), os.path.dirname("/a/b/c.py"), os.path.splitext("/a/b.tar.gz"))
+
+# 11. re
+import re
+m = re.search(r"(\w+)=(\d+)", "foo=123 bar=456")
+print(m.group(0), m.group(1), m.group(2), m.span())
+print(re.findall(r"\d+", "a1 b22 c333"))
+print(re.sub(r"\d+", "#", "x1y22z333"))
+print(re.split(r"[,;]\s*", "a, b;  c,d"))
+
+# 12. asyncio
+import asyncio
+async def worker(nm, x):
+    await asyncio.sleep(0)
+    return f"{nm}:{x * 2}"
+async def main():
+    return await asyncio.gather(worker("a", 5), worker("b", 7), worker("c", 9))
+print(asyncio.run(main()))
+"""),
 ]
 
 

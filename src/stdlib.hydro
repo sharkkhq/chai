@@ -1,0 +1,1519 @@
+// src/stdlib.hydro — Chai Freestanding Python 3 Standard Library
+// Native Hydro/Sapphire modules: sys, math, json, hashlib (SHA-256/384/512), random, struct, time, gc
+// Frozen lazy pure-Python modules: itertools, functools, collections, heapq, bisect, operator,
+//   base64, copy, string, io, contextlib, asyncio, statistics, fractions, enum, csv, re, os, os.path
+// Zero libc, zero global mutable state, zero startup cost (modules load lazily on first import).
+
+module_version 1, 0, 0
+
+import "chai/core.asm" as core
+import "chai/bigint.asm" as bi
+import "chai/rt.asm" as rt
+import "chai/vm.asm" as vm_m
+import "std/mem.asm" as mem
+import "std/crypto/sha256.asm" as sha256
+import "std/crypto/sha512.asm" as sha512
+
+// ---- Native Stdlib Function IDs (>= 1000) ----
+// math (1000..1049)
+const STD_MATH_SQRT:     u32 = 1000
+const STD_MATH_SIN:      u32 = 1001
+const STD_MATH_COS:      u32 = 1002
+const STD_MATH_TAN:      u32 = 1003
+const STD_MATH_ASIN:     u32 = 1004
+const STD_MATH_ACOS:     u32 = 1005
+const STD_MATH_ATAN:     u32 = 1006
+const STD_MATH_ATAN2:    u32 = 1007
+const STD_MATH_EXP:      u32 = 1008
+const STD_MATH_EXP2:     u32 = 1009
+const STD_MATH_LOG:      u32 = 1010
+const STD_MATH_LOG2:     u32 = 1011
+const STD_MATH_LOG10:    u32 = 1012
+const STD_MATH_POW:      u32 = 1013
+const STD_MATH_FLOOR:    u32 = 1014
+const STD_MATH_CEIL:     u32 = 1015
+const STD_MATH_TRUNC:    u32 = 1016
+const STD_MATH_FABS:     u32 = 1017
+const STD_MATH_FMOD:     u32 = 1018
+const STD_MATH_HYPOT:    u32 = 1019
+const STD_MATH_CBRT:     u32 = 1020
+const STD_MATH_TANH:     u32 = 1021
+const STD_MATH_SINH:     u32 = 1022
+const STD_MATH_COSH:     u32 = 1023
+const STD_MATH_ISNAN:    u32 = 1024
+const STD_MATH_ISINF:    u32 = 1025
+const STD_MATH_ISFINITE: u32 = 1026
+const STD_MATH_COPYSIGN: u32 = 1027
+const STD_MATH_DEGREES:  u32 = 1028
+const STD_MATH_RADIANS:  u32 = 1029
+const STD_MATH_GCD:      u32 = 1030
+const STD_MATH_LCM:      u32 = 1031
+const STD_MATH_FACT:     u32 = 1032
+const STD_MATH_ISQRT:    u32 = 1033
+const STD_MATH_COMB:     u32 = 1034
+const STD_MATH_PERM:     u32 = 1035
+const STD_MATH_ISCLOSE:  u32 = 1036
+const STD_MATH_PROD:     u32 = 1037
+
+// json (1050..1055)
+const STD_JSON_LOADS:    u32 = 1050
+const STD_JSON_DUMPS:    u32 = 1051
+
+// hashlib (1060..1065)
+const STD_HASH_SHA256:   u32 = 1060
+const STD_HASH_SHA384:   u32 = 1061
+const STD_HASH_SHA512:   u32 = 1062
+
+// random (1070..1079)
+const STD_RNG_SEED:      u32 = 1070
+const STD_RNG_RANDOM:    u32 = 1071
+const STD_RNG_RANDINT:   u32 = 1072
+const STD_RNG_UNIFORM:   u32 = 1073
+const STD_RNG_CHOICE:    u32 = 1074
+const STD_RNG_SHUFFLE:   u32 = 1075
+const STD_RNG_SAMPLE:    u32 = 1076
+const STD_RNG_GETRAND:   u32 = 1077
+
+// struct (1080..1085)
+const STD_STRUCT_PACK:   u32 = 1080
+const STD_STRUCT_UNPACK: u32 = 1081
+const STD_STRUCT_SIZE:   u32 = 1082
+
+// time / sys / gc (1090..1110)
+const STD_TIME_TIME:     u32 = 1090
+const STD_TIME_MONO:     u32 = 1091
+const STD_TIME_TIME_NS:  u32 = 1092
+const STD_TIME_MONO_NS:  u32 = 1093
+const STD_SYS_GETREC:    u32 = 1094
+const STD_SYS_SETREC:    u32 = 1095
+const STD_GC_COLLECT:    u32 = 1096
+const STD_GC_ENABLED:    u32 = 1097
+
+// IEEE-754 double bit constants
+const F64_PI:          u64 = 0x400921FB54442D18 // 3.141592653589793
+const F64_E:           u64 = 0x4005BF0A8B145769 // 2.718281828459045
+const F64_TAU:         u64 = 0x401921FB54442D18 // 6.283185307179586
+const F64_INF:         u64 = 0x7FF0000000000000
+const F64_LN10:        u64 = 0x40026BB1BBB55516 // 2.302585092994046
+const F64_180_DIV_PI:  u64 = 0x404CA5DC1A63C1F8 // 57.29577951308232
+const F64_PI_DIV_180:  u64 = 0x3F91DF46A2529D39 // 0.017453292519943295
+const F64_HALF:        u64 = 0x3FE0000000000000
+const F64_ONE:         u64 = 0x3FF0000000000000
+const F64_INV_2_53:    u64 = 0x3CA0000000000000 // 2^-53
+const F64_1E_9:        u64 = 0x3E112E0BE826D695 // 1e-9
+const F64_1E_3:        u64 = 0x3F50624DD2F1A9FC // 1e-3
+
+// Dynamic byte buffer for JSON/struct
+struct ByteBuf
+	vm:  *core.VmState
+	ptr: *u8
+	len: u64
+	cap: u64
+end
+
+region text
+
+function _bb_init(b: *ByteBuf, vm: *core.VmState)
+	b.vm = vm; b.ptr = 0 as *u8; b.len = 0; b.cap = 0
+end
+
+function _bb_free(b: *ByteBuf)
+	if (b.ptr as u64) ~= 0 then core.raw_free(b.vm, b.ptr); b.ptr = 0 as *u8 end
+	b.len = 0; b.cap = 0
+end
+
+function _bb_reserve(b: *ByteBuf, need: u64): bool
+	if b.len + need <= b.cap then return true end
+	local nc = b.cap * 2
+	if nc < 64 then nc = 64 end
+	while nc < b.len + need do nc *= 2 end
+	local np = core.raw_alloc(b.vm, nc)
+	if (np as u64) == 0 then return false end
+	if b.len > 0 then
+		mem.copy(np, b.ptr as *const u8, b.len as usize)
+		core.raw_free(b.vm, b.ptr)
+	end
+	b.ptr = np; b.cap = nc
+	return true
+end
+
+function _bb_push(b: *ByteBuf, ch: u8): bool
+	if not _bb_reserve(b, 1) then return false end
+	b.ptr[b.len] = ch; b.len += 1
+	return true
+end
+
+function _bb_append(b: *ByteBuf, p: *const u8, n: u64): bool
+	if n == 0 then return true end
+	if not _bb_reserve(b, n) then return false end
+	mem.copy(((b.ptr as u64) + b.len) as *u8, p, n as usize)
+	b.len += n
+	return true
+end
+
+function _bb_cstr(b: *ByteBuf, s: *const u8): bool
+	local n: u64 = 0
+	while s[n] ~= 0 do n += 1 end
+	return _bb_append(b, s, n)
+end
+
+function _reg_fn(vm: *core.VmState, d: *core.PyDict, name: *const u8, id: u32)
+	local n: u32 = 0
+	while name[n as u64] ~= 0 do n += 1 end
+	local s = core.str_intern(vm, name, n)
+	if (s as u64) == 0 then return end
+	local nv = vm_m.vm_make_native(vm, s, id, core.VAL_NONE)
+	if nv ~= core.VAL_EXC then core.dict_set_str(vm, d, s, nv) end
+end
+
+function _to_f64(vm: *core.VmState, v: u64, line: u32): (u64, bool)
+	if core.val_is_float(v) then return v, true end
+	if core.val_is_int_or_bool(v) then return rt.f64_from_i64(core.val_as_i64(v)), true end
+	if core.val_is_bigint(v) then
+		local fb, ok = bi.bi_to_f64(core.val_as_bigint(v))
+		if not ok then core.vm_raise(vm, core.EXC_OVERFLOW, "int too large to convert to float" as *const u8, line); return 0, false end
+		return fb, true
+	end
+	core.vm_raise(vm, core.EXC_TYPE, "must be real number" as *const u8, line)
+	return 0, false
+end
+
+function _f64_is_nan(bits: u64): bool
+	return (bits & 0x7FF0000000000000) == 0x7FF0000000000000 and (bits & 0x000FFFFFFFFFFFFF) ~= 0
+end
+
+function _f64_is_inf(bits: u64): bool
+	return (bits & 0x7FFFFFFFFFFFFFFF) == 0x7FF0000000000000
+end
+
+function _gcd_u64(a: u64, b: u64): u64
+	while b ~= 0 do
+		local t = a % b
+		a = b
+		b = t
+	end
+	return a
+end
+
+// ============================================================================
+// 1. Native `math` Module
+// ============================================================================
+
+function _call_math(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if id == STD_MATH_SQRT then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "sqrt() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line)
+		if not ok then return core.VAL_EXC end
+		if rt.f64_cmp_lt(x, 0) then return core.vm_raise(vm, core.EXC_VALUE, "math domain error" as *const u8, line) end
+		return core.val_from_f64_bits(rt.f64_sqrt(x))
+	elseif id == STD_MATH_SIN then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "sin() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_sin(x))
+	elseif id == STD_MATH_COS then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "cos() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_cos(x))
+	elseif id == STD_MATH_TAN then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "tan() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_tan(x))
+	elseif id == STD_MATH_ASIN then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "asin() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_asin(x))
+	elseif id == STD_MATH_ACOS then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "acos() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_acos(x))
+	elseif id == STD_MATH_ATAN then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "atan() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_atan(x))
+	elseif id == STD_MATH_ATAN2 then
+		if argc ~= 2 then return core.vm_raise(vm, core.EXC_TYPE, "atan2() takes 2 arguments" as *const u8, line) end
+		local y, ok1 = _to_f64(vm, args[0], line); if not ok1 then return core.VAL_EXC end
+		local x, ok2 = _to_f64(vm, args[1], line); if not ok2 then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_atan2(y, x))
+	elseif id == STD_MATH_EXP then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "exp() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_exp(x))
+	elseif id == STD_MATH_EXP2 then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "exp2() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_exp2(x))
+	elseif id == STD_MATH_LOG then
+		if argc < 1 or argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "log() takes 1 or 2 arguments" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		if rt.f64_cmp_le(x, 0) then return core.vm_raise(vm, core.EXC_VALUE, "math domain error" as *const u8, line) end
+		local lx = rt.f64_log(x)
+		if argc == 2 then
+			local b, ok2 = _to_f64(vm, args[1], line); if not ok2 then return core.VAL_EXC end
+			if rt.f64_cmp_le(b, 0) then return core.vm_raise(vm, core.EXC_VALUE, "math domain error" as *const u8, line) end
+			return core.val_from_f64_bits(rt.f64_div(lx, rt.f64_log(b)))
+		end
+		return core.val_from_f64_bits(lx)
+	elseif id == STD_MATH_LOG2 then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "log2() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		if rt.f64_cmp_le(x, 0) then return core.vm_raise(vm, core.EXC_VALUE, "math domain error" as *const u8, line) end
+		return core.val_from_f64_bits(rt.f64_log2(x))
+	elseif id == STD_MATH_LOG10 then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "log10() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		if rt.f64_cmp_le(x, 0) then return core.vm_raise(vm, core.EXC_VALUE, "math domain error" as *const u8, line) end
+		return core.val_from_f64_bits(rt.f64_div(rt.f64_log(x), F64_LN10))
+	elseif id == STD_MATH_POW then
+		if argc ~= 2 then return core.vm_raise(vm, core.EXC_TYPE, "pow() takes 2 arguments" as *const u8, line) end
+		local x, ok1 = _to_f64(vm, args[0], line); if not ok1 then return core.VAL_EXC end
+		local y, ok2 = _to_f64(vm, args[1], line); if not ok2 then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_pow(x, y))
+	elseif id == STD_MATH_FLOOR or id == STD_MATH_CEIL or id == STD_MATH_TRUNC then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "function takes 1 argument" as *const u8, line) end
+		if core.val_is_int_or_bool(args[0]) then return core.val_from_i48(core.val_as_i64(args[0])) end
+		if core.val_is_bigint(args[0]) then return args[0] end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		if _f64_is_nan(x) or _f64_is_inf(x) then return core.vm_raise(vm, core.EXC_VALUE, "cannot convert float NaN/infinity to integer" as *const u8, line) end
+		local r: u64 = 0
+		if id == STD_MATH_FLOOR then r = rt.f64_floor(x)
+		elseif id == STD_MATH_CEIL then r = rt.f64_ceil(x)
+		else r = rt.f64_trunc(x) end
+		local iv = rt.f64_to_i64(r)
+		if iv >= core.I48_MIN and iv <= core.I48_MAX then return core.val_from_i48(iv) end
+		return bi.bi_to_val(bi.bi_from_i64(vm, iv))
+	elseif id == STD_MATH_FABS then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "fabs() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_f64_bits(x & 0x7FFFFFFFFFFFFFFF)
+	elseif id == STD_MATH_FMOD then
+		if argc ~= 2 then return core.vm_raise(vm, core.EXC_TYPE, "fmod() takes 2 arguments" as *const u8, line) end
+		local x, ok1 = _to_f64(vm, args[0], line); if not ok1 then return core.VAL_EXC end
+		local y, ok2 = _to_f64(vm, args[1], line); if not ok2 then return core.VAL_EXC end
+		if rt.f64_cmp_eq(y, 0) then return core.vm_raise(vm, core.EXC_VALUE, "math domain error" as *const u8, line) end
+		return core.val_from_f64_bits(rt.f64_fmod(x, y))
+	elseif id == STD_MATH_HYPOT then
+		if argc ~= 2 then return core.vm_raise(vm, core.EXC_TYPE, "hypot() takes 2 arguments" as *const u8, line) end
+		local x, ok1 = _to_f64(vm, args[0], line); if not ok1 then return core.VAL_EXC end
+		local y, ok2 = _to_f64(vm, args[1], line); if not ok2 then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_hypot(x, y))
+	elseif id == STD_MATH_CBRT then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "cbrt() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_cbrt(x))
+	elseif id == STD_MATH_TANH then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "tanh() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_tanh(x))
+	elseif id == STD_MATH_SINH then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "sinh() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		local ep = rt.f64_exp(x)
+		local em = rt.f64_exp(x ^ 0x8000000000000000)
+		return core.val_from_f64_bits(rt.f64_mul(rt.f64_sub(ep, em), F64_HALF))
+	elseif id == STD_MATH_COSH then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "cosh() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		local ep = rt.f64_exp(x)
+		local em = rt.f64_exp(x ^ 0x8000000000000000)
+		return core.val_from_f64_bits(rt.f64_mul(rt.f64_add(ep, em), F64_HALF))
+	elseif id == STD_MATH_ISNAN then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "isnan() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_bool(_f64_is_nan(x))
+	elseif id == STD_MATH_ISINF then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "isinf() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_bool(_f64_is_inf(x))
+	elseif id == STD_MATH_ISFINITE then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "isfinite() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_bool(not _f64_is_nan(x) and not _f64_is_inf(x))
+	elseif id == STD_MATH_COPYSIGN then
+		if argc ~= 2 then return core.vm_raise(vm, core.EXC_TYPE, "copysign() takes 2 arguments" as *const u8, line) end
+		local x, ok1 = _to_f64(vm, args[0], line); if not ok1 then return core.VAL_EXC end
+		local y, ok2 = _to_f64(vm, args[1], line); if not ok2 then return core.VAL_EXC end
+		return core.val_from_f64_bits((x & 0x7FFFFFFFFFFFFFFF) | (y & 0x8000000000000000))
+	elseif id == STD_MATH_DEGREES then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "degrees() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_mul(x, F64_180_DIV_PI))
+	elseif id == STD_MATH_RADIANS then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "radians() takes 1 argument" as *const u8, line) end
+		local x, ok = _to_f64(vm, args[0], line); if not ok then return core.VAL_EXC end
+		return core.val_from_f64_bits(rt.f64_mul(x, F64_PI_DIV_180))
+	elseif id == STD_MATH_GCD then
+		local acc: u64 = 0
+		local i: u32 = 0
+		while i < argc do
+			if not core.val_is_int_or_bool(args[i as u64]) then return core.vm_raise(vm, core.EXC_TYPE, "gcd() requires int arguments" as *const u8, line) end
+			local v = core.val_as_i64(args[i as u64])
+			local av: u64 = v as u64
+			if v < 0 then av = (0 - v) as u64 end
+			acc = _gcd_u64(acc, av)
+			i += 1
+		end
+		return core.val_from_i48(acc as i64)
+	elseif id == STD_MATH_LCM then
+		if argc == 0 then return core.val_from_i48(1) end
+		local acc: u64 = 1
+		local i: u32 = 0
+		while i < argc do
+			if not core.val_is_int_or_bool(args[i as u64]) then return core.vm_raise(vm, core.EXC_TYPE, "lcm() requires int arguments" as *const u8, line) end
+			local v = core.val_as_i64(args[i as u64])
+			if v == 0 then return core.val_from_i48(0) end
+			local av: u64 = v as u64
+			if v < 0 then av = (0 - v) as u64 end
+			local g = _gcd_u64(acc, av)
+			acc = (acc / g) * av
+			i += 1
+		end
+		return core.val_from_i48(acc as i64)
+	elseif id == STD_MATH_FACT then
+		if argc ~= 1 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "factorial() requires int" as *const u8, line) end
+		local n = core.val_as_i64(args[0])
+		if n < 0 then return core.vm_raise(vm, core.EXC_VALUE, "factorial() not defined for negative values" as *const u8, line) end
+		local rm = core.gc_root_mark(vm)
+		local acc = bi.bi_from_i64(vm, 1)
+		if (acc as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, acc as *core.GcHdr)
+		local k: i64 = 2
+		while k <= n do
+			local bk = bi.bi_from_i64(vm, k)
+			if (bk as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			core.gc_root_push_obj(vm, bk as *core.GcHdr)
+			acc = bi.bi_mul_raw(vm, acc, bk)
+			if (acc as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			core.gc_root_push_obj(vm, acc as *core.GcHdr)
+			k += 1
+		end
+		local rv = bi.bi_to_val(acc)
+		core.gc_root_restore(vm, rm)
+		return rv
+	elseif id == STD_MATH_ISQRT then
+		if argc ~= 1 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "isqrt() requires int" as *const u8, line) end
+		local n = core.val_as_i64(args[0])
+		if n < 0 then return core.vm_raise(vm, core.EXC_VALUE, "isqrt() argument must be nonnegative" as *const u8, line) end
+		if n == 0 then return core.val_from_i48(0) end
+		local un = n as u64
+		local x = rt.f64_to_i64(rt.f64_sqrt(rt.f64_from_u64(un))) as u64
+		while (x + 1) * (x + 1) <= un do x += 1 end
+		while x * x > un do x -= 1 end
+		return core.val_from_i48(x as i64)
+	elseif id == STD_MATH_COMB or id == STD_MATH_PERM then
+		if argc < 1 or argc > 2 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "comb/perm requires int arguments" as *const u8, line) end
+		local n = core.val_as_i64(args[0])
+		local k = n
+		if argc == 2 then
+			if not core.val_is_int_or_bool(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "comb/perm requires int arguments" as *const u8, line) end
+			k = core.val_as_i64(args[1])
+		end
+		if n < 0 or k < 0 then return core.vm_raise(vm, core.EXC_VALUE, "n and k must be non-negative" as *const u8, line) end
+		if k > n then return core.val_from_i48(0) end
+		if id == STD_MATH_COMB and k > n - k then k = n - k end
+		local rm = core.gc_root_mark(vm)
+		local acc = bi.bi_from_i64(vm, 1)
+		core.gc_root_push_obj(vm, acc as *core.GcHdr)
+		local i: i64 = 0
+		while i < k do
+			local f = bi.bi_from_i64(vm, n - i)
+			core.gc_root_push_obj(vm, f as *core.GcHdr)
+			acc = bi.bi_mul_raw(vm, acc, f)
+			core.gc_root_push_obj(vm, acc as *core.GcHdr)
+			if id == STD_MATH_COMB then
+				local d = bi.bi_from_i64(vm, i + 1)
+				core.gc_root_push_obj(vm, d as *core.GcHdr)
+				local q, _ = bi.bi_divmod_floor(vm, acc, d)
+				acc = q
+				core.gc_root_push_obj(vm, acc as *core.GcHdr)
+			end
+			i += 1
+		end
+		local rv = bi.bi_to_val(acc)
+		core.gc_root_restore(vm, rm)
+		return rv
+	elseif id == STD_MATH_ISCLOSE then
+		if argc < 2 or argc > 4 then return core.vm_raise(vm, core.EXC_TYPE, "isclose() takes 2 to 4 arguments" as *const u8, line) end
+		local a, ok1 = _to_f64(vm, args[0], line); if not ok1 then return core.VAL_EXC end
+		local b, ok2 = _to_f64(vm, args[1], line); if not ok2 then return core.VAL_EXC end
+		local rel_t: u64 = F64_1E_9
+		local abs_t: u64 = 0
+		if argc >= 3 then local r3, ok3 = _to_f64(vm, args[2], line); if not ok3 then return core.VAL_EXC end; rel_t = r3 end
+		if argc >= 4 then local r4, ok4 = _to_f64(vm, args[3], line); if not ok4 then return core.VAL_EXC end; abs_t = r4 end
+		if rt.f64_cmp_eq(a, b) then return core.VAL_TRUE end
+		if _f64_is_inf(a) or _f64_is_inf(b) or _f64_is_nan(a) or _f64_is_nan(b) then return core.VAL_FALSE end
+		local diff = rt.f64_sub(a, b) & 0x7FFFFFFFFFFFFFFF
+		local ma = a & 0x7FFFFFFFFFFFFFFF
+		local mb = b & 0x7FFFFFFFFFFFFFFF
+		local m = ma
+		if rt.f64_cmp_gt(mb, ma) then m = mb end
+		local lim = rt.f64_mul(rel_t, m)
+		if rt.f64_cmp_gt(abs_t, lim) then lim = abs_t end
+		return core.val_from_bool(rt.f64_cmp_le(diff, lim))
+	elseif id == STD_MATH_PROD then
+		if argc < 1 or argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "prod() takes 1 or 2 arguments" as *const u8, line) end
+		local acc = core.val_from_i48(1)
+		if argc == 2 then acc = args[1] end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, acc)
+		local it = vm_m.vm_make_iter(vm, args[0], line)
+		if it == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push(vm, it)
+		while true do
+			local item = vm_m.vm_iter_next(vm, it, line)
+			if item == core.VAL_STOP_ITER then break end
+			if item == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			if core.val_is_int_or_bool(acc) and core.val_is_int_or_bool(item) then
+				local prod, ok = core.i48_mul(core.val_as_i64(acc), core.val_as_i64(item))
+				if ok then acc = core.val_from_i48(prod)
+				else
+					local ba = bi.bi_from_val(vm, acc)
+					core.gc_root_push_obj(vm, ba as *core.GcHdr)
+					local bb = bi.bi_from_val(vm, item)
+					core.gc_root_push_obj(vm, bb as *core.GcHdr)
+					acc = bi.bi_to_val(bi.bi_mul_raw(vm, ba, bb))
+				end
+			else
+				local fa, ok1 = _to_f64(vm, acc, line); if not ok1 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				local fb, ok2 = _to_f64(vm, item, line); if not ok2 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				acc = core.val_from_f64_bits(rt.f64_mul(fa, fb))
+			end
+			core.gc_root_push(vm, acc)
+		end
+		core.gc_root_restore(vm, rm)
+		return acc
+	end
+	return core.VAL_NONE
+end
+
+// ============================================================================
+// 2. Native `json` Module (RFC 8259 Parser & Serializer)
+// ============================================================================
+
+struct JsonParser
+	vm:   *core.VmState
+	ptr:  *const u8
+	len:  u64
+	pos:  u64
+	line: u32
+	dep:  u32
+end
+
+function _jp_skip_ws(p: *JsonParser)
+	while p.pos < p.len do
+		local c = p.ptr[p.pos]
+		if c == 32 or c == 9 or c == 10 or c == 13 then p.pos += 1 else break end
+	end
+end
+
+function _hex4(ptr: *const u8, pos: u64, len: u64): (u32, bool)
+	if pos + 4 > len then return 0, false end
+	local v: u32 = 0
+	local i: u64 = 0
+	while i < 4 do
+		local c = ptr[pos + i]
+		local d: u32 = 0
+		if c >= 48 and c <= 57 then d = (c - 48) as u32
+		elseif c >= 97 and c <= 102 then d = (c - 87) as u32
+		elseif c >= 65 and c <= 70 then d = (c - 55) as u32
+		else return 0, false end
+		v = (v << 4) | d
+		i += 1
+	end
+	return v, true
+end
+
+function _jp_parse_str(p: *JsonParser): u64
+	if p.pos >= p.len or p.ptr[p.pos] ~= 34 then
+		return core.vm_raise(p.vm, core.EXC_VALUE, "JSONDecodeError: expected string" as *const u8, p.line)
+	end
+	p.pos += 1
+	local bb: ByteBuf
+	_bb_init(&bb, p.vm)
+	while p.pos < p.len do
+		local c = p.ptr[p.pos]
+		if c == 34 then
+			p.pos += 1
+			local s = core.str_new_bytes(p.vm, bb.ptr as *const u8, bb.len as u32)
+			_bb_free(&bb)
+			if (s as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_str(s)
+		elseif c < 32 then
+			_bb_free(&bb)
+			return core.vm_raise(p.vm, core.EXC_VALUE, "JSONDecodeError: unescaped control char" as *const u8, p.line)
+		elseif c == 92 then
+			p.pos += 1
+			if p.pos >= p.len then _bb_free(&bb); return core.vm_raise(p.vm, core.EXC_VALUE, "JSONDecodeError: unterminated escape" as *const u8, p.line) end
+			local e = p.ptr[p.pos]; p.pos += 1
+			if e == 34 or e == 92 or e == 47 then _bb_push(&bb, e)
+			elseif e == 98 then _bb_push(&bb, 8)
+			elseif e == 102 then _bb_push(&bb, 12)
+			elseif e == 110 then _bb_push(&bb, 10)
+			elseif e == 114 then _bb_push(&bb, 13)
+			elseif e == 116 then _bb_push(&bb, 9)
+			elseif e == 117 then
+				local cp, ok = _hex4(p.ptr, p.pos, p.len)
+				if not ok then _bb_free(&bb); return core.vm_raise(p.vm, core.EXC_VALUE, "JSONDecodeError: bad \\uXXXX escape" as *const u8, p.line) end
+				p.pos += 4
+				if cp >= 0xD800 and cp <= 0xDBFF and p.pos + 6 <= p.len and p.ptr[p.pos] == 92 and p.ptr[p.pos + 1] == 117 then
+					local lo, ok2 = _hex4(p.ptr, p.pos + 2, p.len)
+					if ok2 and lo >= 0xDC00 and lo <= 0xDFFF then
+						cp = 0x10000 + (((cp - 0xD800) << 10) | (lo - 0xDC00))
+						p.pos += 6
+					end
+				end
+				local ub: [4]u8
+				local ul = core.utf8_encode_cp(cp, &ub[0])
+				_bb_append(&bb, &ub[0] as *const u8, ul as u64)
+			else
+				_bb_free(&bb)
+				return core.vm_raise(p.vm, core.EXC_VALUE, "JSONDecodeError: invalid escape" as *const u8, p.line)
+			end
+		else
+			_bb_push(&bb, c)
+			p.pos += 1
+		end
+	end
+	_bb_free(&bb)
+	return core.vm_raise(p.vm, core.EXC_VALUE, "JSONDecodeError: unterminated string" as *const u8, p.line)
+end
+
+function _jp_parse_num(p: *JsonParser): u64
+	local start = p.pos
+	local neg = false
+	if p.pos < p.len and p.ptr[p.pos] == 45 then neg = true; p.pos += 1 end
+	if p.pos >= p.len or p.ptr[p.pos] < 48 or p.ptr[p.pos] > 57 then
+		return core.vm_raise(p.vm, core.EXC_VALUE, "JSONDecodeError: invalid number" as *const u8, p.line)
+	end
+	if p.ptr[p.pos] == 48 then
+		p.pos += 1
+	else
+		while p.pos < p.len and p.ptr[p.pos] >= 48 and p.ptr[p.pos] <= 57 do p.pos += 1 end
+	end
+	local is_float = false
+	if p.pos < p.len and p.ptr[p.pos] == 46 then
+		is_float = true; p.pos += 1
+		if p.pos >= p.len or p.ptr[p.pos] < 48 or p.ptr[p.pos] > 57 then
+			return core.vm_raise(p.vm, core.EXC_VALUE, "JSONDecodeError: expected digit after '.'" as *const u8, p.line)
+		end
+		while p.pos < p.len and p.ptr[p.pos] >= 48 and p.ptr[p.pos] <= 57 do p.pos += 1 end
+	end
+	if p.pos < p.len and (p.ptr[p.pos] == 101 or p.ptr[p.pos] == 69) then
+		is_float = true; p.pos += 1
+		if p.pos < p.len and (p.ptr[p.pos] == 43 or p.ptr[p.pos] == 45) then p.pos += 1 end
+		if p.pos >= p.len or p.ptr[p.pos] < 48 or p.ptr[p.pos] > 57 then
+			return core.vm_raise(p.vm, core.EXC_VALUE, "JSONDecodeError: expected exponent digit" as *const u8, p.line)
+		end
+		while p.pos < p.len and p.ptr[p.pos] >= 48 and p.ptr[p.pos] <= 57 do p.pos += 1 end
+	end
+	if not is_float then
+		// Try fast i48 parse, fallback to BigInt
+		local i = start
+		if neg then i += 1 end
+		local acc: u64 = 0
+		local ovf = false
+		while i < p.pos do
+			local d = (p.ptr[i] - 48) as u64
+			if acc > 14073748835532 then ovf = true; break end
+			acc = acc * 10 + d
+			i += 1
+		end
+		if not ovf then
+			if not neg and acc <= (core.I48_MAX as u64) then return core.val_from_i48(acc as i64) end
+			if neg and acc <= 140737488355328 then return core.val_from_i48((0 as i64) - (acc as i64)) end
+		end
+		local dig_start = start
+		if neg then dig_start += 1 end
+		local big, _ = bi.bi_parse_digits(p.vm, ((p.ptr as u64) + dig_start) as *const u8, p.pos - dig_start, 10, neg)
+		if (big as u64) == 0 then return core.VAL_EXC end
+		return bi.bi_to_val(big)
+	end
+	// Parse float via Python builtin float(substr)
+	local s = core.str_new_bytes(p.vm, ((p.ptr as u64) + start) as *const u8, (p.pos - start) as u32)
+	if (s as u64) == 0 then return core.VAL_EXC end
+	local rm = core.gc_root_mark(p.vm)
+	core.gc_root_push_obj(p.vm, s as *core.GcHdr)
+	local flt_fn, _ = core.dict_get_str(p.vm, p.vm.builtins, core.str_intern(p.vm, "float" as *const u8, 5))
+	local rv = vm_m.vm_call_1(p.vm, flt_fn, core.val_from_str(s), p.line)
+	core.gc_root_restore(p.vm, rm)
+	return rv
+end
+
+function _jp_parse_val(p: *JsonParser): u64
+	_jp_skip_ws(p)
+	if p.pos >= p.len then
+		return core.vm_raise(p.vm, core.EXC_VALUE, "JSONDecodeError: unexpected EOF" as *const u8, p.line)
+	end
+	if p.dep >= 128 then
+		return core.vm_raise(p.vm, core.EXC_RECURSION, "JSONDecodeError: maximum nesting depth exceeded" as *const u8, p.line)
+	end
+	local c = p.ptr[p.pos]
+	if c == 34 then return _jp_parse_str(p)
+	elseif c == 123 then // '{'
+		p.pos += 1; p.dep += 1
+		local rm = core.gc_root_mark(p.vm)
+		local d = core.dict_new(p.vm)
+		if (d as u64) == 0 then p.dep -= 1; core.gc_root_restore(p.vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(p.vm, d as *core.GcHdr)
+		_jp_skip_ws(p)
+		if p.pos < p.len and p.ptr[p.pos] == 125 then
+			p.pos += 1; p.dep -= 1; core.gc_root_restore(p.vm, rm)
+			return core.val_from_obj(d as *core.GcHdr)
+		end
+		while true do
+			_jp_skip_ws(p)
+			local kv = _jp_parse_str(p)
+			if kv == core.VAL_EXC then p.dep -= 1; core.gc_root_restore(p.vm, rm); return core.VAL_EXC end
+			core.gc_root_push(p.vm, kv)
+			_jp_skip_ws(p)
+			if p.pos >= p.len or p.ptr[p.pos] ~= 58 then
+				p.dep -= 1; core.gc_root_restore(p.vm, rm)
+				return core.vm_raise(p.vm, core.EXC_VALUE, "JSONDecodeError: expected ':'" as *const u8, p.line)
+			end
+			p.pos += 1
+			local vv = _jp_parse_val(p)
+			if vv == core.VAL_EXC then p.dep -= 1; core.gc_root_restore(p.vm, rm); return core.VAL_EXC end
+			if not core.dict_set_str(p.vm, d, core.val_as_str(kv), vv) then p.dep -= 1; core.gc_root_restore(p.vm, rm); return core.VAL_EXC end
+			_jp_skip_ws(p)
+			if p.pos < p.len and p.ptr[p.pos] == 44 then p.pos += 1; continue end
+			if p.pos < p.len and p.ptr[p.pos] == 125 then p.pos += 1; break end
+			p.dep -= 1; core.gc_root_restore(p.vm, rm)
+			return core.vm_raise(p.vm, core.EXC_VALUE, "JSONDecodeError: expected ',' or '}'" as *const u8, p.line)
+		end
+		p.dep -= 1; core.gc_root_restore(p.vm, rm)
+		return core.val_from_obj(d as *core.GcHdr)
+	elseif c == 91 then // '['
+		p.pos += 1; p.dep += 1
+		local rm = core.gc_root_mark(p.vm)
+		local lst = core.list_new(p.vm, 4)
+		if (lst as u64) == 0 then p.dep -= 1; core.gc_root_restore(p.vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(p.vm, lst as *core.GcHdr)
+		_jp_skip_ws(p)
+		if p.pos < p.len and p.ptr[p.pos] == 93 then
+			p.pos += 1; p.dep -= 1; core.gc_root_restore(p.vm, rm)
+			return core.val_from_obj(lst as *core.GcHdr)
+		end
+		while true do
+			local iv = _jp_parse_val(p)
+			if iv == core.VAL_EXC then p.dep -= 1; core.gc_root_restore(p.vm, rm); return core.VAL_EXC end
+			if not core.list_push(p.vm, lst, iv) then p.dep -= 1; core.gc_root_restore(p.vm, rm); return core.VAL_EXC end
+			_jp_skip_ws(p)
+			if p.pos < p.len and p.ptr[p.pos] == 44 then p.pos += 1; continue end
+			if p.pos < p.len and p.ptr[p.pos] == 93 then p.pos += 1; break end
+			p.dep -= 1; core.gc_root_restore(p.vm, rm)
+			return core.vm_raise(p.vm, core.EXC_VALUE, "JSONDecodeError: expected ',' or ']'" as *const u8, p.line)
+		end
+		p.dep -= 1; core.gc_root_restore(p.vm, rm)
+		return core.val_from_obj(lst as *core.GcHdr)
+	elseif c == 116 and p.pos + 4 <= p.len and mem.eq(((p.ptr as u64) + p.pos) as *const u8, "true" as *const u8, 4) then
+		p.pos += 4; return core.VAL_TRUE
+	elseif c == 102 and p.pos + 5 <= p.len and mem.eq(((p.ptr as u64) + p.pos) as *const u8, "false" as *const u8, 5) then
+		p.pos += 5; return core.VAL_FALSE
+	elseif c == 110 and p.pos + 4 <= p.len and mem.eq(((p.ptr as u64) + p.pos) as *const u8, "null" as *const u8, 4) then
+		p.pos += 4; return core.VAL_NONE
+	elseif c == 45 or (c >= 48 and c <= 57) then
+		return _jp_parse_num(p)
+	end
+	return core.vm_raise(p.vm, core.EXC_VALUE, "JSONDecodeError: unexpected token" as *const u8, p.line)
+end
+
+function _json_escape_str(bb: *ByteBuf, s: *core.PyStr)
+	_bb_push(bb, 34)
+	local i: u32 = 0
+	while i < s.byte_len do
+		local c = s.data[i as u64]
+		if c == 34 then _bb_cstr(bb, "\\\"" as *const u8)
+		elseif c == 92 then _bb_cstr(bb, "\\\\" as *const u8)
+		elseif c == 8 then _bb_cstr(bb, "\\b" as *const u8)
+		elseif c == 12 then _bb_cstr(bb, "\\f" as *const u8)
+		elseif c == 10 then _bb_cstr(bb, "\\n" as *const u8)
+		elseif c == 13 then _bb_cstr(bb, "\\r" as *const u8)
+		elseif c == 9 then _bb_cstr(bb, "\\t" as *const u8)
+		elseif c < 32 then
+			_bb_cstr(bb, "\\u00" as *const u8)
+			local hi = (c >> 4) & 15
+			local lo = c & 15
+			if hi < 10 then _bb_push(bb, hi + 48) else _bb_push(bb, hi + 87) end
+			if lo < 10 then _bb_push(bb, lo + 48) else _bb_push(bb, lo + 87) end
+		else
+			_bb_push(bb, c)
+		end
+		i += 1
+	end
+	_bb_push(bb, 34)
+end
+
+function _json_dump_val(bb: *ByteBuf, v: u64, dep: u32, line: u32): bool
+	if dep >= 64 then core.vm_raise(bb.vm, core.EXC_VALUE, "Circular reference detected" as *const u8, line); return false end
+	if v == core.VAL_NONE then _bb_cstr(bb, "null" as *const u8); return true
+	elseif v == core.VAL_TRUE then _bb_cstr(bb, "true" as *const u8); return true
+	elseif v == core.VAL_FALSE then _bb_cstr(bb, "false" as *const u8); return true
+	elseif core.val_is_str(v) then _json_escape_str(bb, core.val_as_str(v)); return true
+	elseif core.val_is_int(v) or core.val_is_bigint(v) or core.val_is_float(v) then
+		if core.val_is_float(v) then
+			if _f64_is_nan(v) then _bb_cstr(bb, "NaN" as *const u8); return true end
+			if _f64_is_inf(v) then
+				if (v & 0x8000000000000000) ~= 0 then _bb_cstr(bb, "-Infinity" as *const u8)
+				else _bb_cstr(bb, "Infinity" as *const u8) end
+				return true
+			end
+		end
+		local s = vm_m.vm_val_to_str(bb.vm, v, false)
+		if (s as u64) == 0 then return false end
+		_bb_append(bb, s.data as *const u8, s.byte_len as u64)
+		return true
+	elseif core.val_is_obj(v) then
+		local h = core.val_as_gc(v)
+		if h.kind == core.GC_LIST then
+			local lst = h as *core.PyList
+			_bb_push(bb, 91)
+			local i: u32 = 0
+			while i < lst.len do
+				if i > 0 then _bb_cstr(bb, ", " as *const u8) end
+				if not _json_dump_val(bb, lst.items[i as u64], dep + 1, line) then return false end
+				i += 1
+			end
+			_bb_push(bb, 93)
+			return true
+		elseif h.kind == core.GC_TUPLE then
+			local tup = h as *core.PyTuple
+			local items = core.tuple_items(tup)
+			_bb_push(bb, 91)
+			local i: u32 = 0
+			while i < tup.len do
+				if i > 0 then _bb_cstr(bb, ", " as *const u8) end
+				if not _json_dump_val(bb, items[i as u64], dep + 1, line) then return false end
+				i += 1
+			end
+			_bb_push(bb, 93)
+			return true
+		elseif h.kind == core.GC_DICT then
+			local d = h as *core.PyDict
+			_bb_push(bb, 123)
+			local i: u32 = 0
+			local em: u32 = 0
+			while i < d.ent_len do
+				local ent = &d.entries[i as u64]
+				if ent.key ~= core.VAL_UNBOUND then
+					if em > 0 then _bb_cstr(bb, ", " as *const u8) end
+					if core.val_is_str(ent.key) then
+						_json_escape_str(bb, core.val_as_str(ent.key))
+					else
+						local ks = vm_m.vm_val_to_str(bb.vm, ent.key, false)
+						if (ks as u64) == 0 then return false end
+						_json_escape_str(bb, ks)
+					end
+					_bb_cstr(bb, ": " as *const u8)
+					if not _json_dump_val(bb, ent.val, dep + 1, line) then return false end
+					em += 1
+				end
+				i += 1
+			end
+			_bb_push(bb, 125)
+			return true
+		end
+	end
+	core.vm_raise(bb.vm, core.EXC_TYPE, "Object is not JSON serializable" as *const u8, line)
+	return false
+end
+
+function _call_json(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if id == STD_JSON_LOADS then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "loads() takes 1 argument" as *const u8, line) end
+		local ptr = 0 as *const u8
+		local len: u64 = 0
+		if core.val_is_str(args[0]) then
+			local s = core.val_as_str(args[0]); ptr = s.data as *const u8; len = s.byte_len as u64
+		elseif core.val_obj_kind(args[0]) == core.GC_BYTES or core.val_obj_kind(args[0]) == core.GC_BYTEARRAY then
+			local bs = core.val_as_gc(args[0]) as *core.PyBytes; ptr = bs.data as *const u8; len = bs.len as u64
+		else
+			return core.vm_raise(vm, core.EXC_TYPE, "the JSON object must be str, bytes or bytearray" as *const u8, line)
+		end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, args[0])
+		local jp: JsonParser
+		jp.vm = vm; jp.ptr = ptr; jp.len = len; jp.pos = 0; jp.line = line; jp.dep = 0
+		local res = _jp_parse_val(&jp)
+		if res ~= core.VAL_EXC then
+			_jp_skip_ws(&jp)
+			if jp.pos < jp.len then
+				core.gc_root_restore(vm, rm)
+				return core.vm_raise(vm, core.EXC_VALUE, "JSONDecodeError: Extra data" as *const u8, line)
+			end
+		end
+		core.gc_root_restore(vm, rm)
+		return res
+	elseif id == STD_JSON_DUMPS then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "dumps() takes 1 argument" as *const u8, line) end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, args[0])
+		local bb: ByteBuf
+		_bb_init(&bb, vm)
+		local ok = _json_dump_val(&bb, args[0], 0, line)
+		if not ok then _bb_free(&bb); core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		local s = core.str_new_bytes(vm, bb.ptr as *const u8, bb.len as u32)
+		_bb_free(&bb)
+		core.gc_root_restore(vm, rm)
+		if (s as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_str(s)
+	end
+	return core.VAL_NONE
+end
+
+// ============================================================================
+// 3. Native `hashlib` (std/crypto/sha256.asm & sha512.asm)
+// ============================================================================
+
+function _call_hashlib(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "hash function requires bytes" as *const u8, line) end
+	local k = core.val_obj_kind(args[0])
+	if k ~= core.GC_BYTES and k ~= core.GC_BYTEARRAY then
+		return core.vm_raise(vm, core.EXC_TYPE, "object supporting the buffer API required" as *const u8, line)
+	end
+	local bs = core.val_as_gc(args[0]) as *core.PyBytes
+	local out: [64]u8
+	local dlen: u32 = 32
+	if id == STD_HASH_SHA256 then
+		sha256.hash(bs.data as *const u8, bs.len as usize, &out[0])
+		dlen = 32
+	elseif id == STD_HASH_SHA384 then
+		sha512.hash_384(bs.data as *const u8, bs.len as usize, &out[0])
+		dlen = 48
+	else
+		sha512.hash(bs.data as *const u8, bs.len as usize, &out[0])
+		dlen = 64
+	end
+	local res = core.bytes_new(vm, &out[0] as *const u8, dlen, false)
+	if (res as u64) == 0 then return core.VAL_EXC end
+	return core.val_from_obj(res as *core.GcHdr)
+end
+
+// ============================================================================
+// 4. Native `random` (SplitMix64 + xoshiro128++)
+// ============================================================================
+
+function _rng_next_u64(vm: *core.VmState): u64
+	local s0 = vm.rng_s0
+	local s1 = vm.rng_s1
+	local res = s0 + s1
+	s1 = s1 ^ s0
+	vm.rng_s0 = ((s0 << 24) | (s0 >> 40)) ^ s1 ^ (s1 << 16)
+	vm.rng_s1 = (s1 << 37) | (s1 >> 27)
+	return res
+end
+
+function _call_random(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if id == STD_RNG_SEED then
+		local z: u64 = 0x9E3779B97F4A7C15
+		if argc >= 1 and args[0] ~= core.VAL_NONE then
+			local hv, _ = core.val_hash(vm, args[0])
+			z = (hv as u64) ^ 0x9E3779B97F4A7C15
+		end
+		// SplitMix64 seeding
+		z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+		z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+		vm.rng_s0 = z ^ (z >> 31)
+		z += 0x9E3779B97F4A7C15
+		z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+		z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+		vm.rng_s1 = z ^ (z >> 31)
+		if vm.rng_s0 == 0 and vm.rng_s1 == 0 then vm.rng_s0 = 1 end
+		return core.VAL_NONE
+	elseif id == STD_RNG_RANDOM then
+		local r = _rng_next_u64(vm) >> 11 // 53 random bits
+		local f = rt.f64_mul(rt.f64_from_u64(r), F64_INV_2_53)
+		return core.val_from_f64_bits(f)
+	elseif id == STD_RNG_RANDINT then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[0]) or not core.val_is_int_or_bool(args[1]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "randint() takes 2 int arguments" as *const u8, line)
+		end
+		local a = core.val_as_i64(args[0])
+		local b = core.val_as_i64(args[1])
+		if a > b then return core.vm_raise(vm, core.EXC_VALUE, "empty range for randint()" as *const u8, line) end
+		local span = ((b - a) as u64) + 1
+		local r = _rng_next_u64(vm) % span
+		return core.val_from_i48(a + (r as i64))
+	elseif id == STD_RNG_UNIFORM then
+		if argc ~= 2 then return core.vm_raise(vm, core.EXC_TYPE, "uniform() takes 2 arguments" as *const u8, line) end
+		local a, ok1 = _to_f64(vm, args[0], line); if not ok1 then return core.VAL_EXC end
+		local b, ok2 = _to_f64(vm, args[1], line); if not ok2 then return core.VAL_EXC end
+		local u = rt.f64_mul(rt.f64_from_u64(_rng_next_u64(vm) >> 11), F64_INV_2_53)
+		return core.val_from_f64_bits(rt.f64_add(a, rt.f64_mul(rt.f64_sub(b, a), u)))
+	elseif id == STD_RNG_GETRAND then
+		if argc ~= 1 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "getrandbits() takes int" as *const u8, line) end
+		local k = core.val_as_i64(args[0])
+		if k < 0 or k > 47 then return core.vm_raise(vm, core.EXC_VALUE, "getrandbits() supports 0..47 bits" as *const u8, line) end
+		if k == 0 then return core.val_from_i48(0) end
+		local mask = ((1 as u64) << (k as u64)) - 1
+		return core.val_from_i48((_rng_next_u64(vm) & mask) as i64)
+	elseif id == STD_RNG_CHOICE then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "choice() takes 1 argument" as *const u8, line) end
+		local k = core.val_obj_kind(args[0])
+		if k == core.GC_LIST then
+			local lst = core.val_as_gc(args[0]) as *core.PyList
+			if lst.len == 0 then return core.vm_raise(vm, core.EXC_INDEX, "Cannot choose from an empty sequence" as *const u8, line) end
+			return lst.items[_rng_next_u64(vm) % (lst.len as u64)]
+		elseif k == core.GC_TUPLE then
+			local tup = core.val_as_gc(args[0]) as *core.PyTuple
+			if tup.len == 0 then return core.vm_raise(vm, core.EXC_INDEX, "Cannot choose from an empty sequence" as *const u8, line) end
+			return core.tuple_items(tup)[_rng_next_u64(vm) % (tup.len as u64)]
+		end
+		return core.vm_raise(vm, core.EXC_TYPE, "choice() requires list or tuple" as *const u8, line)
+	elseif id == STD_RNG_SHUFFLE then
+		if argc ~= 1 or core.val_obj_kind(args[0]) ~= core.GC_LIST then
+			return core.vm_raise(vm, core.EXC_TYPE, "shuffle() requires a list" as *const u8, line)
+		end
+		local lst = core.val_as_gc(args[0]) as *core.PyList
+		if lst.len > 1 then
+			local i: u64 = (lst.len as u64) - 1
+			while i > 0 do
+				local j = _rng_next_u64(vm) % (i + 1)
+				local tmp = lst.items[i]
+				lst.items[i] = lst.items[j]
+				lst.items[j] = tmp
+				i -= 1
+			end
+		end
+		return core.VAL_NONE
+	elseif id == STD_RNG_SAMPLE then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[1]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "sample() takes (population, k)" as *const u8, line)
+		end
+		local k = core.val_as_i64(args[1])
+		local rm = core.gc_root_mark(vm)
+		local pool = core.list_new(vm, 8)
+		if (pool as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, pool as *core.GcHdr)
+		local it = vm_m.vm_make_iter(vm, args[0], line)
+		if it == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push(vm, it)
+		while true do
+			local v = vm_m.vm_iter_next(vm, it, line)
+			if v == core.VAL_STOP_ITER then break end
+			if v == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			core.list_push(vm, pool, v)
+		end
+		local n = pool.len as i64
+		if k < 0 or k > n then core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_VALUE, "Sample larger than population or is negative" as *const u8, line) end
+		local out = core.list_new(vm, k as u32)
+		if (out as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		local i: i64 = 0
+		while i < k do
+			local rem = (n - i) as u64
+			local j = _rng_next_u64(vm) % rem
+			core.list_push(vm, out, pool.items[j])
+			pool.items[j] = pool.items[rem - 1]
+			i += 1
+		end
+		core.gc_root_restore(vm, rm)
+		return core.val_from_obj(out as *core.GcHdr)
+	end
+	return core.VAL_NONE
+end
+
+// ============================================================================
+// 5. Native `struct` Module (pack / unpack / calcsize)
+// ============================================================================
+
+function _put_int_endian(bb: *ByteBuf, v: u64, nbytes: u32, big: bool)
+	local i: u32 = 0
+	while i < nbytes do
+		local sh: u64 = (i as u64) * 8
+		if big then sh = ((nbytes - 1 - i) as u64) * 8 end
+		_bb_push(bb, ((v >> sh) & 0xFF) as u8)
+		i += 1
+	end
+end
+
+function _get_int_endian(ptr: *const u8, off: u64, nbytes: u32, big: bool): u64
+	local v: u64 = 0
+	local i: u32 = 0
+	while i < nbytes do
+		local b = ptr[off + (i as u64)] as u64
+		if big then v = (v << 8) | b else v = v | (b << ((i as u64) * 8)) end
+		i += 1
+	end
+	return v
+end
+
+function _call_struct(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if argc < 1 or not core.val_is_str(args[0]) then
+		return core.vm_raise(vm, core.EXC_TYPE, "struct format must be str" as *const u8, line)
+	end
+	local fmt = core.val_as_str(args[0])
+	local big = false
+	local fi: u32 = 0
+	if fmt.byte_len > 0 then
+		local c0 = fmt.data[0]
+		if c0 == 62 or c0 == 33 then big = true; fi = 1
+		elseif c0 == 60 or c0 == 61 or c0 == 64 then big = false; fi = 1 end
+	end
+
+	if id == STD_STRUCT_SIZE then
+		local total: i64 = 0
+		while fi < fmt.byte_len do
+			local c = fmt.data[fi as u64]
+			if c == 32 or c == 9 then fi += 1; continue end
+			local rep: i64 = 0
+			local has_rep = false
+			while fi < fmt.byte_len and fmt.data[fi as u64] >= 48 and fmt.data[fi as u64] <= 57 do
+				rep = rep * 10 + ((fmt.data[fi as u64] - 48) as i64)
+				has_rep = true; fi += 1
+			end
+			if not has_rep then rep = 1 end
+			if fi >= fmt.byte_len then break end
+			c = fmt.data[fi as u64]; fi += 1
+			if c == 120 or c == 98 or c == 66 or c == 63 or c == 115 then total += rep
+			elseif c == 104 or c == 72 then total += rep * 2
+			elseif c == 105 or c == 73 or c == 108 or c == 76 or c == 102 then total += rep * 4
+			elseif c == 113 or c == 81 or c == 100 then total += rep * 8
+			else return core.vm_raise(vm, core.EXC_VALUE, "bad char in struct format" as *const u8, line) end
+		end
+		return core.val_from_i48(total)
+	elseif id == STD_STRUCT_PACK then
+		local bb: ByteBuf
+		_bb_init(&bb, vm)
+		local ai: u32 = 1
+		while fi < fmt.byte_len do
+			local c = fmt.data[fi as u64]
+			if c == 32 or c == 9 then fi += 1; continue end
+			local rep: u32 = 0
+			local has_rep = false
+			while fi < fmt.byte_len and fmt.data[fi as u64] >= 48 and fmt.data[fi as u64] <= 57 do
+				rep = rep * 10 + ((fmt.data[fi as u64] - 48) as u32)
+				has_rep = true; fi += 1
+			end
+			if not has_rep then rep = 1 end
+			if fi >= fmt.byte_len then break end
+			c = fmt.data[fi as u64]; fi += 1
+			if c == 120 then // 'x' pad byte
+				local pi: u32 = 0
+				while pi < rep do _bb_push(&bb, 0); pi += 1 end
+				continue
+			elseif c == 115 then // 's' bytes
+				if ai >= argc then _bb_free(&bb); return core.vm_raise(vm, core.EXC_VALUE, "pack expected more arguments" as *const u8, line) end
+				local av = args[ai as u64]; ai += 1
+				if core.val_obj_kind(av) ~= core.GC_BYTES and core.val_obj_kind(av) ~= core.GC_BYTEARRAY then
+					_bb_free(&bb); return core.vm_raise(vm, core.EXC_TYPE, "argument for 's' must be a bytes object" as *const u8, line)
+				end
+				local bs = core.val_as_gc(av) as *core.PyBytes
+				local pi: u32 = 0
+				while pi < rep do
+					if pi < bs.len then _bb_push(&bb, bs.data[pi as u64]) else _bb_push(&bb, 0) end
+					pi += 1
+				end
+				continue
+			end
+			local ri: u32 = 0
+			while ri < rep do
+				if ai >= argc then _bb_free(&bb); return core.vm_raise(vm, core.EXC_VALUE, "pack expected more arguments" as *const u8, line) end
+				local av = args[ai as u64]; ai += 1
+				if c == 63 then // '?'
+					local tr, ok = vm_m.vm_val_truthy(vm, av, line)
+					if not ok then _bb_free(&bb); return core.VAL_EXC end
+					if tr then _bb_push(&bb, 1) else _bb_push(&bb, 0) end
+				elseif c == 100 then // 'd' f64
+					local fb, ok = _to_f64(vm, av, line)
+					if not ok then _bb_free(&bb); return core.VAL_EXC end
+					_put_int_endian(&bb, fb, 8, big)
+				elseif c == 98 or c == 66 or c == 104 or c == 72 or c == 105 or c == 73 or c == 108 or c == 76 or c == 113 or c == 81 then
+					local iv: u64 = 0
+					if core.val_is_int_or_bool(av) then iv = core.val_as_i64(av) as u64
+					elseif core.val_is_bigint(av) then
+						local bigv = core.val_as_bigint(av)
+						if bigv.len > 0 then iv = bigv.limbs[0] as u64 end
+						if bigv.len > 1 then iv = iv | ((bigv.limbs[1] as u64) << 32) end
+						if bigv.sign < 0 then iv = (0 as u64) - iv end
+					else
+						_bb_free(&bb); return core.vm_raise(vm, core.EXC_TYPE, "required argument is not an integer" as *const u8, line)
+					end
+					local nb: u32 = 4
+					if c == 98 or c == 66 then nb = 1
+					elseif c == 104 or c == 72 then nb = 2
+					elseif c == 113 or c == 81 then nb = 8 end
+					_put_int_endian(&bb, iv, nb, big)
+				else
+					_bb_free(&bb); return core.vm_raise(vm, core.EXC_VALUE, "bad char in struct format" as *const u8, line)
+				end
+				ri += 1
+			end
+		end
+		local res = core.bytes_new(vm, bb.ptr as *const u8, bb.len as u32, false)
+		_bb_free(&bb)
+		if (res as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(res as *core.GcHdr)
+	elseif id == STD_STRUCT_UNPACK then
+		if argc ~= 2 or (core.val_obj_kind(args[1]) ~= core.GC_BYTES and core.val_obj_kind(args[1]) ~= core.GC_BYTEARRAY) then
+			return core.vm_raise(vm, core.EXC_TYPE, "unpack() requires (format, bytes)" as *const u8, line)
+		end
+		local bs = core.val_as_gc(args[1]) as *core.PyBytes
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, args[0]); core.gc_root_push(vm, args[1])
+		local lst = core.list_new(vm, 4)
+		if (lst as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, lst as *core.GcHdr)
+		local off: u64 = 0
+		while fi < fmt.byte_len do
+			local c = fmt.data[fi as u64]
+			if c == 32 or c == 9 then fi += 1; continue end
+			local rep: u32 = 0
+			local has_rep = false
+			while fi < fmt.byte_len and fmt.data[fi as u64] >= 48 and fmt.data[fi as u64] <= 57 do
+				rep = rep * 10 + ((fmt.data[fi as u64] - 48) as u32)
+				has_rep = true; fi += 1
+			end
+			if not has_rep then rep = 1 end
+			if fi >= fmt.byte_len then break end
+			c = fmt.data[fi as u64]; fi += 1
+			if c == 120 then off += rep as u64; continue
+			elseif c == 115 then
+				if off + (rep as u64) > (bs.len as u64) then core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_VALUE, "unpack requires a buffer of larger size" as *const u8, line) end
+				local sb = core.bytes_new(vm, ((bs.data as u64) + off) as *const u8, rep, false)
+				if (sb as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				core.list_push(vm, lst, core.val_from_obj(sb as *core.GcHdr))
+				off += rep as u64; continue
+			end
+			local ri: u32 = 0
+			while ri < rep do
+				local nb: u32 = 4
+				if c == 63 or c == 98 or c == 66 then nb = 1
+				elseif c == 104 or c == 72 then nb = 2
+				elseif c == 113 or c == 81 or c == 100 then nb = 8 end
+				if off + (nb as u64) > (bs.len as u64) then core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_VALUE, "unpack requires a buffer of larger size" as *const u8, line) end
+				local raw = _get_int_endian(bs.data as *const u8, off, nb, big)
+				off += nb as u64
+				local v = core.VAL_NONE
+				if c == 63 then v = core.val_from_bool(raw ~= 0)
+				elseif c == 100 then v = core.val_from_f64_bits(raw)
+				elseif c == 98 then v = core.val_from_i48(((raw as i8) as i64))
+				elseif c == 66 then v = core.val_from_i48(raw as i64)
+				elseif c == 104 then v = core.val_from_i48(((raw as i16) as i64))
+				elseif c == 72 then v = core.val_from_i48(raw as i64)
+				elseif c == 105 or c == 108 then v = core.val_from_i48(((raw as i32) as i64))
+				elseif c == 73 or c == 76 then v = core.val_from_i48(raw as i64)
+				elseif c == 113 then
+					local sv = raw as i64
+					if sv >= core.I48_MIN and sv <= core.I48_MAX then v = core.val_from_i48(sv)
+					else v = bi.bi_to_val(bi.bi_from_i64(vm, sv)) end
+				elseif c == 81 then
+					if raw <= (core.I48_MAX as u64) then v = core.val_from_i48(raw as i64)
+					else v = bi.bi_to_val(bi.bi_from_u64_signed(vm, raw, 1)) end
+				else
+					core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_VALUE, "bad char in struct format" as *const u8, line)
+				end
+				core.list_push(vm, lst, v)
+				ri += 1
+			end
+		end
+		if off ~= (bs.len as u64) then core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_VALUE, "unpack buffer size mismatch" as *const u8, line) end
+		local tup = core.tuple_new(vm, lst.len)
+		if (tup as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		if lst.len > 0 then mem.copy(core.tuple_items(tup) as *u8, lst.items as *const u8, ((lst.len as u64) * 8) as usize) end
+		core.gc_root_restore(vm, rm)
+		return core.val_from_obj(tup as *core.GcHdr)
+	end
+	return core.VAL_NONE
+end
+
+// ============================================================================
+// 6. Native `time`, `sys`, `gc` Helpers & Dispatcher
+// ============================================================================
+
+export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: *core.StdCallArgs): u64
+	local id = nat.native_id
+	local args = sca.args
+	local argc = sca.argc
+	local line = sca.line
+	if id >= 1000 and id < 1050 then return _call_math(vm, id, args, argc, line) end
+	if id >= 1050 and id < 1060 then return _call_json(vm, id, args, argc, line) end
+	if id >= 1060 and id < 1070 then return _call_hashlib(vm, id, args, argc, line) end
+	if id >= 1070 and id < 1080 then return _call_random(vm, id, args, argc, line) end
+	if id >= 1080 and id < 1090 then return _call_struct(vm, id, args, argc, line) end
+	if id == STD_TIME_TIME then
+		if vm.now_ms_fn ~= 0 then
+			local ms = rt.call1(vm.now_ms_fn, vm.host_ctx)
+			return core.val_from_f64_bits(rt.f64_mul(rt.f64_from_u64(ms), F64_1E_3))
+		end
+		return core.val_from_f64_bits(0)
+	elseif id == STD_TIME_MONO then
+		if vm.mono_ns_fn ~= 0 then
+			local ns = rt.call1(vm.mono_ns_fn, vm.host_ctx)
+			return core.val_from_f64_bits(rt.f64_mul(rt.f64_from_u64(ns), F64_1E_9))
+		end
+		return core.val_from_f64_bits(0)
+	elseif id == STD_TIME_TIME_NS then
+		if vm.now_ms_fn ~= 0 then
+			local ns = rt.call1(vm.now_ms_fn, vm.host_ctx) * 1000000
+			if ns <= (core.I48_MAX as u64) then return core.val_from_i48(ns as i64) end
+			return bi.bi_to_val(bi.bi_from_u64_signed(vm, ns, 1))
+		end
+		return core.val_from_i48(0)
+	elseif id == STD_TIME_MONO_NS then
+		if vm.mono_ns_fn ~= 0 then
+			local ns = rt.call1(vm.mono_ns_fn, vm.host_ctx)
+			if ns <= (core.I48_MAX as u64) then return core.val_from_i48(ns as i64) end
+			return bi.bi_to_val(bi.bi_from_u64_signed(vm, ns, 1))
+		end
+		return core.val_from_i48(0)
+	elseif id == STD_SYS_GETREC then
+		return core.val_from_i48(vm.max_call_depth as i64)
+	elseif id == STD_SYS_SETREC then
+		if argc ~= 1 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "setrecursionlimit() requires int" as *const u8, line) end
+		local lim = core.val_as_i64(args[0])
+		if lim < 10 then return core.vm_raise(vm, core.EXC_VALUE, "recursion limit too small" as *const u8, line) end
+		vm.max_call_depth = lim as u32
+		return core.VAL_NONE
+	elseif id == STD_GC_COLLECT then
+		core.gc_collect(vm)
+		return core.val_from_i48(0)
+	elseif id == STD_GC_ENABLED then
+		return core.VAL_TRUE
+	end
+	return core.VAL_NONE
+end
+
+// ============================================================================
+// 7. Module Loaders (Native + Frozen Pure-Python Stdlib)
+// ============================================================================
+
+function _exec_py_mod(vm: *core.VmState, name: *core.PyStr, src: *const u8): u64
+	local n: u64 = 0
+	while src[n] ~= 0 do n += 1 end
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, name as *core.GcHdr)
+	local m = core.module_new(vm, name)
+	if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	local mv = core.val_from_obj(m as *core.GcHdr)
+	core.gc_root_push(vm, mv)
+	core.dict_set_str(vm, vm.modules, name, mv)
+	local st = vm_m.vm_eval_in_dict(vm, src, n, m.dict)
+	core.gc_root_restore(vm, rm)
+	if st ~= core.STATUS_OK then
+		core.dict_del(vm, vm.modules, core.val_from_str(name))
+		return core.VAL_EXC
+	end
+	return mv
+end
+
+function _load_sys(vm: *core.VmState, name: *core.PyStr): u64
+	local rm = core.gc_root_mark(vm)
+	local m = core.module_new(vm, name)
+	if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, m as *core.GcHdr)
+	local d = m.dict
+	core.dict_set_str(vm, d, core.str_intern(vm, "modules" as *const u8, 7), core.val_from_obj(vm.modules as *core.GcHdr))
+	core.dict_set_str(vm, d, core.str_intern(vm, "path" as *const u8, 4), core.val_from_obj(vm.sys_path as *core.GcHdr))
+	core.dict_set_str(vm, d, core.str_intern(vm, "platform" as *const u8, 8), core.val_from_str(core.str_intern(vm, "linux" as *const u8, 5)))
+	core.dict_set_str(vm, d, core.str_intern(vm, "version" as *const u8, 7), core.val_from_str(core.str_intern(vm, "3.12.0 (Chai)" as *const u8, 13)))
+	core.dict_set_str(vm, d, core.str_intern(vm, "maxsize" as *const u8, 7), core.val_from_i48(core.I48_MAX))
+	local vt = core.tuple_new(vm, 3)
+	if (vt as u64) ~= 0 then
+		local vi = core.tuple_items(vt)
+		vi[0] = core.val_from_i48(3); vi[1] = core.val_from_i48(12); vi[2] = core.val_from_i48(0)
+		core.dict_set_str(vm, d, core.str_intern(vm, "version_info" as *const u8, 12), core.val_from_obj(vt as *core.GcHdr))
+	end
+	_reg_fn(vm, d, "getrecursionlimit" as *const u8, STD_SYS_GETREC)
+	_reg_fn(vm, d, "setrecursionlimit" as *const u8, STD_SYS_SETREC)
+	core.gc_root_restore(vm, rm)
+	return core.val_from_obj(m as *core.GcHdr)
+end
+
+function _load_math(vm: *core.VmState, name: *core.PyStr): u64
+	local rm = core.gc_root_mark(vm)
+	local m = core.module_new(vm, name)
+	if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, m as *core.GcHdr)
+	local d = m.dict
+	core.dict_set_str(vm, d, core.str_intern(vm, "pi" as *const u8, 2), core.val_from_f64_bits(F64_PI))
+	core.dict_set_str(vm, d, core.str_intern(vm, "e" as *const u8, 1), core.val_from_f64_bits(F64_E))
+	core.dict_set_str(vm, d, core.str_intern(vm, "tau" as *const u8, 3), core.val_from_f64_bits(F64_TAU))
+	core.dict_set_str(vm, d, core.str_intern(vm, "inf" as *const u8, 3), core.val_from_f64_bits(F64_INF))
+	core.dict_set_str(vm, d, core.str_intern(vm, "nan" as *const u8, 3), core.VAL_POS_QNAN)
+	_reg_fn(vm, d, "sqrt" as *const u8, STD_MATH_SQRT)
+	_reg_fn(vm, d, "sin" as *const u8, STD_MATH_SIN)
+	_reg_fn(vm, d, "cos" as *const u8, STD_MATH_COS)
+	_reg_fn(vm, d, "tan" as *const u8, STD_MATH_TAN)
+	_reg_fn(vm, d, "asin" as *const u8, STD_MATH_ASIN)
+	_reg_fn(vm, d, "acos" as *const u8, STD_MATH_ACOS)
+	_reg_fn(vm, d, "atan" as *const u8, STD_MATH_ATAN)
+	_reg_fn(vm, d, "atan2" as *const u8, STD_MATH_ATAN2)
+	_reg_fn(vm, d, "exp" as *const u8, STD_MATH_EXP)
+	_reg_fn(vm, d, "exp2" as *const u8, STD_MATH_EXP2)
+	_reg_fn(vm, d, "log" as *const u8, STD_MATH_LOG)
+	_reg_fn(vm, d, "log2" as *const u8, STD_MATH_LOG2)
+	_reg_fn(vm, d, "log10" as *const u8, STD_MATH_LOG10)
+	_reg_fn(vm, d, "pow" as *const u8, STD_MATH_POW)
+	_reg_fn(vm, d, "floor" as *const u8, STD_MATH_FLOOR)
+	_reg_fn(vm, d, "ceil" as *const u8, STD_MATH_CEIL)
+	_reg_fn(vm, d, "trunc" as *const u8, STD_MATH_TRUNC)
+	_reg_fn(vm, d, "fabs" as *const u8, STD_MATH_FABS)
+	_reg_fn(vm, d, "fmod" as *const u8, STD_MATH_FMOD)
+	_reg_fn(vm, d, "hypot" as *const u8, STD_MATH_HYPOT)
+	_reg_fn(vm, d, "cbrt" as *const u8, STD_MATH_CBRT)
+	_reg_fn(vm, d, "tanh" as *const u8, STD_MATH_TANH)
+	_reg_fn(vm, d, "sinh" as *const u8, STD_MATH_SINH)
+	_reg_fn(vm, d, "cosh" as *const u8, STD_MATH_COSH)
+	_reg_fn(vm, d, "isnan" as *const u8, STD_MATH_ISNAN)
+	_reg_fn(vm, d, "isinf" as *const u8, STD_MATH_ISINF)
+	_reg_fn(vm, d, "isfinite" as *const u8, STD_MATH_ISFINITE)
+	_reg_fn(vm, d, "copysign" as *const u8, STD_MATH_COPYSIGN)
+	_reg_fn(vm, d, "degrees" as *const u8, STD_MATH_DEGREES)
+	_reg_fn(vm, d, "radians" as *const u8, STD_MATH_RADIANS)
+	_reg_fn(vm, d, "gcd" as *const u8, STD_MATH_GCD)
+	_reg_fn(vm, d, "lcm" as *const u8, STD_MATH_LCM)
+	_reg_fn(vm, d, "factorial" as *const u8, STD_MATH_FACT)
+	_reg_fn(vm, d, "isqrt" as *const u8, STD_MATH_ISQRT)
+	_reg_fn(vm, d, "comb" as *const u8, STD_MATH_COMB)
+	_reg_fn(vm, d, "perm" as *const u8, STD_MATH_PERM)
+	_reg_fn(vm, d, "isclose" as *const u8, STD_MATH_ISCLOSE)
+	_reg_fn(vm, d, "prod" as *const u8, STD_MATH_PROD)
+	core.gc_root_restore(vm, rm)
+	return core.val_from_obj(m as *core.GcHdr)
+end
+
+function _load_json(vm: *core.VmState, name: *core.PyStr): u64
+	local rm = core.gc_root_mark(vm)
+	local m = core.module_new(vm, name)
+	if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, m as *core.GcHdr)
+	_reg_fn(vm, m.dict, "loads" as *const u8, STD_JSON_LOADS)
+	_reg_fn(vm, m.dict, "dumps" as *const u8, STD_JSON_DUMPS)
+	core.gc_root_restore(vm, rm)
+	return core.val_from_obj(m as *core.GcHdr)
+end
+
+function _load_hashlib(vm: *core.VmState, name: *core.PyStr): u64
+	local rm = core.gc_root_mark(vm)
+	local m = core.module_new(vm, name)
+	if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, m as *core.GcHdr)
+	_reg_fn(vm, m.dict, "_sha256" as *const u8, STD_HASH_SHA256)
+	_reg_fn(vm, m.dict, "_sha384" as *const u8, STD_HASH_SHA384)
+	_reg_fn(vm, m.dict, "_sha512" as *const u8, STD_HASH_SHA512)
+	local py = "class _Hash:\n    def __init__(self, nm, fn, dsz, data=b''):\n        self.name = nm\n        self._fn = fn\n        self.digest_size = dsz\n        self._buf = bytearray(data)\n    def update(self, data):\n        self._buf.extend(data)\n    def digest(self):\n        return self._fn(bytes(self._buf))\n    def hexdigest(self):\n        return self.digest().hex()\n    def copy(self):\n        return _Hash(self.name, self._fn, self.digest_size, bytes(self._buf))\ndef sha256(data=b''): return _Hash('sha256', _sha256, 32, data)\ndef sha384(data=b''): return _Hash('sha384', _sha384, 48, data)\ndef sha512(data=b''): return _Hash('sha512', _sha512, 64, data)\n" as *const u8
+	local n: u64 = 0
+	while py[n] ~= 0 do n += 1 end
+	local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+	core.gc_root_restore(vm, rm)
+	if st ~= core.STATUS_OK then return core.VAL_EXC end
+	return core.val_from_obj(m as *core.GcHdr)
+end
+
+function _load_random(vm: *core.VmState, name: *core.PyStr): u64
+	local rm = core.gc_root_mark(vm)
+	local m = core.module_new(vm, name)
+	if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, m as *core.GcHdr)
+	local d = m.dict
+	_reg_fn(vm, d, "seed" as *const u8, STD_RNG_SEED)
+	_reg_fn(vm, d, "random" as *const u8, STD_RNG_RANDOM)
+	_reg_fn(vm, d, "randint" as *const u8, STD_RNG_RANDINT)
+	_reg_fn(vm, d, "uniform" as *const u8, STD_RNG_UNIFORM)
+	_reg_fn(vm, d, "choice" as *const u8, STD_RNG_CHOICE)
+	_reg_fn(vm, d, "shuffle" as *const u8, STD_RNG_SHUFFLE)
+	_reg_fn(vm, d, "sample" as *const u8, STD_RNG_SAMPLE)
+	_reg_fn(vm, d, "getrandbits" as *const u8, STD_RNG_GETRAND)
+	local py = "def randrange(start, stop=None, step=1):\n    if stop is None: return randint(0, start - 1)\n    n = (stop - start + (step - 1 if step > 0 else step + 1)) // step\n    if n <= 0: raise ValueError('empty range for randrange()')\n    return start + step * randint(0, n - 1)\n" as *const u8
+	local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+	vm_m.vm_eval_in_dict(vm, py, n, d)
+	core.gc_root_restore(vm, rm)
+	return core.val_from_obj(m as *core.GcHdr)
+end
+
+function _load_struct(vm: *core.VmState, name: *core.PyStr): u64
+	local rm = core.gc_root_mark(vm)
+	local m = core.module_new(vm, name)
+	if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, m as *core.GcHdr)
+	_reg_fn(vm, m.dict, "pack" as *const u8, STD_STRUCT_PACK)
+	_reg_fn(vm, m.dict, "unpack" as *const u8, STD_STRUCT_UNPACK)
+	_reg_fn(vm, m.dict, "calcsize" as *const u8, STD_STRUCT_SIZE)
+	core.gc_root_restore(vm, rm)
+	return core.val_from_obj(m as *core.GcHdr)
+end
+
+function _load_time(vm: *core.VmState, name: *core.PyStr): u64
+	local rm = core.gc_root_mark(vm)
+	local m = core.module_new(vm, name)
+	if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, m as *core.GcHdr)
+	_reg_fn(vm, m.dict, "time" as *const u8, STD_TIME_TIME)
+	_reg_fn(vm, m.dict, "monotonic" as *const u8, STD_TIME_MONO)
+	_reg_fn(vm, m.dict, "perf_counter" as *const u8, STD_TIME_MONO)
+	_reg_fn(vm, m.dict, "time_ns" as *const u8, STD_TIME_TIME_NS)
+	_reg_fn(vm, m.dict, "monotonic_ns" as *const u8, STD_TIME_MONO_NS)
+	_reg_fn(vm, m.dict, "perf_counter_ns" as *const u8, STD_TIME_MONO_NS)
+	core.gc_root_restore(vm, rm)
+	return core.val_from_obj(m as *core.GcHdr)
+end
+
+function _load_gc(vm: *core.VmState, name: *core.PyStr): u64
+	local rm = core.gc_root_mark(vm)
+	local m = core.module_new(vm, name)
+	if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, m as *core.GcHdr)
+	_reg_fn(vm, m.dict, "collect" as *const u8, STD_GC_COLLECT)
+	_reg_fn(vm, m.dict, "isenabled" as *const u8, STD_GC_ENABLED)
+	core.gc_root_restore(vm, rm)
+	return core.val_from_obj(m as *core.GcHdr)
+end
+
+function _load_frozen_a(vm: *core.VmState, name: *core.PyStr): u64
+	if core.str_eq_bytes(name, "itertools" as *const u8, 9) then
+		return _exec_py_mod(vm, name, "def count(start=0, step=1):\n    n = start\n    while True:\n        yield n\n        n += step\ndef cycle(it):\n    saved = []\n    for x in it:\n        yield x\n        saved.append(x)\n    while saved:\n        for x in saved: yield x\ndef repeat(obj, times=None):\n    if times is None:\n        while True: yield obj\n    else:\n        for _ in range(times): yield obj\ndef chain(*iterables):\n    for it in iterables:\n        for x in it: yield x\ndef islice(it, *args):\n    s = slice(*args)\n    start = 0 if s.start is None else s.start\n    stop = s.stop\n    step = 1 if s.step is None else s.step\n    i = 0\n    nxt = start\n    for x in it:\n        if stop is not None and i >= stop: break\n        if i == nxt:\n            yield x\n            nxt += step\n        i += 1\ndef accumulate(it, func=None, initial=None):\n    it = iter(it)\n    if initial is None:\n        try: total = next(it)\n        except StopIteration: return\n    else:\n        total = initial\n    yield total\n    for x in it:\n        total = (total + x) if func is None else func(total, x)\n        yield total\ndef compress(data, selectors):\n    for d, s in zip(data, selectors):\n        if s: yield d\ndef dropwhile(pred, it):\n    it = iter(it)\n    for x in it:\n        if not pred(x):\n            yield x\n            break\n    for x in it: yield x\ndef takewhile(pred, it):\n    for x in it:\n        if pred(x): yield x\n        else: break\ndef filterfalse(pred, it):\n    if pred is None: pred = bool\n    for x in it:\n        if not pred(x): yield x\ndef starmap(func, it):\n    for args in it: yield func(*args)\ndef zip_longest(*iterables, fillvalue=None):\n    its = [iter(x) for x in iterables]\n    active = len(its)\n    if active == 0: return\n    while True:\n        vals = []\n        alive = 0\n        for i in range(len(its)):\n            if its[i] is None:\n                vals.append(fillvalue)\n            else:\n                try:\n                    vals.append(next(its[i]))\n                    alive += 1\n                except StopIteration:\n                    its[i] = None\n                    vals.append(fillvalue)\n        if alive == 0: break\n        yield tuple(vals)\ndef product(*iterables, repeat=1):\n    pools = [tuple(p) for p in iterables] * repeat\n    res = [[]]\n    for pool in pools:\n        res = [x + [y] for x in res for y in pool]\n    for prod in res: yield tuple(prod)\ndef permutations(it, r=None):\n    pool = tuple(it)\n    n = len(pool)\n    r = n if r is None else r\n    if r > n: return\n    def _rec(chosen, used):\n        if len(chosen) == r:\n            yield tuple(chosen)\n            return\n        for i in range(n):\n            if not used[i]:\n                used[i] = True\n                chosen.append(pool[i])\n                yield from _rec(chosen, used)\n                chosen.pop()\n                used[i] = False\n    yield from _rec([], [False] * n)\ndef combinations(it, r):\n    pool = tuple(it)\n    n = len(pool)\n    if r > n: return\n    def _rec(start, chosen):\n        if len(chosen) == r:\n            yield tuple(chosen)\n            return\n        for i in range(start, n - (r - len(chosen)) + 1):\n            chosen.append(pool[i])\n            yield from _rec(i + 1, chosen)\n            chosen.pop()\n    yield from _rec(0, [])\ndef pairwise(it):\n    it = iter(it)\n    try: a = next(it)\n    except StopIteration: return\n    for b in it:\n        yield (a, b)\n        a = b\ndef batched(it, n):\n    if n < 1: raise ValueError('n must be at least one')\n    it = iter(it)\n    while True:\n        b = []\n        for _ in range(n):\n            try: b.append(next(it))\n            except StopIteration: break\n        if not b: break\n        yield tuple(b)\ndef groupby(it, key=None):\n    groups = []\n    for x in it:\n        k = x if key is None else key(x)\n        if not groups or groups[-1][0] != k:\n            groups.append([k, [x]])\n        else:\n            groups[-1][1].append(x)\n    for g in groups: yield (g[0], iter(g[1]))\n" as *const u8)
+	elseif core.str_eq_bytes(name, "functools" as *const u8, 9) then
+		return _exec_py_mod(vm, name, "_SENTINEL = object()\ndef reduce(func, seq, initial=_SENTINEL):\n    it = iter(seq)\n    if initial is _SENTINEL:\n        try: val = next(it)\n        except StopIteration: raise TypeError('reduce() of empty iterable with no initial value')\n    else:\n        val = initial\n    for x in it: val = func(val, x)\n    return val\nclass partial:\n    def __init__(self, func, *args, **kw):\n        self.func = func\n        self.args = args\n        self.keywords = kw\n    def __call__(self, *args, **kw):\n        d = dict(self.keywords)\n        d.update(kw)\n        return self.func(*(self.args + args), **d)\ndef lru_cache(maxsize=128):\n    if callable(maxsize):\n        fn = maxsize\n        return lru_cache(128)(fn)\n    def dec(fn):\n        cache = {}\n        order = []\n        def wrapper(*args):\n            if args in cache:\n                return cache[args]\n            res = fn(*args)\n            if maxsize is not None and len(order) >= maxsize and maxsize > 0:\n                old = order.pop(0)\n                if old in cache: del cache[old]\n            if maxsize is None or maxsize > 0:\n                cache[args] = res\n                order.append(args)\n            return res\n        def cache_clear():\n            cache.clear()\n            order.clear()\n        wrapper.cache_clear = cache_clear\n        return wrapper\n    return dec\ndef cache(fn): return lru_cache(maxsize=None)(fn)\ndef wraps(wrapped):\n    def dec(fn): return fn\n    return dec\ndef cmp_to_key(mycmp):\n    class K:\n        def __init__(self, obj): self.obj = obj\n        def __lt__(self, other): return mycmp(self.obj, other.obj) < 0\n        def __gt__(self, other): return mycmp(self.obj, other.obj) > 0\n        def __eq__(self, other): return mycmp(self.obj, other.obj) == 0\n        def __le__(self, other): return mycmp(self.obj, other.obj) <= 0\n        def __ge__(self, other): return mycmp(self.obj, other.obj) >= 0\n        def __ne__(self, other): return mycmp(self.obj, other.obj) != 0\n    return K\ndef total_ordering(cls):\n    if not hasattr(cls, '__le__'): cls.__le__ = lambda self, o: self < o or self == o\n    if not hasattr(cls, '__gt__'): cls.__gt__ = lambda self, o: not (self < o or self == o)\n    if not hasattr(cls, '__ge__'): cls.__ge__ = lambda self, o: not (self < o)\n    return cls\n" as *const u8)
+	elseif core.str_eq_bytes(name, "collections" as *const u8, 11) then
+		return _exec_py_mod(vm, name, "class deque:\n    def __init__(self, iterable=(), maxlen=None):\n        self._d = list(iterable)\n        self.maxlen = maxlen\n        if maxlen is not None and len(self._d) > maxlen:\n            self._d = self._d[-maxlen:]\n    def append(self, x):\n        self._d.append(x)\n        if self.maxlen is not None and len(self._d) > self.maxlen: self._d.pop(0)\n    def appendleft(self, x):\n        self._d.insert(0, x)\n        if self.maxlen is not None and len(self._d) > self.maxlen: self._d.pop()\n    def pop(self):\n        if not self._d: raise IndexError('pop from an empty deque')\n        return self._d.pop()\n    def popleft(self):\n        if not self._d: raise IndexError('pop from an empty deque')\n        return self._d.pop(0)\n    def extend(self, it):\n        for x in it: self.append(x)\n    def extendleft(self, it):\n        for x in it: self.appendleft(x)\n    def rotate(self, n=1):\n        if not self._d: return\n        k = n % len(self._d)\n        if k: self._d = self._d[-k:] + self._d[:-k]\n    def clear(self): self._d.clear()\n    def __len__(self): return len(self._d)\n    def __iter__(self): return iter(self._d)\n    def __getitem__(self, i): return self._d[i]\n    def __setitem__(self, i, v): self._d[i] = v\n    def __bool__(self): return bool(self._d)\n    def __eq__(self, o): return isinstance(o, deque) and self._d == o._d\n    def __repr__(self): return 'deque(' + repr(self._d) + ')'\nclass defaultdict:\n    def __init__(self, default_factory=None, *args, **kw):\n        self.default_factory = default_factory\n        self._d = dict(*args, **kw)\n    def __getitem__(self, k):\n        if k in self._d: return self._d[k]\n        if self.default_factory is None: raise KeyError(k)\n        v = self.default_factory()\n        self._d[k] = v\n        return v\n    def __setitem__(self, k, v): self._d[k] = v\n    def __delitem__(self, k): del self._d[k]\n    def __contains__(self, k): return k in self._d\n    def __len__(self): return len(self._d)\n    def __iter__(self): return iter(self._d)\n    def keys(self): return self._d.keys()\n    def values(self): return self._d.values()\n    def items(self): return self._d.items()\n    def get(self, k, d=None): return self._d.get(k, d)\n    def __eq__(self, o): return self._d == (o._d if isinstance(o, defaultdict) else o)\n    def __repr__(self): return repr(self._d)\nclass Counter:\n    def __init__(self, iterable=None, **kw):\n        self._d = {}\n        if iterable is not None: self.update(iterable)\n        if kw: self.update(kw)\n    def update(self, it):\n        if isinstance(it, dict):\n            for k, v in it.items(): self._d[k] = self._d.get(k, 0) + v\n        else:\n            for x in it: self._d[x] = self._d.get(x, 0) + 1\n    def __getitem__(self, k): return self._d.get(k, 0)\n    def __setitem__(self, k, v): self._d[k] = v\n    def __contains__(self, k): return k in self._d\n    def __len__(self): return len(self._d)\n    def __iter__(self): return iter(self._d)\n    def items(self): return self._d.items()\n    def keys(self): return self._d.keys()\n    def values(self): return self._d.values()\n    def most_common(self, n=None):\n        pairs = sorted(self._d.items(), key=lambda kv: kv[1], reverse=True)\n        return pairs if n is None else pairs[:n]\n    def total(self): return sum(self._d.values())\n    def __add__(self, o):\n        r = Counter()\n        for k in set(self._d.keys()) | set(o._d.keys()):\n            v = self[k] + o[k]\n            if v > 0: r[k] = v\n        return r\n    def __eq__(self, o): return self._d == (o._d if isinstance(o, Counter) else o)\nOrderedDict = dict\ndef namedtuple(typename, field_names):\n    fields = field_names.replace(',', ' ').split() if isinstance(field_names, str) else list(field_names)\n    def _init(self, *args, **kw):\n        vals = list(args)\n        for i in range(len(args), len(fields)):\n            vals.append(kw[fields[i]])\n        self._vals = tuple(vals)\n        for i in range(len(fields)):\n            setattr(self, fields[i], vals[i])\n    cls = type(typename, (object,), {\n        '__init__': _init,\n        '_fields': tuple(fields),\n        '__iter__': lambda self: iter(self._vals),\n        '__len__': lambda self: len(self._vals),\n        '__getitem__': lambda self, i: self._vals[i],\n        '__eq__': lambda self, o: self._vals == (o._vals if isinstance(o, cls) else o),\n        '__hash__': lambda self: hash(self._vals),\n        '__repr__': lambda self: typename + '(' + ', '.join(f'{fields[i]}={self._vals[i]!r}' for i in range(len(fields))) + ')',\n    })\n    return cls\n" as *const u8)
+	elseif core.str_eq_bytes(name, "heapq" as *const u8, 5) then
+		return _exec_py_mod(vm, name, "def _siftdown(heap, startpos, pos):\n    newitem = heap[pos]\n    while pos > startpos:\n        parentpos = (pos - 1) >> 1\n        parent = heap[parentpos]\n        if newitem < parent:\n            heap[pos] = parent\n            pos = parentpos\n            continue\n        break\n    heap[pos] = newitem\ndef _siftup(heap, pos):\n    endpos = len(heap)\n    startpos = pos\n    newitem = heap[pos]\n    childpos = 2 * pos + 1\n    while childpos < endpos:\n        rightpos = childpos + 1\n        if rightpos < endpos and not heap[childpos] < heap[rightpos]:\n            childpos = rightpos\n        heap[pos] = heap[childpos]\n        pos = childpos\n        childpos = 2 * pos + 1\n    heap[pos] = newitem\n    _siftdown(heap, startpos, pos)\ndef heappush(heap, item):\n    heap.append(item)\n    _siftdown(heap, 0, len(heap) - 1)\ndef heappop(heap):\n    lastelt = heap.pop()\n    if heap:\n        returnitem = heap[0]\n        heap[0] = lastelt\n        _siftup(heap, 0)\n        return returnitem\n    return lastelt\ndef heapify(x):\n    n = len(x)\n    for i in reversed(range(n // 2)): _siftup(x, i)\ndef heappushpop(heap, item):\n    if heap and heap[0] < item:\n        item, heap[0] = heap[0], item\n        _siftup(heap, 0)\n    return item\ndef heapreplace(heap, item):\n    returnitem = heap[0]\n    heap[0] = item\n    _siftup(heap, 0)\n    return returnitem\ndef nsmallest(n, it, key=None): return sorted(it, key=key)[:n]\ndef nlargest(n, it, key=None): return sorted(it, key=key, reverse=True)[:n]\n" as *const u8)
+	elseif core.str_eq_bytes(name, "bisect" as *const u8, 6) then
+		return _exec_py_mod(vm, name, "def bisect_left(a, x, lo=0, hi=None):\n    if hi is None: hi = len(a)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if a[mid] < x: lo = mid + 1\n        else: hi = mid\n    return lo\ndef bisect_right(a, x, lo=0, hi=None):\n    if hi is None: hi = len(a)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x < a[mid]: hi = mid\n        else: lo = mid + 1\n    return lo\nbisect = bisect_right\ndef insort_left(a, x, lo=0, hi=None): a.insert(bisect_left(a, x, lo, hi), x)\ndef insort_right(a, x, lo=0, hi=None): a.insert(bisect_right(a, x, lo, hi), x)\ninsort = insort_right\n" as *const u8)
+	elseif core.str_eq_bytes(name, "operator" as *const u8, 8) then
+		return _exec_py_mod(vm, name, "def add(a, b): return a + b\ndef sub(a, b): return a - b\ndef mul(a, b): return a * b\ndef truediv(a, b): return a / b\ndef floordiv(a, b): return a // b\ndef mod(a, b): return a % b\ndef pow(a, b): return a ** b\ndef neg(a): return -a\ndef pos(a): return +a\ndef eq(a, b): return a == b\ndef ne(a, b): return a != b\ndef lt(a, b): return a < b\ndef le(a, b): return a <= b\ndef gt(a, b): return a > b\ndef ge(a, b): return a >= b\ndef and_(a, b): return a & b\ndef or_(a, b): return a | b\ndef xor(a, b): return a ^ b\ndef not_(a): return not a\ndef truth(a): return bool(a)\ndef getitem(a, b): return a[b]\ndef setitem(a, b, c): a[b] = c\ndef delitem(a, b): del a[b]\ndef itemgetter(*items):\n    if len(items) == 1:\n        i = items[0]\n        return lambda obj: obj[i]\n    return lambda obj: tuple(obj[i] for i in items)\ndef attrgetter(attr):\n    parts = attr.split('.')\n    def g(obj):\n        for p in parts: obj = getattr(obj, p)\n        return obj\n    return g\ndef methodcaller(name, *args, **kw):\n    return lambda obj: getattr(obj, name)(*args, **kw)\n" as *const u8)
+	end
+	return core.VAL_UNBOUND
+end
+
+function _load_frozen_b(vm: *core.VmState, name: *core.PyStr): u64
+	if core.str_eq_bytes(name, "base64" as *const u8, 6) then
+		return _exec_py_mod(vm, name, "_A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'\n_INV = {_A[i]: i for i in range(64)}\ndef b64encode(s):\n    out = []\n    n = len(s)\n    i = 0\n    while i < n:\n        b0 = s[i]\n        b1 = s[i + 1] if i + 1 < n else 0\n        b2 = s[i + 2] if i + 2 < n else 0\n        v = (b0 << 16) | (b1 << 8) | b2\n        out.append(_A[(v >> 18) & 63])\n        out.append(_A[(v >> 12) & 63])\n        out.append(_A[(v >> 6) & 63] if i + 1 < n else '=')\n        out.append(_A[v & 63] if i + 2 < n else '=')\n        i += 3\n    return ''.join(out).encode('ascii')\ndef b64decode(s):\n    if isinstance(s, (bytes, bytearray)): s = s.decode('ascii')\n    s = ''.join(ch for ch in s if ch not in ' \\t\\r\\n')\n    out = bytearray()\n    i = 0\n    n = len(s)\n    while i < n:\n        c0 = _INV[s[i]]; c1 = _INV[s[i + 1]]\n        p2 = s[i + 2] == '='; p3 = s[i + 3] == '='\n        c2 = 0 if p2 else _INV[s[i + 2]]\n        c3 = 0 if p3 else _INV[s[i + 3]]\n        v = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3\n        out.append((v >> 16) & 255)\n        if not p2: out.append((v >> 8) & 255)\n        if not p3: out.append(v & 255)\n        i += 4\n    return bytes(out)\ndef b16encode(s): return s.hex().upper().encode('ascii')\ndef b16decode(s):\n    if isinstance(s, (bytes, bytearray)): s = s.decode('ascii')\n    return bytes.fromhex(s)\n" as *const u8)
+	elseif core.str_eq_bytes(name, "copy" as *const u8, 4) then
+		return _exec_py_mod(vm, name, "def copy(x):\n    if isinstance(x, list): return list(x)\n    if isinstance(x, dict): return dict(x)\n    if isinstance(x, set): return set(x)\n    if isinstance(x, bytearray): return bytearray(x)\n    return x\ndef deepcopy(x, memo=None):\n    if memo is None: memo = {}\n    ix = id(x)\n    if ix in memo: return memo[ix]\n    if isinstance(x, list):\n        r = []\n        memo[ix] = r\n        for e in x: r.append(deepcopy(e, memo))\n        return r\n    if isinstance(x, dict):\n        r = {}\n        memo[ix] = r\n        for k, v in x.items(): r[deepcopy(k, memo)] = deepcopy(v, memo)\n        return r\n    if isinstance(x, tuple):\n        return tuple(deepcopy(e, memo) for e in x)\n    if isinstance(x, set):\n        return {deepcopy(e, memo) for e in x}\n    if isinstance(x, bytearray): return bytearray(x)\n    return x\n" as *const u8)
+	elseif core.str_eq_bytes(name, "string" as *const u8, 6) then
+		return _exec_py_mod(vm, name, "ascii_lowercase = 'abcdefghijklmnopqrstuvwxyz'\nascii_uppercase = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'\nascii_letters = ascii_lowercase + ascii_uppercase\ndigits = '0123456789'\nhexdigits = digits + 'abcdefABCDEF'\noctdigits = '01234567'\npunctuation = '!\"#$%&\\'()*+,-./:;<=>?@[\\\\]^_`{|}~'\nwhitespace = ' \\t\\n\\r\\x0b\\x0c'\nprintable = digits + ascii_letters + punctuation + whitespace\ndef capwords(s, sep=None): return (sep or ' ').join(w.capitalize() for w in s.split(sep))\n" as *const u8)
+	elseif core.str_eq_bytes(name, "io" as *const u8, 2) then
+		return _exec_py_mod(vm, name, "class StringIO:\n    def __init__(self, initial=''):\n        self._buf = initial\n        self._pos = 0\n    def write(self, s):\n        self._buf = self._buf[:self._pos] + s + self._buf[self._pos + len(s):]\n        self._pos += len(s)\n        return len(s)\n    def read(self, n=-1):\n        if n is None or n < 0:\n            r = self._buf[self._pos:]\n            self._pos = len(self._buf)\n            return r\n        r = self._buf[self._pos:self._pos + n]\n        self._pos += len(r)\n        return r\n    def readline(self):\n        i = self._buf.find('\\n', self._pos)\n        if i < 0: return self.read()\n        r = self._buf[self._pos:i + 1]\n        self._pos = i + 1\n        return r\n    def getvalue(self): return self._buf\n    def tell(self): return self._pos\n    def seek(self, p): self._pos = p; return p\n    def __enter__(self): return self\n    def __exit__(self, *a): return False\nclass BytesIO:\n    def __init__(self, initial=b''):\n        self._buf = bytearray(initial)\n        self._pos = 0\n    def write(self, b):\n        end = self._pos + len(b)\n        if end > len(self._buf): self._buf.extend(bytes(end - len(self._buf)))\n        for i in range(len(b)): self._buf[self._pos + i] = b[i]\n        self._pos = end\n        return len(b)\n    def read(self, n=-1):\n        if n is None or n < 0:\n            r = bytes(self._buf[self._pos:])\n            self._pos = len(self._buf)\n            return r\n        r = bytes(self._buf[self._pos:self._pos + n])\n        self._pos += len(r)\n        return r\n    def getvalue(self): return bytes(self._buf)\n    def tell(self): return self._pos\n    def seek(self, p): self._pos = p; return p\n    def __enter__(self): return self\n    def __exit__(self, *a): return False\n" as *const u8)
+	elseif core.str_eq_bytes(name, "contextlib" as *const u8, 10) then
+		return _exec_py_mod(vm, name, "class _GenCM:\n    def __init__(self, gen): self.gen = gen\n    def __enter__(self):\n        try: return next(self.gen)\n        except StopIteration: raise RuntimeError('generator did not yield')\n    def __exit__(self, et, ev, tb):\n        if et is None:\n            try: next(self.gen)\n            except StopIteration: return False\n            raise RuntimeError('generator did not stop')\n        try: self.gen.throw(et, ev)\n        except StopIteration: return True\n        except BaseException as e:\n            if e is ev: return False\n            raise\n        raise RuntimeError('generator did not stop after throw()')\ndef contextmanager(fn):\n    def helper(*args, **kw): return _GenCM(fn(*args, **kw))\n    return helper\nclass suppress:\n    def __init__(self, *excs): self._excs = excs\n    def __enter__(self): pass\n    def __exit__(self, et, ev, tb): return et is not None and issubclass(et, self._excs)\nclass nullcontext:\n    def __init__(self, enter_result=None): self._r = enter_result\n    def __enter__(self): return self._r\n    def __exit__(self, *a): return False\n" as *const u8)
+	elseif core.str_eq_bytes(name, "asyncio" as *const u8, 7) then
+		return _exec_py_mod(vm, name, "class _Sleep:\n    def __init__(self, delay, result=None):\n        self.delay = delay\n        self.result = result\n    def __await__(self):\n        yield self\n        return self.result\ndef sleep(delay, result=None): return _Sleep(delay, result)\nclass Task:\n    def __init__(self, coro):\n        self.coro = coro\n        self.done = False\n        self.result_val = None\n        self.exc = None\n    def step(self):\n        if self.done: return\n        try: self.coro.send(None)\n        except StopIteration as e:\n            self.done = True\n            self.result_val = e.value\n        except BaseException as e:\n            self.done = True\n            self.exc = e\n    def __await__(self):\n        while not self.done:\n            self.step()\n            if not self.done: yield None\n        if self.exc is not None: raise self.exc\n        return self.result_val\nclass _Gather:\n    def __init__(self, coros): self.tasks = [Task(c) for c in coros]\n    def __await__(self):\n        while any(not t.done for t in self.tasks):\n            for t in self.tasks:\n                if not t.done: t.step()\n            if any(not t.done for t in self.tasks): yield None\n        for t in self.tasks:\n            if t.exc is not None: raise t.exc\n        return [t.result_val for t in self.tasks]\ndef gather(*coros): return _Gather(coros)\ndef run(coro):\n    t = Task(coro)\n    while not t.done: t.step()\n    if t.exc is not None: raise t.exc\n    return t.result_val\n" as *const u8)
+	elseif core.str_eq_bytes(name, "statistics" as *const u8, 10) then
+		return _exec_py_mod(vm, name, "import math\ndef mean(data):\n    d = list(data)\n    if not d: raise ValueError('mean requires at least one data point')\n    s = sum(d); n = len(d)\n    return s // n if all(isinstance(x, int) for x in d) and s % n == 0 else s / n\ndef fmean(data):\n    d = list(data)\n    if not d: raise ValueError('fmean requires at least one data point')\n    return sum(d) / len(d)\ndef median(data):\n    d = sorted(data)\n    n = len(d)\n    if n == 0: raise ValueError('no median for empty data')\n    m = n // 2\n    return d[m] if n % 2 == 1 else (d[m - 1] + d[m]) / 2\ndef pvariance(data, mu=None):\n    d = list(data)\n    m = mean(d) if mu is None else mu\n    return sum((x - m) ** 2 for x in d) / len(d)\ndef variance(data, xbar=None):\n    d = list(data)\n    if len(d) < 2: raise ValueError('variance requires at least two data points')\n    m = mean(d) if xbar is None else xbar\n    return sum((x - m) ** 2 for x in d) / (len(d) - 1)\ndef pstdev(data, mu=None): return math.sqrt(pvariance(data, mu))\ndef stdev(data, xbar=None): return math.sqrt(variance(data, xbar))\n" as *const u8)
+	elseif core.str_eq_bytes(name, "fractions" as *const u8, 9) then
+		return _exec_py_mod(vm, name, "import math\nclass Fraction:\n    def __init__(self, num=0, den=1):\n        if isinstance(num, str):\n            parts = num.strip().split('/')\n            num = int(parts[0])\n            den = int(parts[1]) if len(parts) > 1 else 1\n        if den == 0: raise ZeroDivisionError('Fraction(x, 0)')\n        if den < 0: num = -num; den = -den\n        g = math.gcd(abs(num), den)\n        self.numerator = num // g\n        self.denominator = den // g\n    def __add__(self, o):\n        if isinstance(o, int): o = Fraction(o, 1)\n        return Fraction(self.numerator * o.denominator + o.numerator * self.denominator, self.denominator * o.denominator)\n    def __sub__(self, o):\n        if isinstance(o, int): o = Fraction(o, 1)\n        return Fraction(self.numerator * o.denominator - o.numerator * self.denominator, self.denominator * o.denominator)\n    def __mul__(self, o):\n        if isinstance(o, int): o = Fraction(o, 1)\n        return Fraction(self.numerator * o.numerator, self.denominator * o.denominator)\n    def __truediv__(self, o):\n        if isinstance(o, int): o = Fraction(o, 1)\n        return Fraction(self.numerator * o.denominator, self.denominator * o.numerator)\n    def __neg__(self): return Fraction(-self.numerator, self.denominator)\n    def __eq__(self, o):\n        if isinstance(o, int): o = Fraction(o, 1)\n        return isinstance(o, Fraction) and self.numerator == o.numerator and self.denominator == o.denominator\n    def __lt__(self, o):\n        if isinstance(o, int): o = Fraction(o, 1)\n        return self.numerator * o.denominator < o.numerator * self.denominator\n    def __float__(self): return self.numerator / self.denominator\n    def __repr__(self): return f'Fraction({self.numerator}, {self.denominator})'\n    def __str__(self): return str(self.numerator) if self.denominator == 1 else f'{self.numerator}/{self.denominator}'\n" as *const u8)
+	elseif core.str_eq_bytes(name, "re" as *const u8, 2) then
+		return _exec_py_mod(vm, name, "IGNORECASE = I = 2\nMULTILINE = M = 8\nDOTALL = S = 16\ndef _is_word(c): return ('a' <= c <= 'z') or ('A' <= c <= 'Z') or ('0' <= c <= '9') or c == '_'\ndef _match_atom(atom, ch, flags):\n    k = atom[0]\n    if k == 'dot': return True if (flags & DOTALL) else (ch != '\\n')\n    if k == 'lit': return ch.lower() == atom[1].lower() if (flags & IGNORECASE) else (ch == atom[1])\n    if k == 'd': return '0' <= ch <= '9'\n    if k == 'D': return not ('0' <= ch <= '9')\n    if k == 'w': return _is_word(ch)\n    if k == 'W': return not _is_word(ch)\n    if k == 's': return ch in ' \\t\\n\\r\\f\\v'\n    if k == 'S': return ch not in ' \\t\\n\\r\\f\\v'\n    if k == 'cls':\n        neg, items = atom[1], atom[2]\n        c = ch.lower() if (flags & IGNORECASE) else ch\n        hit = False\n        for it in items:\n            if it[0] == 'rng':\n                a, b = (it[1].lower(), it[2].lower()) if (flags & IGNORECASE) else (it[1], it[2])\n                if a <= c <= b: hit = True; break\n            elif _match_atom(it, ch, flags): hit = True; break\n        return (not hit) if neg else hit\n    return False\ndef _parse_re(pat):\n    pos = [0]\n    gid = [0]\n    n = len(pat)\n    def parse_alt():\n        branches = [parse_seq()]\n        while pos[0] < n and pat[pos[0]] == '|':\n            pos[0] += 1\n            branches.append(parse_seq())\n        return branches[0] if len(branches) == 1 else ('alt', branches)\n    def parse_seq():\n        seq = []\n        while pos[0] < n and pat[pos[0]] not in '|)':\n            c = pat[pos[0]]\n            if c == '^': pos[0] += 1; seq.append(('bol',)); continue\n            if c == '$': pos[0] += 1; seq.append(('eol',)); continue\n            if c == '(':\n                pos[0] += 1\n                cap = None\n                if pos[0] + 1 < n and pat[pos[0]] == '?' and pat[pos[0] + 1] == ':': pos[0] += 2\n                else: gid[0] += 1; cap = gid[0]\n                sub = parse_alt()\n                if pos[0] < n and pat[pos[0]] == ')': pos[0] += 1\n                atom = ('grp', cap, sub)\n            elif c == '[':\n                pos[0] += 1\n                neg = False\n                if pos[0] < n and pat[pos[0]] == '^': neg = True; pos[0] += 1\n                items = []\n                while pos[0] < n and pat[pos[0]] != ']':\n                    if pat[pos[0]] == '\\\\' and pos[0] + 1 < n:\n                        e = pat[pos[0] + 1]; pos[0] += 2\n                        if e in 'dDwWsS': items.append((e,)); continue\n                        ch = {'n': '\\n', 't': '\\t', 'r': '\\r'}.get(e, e)\n                    else:\n                        ch = pat[pos[0]]; pos[0] += 1\n                    if pos[0] + 1 < n and pat[pos[0]] == '-' and pat[pos[0] + 1] != ']':\n                        pos[0] += 1\n                        hi = pat[pos[0]]; pos[0] += 1\n                        items.append(('rng', ch, hi))\n                    else:\n                        items.append(('lit', ch))\n                if pos[0] < n and pat[pos[0]] == ']': pos[0] += 1\n                atom = ('cls', neg, items)\n            elif c == '\\\\' and pos[0] + 1 < n:\n                e = pat[pos[0] + 1]; pos[0] += 2\n                if e in 'dDwWsSbB': atom = (e,)\n                else: atom = ('lit', {'n': '\\n', 't': '\\t', 'r': '\\r'}.get(e, e))\n            elif c == '.': pos[0] += 1; atom = ('dot',)\n            else: pos[0] += 1; atom = ('lit', c)\n            if pos[0] < n and pat[pos[0]] in '*+?{':\n                q = pat[pos[0]]\n                if q == '*': lo, hi = 0, 1000000; pos[0] += 1\n                elif q == '+': lo, hi = 1, 1000000; pos[0] += 1\n                elif q == '?': lo, hi = 0, 1; pos[0] += 1\n                else:\n                    endb = pat.find('}', pos[0] + 1)\n                    if endb > 0:\n                        inner = pat[pos[0] + 1:endb]\n                        if ',' in inner:\n                            p1, p2 = inner.split(',', 1)\n                            lo = int(p1) if p1 else 0\n                            hi = int(p2) if p2 else 1000000\n                        else:\n                            lo = hi = int(inner)\n                        pos[0] = endb + 1\n                    else: lo, hi = 1, 1\n                lazy = False\n                if pos[0] < n and pat[pos[0]] == '?': lazy = True; pos[0] += 1\n                atom = ('rep', atom, lo, hi, lazy)\n            seq.append(atom)\n        return ('seq', seq)\n    return parse_alt(), gid[0]\ndef _run_node(node, s, idx, groups, flags, cont):\n    k = node[0]\n    if k == 'seq':\n        items = node[1]\n        def step(si, i, gr):\n            if si == len(items): return cont(i, gr)\n            return _run_node(items[si], s, i, gr, flags, lambda ni, ngr: step(si + 1, ni, ngr))\n        return step(0, idx, groups)\n    if k == 'alt':\n        for br in node[1]:\n            r = _run_node(br, s, idx, groups, flags, cont)\n            if r is not None: return r\n        return None\n    if k == 'bol':\n        ok = (idx == 0) or ((flags & MULTILINE) and idx > 0 and s[idx - 1] == '\\n')\n        return cont(idx, groups) if ok else None\n    if k == 'eol':\n        ok = (idx == len(s)) or ((flags & MULTILINE) and s[idx] == '\\n')\n        return cont(idx, groups) if ok else None\n    if k == 'b' or k == 'B':\n        l = idx > 0 and _is_word(s[idx - 1])\n        r = idx < len(s) and _is_word(s[idx])\n        ok = (l != r) if k == 'b' else (l == r)\n        return cont(idx, groups) if ok else None\n    if k == 'grp':\n        cap, sub = node[1], node[2]\n        if cap is None: return _run_node(sub, s, idx, groups, flags, cont)\n        def after(ni, ngr):\n            ng = dict(ngr)\n            ng[cap] = (idx, ni)\n            return cont(ni, ng)\n        return _run_node(sub, s, idx, groups, flags, after)\n    if k == 'rep':\n        atom, lo, hi, lazy = node[1], node[2], node[3], node[4]\n        def rep_go(cnt, i, gr):\n            if lazy:\n                if cnt >= lo:\n                    r = cont(i, gr)\n                    if r is not None: return r\n                if cnt < hi:\n                    return _run_node(atom, s, i, gr, flags, lambda ni, ngr: None if (ni == i and cnt >= lo) else rep_go(cnt + 1, ni, ngr))\n                return None\n            if cnt < hi:\n                r = _run_node(atom, s, i, gr, flags, lambda ni, ngr: None if (ni == i and cnt >= lo) else rep_go(cnt + 1, ni, ngr))\n                if r is not None: return r\n            if cnt >= lo: return cont(i, gr)\n            return None\n        return rep_go(0, idx, groups)\n    if idx < len(s) and _match_atom(node, s[idx], flags): return cont(idx + 1, groups)\n    return None\nclass Match:\n    def __init__(self, s, st, en, groups, ngrp):\n        self.string = s\n        self._st = st\n        self._en = en\n        self._g = groups\n        self._n = ngrp\n    def span(self, g=0):\n        if g == 0: return (self._st, self._en)\n        return self._g.get(g, (-1, -1))\n    def start(self, g=0): return self.span(g)[0]\n    def end(self, g=0): return self.span(g)[1]\n    def group(self, *args):\n        if not args: return self.string[self._st:self._en]\n        if len(args) == 1:\n            sp = self.span(args[0])\n            return None if sp[0] < 0 else self.string[sp[0]:sp[1]]\n        return tuple(self.group(a) for a in args)\n    def groups(self, default=None):\n        return tuple(default if g not in self._g else self.string[self._g[g][0]:self._g[g][1]] for g in range(1, self._n + 1))\nclass Pattern:\n    def __init__(self, pat, flags=0):\n        self.pattern = pat\n        self.flags = flags\n        self._ast, self._ng = _parse_re(pat)\n    def match(self, s, pos=0):\n        r = _run_node(self._ast, s, pos, {}, self.flags, lambda ni, ng: (ni, ng))\n        return None if r is None else Match(s, pos, r[0], r[1], self._ng)\n    def fullmatch(self, s):\n        r = _run_node(self._ast, s, 0, {}, self.flags, lambda ni, ng: (ni, ng) if ni == len(s) else None)\n        return None if r is None else Match(s, 0, r[0], r[1], self._ng)\n    def search(self, s, pos=0):\n        for i in range(pos, len(s) + 1):\n            m = self.match(s, i)\n            if m is not None: return m\n        return None\n    def finditer(self, s):\n        pos = 0\n        while pos <= len(s):\n            m = self.search(s, pos)\n            if m is None: break\n            yield m\n            pos = m.end() if m.end() > m.start() else m.end() + 1\n    def findall(self, s):\n        out = []\n        for m in self.finditer(s):\n            if self._ng == 0: out.append(m.group(0))\n            elif self._ng == 1: out.append(m.group(1) or '')\n            else: out.append(tuple(g or '' for g in m.groups()))\n        return out\n    def sub(self, repl, s, count=0):\n        out = []\n        last = 0\n        n = 0\n        for m in self.finditer(s):\n            if count > 0 and n >= count: break\n            out.append(s[last:m.start()])\n            if callable(repl): out.append(repl(m))\n            else: out.append(repl)\n            last = m.end()\n            n += 1\n        out.append(s[last:])\n        return ''.join(out)\n    def split(self, s, maxsplit=0):\n        out = []\n        last = 0\n        n = 0\n        for m in self.finditer(s):\n            if maxsplit > 0 and n >= maxsplit: break\n            out.append(s[last:m.start()])\n            last = m.end()\n            n += 1\n        out.append(s[last:])\n        return out\ndef compile(pat, flags=0): return Pattern(pat, flags)\ndef match(pat, s, flags=0): return Pattern(pat, flags).match(s)\ndef fullmatch(pat, s, flags=0): return Pattern(pat, flags).fullmatch(s)\ndef search(pat, s, flags=0): return Pattern(pat, flags).search(s)\ndef findall(pat, s, flags=0): return Pattern(pat, flags).findall(s)\ndef finditer(pat, s, flags=0): return Pattern(pat, flags).finditer(s)\ndef sub(pat, repl, s, count=0, flags=0): return Pattern(pat, flags).sub(repl, s, count)\ndef split(pat, s, maxsplit=0, flags=0): return Pattern(pat, flags).split(s, maxsplit)\n" as *const u8)
+	elseif core.str_eq_bytes(name, "os.path" as *const u8, 7) then
+		return _exec_py_mod(vm, name, "sep = '/'\ndef isabs(p): return p.startswith('/')\ndef join(a, *p):\n    path = a\n    for b in p:\n        if b.startswith('/'): path = b\n        elif not path or path.endswith('/'): path += b\n        else: path += '/' + b\n    return path\ndef split(p):\n    i = p.rfind('/')\n    if i < 0: return ('', p)\n    head = p[:i] or '/'\n    return (head, p[i + 1:])\ndef basename(p): return split(p)[1]\ndef dirname(p): return split(p)[0]\ndef splitext(p):\n    i = p.rfind('.')\n    s = p.rfind('/')\n    if i > s + 1: return (p[:i], p[i:])\n    return (p, '')\n" as *const u8)
+	elseif core.str_eq_bytes(name, "os" as *const u8, 2) then
+		return _exec_py_mod(vm, name, "import os.path as path\nname = 'posix'\nsep = '/'\npathsep = ':'\nlinesep = '\\n'\n" as *const u8)
+	end
+	return core.VAL_UNBOUND
+end
+
+export function stdlib_load_module(vm: *core.VmState, name: *core.PyStr): u64
+	if core.str_eq_bytes(name, "sys" as *const u8, 3) then return _load_sys(vm, name) end
+	if core.str_eq_bytes(name, "math" as *const u8, 4) then return _load_math(vm, name) end
+	if core.str_eq_bytes(name, "json" as *const u8, 4) then return _load_json(vm, name) end
+	if core.str_eq_bytes(name, "hashlib" as *const u8, 7) then return _load_hashlib(vm, name) end
+	if core.str_eq_bytes(name, "random" as *const u8, 6) then return _load_random(vm, name) end
+	if core.str_eq_bytes(name, "struct" as *const u8, 6) then return _load_struct(vm, name) end
+	if core.str_eq_bytes(name, "time" as *const u8, 4) then return _load_time(vm, name) end
+	if core.str_eq_bytes(name, "gc" as *const u8, 2) then return _load_gc(vm, name) end
+	local r = _load_frozen_a(vm, name)
+	if r ~= core.VAL_UNBOUND then return r end
+	return _load_frozen_b(vm, name)
+end
+
+end

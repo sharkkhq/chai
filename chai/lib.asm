@@ -27,6 +27,8 @@ module_version 1, 0, 0
 
 import "std/mem.asm" as mem
 import "std/fmt_float.asm" as fmtf
+import "std/crypto/sha256.asm" as sha256
+import "std/crypto/sha512.asm" as sha512
 import "chai/rt.asm" as rt
 import "chai/core.asm" as core
 import "chai/bigint.asm" as bi
@@ -34,6 +36,7 @@ import "chai/lexer.asm" as lex
 import "chai/parser.asm" as par
 import "chai/comp.asm" as comp
 import "chai/vm.asm" as vm
+import "chai/stdlib.asm" as stdlib
 
 CHAI_VM_SIZE            = 768
 CHAI_STATUS_OK          = 0
@@ -53,6 +56,9 @@ alias chai_get_output_len   = core.core_get_output_len
 alias chai_set_fuel         = core.core_set_fuel
 alias chai_set_max_memory   = core.core_set_max_memory
 alias chai_set_hash_seed    = core.core_set_hash_seed
+alias chai_set_time_hooks   = core.core_set_time_hooks
+alias chai_set_read_file_hook = core.core_set_read_file_hook
+alias chai_raw_alloc        = core.raw_alloc
 alias chai_gc_collect       = core.gc_collect
 
 contract chai_init
@@ -63,6 +69,7 @@ contract chai_init
 end
 
 region rodata
+	emit stdlib.rodata
 	emit vm.rodata
 	emit comp.rodata
 	emit par.rodata
@@ -70,6 +77,7 @@ region rodata
 	emit bi.rodata
 	emit core.rodata
 	emit rt.rodata
+	emit sha512.rodata
 end
 
 region text
@@ -91,12 +99,17 @@ chai_init:
 			addr @a1, vm.vm_custom_hash_cb
 			addr @a2, vm.vm_custom_eq_cb
 			invoke core.core_set_custom_hooks
+			a0 := vm_p
+			addr @a1, stdlib.stdlib_load_module
+			addr @a2, stdlib.stdlib_call_native
+			invoke core.core_set_stdlib_hooks
 			r0 = 0
 		.done:
 		end
 		ret
 	end
 
+	emit stdlib.text
 	emit vm.text
 	emit comp.text
 	emit par.text
@@ -104,6 +117,8 @@ chai_init:
 	emit bi.text
 	emit core.text
 	emit rt.text
+	emit sha256.text
+	emit sha512.text
 	emit fmtf.text
 	emit mem.text
 end

@@ -86,6 +86,9 @@ export const AST_YIELD:       u32 = 77
 export const AST_YIELD_FROM:  u32 = 78
 export const AST_GENEXPR:     u32 = 79
 export const AST_AWAIT:       u32 = 80
+export const AST_IMPORT:      u32 = 81
+export const AST_IMPORT_FROM: u32 = 82
+export const AST_IMPORT_ALIAS: u32 = 83
 
 export const PARAM_NORMAL:    u32 = 0
 export const PARAM_STAR:      u32 = 1
@@ -1465,6 +1468,31 @@ function _parse_simple_stmts(p: *Parser)
 	end
 end
 
+function _parse_dotted_name(p: *Parser): *core.PyStr
+	if p.cur.kind ~= lex.TOK_IDENT then
+		_syntax_err(p, "expected module name" as *const u8)
+		return 0 as *core.PyStr
+	end
+	local s = p.cur.str_val
+	_advance(p)
+	while p.err == 0 and p.cur.kind == lex.TOK_DOT do
+		_advance(p)
+		if p.cur.kind ~= lex.TOK_IDENT then
+			_syntax_err(p, "expected identifier after '.'" as *const u8)
+			return 0 as *core.PyStr
+		end
+		local dot = core.str_intern(p.vm, "." as *const u8, 1)
+		local s1 = core.str_concat(p.vm, s, dot)
+		if (s1 as u64) == 0 then p.err = 1; return 0 as *core.PyStr end
+		core.gc_root_push_obj(p.vm, s1 as *core.GcHdr)
+		s = core.str_concat(p.vm, s1, p.cur.str_val)
+		if (s as u64) == 0 then p.err = 1; return 0 as *core.PyStr end
+		core.gc_root_push_obj(p.vm, s as *core.GcHdr)
+		_advance(p)
+	end
+	return s
+end
+
 function _parse_small_stmt(p: *Parser): u32
 	local k = p.cur.kind
 	local line = p.cur.line
@@ -1552,6 +1580,109 @@ function _parse_small_stmt(p: *Parser): u32
 		local st, cnt = _commit_items(p.arena, mark)
 		local id = _ast_new(p.arena, kind, line)
 		if id ~= 0 then p.arena.nodes[id as u64].a = st; p.arena.nodes[id as u64].b = cnt end
+		return id
+	elseif k == lex.TOK_IMPORT then
+		_advance(p)
+		local mark = p.arena.scr_len
+		while p.err == 0 do
+			local aline = p.cur.line
+			local dname = _parse_dotted_name(p)
+			if p.err ~= 0 then p.arena.scr_len = mark; return 0 end
+			local alias_id: u32 = 0
+			if p.cur.kind == lex.TOK_AS then
+				_advance(p)
+				if p.cur.kind ~= lex.TOK_IDENT then
+					_syntax_err(p, "expected identifier after 'as'" as *const u8)
+					p.arena.scr_len = mark; return 0
+				end
+				alias_id = _ast_new(p.arena, AST_NAME, p.cur.line)
+				if alias_id ~= 0 then p.arena.nodes[alias_id as u64].str_val = p.cur.str_val end
+				_advance(p)
+			end
+			local aid = _ast_new(p.arena, AST_IMPORT_ALIAS, aline)
+			if aid ~= 0 then
+				p.arena.nodes[aid as u64].str_val = dname
+				p.arena.nodes[aid as u64].a = alias_id
+			end
+			_scr_push(p.arena, aid)
+			if p.cur.kind == lex.TOK_COMMA then _advance(p) else break end
+		end
+		local st, cnt = _commit_items(p.arena, mark)
+		local id = _ast_new(p.arena, AST_IMPORT, line)
+		if id ~= 0 then p.arena.nodes[id as u64].a = st; p.arena.nodes[id as u64].b = cnt end
+		return id
+	elseif k == lex.TOK_FROM then
+		_advance(p)
+		local dots: u32 = 0
+		while p.cur.kind == lex.TOK_DOT or p.cur.kind == lex.TOK_ELLIPSIS do
+			if p.cur.kind == lex.TOK_ELLIPSIS then dots += 3 else dots += 1 end
+			_advance(p)
+		end
+		local mod_name = p.vm.empty_str
+		if p.cur.kind == lex.TOK_IDENT then
+			mod_name = _parse_dotted_name(p)
+			if p.err ~= 0 then return 0 end
+		elseif dots == 0 then
+			_syntax_err(p, "expected module name after 'from'" as *const u8)
+			return 0
+		end
+		_expect(p, lex.TOK_IMPORT, "expected 'import' in from-import statement" as *const u8)
+		if p.err ~= 0 then return 0 end
+		if p.cur.kind == lex.TOK_STAR then
+			_advance(p)
+			local id = _ast_new(p.arena, AST_IMPORT_FROM, line)
+			if id ~= 0 then
+				p.arena.nodes[id as u64].str_val = mod_name
+				p.arena.nodes[id as u64].flags = dots
+				p.arena.nodes[id as u64].b = 0xFFFFFFFF
+			end
+			return id
+		end
+		local paren = false
+		if p.cur.kind == lex.TOK_LPAREN then paren = true; _advance(p) end
+		local mark = p.arena.scr_len
+		while p.err == 0 do
+			if paren and p.cur.kind == lex.TOK_RPAREN then break end
+			if p.cur.kind ~= lex.TOK_IDENT then
+				_syntax_err(p, "expected imported name" as *const u8)
+				p.arena.scr_len = mark; return 0
+			end
+			local iname = p.cur.str_val
+			local aline = p.cur.line
+			_advance(p)
+			local alias_id: u32 = 0
+			if p.cur.kind == lex.TOK_AS then
+				_advance(p)
+				if p.cur.kind ~= lex.TOK_IDENT then
+					_syntax_err(p, "expected identifier after 'as'" as *const u8)
+					p.arena.scr_len = mark; return 0
+				end
+				alias_id = _ast_new(p.arena, AST_NAME, p.cur.line)
+				if alias_id ~= 0 then p.arena.nodes[alias_id as u64].str_val = p.cur.str_val end
+				_advance(p)
+			end
+			local aid = _ast_new(p.arena, AST_IMPORT_ALIAS, aline)
+			if aid ~= 0 then
+				p.arena.nodes[aid as u64].str_val = iname
+				p.arena.nodes[aid as u64].a = alias_id
+			end
+			_scr_push(p.arena, aid)
+			if p.cur.kind == lex.TOK_COMMA then
+				_advance(p)
+				if paren and p.cur.kind == lex.TOK_RPAREN then break end
+			else
+				break
+			end
+		end
+		if paren then _expect(p, lex.TOK_RPAREN, "expected ')' after import list" as *const u8) end
+		local st, cnt = _commit_items(p.arena, mark)
+		local id = _ast_new(p.arena, AST_IMPORT_FROM, line)
+		if id ~= 0 then
+			p.arena.nodes[id as u64].str_val = mod_name
+			p.arena.nodes[id as u64].flags = dots
+			p.arena.nodes[id as u64].a = st
+			p.arena.nodes[id as u64].b = cnt
+		end
 		return id
 	end
 

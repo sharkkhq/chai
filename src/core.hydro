@@ -363,6 +363,7 @@ export struct PyFunc
 	globals:    *PyDict
 	defaults:   *PyTuple
 	kwdefaults: *PyDict
+	dict:       *PyDict
 	freevars:   **PyCell
 	name:       *PyStr
 	free_len:   u32
@@ -457,6 +458,12 @@ export struct PyModule
 	hdr:  GcHdr
 	name: *PyStr
 	dict: *PyDict
+end
+
+export struct StdCallArgs
+	args: *u64
+	argc: u32
+	line: u32
 end
 
 export struct ShapeDesc
@@ -558,6 +565,7 @@ export struct VmState
 	custom_hash_fn:  u64
 	custom_eq_fn:    u64
 	stdlib_load_fn:  u64
+	stdlib_call_fn:  u64
 	rng_s0:          u64
 	rng_s1:          u64
 
@@ -1385,6 +1393,7 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 		_gc_mark_obj(vm, fn.globals as *GcHdr)
 		_gc_mark_obj(vm, fn.defaults as *GcHdr)
 		_gc_mark_obj(vm, fn.kwdefaults as *GcHdr)
+		_gc_mark_obj(vm, fn.dict as *GcHdr)
 		_gc_mark_obj(vm, fn.name as *GcHdr)
 		local i: u32 = 0
 		while i < fn.free_len do
@@ -3742,8 +3751,9 @@ export function core_set_custom_hooks(vm: *VmState, hash_fn: u64, eq_fn: u64)
 	vm.custom_eq_fn = eq_fn
 end
 
-export function core_set_stdlib_hook(vm: *VmState, fn_ptr: u64)
-	vm.stdlib_load_fn = fn_ptr
+export function core_set_stdlib_hooks(vm: *VmState, load_fn: u64, call_fn: u64)
+	vm.stdlib_load_fn = load_fn
+	vm.stdlib_call_fn = call_fn
 end
 
 export function core_set_time_hooks(vm: *VmState, now_ms_fn: u64, mono_ns_fn: u64)

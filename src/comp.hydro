@@ -126,6 +126,9 @@ export const OP_INPLACE_OR:    u32 = 100
 export const OP_YIELD_VAL:     u32 = 101 // iABC:  R[A] = yield R[B]
 export const OP_YIELD_FROM:    u32 = 102 // iABC:  R[A] = yield from R[B] (sent slot R[C])
 export const OP_GET_AWAITABLE: u32 = 103 // iABC:  R[A] = get_awaitable(R[B])
+export const OP_IMPORT_NAME:   u32 = 104 // iABC:  R[A] = import(R[B], flags=C: 0xFF=top_pkg else level)
+export const OP_IMPORT_FROM:   u32 = 105 // iABC:  R[A] = import_from(mod=R[B], name=R[C])
+export const OP_IMPORT_STAR:   u32 = 106 // iABC:  copy public attrs from module R[A] into frame scope
 
 // ---- Scope Variable Kinds ----
 const VAR_LOCAL:    u32 = 1
@@ -698,6 +701,39 @@ function _scan_locals(c: *Compiler, node_id: u32)
 		end
 		_scan_locals(c, n.flags)
 		_scan_locals(c, n.d)
+	elseif k == par.AST_IMPORT then
+		local i: u32 = 0
+		while i < n.b do
+			local an = &c.arena.nodes[c.arena.items[(n.a + i) as u64] as u64]
+			local bind_name = an.str_val
+			if an.a ~= 0 then
+				bind_name = c.arena.nodes[an.a as u64].str_val
+			else
+				// Top-level package name before first '.'
+				local dlen: u32 = 0
+				while dlen < bind_name.byte_len and bind_name.data[dlen as u64] ~= 46 do dlen += 1 end
+				if dlen < bind_name.byte_len then
+					bind_name = core.str_intern(c.vm, bind_name.data as *const u8, dlen)
+				end
+			end
+			if (bind_name as u64) ~= 0 and _sym_find(c, bind_name) < 0 then
+				_sym_add(c, bind_name, VAR_LOCAL, 0xFFFF)
+			end
+			i += 1
+		end
+	elseif k == par.AST_IMPORT_FROM then
+		if n.b ~= 0xFFFFFFFF then
+			local i: u32 = 0
+			while i < n.b do
+				local an = &c.arena.nodes[c.arena.items[(n.a + i) as u64] as u64]
+				local bind_name = an.str_val
+				if an.a ~= 0 then bind_name = c.arena.nodes[an.a as u64].str_val end
+				if (bind_name as u64) ~= 0 and _sym_find(c, bind_name) < 0 then
+					_sym_add(c, bind_name, VAR_LOCAL, 0xFFFF)
+				end
+				i += 1
+			end
+		end
 	end
 end
 
@@ -2281,6 +2317,58 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 		end
 	elseif k == par.AST_PASS or k == par.AST_GLOBAL or k == par.AST_NONLOCAL then
 		// No runtime instructions
+	elseif k == par.AST_IMPORT then
+		local saved = c.reg_top
+		local name_r = _alloc_reg(c)
+		local mod_r = _alloc_reg(c)
+		local i: u32 = 0
+		while i < n.b do
+			local an = &c.arena.nodes[c.arena.items[(n.a + i) as u64] as u64]
+			local kidx = _add_const(c, core.val_from_str(an.str_val))
+			_emit(c, enc_abx(OP_LOAD_K, name_r, kidx), an.line)
+			if an.a ~= 0 then
+				_emit(c, enc_abc(OP_IMPORT_NAME, mod_r, name_r, 0), an.line)
+				_compile_store_name(c, c.arena.nodes[an.a as u64].str_val, mod_r, an.line)
+			else
+				_emit(c, enc_abc(OP_IMPORT_NAME, mod_r, name_r, 0xFF), an.line)
+				local bind_name = an.str_val
+				local dlen: u32 = 0
+				while dlen < bind_name.byte_len and bind_name.data[dlen as u64] ~= 46 do dlen += 1 end
+				if dlen < bind_name.byte_len then
+					bind_name = core.str_intern(c.vm, bind_name.data as *const u8, dlen)
+				end
+				_compile_store_name(c, bind_name, mod_r, an.line)
+			end
+			i += 1
+		end
+		c.reg_top = saved
+	elseif k == par.AST_IMPORT_FROM then
+		local saved = c.reg_top
+		local name_r = _alloc_reg(c)
+		local mod_r = _alloc_reg(c)
+		local attr_r = _alloc_reg(c)
+		local val_r = _alloc_reg(c)
+		local mkidx = _add_const(c, core.val_from_str(n.str_val))
+		_emit(c, enc_abx(OP_LOAD_K, name_r, mkidx), line)
+		local lvl = n.flags
+		if lvl > 250 then lvl = 250 end
+		_emit(c, enc_abc(OP_IMPORT_NAME, mod_r, name_r, lvl), line)
+		if n.b == 0xFFFFFFFF then
+			_emit(c, enc_abc(OP_IMPORT_STAR, mod_r, 0, 0), line)
+		else
+			local i: u32 = 0
+			while i < n.b do
+				local an = &c.arena.nodes[c.arena.items[(n.a + i) as u64] as u64]
+				local akidx = _add_const(c, core.val_from_str(an.str_val))
+				_emit(c, enc_abx(OP_LOAD_K, attr_r, akidx), an.line)
+				_emit(c, enc_abc(OP_IMPORT_FROM, val_r, mod_r, attr_r), an.line)
+				local bind_name = an.str_val
+				if an.a ~= 0 then bind_name = c.arena.nodes[an.a as u64].str_val end
+				_compile_store_name(c, bind_name, val_r, an.line)
+				i += 1
+			end
+		end
+		c.reg_top = saved
 	elseif k == par.AST_EXPR_STMT then
 		local saved = c.reg_top
 		local tmp = _alloc_reg(c)
@@ -2950,6 +3038,9 @@ function _op_name(op: u32): *const u8
 	if op == OP_YIELD_VAL then return "YIELD_VAL" as *const u8 end
 	if op == OP_YIELD_FROM then return "YIELD_FROM" as *const u8 end
 	if op == OP_GET_AWAITABLE then return "GET_AWAITABLE" as *const u8 end
+	if op == OP_IMPORT_NAME then return "IMPORT_NAME" as *const u8 end
+	if op == OP_IMPORT_FROM then return "IMPORT_FROM" as *const u8 end
+	if op == OP_IMPORT_STAR then return "IMPORT_STAR" as *const u8 end
 	return "UNKNOWN" as *const u8
 end
 

@@ -38,6 +38,15 @@ import "std/math_f64.asm" as mf
 // hydro: function f64_tan(a: u64): u64
 // hydro: function f64_exp(a: u64): u64
 // hydro: function f64_log(a: u64): u64
+// hydro: function f64_asin(a: u64): u64
+// hydro: function f64_acos(a: u64): u64
+// hydro: function f64_atan(a: u64): u64
+// hydro: function f64_atan2(y: u64, x: u64): u64
+// hydro: function f64_log2(a: u64): u64
+// hydro: function f64_exp2(a: u64): u64
+// hydro: function f64_tanh(a: u64): u64
+// hydro: function f64_hypot(x: u64, y: u64): u64
+// hydro: function f64_cbrt(a: u64): u64
 
 contract _cb1
 	callback
@@ -296,6 +305,60 @@ contract f64_exp
 	stack_net 0
 end
 contract f64_log
+	inputs    abi.arg0
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract f64_asin
+	inputs    abi.arg0
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract f64_acos
+	inputs    abi.arg0
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract f64_atan
+	inputs    abi.arg0
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract f64_atan2
+	inputs    abi.arg0, abi.arg1
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract f64_log2
+	inputs    abi.arg0
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract f64_exp2
+	inputs    abi.arg0
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract f64_tanh
+	inputs    abi.arg0
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract f64_hypot
+	inputs    abi.arg0, abi.arg1
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract f64_cbrt
 	inputs    abi.arg0
 	outputs   abi.ret0
 	clobbers  abi.volatile_gp, flags
@@ -954,6 +1017,89 @@ f64_log:
 		let a0 @ abi.arg0, a1 @ abi.arg1
 		a1 := a0
 		addr @a0, mf.log_f64
+		tail_invoke _mf_call1
+	end
+
+align 4
+f64_asin:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1
+		a1 := a0
+		addr @a0, mf.asin_f64
+		tail_invoke _mf_call1
+	end
+
+align 4
+f64_acos:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1
+		a1 := a0
+		addr @a0, mf.acos_f64
+		tail_invoke _mf_call1
+	end
+
+align 4
+f64_atan:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1
+		a1 := a0
+		addr @a0, mf.atan_f64
+		tail_invoke _mf_call1
+	end
+
+align 4
+f64_atan2:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+		a2 := a1
+		a1 := a0
+		addr @a0, mf.atan2_f64
+		tail_invoke _mf_call2
+	end
+
+align 4
+f64_log2:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1
+		a1 := a0
+		addr @a0, mf.log2_f64
+		tail_invoke _mf_call1
+	end
+
+align 4
+f64_exp2:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1
+		a1 := a0
+		addr @a0, mf.exp2_f64
+		tail_invoke _mf_call1
+	end
+
+align 4
+f64_tanh:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1
+		a1 := a0
+		addr @a0, mf.tanh_f64
+		tail_invoke _mf_call1
+	end
+
+align 4
+f64_hypot:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+		a2 := a1
+		a1 := a0
+		addr @a0, mf.hypot_f64
+		tail_invoke _mf_call2
+	end
+
+align 4
+f64_cbrt:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1
+		a1 := a0
+		addr @a0, mf.cbrt_f64
 		tail_invoke _mf_call1
 	end
 
