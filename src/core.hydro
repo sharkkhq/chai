@@ -1734,7 +1734,7 @@ function _gc_free_obj(vm: *VmState, h: *GcHdr)
 		end
 	elseif k == GC_BIGINT then
 		local bi = h as *PyBigInt
-		if (bi.limbs as u64) ~= 0 then
+		if (bi.hdr.flags & 1) == 0 and (bi.limbs as u64) ~= 0 then
 			raw_free(vm, bi.limbs as *u8)
 		end
 	elseif k == GC_LIST then

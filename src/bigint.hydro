@@ -19,20 +19,18 @@ region text
 // ============================================================================
 
 function _bi_alloc(vm: *core.VmState, nlimbs: u32, sign: i32): *core.PyBigInt
-	local h = core.gc_alloc(vm, sizeof(core.PyBigInt) as u64, core.GC_BIGINT)
+	// Single-allocation inline limbs (flags & 1 == BI_FLAG_INLINE) — halves GC/allocator work!
+	local total = (sizeof(core.PyBigInt) as u64) + (nlimbs as u64) * 4
+	local h = core.gc_alloc(vm, total, core.GC_BIGINT)
 	if (h as u64) == 0 then return 0 as *core.PyBigInt end
+	h.flags = 1
 	local bi = h as *core.PyBigInt
 	bi.sign = sign
-	bi.len = 0
-	bi.limbs = 0 as *u32
+	bi.len = nlimbs
 	if nlimbs > 0 then
-		local rm = core.gc_root_mark(vm)
-		core.gc_root_push_obj(vm, h)
-		local buf = core.raw_alloc_zero(vm, (nlimbs as u64) * 4) as *u32
-		core.gc_root_restore(vm, rm)
-		if (buf as u64) == 0 then return 0 as *core.PyBigInt end
-		bi.limbs = buf
-		bi.len = nlimbs
+		bi.limbs = ((h as u64) + (sizeof(core.PyBigInt) as u64)) as *u32
+	else
+		bi.limbs = 0 as *u32
 	end
 	return bi
 end
