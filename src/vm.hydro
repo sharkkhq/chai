@@ -386,6 +386,11 @@ function _fmt_val_into(sb: *StrBuf, v: u64, is_repr: bool, depth: u32)
 				elseif c == 13 then _sb_cstr(sb, "\\r" as *const u8)
 				elseif c == 9 then _sb_cstr(sb, "\\t" as *const u8)
 				elseif c == q then _sb_push(sb, 92); _sb_push(sb, q)
+				elseif c < 32 or c == 127 then
+					_sb_cstr(sb, "\\x" as *const u8)
+					local hex = "0123456789abcdef" as *const u8
+					_sb_push(sb, hex[((c >> 4) & 15) as u64])
+					_sb_push(sb, hex[(c & 15) as u64])
 				else _sb_push(sb, c) end
 				i += 1
 			end
@@ -4164,6 +4169,9 @@ function _do_get_attr(vm: *core.VmState, obj: u64, attr: *core.PyStr, line: u32)
 end
 
 function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, line: u32): u64
+	if core.str_eq_bytes(attr, "__class__" as *const u8, 9) then
+		return core.val_from_obj(_val_type(vm, obj) as *core.GcHdr)
+	end
 	if (obj & core.TAG_MASK) == core.TAG_INTERNAL and core.val_as_gc(obj).kind == core.GC_CODE then
 		local co = core.val_as_gc(obj) as *core.PyCode
 		if core.str_eq_bytes(attr, "co_filename" as *const u8, 11) then
@@ -6786,12 +6794,50 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		if (ns as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(ns)
 	elseif id == NAT_STR_STARTSWITH or id == NAT_STR_ENDSWITH then
-		if argc ~= 1 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "expected str" as *const u8, line) end
+		if argc < 1 or argc > 3 then return core.vm_raise(vm, core.EXC_TYPE, "startswith/endswith takes 1 to 3 arguments" as *const u8, line) end
 		local s = core.val_as_str(nat.self_val)
-		local p = core.val_as_str(args[0])
-		if p.byte_len > s.byte_len then return core.VAL_FALSE end
-		local off: u64 = 0
-		if id == NAT_STR_ENDSWITH then off = (s.byte_len - p.byte_len) as u64 end
+		local st_cp: i64 = 0
+		local en_cp: i64 = s.len as i64
+		if argc >= 2 and args[1] ~= core.VAL_NONE then
+			if not core.val_is_int_or_bool(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "slice indices must be integers" as *const u8, line) end
+			st_cp = core.val_as_i64(args[1])
+			if st_cp < 0 then st_cp += s.len as i64; if st_cp < 0 then st_cp = 0 end end
+		end
+		if argc == 3 and args[2] ~= core.VAL_NONE then
+			if not core.val_is_int_or_bool(args[2]) then return core.vm_raise(vm, core.EXC_TYPE, "slice indices must be integers" as *const u8, line) end
+			en_cp = core.val_as_i64(args[2])
+			if en_cp < 0 then en_cp += s.len as i64; if en_cp < 0 then en_cp = 0 end end
+		end
+		if en_cp > (s.len as i64) then en_cp = s.len as i64 end
+		if st_cp > en_cp then return core.VAL_FALSE end
+		local st_b: u32 = st_cp as u32
+		local en_b: u32 = en_cp as u32
+		if s.hdr.aux ~= core.STR_KIND_ASCII then
+			st_b = core.utf8_cp_offset(s.data as *const u8, s.byte_len, st_cp as u32)
+			en_b = core.utf8_cp_offset(s.data as *const u8, s.byte_len, en_cp as u32)
+		end
+		local span_b = en_b - st_b
+		if core.val_obj_kind(args[0]) == core.GC_TUPLE then
+			local tup = core.val_as_gc(args[0]) as *core.PyTuple
+			local items = core.tuple_items(tup)
+			local ti: u32 = 0
+			while ti < tup.len do
+				local p, okp = _extract_str(items[ti as u64])
+				if not okp then return core.vm_raise(vm, core.EXC_TYPE, "tuple for startswith/endswith must only contain str" as *const u8, line) end
+				if p.byte_len <= span_b then
+					local off = st_b as u64
+					if id == NAT_STR_ENDSWITH then off = (en_b - p.byte_len) as u64 end
+					if mem.eq(((s.data as u64) + off) as *const u8, p.data as *const u8, p.byte_len as usize) then return core.VAL_TRUE end
+				end
+				ti += 1
+			end
+			return core.VAL_FALSE
+		end
+		local p, okp = _extract_str(args[0])
+		if not okp then return core.vm_raise(vm, core.EXC_TYPE, "expected str" as *const u8, line) end
+		if p.byte_len > span_b then return core.VAL_FALSE end
+		local off = st_b as u64
+		if id == NAT_STR_ENDSWITH then off = (en_b - p.byte_len) as u64 end
 		return core.val_from_bool(mem.eq(((s.data as u64) + off) as *const u8, p.data as *const u8, p.byte_len as usize))
 	elseif id == NAT_STR_FIND or id == NAT_STR_RFIND or id == NAT_STR_COUNT then
 		if argc < 1 or argc > 3 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "expected str" as *const u8, line) end
@@ -10270,7 +10316,9 @@ function _try_load_file_module(vm: *core.VmState, mod_name: *core.PyStr, line: u
 					if (fpath_s as u64) ~= 0 then
 						core.dict_set_str(vm, m.dict, core.str_intern(vm, "__file__" as *const u8, 8), core.val_from_str(fpath_s))
 					end
+					local pkg_s = vm.empty_str
 					if attempt == 1 then
+						pkg_s = mod_name
 						core.dict_set_str(vm, m.dict, core.str_intern(vm, "__package__" as *const u8, 11), core.val_from_str(mod_name))
 					else
 						// Set __package__ to parent package prefix (everything before last '.') for submodules!
@@ -10280,13 +10328,23 @@ function _try_load_file_module(vm: *core.VmState, mod_name: *core.PyStr, line: u
 							if mod_name.data[di as u64] == 46 then last_dot = di as i32 end
 							di += 1
 						end
-						local pkg_s = vm.empty_str
 						if last_dot > 0 then
 							pkg_s = core.str_intern(vm, mod_name.data as *const u8, last_dot as u32)
 						end
 						if (pkg_s as u64) ~= 0 then
 							core.dict_set_str(vm, m.dict, core.str_intern(vm, "__package__" as *const u8, 11), core.val_from_str(pkg_s))
 						end
+					end
+					// Populate __spec__ with .name, .parent, .origin, .loader (PEP 451)
+					local spec_inst = core.inst_new(vm, vm.type_object)
+					if (spec_inst as u64) ~= 0 then
+						local sv = core.val_from_obj(spec_inst as *core.GcHdr)
+						core.gc_root_push(vm, sv)
+						core.inst_set_attr_local(vm, spec_inst, core.str_intern(vm, "name" as *const u8, 4), core.val_from_str(mod_name))
+						core.inst_set_attr_local(vm, spec_inst, core.str_intern(vm, "parent" as *const u8, 6), core.val_from_str(pkg_s))
+						if (fpath_s as u64) ~= 0 then core.inst_set_attr_local(vm, spec_inst, core.str_intern(vm, "origin" as *const u8, 6), core.val_from_str(fpath_s)) end
+						core.inst_set_attr_local(vm, spec_inst, core.str_intern(vm, "loader" as *const u8, 6), core.VAL_NONE)
+						core.dict_set_str(vm, m.dict, core.str_intern(vm, "__spec__" as *const u8, 8), sv)
 					end
 					// Register in sys.modules BEFORE executing (supports circular imports!)
 					core.dict_set_str(vm, vm.modules, mod_name, mv)
