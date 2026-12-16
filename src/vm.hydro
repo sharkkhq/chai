@@ -4238,6 +4238,8 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 		end
 		if core.str_eq_bytes(attr, "co_name" as *const u8, 7) then return core.val_from_str(co.name) end
 		if core.str_eq_bytes(attr, "co_argcount" as *const u8, 11) then return core.val_from_i48(co.imm.arg_count as i64) end
+		if core.str_eq_bytes(attr, "co_posonlyargcount" as *const u8, 18) then return core.val_from_i48(co.imm.posonly_cnt as i64) end
+		if core.str_eq_bytes(attr, "co_kwonlyargcount" as *const u8, 17) then return core.val_from_i48(co.imm.kwonly_cnt as i64) end
 		if core.str_eq_bytes(attr, "co_flags" as *const u8, 8) then return core.val_from_i48(co.imm.flags as i64) end
 		if core.str_eq_bytes(attr, "co_varnames" as *const u8, 11) then
 			local t = core.tuple_new(vm, co.varname_len)
@@ -4351,6 +4353,8 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) then return core.val_from_str(md.name) end
 			if core.str_eq_bytes(attr, "__doc__" as *const u8, 7) then return core.VAL_NONE end
 			if core.str_eq_bytes(attr, "__package__" as *const u8, 11) then return core.val_from_str(vm.empty_str) end
+			local ga, has_ga = core.dict_get_str(vm, md.dict, core.str_intern(vm, "__getattr__" as *const u8, 11))
+			if has_ga then return _vm_call_sync_1(vm, ga, core.val_from_str(attr), line) end
 			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_COMPLEX then
 			local z = h as *core.PyComplex
@@ -4575,7 +4579,7 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			end
 		end
 	end
-	return core.vm_raise(vm, core.EXC_ATTR, "object has no attribute" as *const u8, line)
+	return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 end
 
 function _do_set_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, val: u64, line: u32, skip_custom: bool): bool
@@ -7513,6 +7517,8 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		if core.val_obj_kind(obj) == core.GC_INSTANCE then
 			obj_type = (core.val_as_gc(obj) as *core.PyInstance).cls
+		elseif core.val_obj_kind(obj) == core.GC_EXC then
+			obj_type = _val_type(vm, obj)
 		elseif core.val_obj_kind(obj) == core.GC_TYPE then
 			local ot = core.val_as_gc(obj) as *core.PyType
 			if core.type_issubclass(ot, typ) then
@@ -7527,7 +7533,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 				end
 			end
 		else
-			return core.vm_raise(vm, core.EXC_TYPE, "super(type, obj): obj must be an instance or subtype of type" as *const u8, line)
+			obj_type = _val_type(vm, obj)
 		end
 		if not core.type_issubclass(obj_type, typ) then
 			return core.vm_raise(vm, core.EXC_TYPE, "super(type, obj): obj must be an instance or subtype of type" as *const u8, line)
@@ -8784,10 +8790,13 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	if not core.core_ensure_stack(vm, new_base + nregs + 4) then return core.VAL_EXC, false end
 	local new_stack_addr = vm.stack as u64
 	local pos_args = cs.pos_args
+	local kw_names = cs.kw_names
 	local kw_vals = cs.kw_vals
 	if new_stack_addr ~= old_stack_addr then
 		local pa = pos_args as u64
 		if pa >= old_stack_addr and pa < old_stack_end then pos_args = (new_stack_addr + (pa - old_stack_addr)) as *u64 end
+		local kn = kw_names as u64
+		if kn >= old_stack_addr and kn < old_stack_end then kw_names = (new_stack_addr + (kn - old_stack_addr)) as *u64 end
 		local kv = kw_vals as u64
 		if kv >= old_stack_addr and kv < old_stack_end then kw_vals = (new_stack_addr + (kv - old_stack_addr)) as *u64 end
 	end
@@ -8848,7 +8857,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	// 4. Bind keyword arguments (from inline kw_names/kw_vals AND/OR kw_dict)
 	local kwi: u32 = 0
 	while kwi < cs.kw_cnt do
-		local kname = core.val_as_str(cs.kw_names[kwi as u64])
+		local kname = core.val_as_str(kw_names[kwi as u64])
 		local kval = kw_vals[kwi as u64]
 		local matched: i32 = -1
 		local pi: u32 = imm.posonly_cnt as u32
@@ -10484,6 +10493,8 @@ function _try_load_file_module(vm: *core.VmState, mod_name: *core.PyStr, line: u
 						core.dict_del(vm, vm.modules, core.val_from_str(mod_name))
 						return core.VAL_EXC
 					end
+					local final_mv, has_f = core.dict_get_str(vm, vm.modules, mod_name)
+					if has_f then return final_mv end
 					return mv
 				end
 				_sb_free(&sb)
@@ -10525,6 +10536,58 @@ function _import_single(vm: *core.VmState, mod_name: *core.PyStr, line: u32): u6
 			core.dict_set_str(vm, vm.modules, mod_name, cv)
 			core.gc_root_restore(vm, rm)
 			return cv
+		end
+	end
+	// 3c. Try sys.meta_path finders (PEP 302 / PEP 451, e.g. six.moves!)
+	local sys_v, has_sys = core.dict_get_str(vm, vm.modules, core.str_intern(vm, "sys" as *const u8, 3))
+	if has_sys and core.val_obj_kind(sys_v) == core.GC_MODULE then
+		local mp_v, has_mp = core.dict_get_str(vm, (core.val_as_gc(sys_v) as *core.PyModule).dict, core.str_intern(vm, "meta_path" as *const u8, 9))
+		if has_mp and core.val_obj_kind(mp_v) == core.GC_LIST then
+			local mp = core.val_as_gc(mp_v) as *core.PyList
+			local mi: u32 = 0
+			while mi < mp.len do
+				local finder = mp.items[mi as u64]
+				core.gc_root_push(vm, finder)
+				// Try find_spec(mod_name, None) -> spec.loader.load_module(mod_name) or create_module+exec_module
+				local fs_fn = _do_get_attr(vm, finder, core.str_intern(vm, "find_spec" as *const u8, 9), line)
+				if fs_fn ~= core.VAL_EXC then
+					local spec = _vm_call_sync_2(vm, fs_fn, core.val_from_str(mod_name), core.VAL_NONE, line)
+					if spec == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+					if spec ~= core.VAL_NONE then
+						local ldr = _do_get_attr(vm, spec, core.str_intern(vm, "loader" as *const u8, 6), line)
+						if ldr ~= core.VAL_EXC and ldr ~= core.VAL_NONE then
+							local lm = _do_get_attr(vm, ldr, core.str_intern(vm, "load_module" as *const u8, 11), line)
+							if lm ~= core.VAL_EXC then
+								local mv2 = _vm_call_sync_1(vm, lm, core.val_from_str(mod_name), line)
+								if mv2 == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+								core.gc_root_restore(vm, rm)
+								return mv2
+							end
+							vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
+						end
+					end
+				else
+					vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
+					local fm_fn = _do_get_attr(vm, finder, core.str_intern(vm, "find_module" as *const u8, 11), line)
+					if fm_fn ~= core.VAL_EXC then
+						local ldr = _vm_call_sync_1(vm, fm_fn, core.val_from_str(mod_name), line)
+						if ldr == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+						if ldr ~= core.VAL_NONE then
+							local lm = _do_get_attr(vm, ldr, core.str_intern(vm, "load_module" as *const u8, 11), line)
+							if lm ~= core.VAL_EXC then
+								local mv2 = _vm_call_sync_1(vm, lm, core.val_from_str(mod_name), line)
+								if mv2 == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+								core.gc_root_restore(vm, rm)
+								return mv2
+							end
+							vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
+						end
+					else
+						vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
+					end
+				end
+				mi += 1
+			end
 		end
 	end
 	// 4. ModuleNotFoundError
@@ -10612,14 +10675,31 @@ function _do_import_name(vm: *core.VmState, fr: *core.CallFrame, mod_name: *core
 end
 
 function _do_import_from(vm: *core.VmState, mod_val: u64, attr: *core.PyStr, line: u32): u64
+	// 1. Try normal attribute lookup (handles GC_MODULE, PEP 562 __getattr__, and ModuleType subclasses!)
+	local av = _do_get_attr(vm, mod_val, attr, line)
+	if av ~= core.VAL_EXC then return av end
+	if vm.status == core.STATUS_FUEL or vm.status == core.STATUS_OOM then return core.VAL_EXC end
+	if core.val_obj_kind(vm.cur_exc) ~= core.GC_EXC or (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind ~= core.EXC_ATTR then
+		return core.VAL_EXC
+	end
+	vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
+
+	// 2. Fallback: try importing submodule `<mod.__name__>.<attr>`
+	local mname = 0 as *core.PyStr
 	if core.val_obj_kind(mod_val) == core.GC_MODULE then
-		local md = core.val_as_gc(mod_val) as *core.PyModule
-		local v, ok = core.dict_get_str(vm, md.dict, attr)
-		if ok then return v end
-		// Try importing submodule `<mod.name>.<attr>`
+		mname = (core.val_as_gc(mod_val) as *core.PyModule).name
+	else
+		local nv = _do_get_attr(vm, mod_val, core.str_intern(vm, "__name__" as *const u8, 8), line)
+		if nv ~= core.VAL_EXC and core.val_is_str(nv) then
+			mname = core.val_as_str(nv)
+		else
+			vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
+		end
+	end
+	if (mname as u64) ~= 0 then
 		local sb: StrBuf
 		_sb_init(&sb, vm)
-		_sb_append(&sb, md.name.data as *const u8, md.name.byte_len as u64)
+		_sb_append(&sb, mname.data as *const u8, mname.byte_len as u64)
 		_sb_push(&sb, 46)
 		_sb_append(&sb, attr.data as *const u8, attr.byte_len as u64)
 		local sub_name = _sb_finish(&sb)
@@ -10631,7 +10711,11 @@ function _do_import_from(vm: *core.VmState, mod_val: u64, attr: *core.PyStr, lin
 			local sm = _import_single(vm, sub_name, line)
 			if sm ~= core.VAL_EXC then
 				core.gc_root_push(vm, sm)
-				core.dict_set_str(vm, md.dict, attr, sm)
+				if core.val_obj_kind(mod_val) == core.GC_MODULE then
+					core.dict_set_str(vm, (core.val_as_gc(mod_val) as *core.PyModule).dict, attr, sm)
+				else
+					_do_set_attr(vm, mod_val, attr, sm, line)
+				end
 				core.gc_root_restore(vm, rm)
 				return sm
 			end

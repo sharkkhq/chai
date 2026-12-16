@@ -2203,6 +2203,19 @@ def test_brk_exc_match():
         c_out.append(-x)
     return (seen, out, c_out)
 print("BRK_EXC:", test_brk_exc_match())
+
+# 11. Closure capture inside annotated assignment (AST_ANN_ASSIGN) & match when enclosing fn has freevars
+def test_ann_capture(outer):
+    def mid(x):
+        y = x + outer
+        g: list = list(y + i for i in range(3))
+        match x:
+            case 10:
+                f = lambda z: y + z
+                return g, f(5)
+        return g, 0
+    return mid(10)
+print("ANN_CAP:", test_ann_capture(100))
 """),
 ]
 

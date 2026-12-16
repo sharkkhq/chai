@@ -835,6 +835,7 @@ function _scan_nested_captures(c: *Compiler, node_id: u32, inside_nested: bool)
 		while i < n.b do
 			local wi = &c.arena.nodes[c.arena.items[(n.a + i) as u64] as u64]
 			_scan_nested_captures(c, wi.a, inside_nested)
+			_scan_nested_captures(c, wi.b, inside_nested)
 			i += 1
 		end
 		_scan_nested_captures(c, n.c, inside_nested)
@@ -917,7 +918,23 @@ function _scan_nested_captures(c: *Compiler, node_id: u32, inside_nested: bool)
 				end
 			end
 			_scan_nested_captures(c, n.a, inside_nested)
-		elseif k == par.AST_EXPR_STMT or k == par.AST_RETURN or k == par.AST_RAISE or k == par.AST_UNARY or k == par.AST_ATTR or k == par.AST_KWARG or k == par.AST_STAR_ARG or k == par.AST_YIELD or k == par.AST_YIELD_FROM or k == par.AST_AWAIT then
+		elseif k == par.AST_ANN_ASSIGN then
+			_scan_nested_captures(c, n.a, inside_nested)
+			_scan_nested_captures(c, n.b, inside_nested)
+			_scan_nested_captures(c, n.c, inside_nested)
+		elseif k == par.AST_MATCH then
+			_scan_nested_captures(c, n.a, inside_nested)
+			local ci: u32 = 0
+			while ci < n.c do
+				local cn = &c.arena.nodes[c.arena.items[(n.b + ci) as u64] as u64]
+				_scan_nested_captures(c, cn.b, inside_nested)
+				_scan_nested_captures(c, cn.c, inside_nested)
+				ci += 1
+			end
+		elseif k == par.AST_RAISE then
+			_scan_nested_captures(c, n.a, inside_nested)
+			_scan_nested_captures(c, n.b, inside_nested)
+		elseif k == par.AST_EXPR_STMT or k == par.AST_RETURN or k == par.AST_UNARY or k == par.AST_ATTR or k == par.AST_KWARG or k == par.AST_STAR_ARG or k == par.AST_YIELD or k == par.AST_YIELD_FROM or k == par.AST_AWAIT then
 			_scan_nested_captures(c, n.a, inside_nested)
 		elseif k == par.AST_GENEXPR then
 			_scan_nested_captures(c, n.a, true)
