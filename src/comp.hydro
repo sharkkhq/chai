@@ -89,6 +89,8 @@ export const OP_POP_EXCEPT:   u32 = 63  // iABC:  pop active exception on frame
 export const OP_BUILD_SET:    u32 = 64  // iABC:  R[A] = set(R[B..B+C-1])
 export const OP_SET_ADD:      u32 = 65  // iABC:  R[A].add(R[B])
 export const OP_DICT_SET:     u32 = 66  // iABC:  R[A][R[B]] = R[C] (for dict comp)
+export const OP_FORMAT_VAL:   u32 = 67  // iABC:  R[A] = format_val(R[B], spec=R[C]) (high bit of spec/conv via R[C])
+export const OP_STR_JOIN:     u32 = 68  // iABC:  R[A] = "".join(R[B..B+C-1])
 
 // ---- Scope Variable Kinds ----
 const VAR_LOCAL:    u32 = 1
@@ -595,7 +597,7 @@ function _scan_nested_captures(c: *Compiler, node_id: u32, inside_nested: bool)
 			end
 		end
 		return
-	elseif k == par.AST_MODULE or k == par.AST_BLOCK or k == par.AST_LIST or k == par.AST_TUPLE or k == par.AST_SET or k == par.AST_DEL then
+	elseif k == par.AST_MODULE or k == par.AST_BLOCK or k == par.AST_LIST or k == par.AST_TUPLE or k == par.AST_SET or k == par.AST_FSTR or k == par.AST_DEL then
 		local i: u32 = 0
 		while i < n.b do
 			_scan_nested_captures(c, c.arena.items[(n.a + i) as u64], inside_nested)
@@ -643,7 +645,7 @@ function _scan_nested_captures(c: *Compiler, node_id: u32, inside_nested: bool)
 		_scan_nested_captures(c, n.d, inside_nested)
 	else
 		// Generic children a, b, c, d for expressions & statements
-		if k == par.AST_EXPR_STMT or k == par.AST_RETURN or k == par.AST_RAISE or k == par.AST_UNARY or k == par.AST_ATTR then
+		if k == par.AST_EXPR_STMT or k == par.AST_RETURN or k == par.AST_RAISE or k == par.AST_UNARY or k == par.AST_ATTR or k == par.AST_FORMAT_VAL then
 			_scan_nested_captures(c, n.a, inside_nested)
 		elseif k == par.AST_AUG_ASSIGN or k == par.AST_ASSERT or k == par.AST_BINARY or k == par.AST_BOOLOP or k == par.AST_SUBSCRIPT then
 			_scan_nested_captures(c, n.a, inside_nested)
@@ -1254,6 +1256,47 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 		_patch_jmp(c, jexit, c.code_len)
 		c.comp_len = saved_comp
 		c.reg_top = saved
+	elseif k == par.AST_FORMAT_VAL then
+		local saved = c.reg_top
+		local val_r = _alloc_reg(c)
+		local spec_r = _alloc_reg(c)
+		_compile_expr(c, n.a, val_r)
+		// Pack (conv << 0) in spec_r if no format_spec, else load format_spec string (or tuple (conv, spec) if both!)
+		if (n.str_val as u64) ~= 0 then
+			local kidx = _add_const(c, core.val_from_str(n.str_val))
+			_emit(c, enc_abx(OP_LOAD_K, spec_r, kidx), line)
+		else
+			_emit(c, enc_abc(OP_LOAD_NONE, spec_r, 0, 0), line)
+		end
+		if n.op == 1 then
+			// !s conversion: format_val with conv=1 before spec
+			local conv_r = _alloc_reg(c)
+			_emit(c, enc_asbx(OP_LOAD_INT, conv_r, 1), line)
+			_emit(c, enc_abc(OP_FORMAT_VAL, val_r, val_r, conv_r), line)
+		elseif n.op == 2 then
+			// !r conversion
+			local conv_r = _alloc_reg(c)
+			_emit(c, enc_asbx(OP_LOAD_INT, conv_r, 2), line)
+			_emit(c, enc_abc(OP_FORMAT_VAL, val_r, val_r, conv_r), line)
+		end
+		_emit(c, enc_abc(OP_FORMAT_VAL, dst, val_r, spec_r), line)
+		c.reg_top = saved
+	elseif k == par.AST_FSTR then
+		local cnt = n.b
+		if cnt == 0 then
+			local kidx = _add_const(c, core.val_from_str(c.vm.empty_str))
+			_emit(c, enc_abx(OP_LOAD_K, dst, kidx), line)
+		else
+			local saved = c.reg_top
+			local base = _alloc_regs(c, cnt)
+			local i: u32 = 0
+			while i < cnt do
+				_compile_expr(c, c.arena.items[(n.a + i) as u64], base + i)
+				i += 1
+			end
+			_emit(c, enc_abc(OP_STR_JOIN, dst, base, cnt), line)
+			c.reg_top = saved
+		end
 	end
 end
 
@@ -1830,6 +1873,8 @@ function _op_name(op: u32): *const u8
 	if op == OP_BUILD_SET then return "BUILD_SET" as *const u8 end
 	if op == OP_SET_ADD then return "SET_ADD" as *const u8 end
 	if op == OP_DICT_SET then return "DICT_SET" as *const u8 end
+	if op == OP_FORMAT_VAL then return "FORMAT_VAL" as *const u8 end
+	if op == OP_STR_JOIN then return "STR_JOIN" as *const u8 end
 	return "UNKNOWN" as *const u8
 end
 

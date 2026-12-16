@@ -11,6 +11,7 @@ import "chai/rt.asm" as rt
 import "chai/lexer.asm" as lex
 import "chai/comp.asm" as comp
 import "std/mem.asm" as mem
+import "std/fmt_float.asm" as fmtf
 
 // ---- Builtin Function Native IDs ----
 const NAT_PRINT:      u32 = 1
@@ -93,6 +94,7 @@ const NAT_STR_COUNT:      u32 = 249
 const NAT_STR_ISDIGIT:    u32 = 250
 const NAT_STR_ISALPHA:    u32 = 251
 const NAT_STR_ENCODE:     u32 = 252
+const NAT_STR_FORMAT:     u32 = 253
 
 // Bound Tuple Methods (260..269)
 const NAT_TUP_COUNT:      u32 = 260
@@ -493,11 +495,11 @@ function _iter_next(vm: *core.VmState, it_val: u64, line: u32): u64
 	elseif k == core.ITER_STR then
 		local s = core.val_as_str(it.target)
 		if (it.index as u32) >= s.byte_len then return core.VAL_STOP_ITER end
-		local b = s.data[it.index as u64]
-		it.index += 1
-		local tmp: [1]u8
-		tmp[0] = b
-		local cs = core.str_new_bytes(vm, &tmp[0] as *const u8, 1)
+		local off = it.index as u32
+		local _, cl = core.utf8_decode_at(s.data as *const u8, s.byte_len, off)
+		if cl == 0 then return core.VAL_STOP_ITER end
+		it.index += cl as i64
+		local cs = core.str_new_bytes(vm, ((s.data as u64) + (off as u64)) as *const u8, cl)
 		if (cs as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(cs)
 	elseif k == core.ITER_RANGE then
@@ -906,7 +908,8 @@ end
 function _do_get_subscr(vm: *core.VmState, obj: u64, idx: u64, line: u32): u64
 	if core.val_is_str(obj) then
 		local s = core.val_as_str(obj)
-		local n = s.byte_len as i64
+		local n = s.len as i64
+		local is_ascii = (s.hdr.aux == core.STR_KIND_ASCII)
 		if core.val_obj_kind(idx) == core.GC_SLICE then
 			local sp: SliceSpan
 			if not _norm_slice(vm, core.val_as_gc(idx) as *core.PySlice, n, line, &sp) then return core.VAL_EXC end
@@ -914,10 +917,20 @@ function _do_get_subscr(vm: *core.VmState, obj: u64, idx: u64, line: u32): u64
 			_sb_init(&sb, vm)
 			local cur = sp.start
 			local i: i64 = 0
-			while i < sp.len do
-				_sb_push(&sb, s.data[cur as u64])
-				cur += sp.step
-				i += 1
+			if is_ascii then
+				while i < sp.len do
+					_sb_push(&sb, s.data[cur as u64])
+					cur += sp.step
+					i += 1
+				end
+			else
+				while i < sp.len do
+					local off = core.utf8_cp_offset(s.data as *const u8, s.byte_len, cur as u32)
+					local _, cl = core.utf8_decode_at(s.data as *const u8, s.byte_len, off)
+					_sb_append(&sb, ((s.data as u64) + (off as u64)) as *const u8, cl as u64)
+					cur += sp.step
+					i += 1
+				end
 			end
 			local ns = _sb_finish(&sb)
 			if (ns as u64) == 0 then return core.VAL_EXC end
@@ -931,9 +944,16 @@ function _do_get_subscr(vm: *core.VmState, obj: u64, idx: u64, line: u32): u64
 		if ii < 0 or ii >= n then
 			return core.vm_raise(vm, core.EXC_INDEX, "string index out of range" as *const u8, line)
 		end
-		local tmp: [1]u8
-		tmp[0] = s.data[ii as u64]
-		local cs = core.str_new_bytes(vm, &tmp[0] as *const u8, 1)
+		if is_ascii then
+			local tmp: [1]u8
+			tmp[0] = s.data[ii as u64]
+			local cs = core.str_new_bytes(vm, &tmp[0] as *const u8, 1)
+			if (cs as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_str(cs)
+		end
+		local off = core.utf8_cp_offset(s.data as *const u8, s.byte_len, ii as u32)
+		local _, cl = core.utf8_decode_at(s.data as *const u8, s.byte_len, off)
+		local cs = core.str_new_bytes(vm, ((s.data as u64) + (off as u64)) as *const u8, cl)
 		if (cs as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(cs)
 	end
@@ -1294,6 +1314,11 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 		end
 	end
 
+	// String % printf-style formatting
+	if op == comp.OP_MOD and core.val_is_str(a) then
+		return _do_str_mod(vm, core.val_as_str(a), b, line)
+	end
+
 	// String concatenation & repetition
 	if op == comp.OP_ADD and core.val_is_str(a) and core.val_is_str(b) then
 		local s = core.str_concat(vm, core.val_as_str(a), core.val_as_str(b))
@@ -1502,6 +1527,345 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 end
 
 // ============================================================================
+// 3b. Unified Format Engine (f-strings, str.format(), and % printf formatting)
+// ============================================================================
+
+function _format_with_spec(vm: *core.VmState, val: u64, spec: *const u8, slen: u32, line: u32): *core.PyStr
+	if slen == 0 then
+		return val_to_str(vm, val, false)
+	end
+	local pos: u32 = 0
+	local fill: u8 = 32 // ' '
+	local align: u8 = 0 // 0=default, '<', '>', '^', '='
+	if pos + 1 < slen and (spec[(pos + 1) as u64] == 60 or spec[(pos + 1) as u64] == 62 or spec[(pos + 1) as u64] == 94 or spec[(pos + 1) as u64] == 61) then
+		fill = spec[pos as u64]
+		align = spec[(pos + 1) as u64]
+		pos += 2
+	elseif pos < slen and (spec[pos as u64] == 60 or spec[pos as u64] == 62 or spec[pos as u64] == 94 or spec[pos as u64] == 61) then
+		align = spec[pos as u64]
+		pos += 1
+	end
+	local sign: u8 = 45 // '-'
+	if pos < slen and (spec[pos as u64] == 43 or spec[pos as u64] == 45 or spec[pos as u64] == 32) then
+		sign = spec[pos as u64]
+		pos += 1
+	end
+	local alt = false
+	if pos < slen and spec[pos as u64] == 35 then alt = true; pos += 1 end
+	local zero_pad = false
+	if pos < slen and spec[pos as u64] == 48 then
+		zero_pad = true
+		if align == 0 then fill = 48; align = 61 end // '='
+		pos += 1
+	end
+	local width: u32 = 0
+	while pos < slen and spec[pos as u64] >= 48 and spec[pos as u64] <= 57 do
+		width = width * 10 + ((spec[pos as u64] - 48) as u32)
+		pos += 1
+	end
+	local grouping: u8 = 0
+	if pos < slen and (spec[pos as u64] == 44 or spec[pos as u64] == 95) then
+		grouping = spec[pos as u64]
+		pos += 1
+	end
+	local has_prec = false
+	local prec: u32 = 6
+	if pos < slen and spec[pos as u64] == 46 then
+		has_prec = true
+		prec = 0
+		pos += 1
+		while pos < slen and spec[pos as u64] >= 48 and spec[pos as u64] <= 57 do
+			prec = prec * 10 + ((spec[pos as u64] - 48) as u32)
+			pos += 1
+		end
+	end
+	local ftype: u8 = 0
+	if pos < slen then ftype = spec[pos as u64]; pos += 1 end
+
+	local is_num = core.val_is_any_int(val) or core.val_is_float(val)
+	if align == 0 then
+		if is_num then align = 62 else align = 60 end // numbers right-align, strings left-align
+	end
+
+	// Render core payload into `body`
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push(vm, val)
+	local body = 0 as *core.PyStr
+	local neg = false
+	local pfx_len: u32 = 0
+	local pfx: [4]u8
+
+	if ftype == 100 or ftype == 120 or ftype == 88 or ftype == 111 or ftype == 98 then // d, x, X, o, b
+		if not core.val_is_any_int(val) then
+			core.gc_root_restore(vm, rm)
+			core.vm_raise(vm, core.EXC_VALUE, "unknown format code for object" as *const u8, line)
+			return 0 as *core.PyStr
+		end
+		local base: u32 = 10
+		if ftype == 120 or ftype == 88 then base = 16
+		elseif ftype == 111 then base = 8
+		elseif ftype == 98 then base = 2 end
+		local b = bi.bi_from_val(vm, val)
+		if (b as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyStr end
+		if b.len > 0 and b.sign < 0 then neg = true end
+		local abs_b = bi.bi_copy(vm, b, 1)
+		body = bi.bi_to_str(vm, abs_b, base, false)
+		if (body as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyStr end
+		if ftype == 88 then
+			// Uppercase hex digits
+			local sb_u: StrBuf
+			_sb_init(&sb_u, vm)
+			local ui: u32 = 0
+			while ui < body.byte_len do
+				local c = body.data[ui as u64]
+				if c >= 97 and c <= 122 then c -= 32 end
+				_sb_push(&sb_u, c)
+				ui += 1
+			end
+			body = _sb_finish(&sb_u)
+		end
+		if alt and base ~= 10 then
+			pfx[0] = 48; pfx[1] = ftype; pfx_len = 2
+		end
+	elseif ftype == 102 or ftype == 70 or ftype == 37 then // f, F, %
+		local fb: u64 = 0
+		if core.val_is_bigint(val) then
+			local f, ok = bi.bi_to_f64(core.val_as_bigint(val))
+			if not ok then core.gc_root_restore(vm, rm); core.vm_raise(vm, core.EXC_OVERFLOW, "int too large" as *const u8, line); return 0 as *core.PyStr end
+			fb = f
+		elseif core.val_is_float(val) or core.val_is_int_or_bool(val) then
+			local f, _ = core.val_to_f64_bits(val)
+			fb = f
+		else
+			core.gc_root_restore(vm, rm)
+			core.vm_raise(vm, core.EXC_VALUE, "unknown format code for object" as *const u8, line)
+			return 0 as *core.PyStr
+		end
+		if ftype == 37 then fb = rt.f64_mul(fb, 0x4059000000000000) end // * 100.0
+		if (fb >> 63) ~= 0 then neg = true; fb = fb & 0x7FFFFFFFFFFFFFFF end
+		local fbuf: [128]u8
+		local fn, fok = fmtf.write_f64_fixed(fb, &fbuf[0], 120, prec)
+		if not fok then
+			local fn2 = core.fmt_f64_python(fb, &fbuf[0], 120)
+			body = core.str_new_bytes(vm, &fbuf[0] as *const u8, fn2 as u32)
+		else
+			local flen = fn as u32
+			if ftype == 37 and flen < 126 then fbuf[flen as u64] = 37; flen += 1 end
+			body = core.str_new_bytes(vm, &fbuf[0] as *const u8, flen)
+		end
+	else
+		body = val_to_str(vm, val, false)
+		if (body as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyStr end
+		if is_num and body.byte_len > 0 and body.data[0] == 45 then
+			neg = true
+			body = core.str_new_bytes(vm, ((body.data as u64) + 1) as *const u8, body.byte_len - 1)
+		end
+		if not is_num and has_prec and prec < body.len then
+			local cut = core.utf8_cp_offset(body.data as *const u8, body.byte_len, prec)
+			body = core.str_new_bytes(vm, body.data as *const u8, cut)
+		end
+	end
+	if (body as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyStr end
+	core.gc_root_push_obj(vm, body as *core.GcHdr)
+
+	// Optional thousands grouping (',' or '_') on integer portion
+	if grouping ~= 0 and is_num then
+		local dot_i = body.byte_len
+		local di: u32 = 0
+		while di < body.byte_len do
+			if body.data[di as u64] == 46 then dot_i = di; break end
+			di += 1
+		end
+		if dot_i > 3 then
+			local gsb: StrBuf
+			_sb_init(&gsb, vm)
+			local gi: u32 = 0
+			while gi < dot_i do
+				if gi > 0 and ((dot_i - gi) % 3) == 0 then _sb_push(&gsb, grouping) end
+				_sb_push(&gsb, body.data[gi as u64])
+				gi += 1
+			end
+			if dot_i < body.byte_len then
+				_sb_append(&gsb, ((body.data as u64) + (dot_i as u64)) as *const u8, (body.byte_len - dot_i) as u64)
+			end
+			body = _sb_finish(&gsb)
+			core.gc_root_push_obj(vm, body as *core.GcHdr)
+		end
+	end
+
+	local sign_ch: u8 = 0
+	if neg then sign_ch = 45
+	elseif is_num and (sign == 43 or sign == 32) then sign_ch = sign end
+	local sign_len: u32 = 0
+	if sign_ch ~= 0 then sign_len = 1 end
+
+	local total_cp = sign_len + pfx_len + body.len
+	local pad: u32 = 0
+	if width > total_cp then pad = width - total_cp end
+
+	local out_sb: StrBuf
+	_sb_init(&out_sb, vm)
+	if align == 60 then // '<'
+		if sign_ch ~= 0 then _sb_push(&out_sb, sign_ch) end
+		if pfx_len > 0 then _sb_append(&out_sb, &pfx[0] as *const u8, pfx_len as u64) end
+		_sb_append(&out_sb, body.data as *const u8, body.byte_len as u64)
+		local pi: u32 = 0; while pi < pad do _sb_push(&out_sb, fill); pi += 1 end
+	elseif align == 62 then // '>'
+		local pi: u32 = 0; while pi < pad do _sb_push(&out_sb, fill); pi += 1 end
+		if sign_ch ~= 0 then _sb_push(&out_sb, sign_ch) end
+		if pfx_len > 0 then _sb_append(&out_sb, &pfx[0] as *const u8, pfx_len as u64) end
+		_sb_append(&out_sb, body.data as *const u8, body.byte_len as u64)
+	elseif align == 61 then // '=' (pad after sign & prefix)
+		if sign_ch ~= 0 then _sb_push(&out_sb, sign_ch) end
+		if pfx_len > 0 then _sb_append(&out_sb, &pfx[0] as *const u8, pfx_len as u64) end
+		local pi: u32 = 0; while pi < pad do _sb_push(&out_sb, fill); pi += 1 end
+		_sb_append(&out_sb, body.data as *const u8, body.byte_len as u64)
+	else // '^' center
+		local lpad = pad / 2
+		local rpad = pad - lpad
+		local pi: u32 = 0; while pi < lpad do _sb_push(&out_sb, fill); pi += 1 end
+		if sign_ch ~= 0 then _sb_push(&out_sb, sign_ch) end
+		if pfx_len > 0 then _sb_append(&out_sb, &pfx[0] as *const u8, pfx_len as u64) end
+		_sb_append(&out_sb, body.data as *const u8, body.byte_len as u64)
+		pi = 0; while pi < rpad do _sb_push(&out_sb, fill); pi += 1 end
+	end
+	local res = _sb_finish(&out_sb)
+	core.gc_root_restore(vm, rm)
+	return res
+end
+
+function _do_str_mod(vm: *core.VmState, fmt_s: *core.PyStr, arg: u64, line: u32): u64
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, fmt_s as *core.GcHdr)
+	core.gc_root_push(vm, arg)
+	local is_tup = (core.val_obj_kind(arg) == core.GC_TUPLE)
+	local is_dict = (core.val_obj_kind(arg) == core.GC_DICT)
+	local arg_idx: u32 = 0
+	local sb: StrBuf
+	_sb_init(&sb, vm)
+	local i: u32 = 0
+	local n = fmt_s.byte_len
+	while i < n do
+		local c = fmt_s.data[i as u64]
+		if c ~= 37 then
+			_sb_push(&sb, c); i += 1
+			continue
+		end
+		i += 1
+		if i >= n then
+			_sb_free(&sb); core.gc_root_restore(vm, rm)
+			return core.vm_raise(vm, core.EXC_VALUE, "incomplete format" as *const u8, line)
+		end
+		if fmt_s.data[i as u64] == 37 then
+			_sb_push(&sb, 37); i += 1
+			continue
+		end
+		// Optional mapping key %(name)
+		local val = core.VAL_NONE
+		local used_map = false
+		if fmt_s.data[i as u64] == 40 then // '('
+			i += 1
+			local kstart = i
+			while i < n and fmt_s.data[i as u64] ~= 41 do i += 1 end
+			if i >= n or not is_dict then
+				_sb_free(&sb); core.gc_root_restore(vm, rm)
+				return core.vm_raise(vm, core.EXC_TYPE, "format requires a mapping" as *const u8, line)
+			end
+			local ks = core.str_new_bytes(vm, ((fmt_s.data as u64) + (kstart as u64)) as *const u8, i - kstart)
+			i += 1 // ')'
+			local mv, found = core.dict_get_str(vm, core.val_as_gc(arg) as *core.PyDict, ks)
+			if not found then
+				_sb_free(&sb); core.gc_root_restore(vm, rm)
+				return core.vm_raise_str(vm, core.EXC_KEY, ks, line)
+			end
+			val = mv
+			used_map = true
+		end
+		// Parse flags, width, precision, conversion char
+		local fspec: [64]u8
+		local flen: u32 = 0
+		local left_align = false
+		while i < n do
+			local fc = fmt_s.data[i as u64]
+			if fc == 45 then left_align = true; i += 1
+			elseif fc == 43 or fc == 32 or fc == 35 or fc == 48 then
+				if flen < 56 then fspec[flen as u64] = fc; flen += 1 end
+				i += 1
+			else break end
+		end
+		if left_align then
+			// Prepend '<' at start of fspec
+			local j = flen
+			while j > 0 do fspec[j as u64] = fspec[(j - 1) as u64]; j -= 1 end
+			fspec[0] = 60; flen += 1
+		end
+		while i < n and fmt_s.data[i as u64] >= 48 and fmt_s.data[i as u64] <= 57 do
+			if flen < 58 then fspec[flen as u64] = fmt_s.data[i as u64]; flen += 1 end
+			i += 1
+		end
+		if i < n and fmt_s.data[i as u64] == 46 then
+			if flen < 58 then fspec[flen as u64] = 46; flen += 1 end
+			i += 1
+			while i < n and fmt_s.data[i as u64] >= 48 and fmt_s.data[i as u64] <= 57 do
+				if flen < 60 then fspec[flen as u64] = fmt_s.data[i as u64]; flen += 1 end
+				i += 1
+			end
+		end
+		if i >= n then
+			_sb_free(&sb); core.gc_root_restore(vm, rm)
+			return core.vm_raise(vm, core.EXC_VALUE, "incomplete format" as *const u8, line)
+		end
+		local conv = fmt_s.data[i as u64]
+		i += 1
+		if not used_map then
+			if is_tup then
+				local tup = core.val_as_gc(arg) as *core.PyTuple
+				if arg_idx >= tup.len then
+					_sb_free(&sb); core.gc_root_restore(vm, rm)
+					return core.vm_raise(vm, core.EXC_TYPE, "not enough arguments for format string" as *const u8, line)
+				end
+				val = core.tuple_items(tup)[arg_idx as u64]
+			else
+				if arg_idx > 0 then
+					_sb_free(&sb); core.gc_root_restore(vm, rm)
+					return core.vm_raise(vm, core.EXC_TYPE, "not enough arguments for format string" as *const u8, line)
+				end
+				val = arg
+			end
+			arg_idx += 1
+		end
+		if conv == 114 then // %r
+			local rs = val_to_str(vm, val, true)
+			val = core.val_from_str(rs)
+			conv = 115
+		elseif conv == 105 or conv == 117 then // %i, %u -> d
+			conv = 100
+		elseif conv == 99 then // %c
+			if core.val_is_int_or_bool(val) then
+				local ub: [4]u8
+				local ul = core.utf8_encode_cp(core.val_as_i64(val) as u32, &ub[0])
+				val = core.val_from_str(core.str_new_bytes(vm, &ub[0] as *const u8, ul))
+			end
+			conv = 115
+		end
+		if conv ~= 115 or flen > 0 then
+			if flen < 62 then fspec[flen as u64] = conv; flen += 1 end
+		end
+		local piece = _format_with_spec(vm, val, &fspec[0] as *const u8, flen, line)
+		if (piece as u64) == 0 then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		_sb_append(&sb, piece.data as *const u8, piece.byte_len as u64)
+	end
+	if is_tup and arg_idx < (core.val_as_gc(arg) as *core.PyTuple).len then
+		_sb_free(&sb); core.gc_root_restore(vm, rm)
+		return core.vm_raise(vm, core.EXC_TYPE, "not all arguments converted during string formatting" as *const u8, line)
+	end
+	local res = _sb_finish(&sb)
+	core.gc_root_restore(vm, rm)
+	if (res as u64) == 0 then return core.VAL_EXC end
+	return core.val_from_str(res)
+end
+
+// ============================================================================
 // 4. Builtin Functions & Bound Methods
 // ============================================================================
 
@@ -1664,6 +2028,7 @@ function _do_get_attr(vm: *core.VmState, obj: u64, attr: *core.PyStr, line: u32)
 		if core.str_eq_bytes(attr, "isdigit" as *const u8, 7) then return _make_native(vm, attr, NAT_STR_ISDIGIT, obj) end
 		if core.str_eq_bytes(attr, "isalpha" as *const u8, 7) then return _make_native(vm, attr, NAT_STR_ISALPHA, obj) end
 		if core.str_eq_bytes(attr, "encode" as *const u8, 6) then return _make_native(vm, attr, NAT_STR_ENCODE, obj) end
+		if core.str_eq_bytes(attr, "format" as *const u8, 6) then return _make_native(vm, attr, NAT_STR_FORMAT, obj) end
 	elseif core.val_is_obj(obj) then
 		local h = core.val_as_gc(obj)
 		if h.kind == core.GC_LIST then
@@ -2108,16 +2473,17 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 	elseif id == NAT_ORD then
 		if argc ~= 1 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "ord() expected string of length 1" as *const u8, line) end
 		local s = core.val_as_str(args[0])
-		if s.byte_len ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "ord() expected a character" as *const u8, line) end
-		return core.val_from_i48(s.data[0] as i64)
+		if s.len ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "ord() expected a character" as *const u8, line) end
+		local cp, _ = core.utf8_decode_at(s.data as *const u8, s.byte_len, 0)
+		return core.val_from_i48(cp as i64)
 
 	elseif id == NAT_CHR then
 		if argc ~= 1 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "chr() expected int" as *const u8, line) end
 		local c = core.val_as_i64(args[0])
-		if c < 0 or c > 255 then return core.vm_raise(vm, core.EXC_VALUE, "chr() arg out of M0 byte range" as *const u8, line) end
-		local tmp: [1]u8
-		tmp[0] = c as u8
-		local s = core.str_new_bytes(vm, &tmp[0] as *const u8, 1)
+		if c < 0 or c > 0x10FFFF then return core.vm_raise(vm, core.EXC_VALUE, "chr() arg not in range(0x110000)" as *const u8, line) end
+		local tmp: [4]u8
+		local ulen = core.utf8_encode_cp(c as u32, &tmp[0])
+		local s = core.str_new_bytes(vm, &tmp[0] as *const u8, ulen)
 		if (s as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(s)
 
@@ -2835,6 +3201,79 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		local nb = core.bytes_new(vm, s.data as *const u8, s.byte_len, false)
 		if (nb as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_obj(nb as *core.GcHdr)
+	elseif id == NAT_STR_FORMAT then
+		local fmt_s = core.val_as_str(nat.self_val)
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, nat.self_val)
+		local sb: StrBuf
+		_sb_init(&sb, vm)
+		local auto_idx: u32 = 0
+		local i: u32 = 0
+		local n = fmt_s.byte_len
+		while i < n do
+			local c = fmt_s.data[i as u64]
+			if c == 123 then // '{'
+				if i + 1 < n and fmt_s.data[(i + 1) as u64] == 123 then
+					_sb_push(&sb, 123); i += 2; continue
+				end
+				i += 1
+				local fstart = i
+				while i < n and fmt_s.data[i as u64] ~= 125 do i += 1 end
+				if i >= n then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_VALUE, "unmatched '{' in format string" as *const u8, line) end
+				local fend = i
+				i += 1
+				// Split field[!conv][:spec]
+				local conv: u8 = 0
+				local spec_st = fend
+				local name_end = fend
+				local fi = fstart
+				while fi < fend do
+					local fc = fmt_s.data[fi as u64]
+					if fc == 33 and fi + 1 < fend then
+						name_end = fi; conv = fmt_s.data[(fi + 1) as u64]; fi += 2
+						if fi < fend and fmt_s.data[fi as u64] == 58 then spec_st = fi + 1 end
+						break
+					elseif fc == 58 then
+						name_end = fi; spec_st = fi + 1; break
+					end
+					fi += 1
+				end
+				local idx: u32 = 0
+				if name_end == fstart then
+					idx = auto_idx; auto_idx += 1
+				else
+					local di = fstart
+					while di < name_end do
+						local dc = fmt_s.data[di as u64]
+						if dc < 48 or dc > 57 then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_KEY, "named format fields require kwargs" as *const u8, line) end
+						idx = idx * 10 + ((dc - 48) as u32)
+						di += 1
+					end
+				end
+				if idx >= argc then
+					_sb_free(&sb); core.gc_root_restore(vm, rm)
+					return core.vm_raise(vm, core.EXC_INDEX, "replacement index out of range" as *const u8, line)
+				end
+				local val = args[idx as u64]
+				if conv == 114 then val = core.val_from_str(val_to_str(vm, val, true))
+				elseif conv == 115 then val = core.val_from_str(val_to_str(vm, val, false)) end
+				local piece = _format_with_spec(vm, val, ((fmt_s.data as u64) + (spec_st as u64)) as *const u8, fend - spec_st, line)
+				if (piece as u64) == 0 then _sb_free(&sb); core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				_sb_append(&sb, piece.data as *const u8, piece.byte_len as u64)
+			elseif c == 125 then // '}'
+				if i + 1 < n and fmt_s.data[(i + 1) as u64] == 125 then
+					_sb_push(&sb, 125); i += 2; continue
+				end
+				_sb_free(&sb); core.gc_root_restore(vm, rm)
+				return core.vm_raise(vm, core.EXC_VALUE, "single '}' encountered in format string" as *const u8, line)
+			else
+				_sb_push(&sb, c); i += 1
+			end
+		end
+		local res = _sb_finish(&sb)
+		core.gc_root_restore(vm, rm)
+		if (res as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_str(res)
 	elseif id == NAT_TUP_COUNT or id == NAT_TUP_INDEX then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "method takes 1 argument" as *const u8, line) end
 		local tup = core.val_as_gc(nat.self_val) as *core.PyTuple
@@ -3649,6 +4088,37 @@ export function vm_exec_code(vm: *core.VmState, co: *core.PyCode): (u64, i32)
 			local hk, hok = core.val_hash(vm, kv)
 			if not hok then core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line); exc_hit = true
 			elseif not core.dict_set_hashed(vm, d, kv, vv, hk) then exc_hit = true end
+		elseif op == comp.OP_FORMAT_VAL then
+			local val = vm.stack[(base + b) as u64]
+			local spec_v = vm.stack[(base + c) as u64]
+			local out_s = 0 as *core.PyStr
+			if core.val_is_int(spec_v) then
+				local conv = core.val_as_i64(spec_v)
+				out_s = val_to_str(vm, val, conv == 2)
+			elseif core.val_is_str(spec_v) then
+				local sp = core.val_as_str(spec_v)
+				out_s = _format_with_spec(vm, val, sp.data as *const u8, sp.byte_len, line)
+			else
+				out_s = val_to_str(vm, val, false)
+			end
+			if (out_s as u64) == 0 then exc_hit = true else vm.stack[(base + a) as u64] = core.val_from_str(out_s) end
+		elseif op == comp.OP_STR_JOIN then
+			local sb: StrBuf
+			_sb_init(&sb, vm)
+			local i: u32 = 0
+			while i < c do
+				local pv = vm.stack[(base + b + i) as u64]
+				if core.val_is_str(pv) then
+					local ps = core.val_as_str(pv)
+					_sb_append(&sb, ps.data as *const u8, ps.byte_len as u64)
+				else
+					local ps = val_to_str(vm, pv, false)
+					if (ps as u64) ~= 0 then _sb_append(&sb, ps.data as *const u8, ps.byte_len as u64) end
+				end
+				i += 1
+			end
+			local res = _sb_finish(&sb)
+			if (res as u64) == 0 then exc_hit = true else vm.stack[(base + a) as u64] = core.val_from_str(res) end
 		elseif op == comp.OP_BUILD_SLICE then
 			local sl = core.slice_new(vm, vm.stack[(base + b) as u64], vm.stack[(base + b + 1) as u64], vm.stack[(base + b + 2) as u64])
 			if (sl as u64) == 0 then exc_hit = true else vm.stack[(base + a) as u64] = core.val_from_obj(sl as *core.GcHdr) end

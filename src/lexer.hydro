@@ -21,6 +21,7 @@ export const TOK_FLOAT:     u32 = 6
 export const TOK_STR:       u32 = 7
 export const TOK_BIGINT:    u32 = 8
 export const TOK_BYTES:     u32 = 9
+export const TOK_FSTR:      u32 = 1000 // f-string raw body (str_val=body, int_val=is_raw)
 
 // Keywords (10..45)
 export const TOK_FALSE:     u32 = 10
@@ -396,6 +397,41 @@ function _lex_string(lex: *Lexer, tok: *Token, quote: u8, is_raw: bool, is_bytes
 					lex.tmp_buf[out_len] = ((h1 << 4) | h2) as u8
 					out_len += 1
 					lex.pos += 2
+				elseif (nxt == 117 or nxt == 85) and not is_bytes then // \uXXXX or \UXXXXXXXX
+					local nd: u64 = 4
+					if nxt == 85 then nd = 8 end
+					if lex.pos + nd > lex.len then
+						core.vm_raise(lex.vm, core.EXC_SYNTAX, "truncated unicode escape" as *const u8, lex.line)
+						tok.kind = TOK_ERROR
+						return false
+					end
+					local cp: u32 = 0
+					local di: u64 = 0
+					while di < nd do
+						local hv = _hex_val(lex.src[lex.pos + di])
+						if hv < 0 then
+							core.vm_raise(lex.vm, core.EXC_SYNTAX, "invalid unicode escape" as *const u8, lex.line)
+							tok.kind = TOK_ERROR
+							return false
+						end
+						cp = (cp << 4) | (hv as u32)
+						di += 1
+					end
+					if cp > 0x10FFFF then
+						core.vm_raise(lex.vm, core.EXC_SYNTAX, "unicode escape out of range" as *const u8, lex.line)
+						tok.kind = TOK_ERROR
+						return false
+					end
+					lex.pos += nd
+					if not _tmp_ensure(lex, out_len + 4) then tok.kind = TOK_ERROR; return false end
+					local ubuf: [4]u8
+					local ulen = core.utf8_encode_cp(cp, &ubuf[0])
+					local ui: u32 = 0
+					while ui < ulen do
+						lex.tmp_buf[out_len] = ubuf[ui as u64]
+						out_len += 1
+						ui += 1
+					end
 				else
 					// Unknown escape preserved literally as in Python
 					if not _tmp_ensure(lex, out_len + 2) then tok.kind = TOK_ERROR; return false end
@@ -416,6 +452,97 @@ function _lex_string(lex: *Lexer, tok: *Token, quote: u8, is_raw: bool, is_bytes
 		end
 	end
 	core.vm_raise(lex.vm, core.EXC_SYNTAX, "unterminated string literal" as *const u8, start_line)
+	tok.kind = TOK_ERROR
+	return false
+end
+
+function _lex_fstring(lex: *Lexer, tok: *Token, quote: u8, is_raw: bool): bool
+	local start_line = lex.line
+	local triple = false
+	if lex.pos + 1 < lex.len and lex.src[lex.pos] == quote and lex.src[lex.pos + 1] == quote then
+		triple = true
+		lex.pos += 2
+	end
+	local out_len: u64 = 0
+	local brace_depth: u32 = 0
+	while lex.pos < lex.len do
+		local c = lex.src[lex.pos]
+		if brace_depth == 0 and c == quote then
+			local done = false
+			if triple then
+				if lex.pos + 2 < lex.len and lex.src[lex.pos + 1] == quote and lex.src[lex.pos + 2] == quote then
+					lex.pos += 3
+					done = true
+				end
+			else
+				lex.pos += 1
+				done = true
+			end
+			if done then
+				local s = core.str_new_bytes(lex.vm, lex.tmp_buf as *const u8, out_len as u32)
+				if (s as u64) == 0 then tok.kind = TOK_ERROR; return false end
+				core.gc_root_push_obj(lex.vm, s as *core.GcHdr)
+				tok.kind = TOK_FSTR
+				tok.line = start_line
+				tok.str_val = s
+				if is_raw then tok.int_val = 1 else tok.int_val = 0 end
+				return true
+			end
+		end
+		if c == 10 and not triple and brace_depth == 0 then
+			core.vm_raise(lex.vm, core.EXC_SYNTAX, "unterminated f-string literal" as *const u8, start_line)
+			tok.kind = TOK_ERROR
+			return false
+		end
+		if c == 10 then lex.line += 1 end
+		// Track brace depth (skipping {{ and }} outside expressions, and quotes inside expressions)
+		if brace_depth == 0 then
+			if c == 123 then // '{'
+				if lex.pos + 1 < lex.len and lex.src[lex.pos + 1] == 123 then
+					if not _tmp_ensure(lex, out_len + 2) then tok.kind = TOK_ERROR; return false end
+					lex.tmp_buf[out_len] = 123; lex.tmp_buf[out_len + 1] = 123
+					out_len += 2; lex.pos += 2
+					continue
+				end
+				brace_depth += 1
+			elseif c == 92 and lex.pos + 1 < lex.len then
+				// Keep escape sequences raw for parser literal segment unescaping (except escaped quote/backslash)
+				local nxt = lex.src[lex.pos + 1]
+				if not _tmp_ensure(lex, out_len + 2) then tok.kind = TOK_ERROR; return false end
+				lex.tmp_buf[out_len] = 92; lex.tmp_buf[out_len + 1] = nxt
+				if nxt == 10 then lex.line += 1 end
+				out_len += 2; lex.pos += 2
+				continue
+			end
+		else
+			if c == 123 then brace_depth += 1
+			elseif c == 125 then brace_depth -= 1
+			elseif c == 39 or c == 34 then
+				// Copy inner quoted string verbatim without prematurely ending f-string
+				local iq = c
+				if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+				lex.tmp_buf[out_len] = iq; out_len += 1; lex.pos += 1
+				while lex.pos < lex.len do
+					local ic = lex.src[lex.pos]
+					if ic == 92 and lex.pos + 1 < lex.len then
+						if not _tmp_ensure(lex, out_len + 2) then tok.kind = TOK_ERROR; return false end
+						lex.tmp_buf[out_len] = ic; lex.tmp_buf[out_len + 1] = lex.src[lex.pos + 1]
+						out_len += 2; lex.pos += 2
+					else
+						if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+						lex.tmp_buf[out_len] = ic; out_len += 1; lex.pos += 1
+						if ic == iq then break end
+					end
+				end
+				continue
+			end
+		end
+		if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+		lex.tmp_buf[out_len] = c
+		out_len += 1
+		lex.pos += 1
+	end
+	core.vm_raise(lex.vm, core.EXC_SYNTAX, "unterminated f-string literal" as *const u8, start_line)
 	tok.kind = TOK_ERROR
 	return false
 end
@@ -895,20 +1022,28 @@ export function lexer_next(lex: *Lexer, tok: *Token): bool
 		lex.emitted_nl = 0
 		tok.line = lex.line
 
-		// Raw/Bytes string prefixes: r"...", b"...", rb"...", br"..."
-		if (c == 114 or c == 82 or c == 98 or c == 66) and lex.pos + 1 < lex.len then
+		// Raw/Bytes/F-string prefixes: r"...", b"...", f"...", rb"...", br"...", rf"...", fr"..."
+		if (c == 114 or c == 82 or c == 98 or c == 66 or c == 102 or c == 70) and lex.pos + 1 < lex.len then
 			local n1 = lex.src[lex.pos + 1]
 			local is_r = (c == 114 or c == 82)
 			local is_b = (c == 98 or c == 66)
+			local is_f = (c == 102 or c == 70)
 			if n1 == 39 or n1 == 34 then
 				lex.pos += 2
+				if is_f then return _lex_fstring(lex, tok, n1, false) end
 				return _lex_string(lex, tok, n1, is_r, is_b)
 			end
 			if lex.pos + 2 < lex.len then
 				local n2 = lex.src[lex.pos + 2]
-				if (n2 == 39 or n2 == 34) and ((is_r and (n1 == 98 or n1 == 66)) or (is_b and (n1 == 114 or n1 == 82))) then
-					lex.pos += 3
-					return _lex_string(lex, tok, n2, true, true)
+				if n2 == 39 or n2 == 34 then
+					if (is_r and (n1 == 98 or n1 == 66)) or (is_b and (n1 == 114 or n1 == 82)) then
+						lex.pos += 3
+						return _lex_string(lex, tok, n2, true, true)
+					end
+					if (is_r and (n1 == 102 or n1 == 70)) or (is_f and (n1 == 114 or n1 == 82)) then
+						lex.pos += 3
+						return _lex_fstring(lex, tok, n2, true)
+					end
 				end
 			end
 		end

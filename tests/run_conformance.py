@@ -514,6 +514,34 @@ ba.append(100)
 ba.extend([101, 102])
 print(ba, ba.pop(), ba.pop(1), list(ba), type(b), type(ba))
 """),
+
+    ("unicode_fstrings_and_formatting", r"""
+# UTF-8 codepoint indexing, slicing, iteration, ord/chr, \u/\U escapes
+u = "caf\u00e9\U0001f40d"
+print(len(u), u[0], u[3], u[-1], u[::-1], list(u))
+print(ord(u[3]), ord(u[-1]), chr(0xe9), chr(0x1f40d))
+print(u.encode().decode() == u)
+
+# f-strings: expressions, !r/!s, specs, {{}}, f"{x=}", nested quotes
+name = "Chai"
+x = 42
+pi = 3.1415926
+d = {"k": 7}
+print(f"Hello, {name}! x={x}, x+1={x + 1}, d={d['k']}")
+print(f"{name!r} {name!s} {{braces}} {x=}")
+print(f"{x:05d} {x:#x} {x:X} {x:b} {x:o} {1234567:,}")
+print(f"{pi:.2f} {pi:>8.2f} {name:<8}| {name:^8}| {name:*^8}|")
+print("part1 " f"part2={x}")
+
+# str.format()
+print("{} + {} = {}".format(2, 3, 5))
+print("{1} before {0}, repr={0!r}, num={2:04d}, flt={3:.3f}".format("a", "b", 7, 1.5))
+
+# % printf-style formatting
+print("%s=%d (%.2f) %04x %X %% %r" % ("val", 255, 3.14159, 26, 26, "hi"))
+print("%-6s|%6d" % ("ok", 9))
+print("%(who)s: %(score)d" % {"who": "Chai", "score": 100})
+"""),
 ]
 
 

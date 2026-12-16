@@ -1487,8 +1487,76 @@ export function gc_alloc(vm: *VmState, bytes: u64, kind: u8): *GcHdr
 end
 
 // ============================================================================
-// 7. PEP 393 Compact Strings & Weak Interning
+// 7. PEP 393 / UTF-8 Compact Strings & Weak Interning
 // ============================================================================
+
+export function utf8_cp_len(ptr: *const u8, byte_len: u32): u32
+	local cps: u32 = 0
+	local i: u32 = 0
+	while i < byte_len do
+		if (ptr[i as u64] & 0xC0) ~= 0x80 then
+			cps += 1
+		end
+		i += 1
+	end
+	return cps
+end
+
+export function utf8_decode_at(ptr: *const u8, byte_len: u32, off: u32): (u32, u32)
+	if off >= byte_len then return 0, 0 end
+	local b0 = ptr[off as u64] as u32
+	if b0 < 0x80 then return b0, 1 end
+	if (b0 & 0xE0) == 0xC0 and off + 1 < byte_len then
+		local b1 = (ptr[(off + 1) as u64] as u32) & 0x3F
+		return ((b0 & 0x1F) << 6) | b1, 2
+	end
+	if (b0 & 0xF0) == 0xE0 and off + 2 < byte_len then
+		local b1 = (ptr[(off + 1) as u64] as u32) & 0x3F
+		local b2 = (ptr[(off + 2) as u64] as u32) & 0x3F
+		return ((b0 & 0x0F) << 12) | (b1 << 6) | b2, 3
+	end
+	if (b0 & 0xF8) == 0xF0 and off + 3 < byte_len then
+		local b1 = (ptr[(off + 1) as u64] as u32) & 0x3F
+		local b2 = (ptr[(off + 2) as u64] as u32) & 0x3F
+		local b3 = (ptr[(off + 3) as u64] as u32) & 0x3F
+		return ((b0 & 0x07) << 18) | (b1 << 12) | (b2 << 6) | b3, 4
+	end
+	return b0, 1
+end
+
+export function utf8_encode_cp(cp: u32, dst: *u8): u32
+	if cp < 0x80 then
+		dst[0] = cp as u8
+		return 1
+	elseif cp < 0x800 then
+		dst[0] = (0xC0 | (cp >> 6)) as u8
+		dst[1] = (0x80 | (cp & 0x3F)) as u8
+		return 2
+	elseif cp < 0x10000 then
+		dst[0] = (0xE0 | (cp >> 12)) as u8
+		dst[1] = (0x80 | ((cp >> 6) & 0x3F)) as u8
+		dst[2] = (0x80 | (cp & 0x3F)) as u8
+		return 3
+	else
+		dst[0] = (0xF0 | (cp >> 18)) as u8
+		dst[1] = (0x80 | ((cp >> 12) & 0x3F)) as u8
+		dst[2] = (0x80 | ((cp >> 6) & 0x3F)) as u8
+		dst[3] = (0x80 | (cp & 0x3F)) as u8
+		return 4
+	end
+end
+
+export function utf8_cp_offset(ptr: *const u8, byte_len: u32, cp_idx: u32): u32
+	local off: u32 = 0
+	local cur: u32 = 0
+	while off < byte_len and cur < cp_idx do
+		local _, cl = utf8_decode_at(ptr, byte_len, off)
+		if cl == 0 then break end
+		off += cl
+		cur += 1
+	end
+	return off
+end
 
 export function str_hash(vm: *VmState, s: *PyStr): i64
 	if (s.hdr.flags & STR_FLAG_HASHED) ~= 0 then
@@ -1553,7 +1621,6 @@ export function str_new_bytes(vm: *VmState, ptr: *const u8, byte_len: u32): *PyS
 	if byte_len == 0 and (vm.empty_str as u64) ~= 0 then
 		return vm.empty_str
 	end
-	// Check ASCII vs Latin-1/UTF-8 (M0 handles ASCII/Latin-1 compact 1-byte per char, UTF-8 passthrough)
 	local kind = STR_KIND_ASCII
 	local i: u32 = 0
 	while i < byte_len do
@@ -1563,6 +1630,10 @@ export function str_new_bytes(vm: *VmState, ptr: *const u8, byte_len: u32): *PyS
 		end
 		i += 1
 	end
+	local cp_len = byte_len
+	if kind ~= STR_KIND_ASCII then
+		cp_len = utf8_cp_len(ptr, byte_len)
+	end
 	if byte_len <= 48 then
 		local h = gc_alloc(vm, (sizeof(PyStr) as u64) + (byte_len as u64) + 1, GC_STR)
 		if (h as u64) == 0 then
@@ -1571,7 +1642,7 @@ export function str_new_bytes(vm: *VmState, ptr: *const u8, byte_len: u32): *PyS
 		local s = h as *PyStr
 		s.hdr.aux = kind
 		s.hdr.flags = STR_FLAG_INLINE
-		s.len = byte_len
+		s.len = cp_len
 		s.byte_len = byte_len
 		s.data = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
 		if byte_len > 0 then
@@ -1586,7 +1657,7 @@ export function str_new_bytes(vm: *VmState, ptr: *const u8, byte_len: u32): *PyS
 	end
 	local s = h as *PyStr
 	s.hdr.aux = kind
-	s.len = byte_len
+	s.len = cp_len
 	s.byte_len = byte_len
 	local rm = gc_root_mark(vm)
 	gc_root_push_obj(vm, h)
@@ -1724,7 +1795,7 @@ export function str_concat(vm: *VmState, a: *PyStr, b: *PyStr): *PyStr
 	else
 		s.hdr.aux = b.hdr.aux
 	end
-	s.len = total
+	s.len = a.len + b.len
 	s.byte_len = total
 	mem.copy(s.data, a.data as *const u8, a.byte_len as usize)
 	mem.copy(((s.data as u64) + (a.byte_len as u64)) as *u8, b.data as *const u8, b.byte_len as usize)
