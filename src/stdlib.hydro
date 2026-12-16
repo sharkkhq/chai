@@ -15,6 +15,11 @@ import "chai/vm.asm" as vm_m
 import "std/mem.asm" as mem
 import "std/crypto/sha256.asm" as sha256
 import "std/crypto/sha512.asm" as sha512
+import "std/crypto/blake2b.asm" as blake2b
+import "std/compress/deflate.asm" as deflate
+import "std/compress/gzip.asm" as gzip_mod
+import "std/compress/bzip2.asm" as bzip2_mod
+import "std/unicode.asm" as unicode
 
 // ---- Native Stdlib Function IDs (>= 1000) ----
 // math (1000..1049)
@@ -65,6 +70,18 @@ const STD_JSON_DUMPS:    u32 = 1051
 const STD_HASH_SHA256:   u32 = 1060
 const STD_HASH_SHA384:   u32 = 1061
 const STD_HASH_SHA512:   u32 = 1062
+const STD_HASH_BLAKE2B:  u32 = 1063
+// compress & unicode (1120..1139)
+const STD_ZLIB_COMP:     u32 = 1120
+const STD_ZLIB_DECOMP:   u32 = 1121
+const STD_ZLIB_CRC32:    u32 = 1122
+const STD_ZLIB_ADLER32:  u32 = 1123
+const STD_GZIP_COMP:     u32 = 1124
+const STD_GZIP_DECOMP:   u32 = 1125
+const STD_BZ2_COMP:      u32 = 1126
+const STD_BZ2_DECOMP:    u32 = 1127
+const STD_UNI_CAT:       u32 = 1128
+const STD_UNI_WIDTH:     u32 = 1129
 
 // random (1070..1079)
 const STD_RNG_SEED:      u32 = 1070
@@ -910,6 +927,9 @@ function _call_hashlib(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: 
 	elseif id == STD_HASH_SHA384 then
 		sha512.hash_384(bs.data as *const u8, bs.len as usize, &out[0])
 		dlen = 48
+	elseif id == STD_HASH_BLAKE2B then
+		blake2b.hash(bs.data as *const u8, bs.len as usize, &out[0], 64)
+		dlen = 64
 	else
 		sha512.hash(bs.data as *const u8, bs.len as usize, &out[0])
 		dlen = 64
@@ -919,8 +939,206 @@ function _call_hashlib(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: 
 	return core.val_from_obj(res as *core.GcHdr)
 end
 
+function _bytes_slice(v: u64, out_len: *u32): (*const u8, bool)
+	local k = core.val_obj_kind(v)
+	if k == core.GC_BYTES or k == core.GC_BYTEARRAY then
+		local bs = core.val_as_gc(v) as *core.PyBytes
+		out_len[0] = bs.len
+		return bs.data as *const u8, true
+	elseif k == core.GC_MEMVIEW then
+		local mv = core.val_as_gc(v) as *core.PyMemView
+		local bs = core.val_as_gc(mv.target) as *core.PyBytes
+		out_len[0] = mv.len
+		return ((bs.data as u64) + (mv.offset as u64)) as *const u8, true
+	end
+	out_len[0] = 0
+	return 0 as *const u8, false
+end
+
+function _call_compress_uni(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if id == STD_UNI_CAT or id == STD_UNI_WIDTH then
+		if argc ~= 1 or not core.val_is_str(args[0]) or core.val_as_str(args[0]).len ~= 1 then
+			return core.vm_raise(vm, core.EXC_TYPE, "argument must be a single unicode character" as *const u8, line)
+		end
+		local s = core.val_as_str(args[0])
+		local cp, _ = core.utf8_decode_at(s.data as *const u8, s.byte_len, 0)
+		if id == STD_UNI_WIDTH then
+			local w = unicode.display_width(cp)
+			if w == 2 then return core.val_from_str(core.str_intern(vm, "W" as *const u8, 1)) end
+			return core.val_from_str(core.str_intern(vm, "Na" as *const u8, 2))
+		end
+		local gc = unicode.unicode_general_category(cp)
+		local tbl = "LuLlLtLmLoMnMcMeNdNlNoPcPdPsPePiPfPoSmScSkSoZsZlZpCcCfCsCoCn" as *const u8
+		if gc > 29 then gc = 29 end
+		return core.val_from_str(core.str_intern(vm, ((tbl as u64) + ((gc * 2) as u64)) as *const u8, 2))
+	end
+
+	if argc < 1 then return core.vm_raise(vm, core.EXC_TYPE, "expected bytes-like object" as *const u8, line) end
+	local slen: u32 = 0
+	local src, bok = _bytes_slice(args[0], &slen)
+	if not bok then return core.vm_raise(vm, core.EXC_TYPE, "a bytes-like object is required" as *const u8, line) end
+
+	if id == STD_ZLIB_CRC32 then
+		local init: u32 = 0
+		if argc >= 2 and core.val_is_int_or_bool(args[1]) then init = (core.val_as_i64(args[1]) & 0xFFFFFFFF) as u32 end
+		local r = deflate.crc32_ieee_update(init, src, slen as usize)
+		return core.val_from_i48(r as i64)
+	elseif id == STD_ZLIB_ADLER32 then
+		local init: u32 = 1
+		if argc >= 2 and core.val_is_int_or_bool(args[1]) then init = (core.val_as_i64(args[1]) & 0xFFFFFFFF) as u32 end
+		local r = deflate.adler32_update(init, src, slen as usize)
+		return core.val_from_i48(r as i64)
+	elseif id == STD_ZLIB_COMP then
+		local raw = false
+		if argc >= 3 and core.val_is_int_or_bool(args[2]) and core.val_as_i64(args[2]) < 0 then raw = true end
+		local cap = (slen as u64) + ((slen as u64) / 8) + 256
+		local dst = core.raw_alloc(vm, cap)
+		local scr = core.raw_alloc(vm, 8192)
+		if (dst as u64) == 0 or (scr as u64) == 0 then
+			if (dst as u64) ~= 0 then core.raw_free(vm, dst) end
+			if (scr as u64) ~= 0 then core.raw_free(vm, scr) end
+			return core.VAL_EXC
+		end
+		local out_n: usize = 0
+		local ok = false
+		if raw then
+			local n1, ok1 = deflate.compress(src, slen as usize, dst, cap as usize, scr)
+			out_n = n1; ok = ok1
+		else
+			local n2, ok2 = deflate.zlib_compress(src, slen as usize, dst, cap as usize, scr)
+			out_n = n2; ok = ok2
+		end
+		core.raw_free(vm, scr)
+		if not ok then
+			core.raw_free(vm, dst)
+			return core.vm_raise(vm, core.EXC_VALUE, "zlib compression failed" as *const u8, line)
+		end
+		local bs = core.bytes_new(vm, dst as *const u8, out_n as u32, false)
+		core.raw_free(vm, dst)
+		if (bs as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(bs as *core.GcHdr)
+	elseif id == STD_ZLIB_DECOMP then
+		local raw = false
+		if argc >= 2 and core.val_is_int_or_bool(args[1]) and core.val_as_i64(args[1]) < 0 then raw = true end
+		local scr = core.raw_alloc(vm, 8192)
+		if (scr as u64) == 0 then return core.VAL_EXC end
+		local cap: u64 = (slen as u64) * 4 + 4096
+		local attempt: u32 = 0
+		while attempt < 12 do
+			local dst = core.raw_alloc(vm, cap)
+			if (dst as u64) == 0 then core.raw_free(vm, scr); return core.VAL_EXC end
+			local out_n: usize = 0
+			local ok = false
+			if raw then
+				local n1, ok1 = deflate.decompress(src, slen as usize, dst, cap as usize, scr)
+				out_n = n1; ok = ok1
+			else
+				local n2, ok2 = deflate.zlib_decompress(src, slen as usize, dst, cap as usize, scr)
+				out_n = n2; ok = ok2
+			end
+			if ok then
+				core.raw_free(vm, scr)
+				local bs = core.bytes_new(vm, dst as *const u8, out_n as u32, false)
+				core.raw_free(vm, dst)
+				if (bs as u64) == 0 then return core.VAL_EXC end
+				return core.val_from_obj(bs as *core.GcHdr)
+			end
+			core.raw_free(vm, dst)
+			cap = cap * 4
+			if cap > 67108864 then break end
+			attempt += 1
+		end
+		core.raw_free(vm, scr)
+		return core.vm_raise(vm, core.EXC_VALUE, "zlib decompression error" as *const u8, line)
+	elseif id == STD_GZIP_COMP then
+		local cap = (slen as u64) + ((slen as u64) / 8) + 256
+		local dst = core.raw_alloc(vm, cap)
+		if (dst as u64) == 0 then return core.VAL_EXC end
+		local n = gzip_mod.compress(src, slen as usize, dst, cap as usize)
+		if n < 0 then
+			core.raw_free(vm, dst)
+			return core.vm_raise(vm, core.EXC_VALUE, "gzip compression failed" as *const u8, line)
+		end
+		local bs = core.bytes_new(vm, dst as *const u8, n as u32, false)
+		core.raw_free(vm, dst)
+		if (bs as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(bs as *core.GcHdr)
+	elseif id == STD_GZIP_DECOMP then
+		local cap: u64 = (slen as u64) * 4 + 4096
+		local attempt: u32 = 0
+		while attempt < 12 do
+			local dst = core.raw_alloc(vm, cap)
+			if (dst as u64) == 0 then return core.VAL_EXC end
+			local n = gzip_mod.decompress(src, slen as usize, dst, cap as usize)
+			if n >= 0 then
+				local bs = core.bytes_new(vm, dst as *const u8, n as u32, false)
+				core.raw_free(vm, dst)
+				if (bs as u64) == 0 then return core.VAL_EXC end
+				return core.val_from_obj(bs as *core.GcHdr)
+			end
+			core.raw_free(vm, dst)
+			if n ~= -2 then break end
+			cap = cap * 4
+			if cap > 67108864 then break end
+			attempt += 1
+		end
+		return core.vm_raise(vm, core.EXC_VALUE, "gzip decompression error" as *const u8, line)
+	elseif id == STD_BZ2_COMP then
+		local blk: u32 = 9
+		if argc >= 2 and core.val_is_int_or_bool(args[1]) then
+			local lv = core.val_as_i64(args[1])
+			if lv >= 1 and lv <= 9 then blk = lv as u32 end
+		end
+		local ssz = bzip2_mod.scratch_size(blk)
+		local scr = core.raw_alloc(vm, ssz as u64)
+		local cap = (slen as u64) + ((slen as u64) / 4) + 1024
+		local dst = core.raw_alloc(vm, cap)
+		if (scr as u64) == 0 or (dst as u64) == 0 then
+			if (scr as u64) ~= 0 then core.raw_free(vm, scr) end
+			if (dst as u64) ~= 0 then core.raw_free(vm, dst) end
+			return core.VAL_EXC
+		end
+		local n = bzip2_mod.compress_level(src, slen as usize, dst, cap as usize, scr, blk)
+		core.raw_free(vm, scr)
+		if n < 0 then
+			core.raw_free(vm, dst)
+			return core.vm_raise(vm, core.EXC_VALUE, "bz2 compression failed" as *const u8, line)
+		end
+		local bs = core.bytes_new(vm, dst as *const u8, n as u32, false)
+		core.raw_free(vm, dst)
+		if (bs as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(bs as *core.GcHdr)
+	elseif id == STD_BZ2_DECOMP then
+		local ssz = bzip2_mod.scratch_size(9)
+		local scr = core.raw_alloc(vm, ssz as u64)
+		if (scr as u64) == 0 then return core.VAL_EXC end
+		local cap: u64 = (slen as u64) * 4 + 4096
+		local attempt: u32 = 0
+		while attempt < 12 do
+			local dst = core.raw_alloc(vm, cap)
+			if (dst as u64) == 0 then core.raw_free(vm, scr); return core.VAL_EXC end
+			local n = bzip2_mod.decompress(src, slen as usize, dst, cap as usize, scr, ssz)
+			if n >= 0 then
+				core.raw_free(vm, scr)
+				local bs = core.bytes_new(vm, dst as *const u8, n as u32, false)
+				core.raw_free(vm, dst)
+				if (bs as u64) == 0 then return core.VAL_EXC end
+				return core.val_from_obj(bs as *core.GcHdr)
+			end
+			core.raw_free(vm, dst)
+			if n ~= -2 then break end
+			cap = cap * 4
+			if cap > 67108864 then break end
+			attempt += 1
+		end
+		core.raw_free(vm, scr)
+		return core.vm_raise(vm, core.EXC_VALUE, "bz2 decompression error" as *const u8, line)
+	end
+	return core.VAL_NONE
+end
+
 // ============================================================================
-// 4. Native `random` (SplitMix64 + xoshiro128++)
+// 5. Native `random` (SplitMix64 + xoshiro128++)
 // ============================================================================
 
 function _rng_next_u64(vm: *core.VmState): u64
@@ -1260,6 +1478,7 @@ export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: 
 	if id >= 1060 and id < 1070 then return _call_hashlib(vm, id, args, argc, line) end
 	if id >= 1070 and id < 1080 then return _call_random(vm, id, args, argc, line) end
 	if id >= 1080 and id < 1090 then return _call_struct(vm, id, args, argc, line) end
+	if id >= 1120 and id < 1140 then return _call_compress_uni(vm, id, args, argc, line) end
 	if id == STD_TIME_TIME then
 		if vm.now_ms_fn ~= 0 then
 			local ms = rt.call1(vm.now_ms_fn, vm.host_ctx)
@@ -1500,7 +1719,8 @@ function _load_hashlib(vm: *core.VmState, name: *core.PyStr): u64
 	_reg_fn(vm, m.dict, "_sha256" as *const u8, STD_HASH_SHA256)
 	_reg_fn(vm, m.dict, "_sha384" as *const u8, STD_HASH_SHA384)
 	_reg_fn(vm, m.dict, "_sha512" as *const u8, STD_HASH_SHA512)
-	local py = "class _Hash:\n    def __init__(self, nm, fn, dsz, data=b''):\n        self.name = nm\n        self._fn = fn\n        self.digest_size = dsz\n        self._buf = bytearray(data)\n    def update(self, data):\n        self._buf.extend(data)\n    def digest(self):\n        return self._fn(bytes(self._buf))\n    def hexdigest(self):\n        return self.digest().hex()\n    def copy(self):\n        return _Hash(self.name, self._fn, self.digest_size, bytes(self._buf))\ndef sha256(data=b''): return _Hash('sha256', _sha256, 32, data)\ndef sha384(data=b''): return _Hash('sha384', _sha384, 48, data)\ndef sha512(data=b''): return _Hash('sha512', _sha512, 64, data)\n" as *const u8
+	_reg_fn(vm, m.dict, "_blake2b" as *const u8, STD_HASH_BLAKE2B)
+	local py = "class _Hash:\n    def __init__(self, nm, fn, dsz, data=b''):\n        self.name = nm\n        self._fn = fn\n        self.digest_size = dsz\n        self._buf = bytearray(data)\n    def update(self, data):\n        self._buf.extend(data)\n    def digest(self):\n        return self._fn(bytes(self._buf))\n    def hexdigest(self):\n        return self.digest().hex()\n    def copy(self):\n        return _Hash(self.name, self._fn, self.digest_size, bytes(self._buf))\ndef sha256(data=b''): return _Hash('sha256', _sha256, 32, data)\ndef sha384(data=b''): return _Hash('sha384', _sha384, 48, data)\ndef sha512(data=b''): return _Hash('sha512', _sha512, 64, data)\ndef blake2b(data=b''): return _Hash('blake2b', _blake2b, 64, data)\n" as *const u8
 	local n: u64 = 0
 	while py[n] ~= 0 do n += 1 end
 	local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
@@ -1689,6 +1909,62 @@ function _load_frozen_d(vm: *core.VmState, name: *core.PyStr): u64
 		return _exec_py_mod(vm, name, "import base64 as _b64\nError = ValueError\nIncomplete = ValueError\ndef hexlify(data):\n    if isinstance(data, memoryview): data = data.tobytes()\n    return data.hex().encode('ascii')\nb2a_hex = hexlify\ndef unhexlify(data):\n    if isinstance(data, (bytes, bytearray)): data = data.decode('ascii')\n    return bytes.fromhex(data)\na2b_hex = unhexlify\ndef b2a_base64(data, newline=True):\n    r = _b64.b64encode(data)\n    return r + b'\\n' if newline else r\ndef a2b_base64(data): return _b64.b64decode(data)\ndef crc32(data, crc=0):\n    if isinstance(data, memoryview): data = data.tobytes()\n    c = (~crc) & 0xFFFFFFFF\n    for b in data:\n        c ^= b\n        for _ in range(8):\n            c = (c >> 1) ^ (0xEDB88320 if (c & 1) else 0)\n    return (~c) & 0xFFFFFFFF\n" as *const u8)
 	elseif core.str_eq_bytes(name, "stat" as *const u8, 4) then
 		return _exec_py_mod(vm, name, "S_IFMT = 0o170000\nS_IFDIR = 0o040000\nS_IFCHR = 0o020000\nS_IFBLK = 0o060000\nS_IFREG = 0o100000\nS_IFIFO = 0o010000\nS_IFLNK = 0o120000\nS_IFSOCK = 0o140000\ndef S_IFMT_F(m): return m & 0o170000\ndef S_ISDIR(m): return (m & 0o170000) == S_IFDIR\ndef S_ISCHR(m): return (m & 0o170000) == S_IFCHR\ndef S_ISBLK(m): return (m & 0o170000) == S_IFBLK\ndef S_ISREG(m): return (m & 0o170000) == S_IFREG\ndef S_ISFIFO(m): return (m & 0o170000) == S_IFIFO\ndef S_ISLNK(m): return (m & 0o170000) == S_IFLNK\ndef S_ISSOCK(m): return (m & 0o170000) == S_IFSOCK\n" as *const u8)
+	elseif core.str_eq_bytes(name, "zlib" as *const u8, 4) then
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		_reg_fn(vm, m.dict, "_comp" as *const u8, STD_ZLIB_COMP)
+		_reg_fn(vm, m.dict, "_decomp" as *const u8, STD_ZLIB_DECOMP)
+		_reg_fn(vm, m.dict, "crc32" as *const u8, STD_ZLIB_CRC32)
+		_reg_fn(vm, m.dict, "adler32" as *const u8, STD_ZLIB_ADLER32)
+		local py = "error = ValueError\nDEFLATED = 8\nMAX_WBITS = 15\ndef compress(data, level=-1, wbits=15): return _comp(data, level, wbits)\ndef decompress(data, wbits=15, bufsize=16384): return _decomp(data, wbits)\nclass _CompObj:\n    def __init__(self, level=-1, wbits=15): self._l = level; self._w = wbits; self._buf = bytearray()\n    def compress(self, data): self._buf.extend(data); return b''\n    def flush(self): r = compress(bytes(self._buf), self._l, self._w); self._buf = bytearray(); return r\nclass _DecompObj:\n    def __init__(self, wbits=15): self._w = wbits; self._buf = bytearray()\n    def decompress(self, data, max_length=0): self._buf.extend(data); return b''\n    def flush(self): r = decompress(bytes(self._buf), self._w); self._buf = bytearray(); return r\ndef compressobj(level=-1, method=8, wbits=15): return _CompObj(level, wbits)\ndef decompressobj(wbits=15): return _DecompObj(wbits)\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
+	elseif core.str_eq_bytes(name, "gzip" as *const u8, 4) then
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		_reg_fn(vm, m.dict, "compress" as *const u8, STD_GZIP_COMP)
+		_reg_fn(vm, m.dict, "decompress" as *const u8, STD_GZIP_DECOMP)
+		local py = "import builtins as _b\nclass GzipFile:\n    def __init__(self, filename=None, mode='rb', fileobj=None):\n        self._fn = filename; self._mode = mode; self._fo = fileobj; self._buf = bytearray()\n    def read(self):\n        raw = self._fo.read() if self._fo is not None else _b.open(self._fn, 'rb').read()\n        d = decompress(raw)\n        return d.decode('utf-8') if 't' in self._mode else d\n    def write(self, data):\n        if isinstance(data, str): data = data.encode('utf-8')\n        self._buf.extend(data); return len(data)\n    def close(self):\n        if 'w' in self._mode:\n            c = compress(bytes(self._buf))\n            if self._fo is not None: self._fo.write(c)\n            else:\n                with _b.open(self._fn, 'wb') as f: f.write(c)\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\ndef open(filename, mode='rb', compresslevel=9, encoding=None): return GzipFile(filename, mode)\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
+	elseif core.str_eq_bytes(name, "bz2" as *const u8, 3) then
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		_reg_fn(vm, m.dict, "compress" as *const u8, STD_BZ2_COMP)
+		_reg_fn(vm, m.dict, "decompress" as *const u8, STD_BZ2_DECOMP)
+		local py = "import builtins as _b\nclass BZ2File:\n    def __init__(self, filename, mode='rb'): self._fn = filename; self._mode = mode; self._buf = bytearray()\n    def read(self):\n        d = decompress(_b.open(self._fn, 'rb').read())\n        return d.decode('utf-8') if 't' in self._mode else d\n    def write(self, data):\n        if isinstance(data, str): data = data.encode('utf-8')\n        self._buf.extend(data); return len(data)\n    def close(self):\n        if 'w' in self._mode:\n            with _b.open(self._fn, 'wb') as f: f.write(compress(bytes(self._buf)))\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\ndef open(filename, mode='rb', compresslevel=9): return BZ2File(filename, mode)\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
+	elseif core.str_eq_bytes(name, "unicodedata" as *const u8, 11) then
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		_reg_fn(vm, m.dict, "category" as *const u8, STD_UNI_CAT)
+		_reg_fn(vm, m.dict, "east_asian_width" as *const u8, STD_UNI_WIDTH)
+		local py = "unidata_version = '16.0.0'\ndef normalize(form, unistr): return unistr\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
+	elseif core.str_eq_bytes(name, "zipfile" as *const u8, 7) then
+		return _exec_py_mod(vm, name, "import struct, zlib, builtins as _b\nZIP_STORED = 0\nZIP_DEFLATED = 8\nclass BadZipFile(Exception): pass\nclass ZipInfo:\n    def __init__(self, filename=''):\n        self.filename = filename; self.compress_type = ZIP_STORED; self.CRC = 0; self.compress_size = 0; self.file_size = 0; self.header_offset = 0\nclass ZipFile:\n    def __init__(self, file, mode='r', compression=ZIP_STORED):\n        self._file = file; self._mode = mode; self._comp = compression; self._entries = {}; self._order = []; self._wdata = []\n        if mode == 'r': self._read_dir()\n    def _read_dir(self):\n        data = self._file.read() if hasattr(self._file, 'read') else _b.open(self._file, 'rb').read()\n        self._raw = data\n        pos = data.rfind(b'PK\\x05\\x06')\n        if pos < 0: raise BadZipFile('File is not a zip file')\n        _, _, _, _, total, cd_size, cd_off, _ = struct.unpack('<4sHHHHIIH', data[pos:pos+22])\n        p = cd_off\n        for _ in range(total):\n            sig, _, _, _, ctype, _, _, crc, csz, usz, nlen, xlen, clen, _, _, _, lhoff = struct.unpack('<4sHHHHHHIIIHHHHHII', data[p:p+46])\n            if sig != b'PK\\x01\\x02': raise BadZipFile('Bad central directory')\n            nm = data[p+46:p+46+nlen].decode('utf-8')\n            zi = ZipInfo(nm); zi.compress_type = ctype; zi.CRC = crc; zi.compress_size = csz; zi.file_size = usz; zi.header_offset = lhoff\n            self._entries[nm] = zi; self._order.append(nm)\n            p += 46 + nlen + xlen + clen\n    def namelist(self): return list(self._order)\n    def infolist(self): return [self._entries[k] for k in self._order]\n    def read(self, name):\n        if isinstance(name, ZipInfo): name = name.filename\n        zi = self._entries[name]\n        p = zi.header_offset\n        _, _, _, _, _, _, _, _, _, nlen, xlen = struct.unpack('<4sHHHHHIIIHH', self._raw[p:p+30])\n        body = self._raw[p+30+nlen+xlen:p+30+nlen+xlen+zi.compress_size]\n        out = body if zi.compress_type == ZIP_STORED else zlib.decompress(body, -15)\n        if zlib.crc32(out) != zi.CRC: raise BadZipFile('CRC mismatch')\n        return out\n    def writestr(self, zinfo_or_arcname, data, compress_type=None):\n        nm = zinfo_or_arcname.filename if isinstance(zinfo_or_arcname, ZipInfo) else zinfo_or_arcname\n        if isinstance(data, str): data = data.encode('utf-8')\n        ct = self._comp if compress_type is None else compress_type\n        crc = zlib.crc32(data)\n        comp = data if ct == ZIP_STORED else zlib.compress(data, -1, -15)\n        self._wdata.append((nm, ct, crc, comp, len(data)))\n    def close(self):\n        if self._mode == 'w':\n            out = bytearray(); cd = bytearray(); cnt = 0\n            for nm, ct, crc, comp, usz in self._wdata:\n                nb = nm.encode('utf-8'); off = len(out)\n                out.extend(struct.pack('<4sHHHHHIIIHH', b'PK\\x03\\x04', 20, 0, ct, 0, 0, crc, len(comp), usz, len(nb), 0))\n                out.extend(nb); out.extend(comp)\n                cd.extend(struct.pack('<4sHHHHHHIIIHHHHHII', b'PK\\x01\\x02', 20, 20, 0, ct, 0, 0, crc, len(comp), usz, len(nb), 0, 0, 0, 0, 0, off))\n                cd.extend(nb); cnt += 1\n            cd_off = len(out); out.extend(cd)\n            out.extend(struct.pack('<4sHHHHIIH', b'PK\\x05\\x06', 0, 0, cnt, cnt, len(cd), cd_off, 0))\n            if hasattr(self._file, 'write'): self._file.write(bytes(out))\n            else:\n                with _b.open(self._file, 'wb') as f: f.write(bytes(out))\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\n" as *const u8)
 	end
 	return core.VAL_UNBOUND
 end

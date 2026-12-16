@@ -29,6 +29,13 @@ import "std/mem.asm" as mem
 import "std/fmt_float.asm" as fmtf
 import "std/crypto/sha256.asm" as sha256
 import "std/crypto/sha512.asm" as sha512
+import "std/crypto/blake2b.asm" as blake2b
+import "std/enc/bitstream.asm" as bitstream
+import "std/hash/crc32.asm" as crc32_mod
+import "std/compress/deflate.asm" as deflate
+import "std/compress/gzip.asm" as gzip_mod
+import "std/compress/bzip2.asm" as bzip2_mod
+import "std/unicode.asm" as unicode
 import "chai/rt.asm" as rt
 import "chai/jit_rt.asm" as jrt
 import "chai/core.asm" as core
@@ -94,6 +101,11 @@ region rodata
 	emit core.rodata
 	emit rt.rodata
 	emit sha512.rodata
+	emit crc32_mod.rodata
+	emit deflate.rodata
+	emit bzip2_mod.rodata
+	emit unicode.rodata
+	emit unicode.rodata_props
 end
 
 region text
@@ -223,6 +235,14 @@ chai_init:
 	emit rt.text
 	emit sha256.text
 	emit sha512.text
+	emit blake2b.text
+	emit bitstream.text
+	emit crc32_mod.text
+	emit deflate.text
+	emit gzip_mod.text
+	emit bzip2_mod.text
+	emit unicode.text
+	emit unicode.text_props
 	emit fmtf.text
 	emit mem.text
 end

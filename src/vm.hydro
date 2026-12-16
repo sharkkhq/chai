@@ -195,6 +195,7 @@ const NAT_B_LOWER:        u32 = 293
 const NAT_B_STARTSWITH:   u32 = 294
 const NAT_B_ENDSWITH:     u32 = 295
 const NAT_B_FIND:         u32 = 296
+const NAT_B_RFIND:        u32 = 365
 const NAT_B_SPLIT:        u32 = 297
 const NAT_B_JOIN:         u32 = 298
 const NAT_BA_APPEND:      u32 = 299
@@ -3728,6 +3729,7 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			if core.str_eq_bytes(attr, "startswith" as *const u8, 10) then return _make_native(vm, attr, NAT_B_STARTSWITH, obj) end
 			if core.str_eq_bytes(attr, "endswith" as *const u8, 8) then return _make_native(vm, attr, NAT_B_ENDSWITH, obj) end
 			if core.str_eq_bytes(attr, "find" as *const u8, 4) then return _make_native(vm, attr, NAT_B_FIND, obj) end
+			if core.str_eq_bytes(attr, "rfind" as *const u8, 5) then return _make_native(vm, attr, NAT_B_RFIND, obj) end
 			if core.str_eq_bytes(attr, "split" as *const u8, 5) then return _make_native(vm, attr, NAT_B_SPLIT, obj) end
 			if core.str_eq_bytes(attr, "join" as *const u8, 4) then return _make_native(vm, attr, NAT_B_JOIN, obj) end
 			if h.kind == core.GC_BYTEARRAY then
@@ -5825,19 +5827,33 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local off: u64 = 0
 		if id == NAT_B_ENDSWITH then off = (bs.len - p.len) as u64 end
 		return core.val_from_bool(mem.eq(((bs.data as u64) + off) as *const u8, p.data as *const u8, p.len as usize))
-	elseif id == NAT_B_FIND then
+	elseif id == NAT_B_FIND or id == NAT_B_RFIND then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "find() takes 1 argument" as *const u8, line) end
 		local pk = core.val_obj_kind(args[0])
 		if pk ~= core.GC_BYTES and pk ~= core.GC_BYTEARRAY then return core.vm_raise(vm, core.EXC_TYPE, "expected bytes-like object" as *const u8, line) end
 		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
 		local sub = core.val_as_gc(args[0]) as *core.PyBytes
-		if sub.len == 0 then return core.val_from_i48(0) end
-		local i: u32 = 0
-		while i + sub.len <= bs.len do
-			if mem.eq(((bs.data as u64) + (i as u64)) as *const u8, sub.data as *const u8, sub.len as usize) then
-				return core.val_from_i48(i as i64)
+		if sub.len == 0 then
+			if id == NAT_B_RFIND then return core.val_from_i48(bs.len as i64) end
+			return core.val_from_i48(0)
+		end
+		if sub.len > bs.len then return core.val_from_i48(-1) end
+		if id == NAT_B_FIND then
+			local i: u32 = 0
+			while i + sub.len <= bs.len do
+				if mem.eq(((bs.data as u64) + (i as u64)) as *const u8, sub.data as *const u8, sub.len as usize) then
+					return core.val_from_i48(i as i64)
+				end
+				i += 1
 			end
-			i += 1
+		else
+			local i: i64 = (bs.len - sub.len) as i64
+			while i >= 0 do
+				if mem.eq(((bs.data as u64) + (i as u64)) as *const u8, sub.data as *const u8, sub.len as usize) then
+					return core.val_from_i48(i)
+				end
+				i -= 1
+			end
 		end
 		return core.val_from_i48(-1)
 	elseif id == NAT_B_SPLIT then

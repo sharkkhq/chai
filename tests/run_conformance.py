@@ -1782,6 +1782,39 @@ tbl = str.maketrans("aeiou", "12345", "x")
 print("trans:", "hexallo".translate(tbl), "a\tb".expandtabs(4))
 print("re_flags:", int(re.ASCII), int(re.VERBOSE), re.escape("a.b+c"))
 """),
+
+    ("m7_compress_zip_unicode", r"""
+import zlib, gzip, bz2, zipfile, io, hashlib, unicodedata
+
+payload = b"Hello Chai Python 3.12! " * 64 + bytes(range(256))
+
+# 1. zlib (RFC 1950 + raw deflate + crc32 + adler32)
+zc = zlib.compress(payload)
+print("zlib:", zlib.decompress(zc) == payload, len(zc) < len(payload), zlib.crc32(payload), zlib.adler32(payload))
+zraw = zlib.compress(payload, -1, -15)
+print("zlib_raw:", zlib.decompress(zraw, -15) == payload)
+
+# 2. gzip (RFC 1952)
+gc = gzip.compress(payload)
+print("gzip:", gzip.decompress(gc) == payload, gc[:2] == b"\x1f\x8b")
+
+# 3. bz2 (BWT + MTF + Huffman)
+bc = bz2.compress(payload)
+print("bz2:", bz2.decompress(bc) == payload, bc[:3] == b"BZh")
+
+# 4. zipfile (ZIP_STORED + ZIP_DEFLATED in-memory BytesIO roundtrip)
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+    zf.writestr("hello.txt", "Hello from Chai ZipFile!\n" * 10)
+    zf.writestr("raw.bin", bytes(range(64)), zipfile.ZIP_STORED)
+raw_zip = buf.getvalue()
+with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
+    print("zip:", zf.namelist(), zf.read("hello.txt")[:24], len(zf.read("raw.bin")), zf.read("raw.bin")[63])
+
+# 5. hashlib.blake2b + unicodedata
+print("blake2b:", hashlib.blake2b(b"chai").hexdigest()[:32])
+print("unicode:", unicodedata.category("A"), unicodedata.category("a"), unicodedata.category("5"), unicodedata.category(" "))
+"""),
 ]
 
 
