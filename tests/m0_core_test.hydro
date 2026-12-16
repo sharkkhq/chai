@@ -1,0 +1,184 @@
+// tests/m0_core_test.hydro — Adversarial Unit Tests for Chai Core Runtime
+// Tests: dual-qNaN, 48-bit i48 overflow (incl. 94-bit wraparound mul), floor // %,
+// unified M_61 numeric hash, PEP 412 PyDict, segmented heap growth, GC & intern sweep, float formatting.
+
+module_version 1, 0, 0
+
+import "chai/core.asm" as core
+import "chai/rt.asm" as rt
+import "std/mem.asm" as mem
+
+region text
+
+export function run_m0_tests(vm: *core.VmState, heap_ptr: *u8, extra_ptr: *u8, extra_sz: u64, alloc_fn: u64): i64
+	if core.core_init(vm, heap_ptr, 65536) ~= core.STATUS_OK then
+		return 1
+	end
+	core.core_set_host_ctx(vm, extra_ptr as u64)
+	core.core_set_page_hooks(vm, alloc_fn, 0)
+
+	// --- 1. Dual-qNaN canonicalization & tag anti-forgery ---
+	local neg_nan = core.val_from_f64_bits(0xFFFFDEADBEEF1234)
+	if not core.val_is_float(neg_nan) or neg_nan ~= core.VAL_NEG_QNAN then
+		return 10
+	end
+	local pos_snan = core.val_from_f64_bits(0x7FF0000000000001)
+	if not core.val_is_float(pos_snan) or pos_snan ~= core.VAL_POS_QNAN then
+		return 11
+	end
+	if core.val_eq(vm, neg_nan, neg_nan) then
+		return 12
+	end
+	if not core.val_key_eq(vm, neg_nan, neg_nan) then
+		return 13
+	end
+	if core.val_truthy(core.VAL_NEG_ZERO) or not core.val_truthy(neg_nan) then
+		return 14
+	end
+	if not core.val_eq(vm, core.VAL_NEG_ZERO, core.VAL_POS_ZERO) then
+		return 15
+	end
+	if not core.val_eq(vm, core.VAL_NEG_ZERO, core.val_from_i48(0)) then
+		return 16
+	end
+	if not core.val_eq(vm, core.VAL_FALSE, core.val_from_i48(0)) then
+		return 17
+	end
+	if not core.val_eq(vm, core.VAL_TRUE, core.VAL_ONE_F64) then
+		return 18
+	end
+
+	// --- 2. Exact i48 arithmetic & overflow traps ---
+	local _, ok1 = core.i48_add(core.I48_MAX, 1)
+	if ok1 then return 20 end
+	local _, ok2 = core.i48_sub(core.I48_MIN, 1)
+	if ok2 then return 21 end
+	local s3, ok3 = core.i48_add(core.I48_MIN, core.I48_MAX)
+	if not ok3 or s3 ~= -1 then return 22 end
+	local _, ok4 = core.i48_sub(0, core.I48_MIN)
+	if ok4 then return 23 end
+	local _, ok5 = core.i48_neg(core.I48_MIN)
+	if ok5 then return 24 end
+	// 94-bit wraparound trap: (1 << 40) * (1 << 24) == 0 mod 2^64, MUST overflow!
+	local _, ok6 = core.i48_mul((1 as i64) << 40, (1 as i64) << 24)
+	if ok6 then return 25 end
+	local m7, ok7 = core.i48_mul(1000000, 1000000)
+	if not ok7 or m7 ~= 1000000000000 then return 26 end
+	local m8, ok8 = core.i48_mul(core.I48_MIN, 1)
+	if not ok8 or m8 ~= core.I48_MIN then return 27 end
+	local _, ok9 = core.i48_mul(core.I48_MIN, -1)
+	if ok9 then return 28 end
+
+	// Floor division & modulo across all 4 sign quadrants
+	local q1, st1 = core.i48_floordiv(-7, 2)
+	local r1, st1m = core.i48_mod(-7, 2)
+	if st1 ~= 0 or st1m ~= 0 or q1 ~= -4 or r1 ~= 1 then return 30 end
+	local q2, st2 = core.i48_floordiv(7, -2)
+	local r2, st2m = core.i48_mod(7, -2)
+	if st2 ~= 0 or st2m ~= 0 or q2 ~= -4 or r2 ~= -1 then return 31 end
+	local q3, st3 = core.i48_floordiv(-7, -2)
+	local r3, st3m = core.i48_mod(-7, -2)
+	if st3 ~= 0 or st3m ~= 0 or q3 ~= 3 or r3 ~= -1 then return 32 end
+	local _, st4 = core.i48_floordiv(core.I48_MIN, -1)
+	if st4 ~= 2 then return 33 end
+	local _, st5 = core.i48_floordiv(1, 0)
+	if st5 ~= 1 then return 34 end
+
+	// --- 3. Python M_61 Unified Numeric Hash ---
+	local h0, hok0 = core.val_hash(vm, core.val_from_i48(0))
+	local h0f, hok0f = core.val_hash(vm, core.VAL_NEG_ZERO)
+	local h0b, hok0b = core.val_hash(vm, core.VAL_FALSE)
+	if not hok0 or not hok0f or not hok0b or h0 ~= 0 or h0f ~= 0 or h0b ~= 0 then return 40 end
+
+	local h1, _ = core.val_hash(vm, core.val_from_i48(1))
+	local h1f, _ = core.val_hash(vm, core.VAL_ONE_F64)
+	local h1b, _ = core.val_hash(vm, core.VAL_TRUE)
+	if h1 ~= 1 or h1f ~= 1 or h1b ~= 1 then return 41 end
+
+	local hm1, _ = core.val_hash(vm, core.val_from_i48(-1))
+	local hm1f, _ = core.val_hash(vm, 0xBFF0000000000000) // -1.0
+	if hm1 ~= -2 or hm1f ~= -2 then return 42 end
+
+	local hhalf, _ = core.val_hash(vm, 0x3FE0000000000000) // 0.5
+	if hhalf ~= 1152921504606846976 then return 43 end
+	local h15, _ = core.val_hash(vm, 0x3FF8000000000000) // 1.5
+	if h15 ~= 1152921504606846977 then return 44 end
+	local hinf, _ = core.val_hash(vm, core.VAL_POS_INF)
+	local hninf, _ = core.val_hash(vm, core.VAL_NEG_INF)
+	if hinf ~= 314159 or hninf ~= -314159 then return 45 end
+
+	// --- 4. PEP 412 Dict: numeric equivalence, tombstones, order & resize ---
+	local rm = core.gc_root_mark(vm)
+	local d = core.dict_new(vm)
+	if (d as u64) == 0 then return 50 end
+	core.gc_root_push_obj(vm, d as *core.GcHdr)
+
+	core.dict_set(vm, d, core.val_from_i48(1), core.val_from_i48(10))
+	core.dict_set(vm, d, core.VAL_ONE_F64, core.val_from_i48(20))
+	core.dict_set(vm, d, core.VAL_TRUE, core.val_from_i48(30))
+	if d.count ~= 1 then return 51 end
+	local dv, df = core.dict_get(vm, d, core.val_from_i48(1))
+	if not df or core.val_as_i64(dv) ~= 30 then return 52 end
+
+	// Insert 100 integer keys, delete evens, verify order & values
+	local i: i64 = 10
+	while i < 110 do
+		if not core.dict_set(vm, d, core.val_from_i48(i), core.val_from_i48(i * 3)) then
+			return 53
+		end
+		i += 1
+	end
+	if d.count ~= 101 then return 54 end
+	i = 10
+	while i < 110 do
+		if (i & 1) == 0 then
+			if not core.dict_del(vm, d, core.val_from_i48(i)) then return 55 end
+		end
+		i += 1
+	end
+	if d.count ~= 51 then return 56 end
+	i = 11
+	while i < 110 do
+		local v, ok = core.dict_get(vm, d, core.val_from_i48(i))
+		if not ok or core.val_as_i64(v) ~= i * 3 then return 57 end
+		i += 2
+	end
+
+	// --- 5. String interning, GC stress & segmented heap growth ---
+	local s_a = core.str_intern(vm, "hello" as *const u8, 5)
+	local s_b = core.str_intern(vm, "hello" as *const u8, 5)
+	if s_a ~= s_b then return 60 end
+	core.gc_root_push_obj(vm, s_a as *core.GcHdr)
+
+	// Churn allocations to force heap growth into extra_ptr + multiple GCs
+	local lst = core.list_new(vm, 4)
+	core.gc_root_push_obj(vm, lst as *core.GcHdr)
+	local k: u32 = 0
+	while k < 500 do
+		// Allocate garbage strings + live list entries
+		local g = core.str_new_cstr(vm, "temporary_garbage_string_to_exercise_gc_sweep_and_heap_growth_1234567890" as *const u8)
+		if (g as u64) == 0 then return 61 end
+		core.list_push(vm, lst, core.val_from_i48(k as i64))
+		k += 1
+	end
+	core.gc_collect(vm)
+	if lst.len ~= 500 or core.val_as_i64(lst.items[499]) ~= 499 then return 62 end
+	// Interned rooted string must still survive and match
+	local s_c = core.str_intern(vm, "hello" as *const u8, 5)
+	if s_c ~= s_a then return 63 end
+	core.gc_root_restore(vm, rm)
+
+	// --- 6. Float shortest-roundtrip formatting ---
+	local fbuf: [64]u8
+	local n1 = core.fmt_f64_python(core.VAL_ONE_F64, &fbuf[0], 64)
+	if n1 ~= 3 or fbuf[0] ~= 49 or fbuf[1] ~= 46 or fbuf[2] ~= 48 then return 70 end // "1.0"
+	local n2 = core.fmt_f64_python(0x3FB999999999999A, &fbuf[0], 64) // 0.1
+	if n2 ~= 3 or fbuf[0] ~= 48 or fbuf[1] ~= 46 or fbuf[2] ~= 49 then return 71 end // "0.1"
+	local n3 = core.fmt_f64_python(core.VAL_NEG_INF, &fbuf[0], 64)
+	if n3 ~= 4 or fbuf[0] ~= 45 or fbuf[1] ~= 105 then return 72 end // "-inf"
+
+	core.core_destroy(vm)
+	return 0
+end
+
+end

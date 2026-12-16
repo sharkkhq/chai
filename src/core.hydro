@@ -1,0 +1,2504 @@
+// src/core.hydro — Chai Core Runtime:
+//   - 8-byte NaN-boxed Val (dual-qNaN f64, signed i48, inline specials, 48-bit GC ptrs)
+//   - Exact i48 arithmetic (<<16 overflow + hardware 128-bit multiply + Python floor // %)
+//   - Unified Python M_61 numeric hash + per-VM seeded SipHash-1-3
+//   - Segmented growable boundary-tag allocator (48-bit VA guard, O(1) small bins, bump tail)
+//   - Stop-the-world tri-color mark-sweep GC (shadow root stack + off-heap gray stack)
+//   - PEP 393 compact PyStr (inline short storage + weak interning)
+//   - PEP 412 compact insertion-ordered PyDict
+//   - PyList, PyTuple, PyRange, PySlice, PyIter, PyCell, PyCodeImm/PyCode, PyFunc, PyNative, PyExc, VmState
+
+module_version 1, 0, 0
+
+import "chai/rt.asm" as rt
+import "std/mem.asm" as mem
+import "std/fmt_float.asm" as fmtf
+
+// ============================================================================
+// 1. 8-Byte NaN-Boxed Value Encoding
+// ============================================================================
+// Any Val < TAG_BASE (unsigned) is an IEEE-754 binary64 float.
+// Dual canonical quiet NaNs preserve sign bit (+qNaN 0x7FF8..., -qNaN 0xFFF8...)
+// while both remain strictly < TAG_BASE, preventing negative-NaN tag forgery.
+
+export const VAL_POS_QNAN:  u64 = 0x7FF8000000000000
+export const VAL_NEG_QNAN:  u64 = 0xFFF8000000000000
+export const VAL_POS_INF:   u64 = 0x7FF0000000000000
+export const VAL_NEG_INF:   u64 = 0xFFF0000000000000
+export const VAL_POS_ZERO:  u64 = 0x0000000000000000
+export const VAL_NEG_ZERO:  u64 = 0x8000000000000000
+export const VAL_ONE_F64:   u64 = 0x3FF0000000000000
+
+export const TAG_BASE:      u64 = 0xFFF9000000000000
+export const TAG_MASK:      u64 = 0xFFFF000000000000
+export const PTR_MASK:      u64 = 0x0000FFFFFFFFFFFF
+export const VA_48_LIMIT:   u64 = 0x0001000000000000
+
+export const TAG_SPECIAL:   u64 = 0xFFF9000000000000
+export const TAG_SMALLINT:  u64 = 0xFFFA000000000000
+export const TAG_STR:       u64 = 0xFFFB000000000000
+export const TAG_BIGINT:    u64 = 0xFFFC000000000000
+export const TAG_OBJ:       u64 = 0xFFFD000000000000
+export const TAG_INTERNAL:  u64 = 0xFFFE000000000000
+
+// Contiguous even/odd bool pair: (v & ~1) == VAL_FALSE, (v & 1) -> 0/1
+export const VAL_NONE:      u64 = 0xFFF9000000000000
+export const VAL_NOT_IMPL:  u64 = 0xFFF9000000000001
+export const VAL_FALSE:     u64 = 0xFFF9000000000002
+export const VAL_TRUE:      u64 = 0xFFF9000000000003
+export const VAL_ELLIPSIS:  u64 = 0xFFF9000000000004
+export const VAL_UNBOUND:   u64 = 0xFFF9000000000005
+export const VAL_EXC:       u64 = 0xFFF9000000000006
+export const VAL_STOP_ITER: u64 = 0xFFF9000000000007
+
+export const I48_MIN:       i64 = -140737488355328
+export const I48_MAX:       i64 =  140737488355327
+export const M61_PRIME:     u64 = 0x1FFFFFFFFFFFFFFF
+export const PY_HASH_INF:   i64 = 314159
+
+// ---- Status / Error Codes ----
+export const STATUS_OK:          i32 = 0
+export const STATUS_SYNTAX_ERR:  i32 = 1
+export const STATUS_RUNTIME_ERR: i32 = 2
+export const STATUS_FUEL:        i32 = 3
+export const STATUS_OOM:         i32 = 4
+
+// ---- Exception Kinds ----
+export const EXC_EXCEPTION:      u32 = 0
+export const EXC_SYNTAX:         u32 = 1
+export const EXC_NAME:           u32 = 2
+export const EXC_TYPE:           u32 = 3
+export const EXC_VALUE:          u32 = 4
+export const EXC_INDEX:          u32 = 5
+export const EXC_KEY:            u32 = 6
+export const EXC_ZERO_DIV:       u32 = 7
+export const EXC_OVERFLOW:       u32 = 8
+export const EXC_ATTR:           u32 = 9
+export const EXC_ASSERTION:      u32 = 10
+export const EXC_RUNTIME:        u32 = 11
+export const EXC_RECURSION:      u32 = 12
+export const EXC_STOP_ITERATION: u32 = 13
+export const EXC_UNBOUND_LOCAL:  u32 = 14
+export const EXC_MEMORY:         u32 = 15
+export const EXC_NOT_IMPL:       u32 = 16
+
+// ---- GC Object Kinds ----
+export const GC_STR:     u8 = 1
+export const GC_BIGINT:  u8 = 2
+export const GC_LIST:    u8 = 3
+export const GC_TUPLE:   u8 = 4
+export const GC_DICT:    u8 = 5
+export const GC_RANGE:   u8 = 6
+export const GC_SLICE:   u8 = 7
+export const GC_ITER:    u8 = 8
+export const GC_CELL:    u8 = 9
+export const GC_CODE:    u8 = 10
+export const GC_FUNC:    u8 = 11
+export const GC_NATIVE:  u8 = 12
+export const GC_EXC:     u8 = 13
+
+// ---- GC Mark States ----
+export const GC_WHITE: u8 = 0
+export const GC_GRAY:  u8 = 1
+export const GC_BLACK: u8 = 2
+
+// ---- String Kind (PEP 393, stored in GcHdr.aux) ----
+export const STR_KIND_ASCII:  u32 = 0
+export const STR_KIND_LATIN1: u32 = 1
+export const STR_KIND_UCS2:   u32 = 2
+export const STR_KIND_UCS4:   u32 = 3
+
+// ---- String Flags (GcHdr.flags) ----
+export const STR_FLAG_INLINE:   u16 = 1
+export const STR_FLAG_INTERNED: u16 = 2
+export const STR_FLAG_HASHED:   u16 = 4
+export const STR_FLAG_EXTERNAL: u16 = 8
+
+// ---- Iter Kinds (GcHdr.aux) ----
+export const ITER_LIST:      u32 = 1
+export const ITER_TUPLE:     u32 = 2
+export const ITER_STR:       u32 = 3
+export const ITER_RANGE:     u32 = 4
+export const ITER_DICT_KEYS: u32 = 5
+export const ITER_DICT_VALS: u32 = 6
+export const ITER_DICT_ITMS: u32 = 7
+export const ITER_REV_LIST:  u32 = 8
+export const ITER_REV_TUPLE: u32 = 9
+export const ITER_REV_RANGE: u32 = 10
+export const ITER_ENUMERATE: u32 = 11
+export const ITER_ZIP:       u32 = 12
+
+// ---- Code Flags ----
+export const CODE_FLAG_MODULE:  u32 = 1
+export const CODE_FLAG_IMM_RO:  u32 = 2
+export const CODE_FLAG_VARARGS: u32 = 4
+
+// ---- Exception Handler Kinds ----
+export const HANDLER_EXCEPT:  u32 = 1
+export const HANDLER_FINALLY: u32 = 2
+
+// ---- Allocator Constants ----
+const BLK_USED:      u64 = 1
+const BLK_PREV_USED: u64 = 2
+const BLK_SIZE_MASK: u64 = 0xFFFFFFFFFFFFFFF0
+const BLK_MIN_SIZE:  u64 = 32
+const NUM_BINS:      u32 = 32
+
+export const CHAI_VM_SIZE: u64 = 768
+
+// ============================================================================
+// 2. Core Struct Layouts (all layout=c, verified with const assert)
+// ============================================================================
+
+export struct BlockHeader
+	size_flags: u64
+	prev_size:  u64
+end
+
+export struct FreeNode
+	next_free: *BlockHeader
+	prev_free: *BlockHeader
+end
+
+export struct HeapSegment
+	next:      *HeapSegment
+	base:      *u8
+	size:      u64
+	from_host: u32
+	pad0:      u32
+end
+
+export struct GcHdr
+	next:  *GcHdr
+	kind:  u8
+	mark:  u8
+	flags: u16
+	aux:   u32
+end
+
+export struct PyStr
+	hdr:      GcHdr
+	hash:     i64
+	len:      u32
+	byte_len: u32
+	data:     *u8
+end
+
+export struct PyList
+	hdr:   GcHdr
+	items: *u64
+	len:   u32
+	cap:   u32
+end
+
+export struct PyTuple
+	hdr:         GcHdr
+	hash:        i64
+	len:         u32
+	hash_cached: u32
+	// followed inline by items: [len]u64
+end
+
+export struct PyDictEntry
+	hash: i64
+	key:  u64
+	val:  u64
+end
+
+export struct PyDict
+	hdr:     GcHdr
+	indices: *i32
+	entries: *PyDictEntry
+	idx_cap: u32
+	ent_len: u32
+	ent_cap: u32
+	count:   u32
+end
+
+export struct PyRange
+	hdr:   GcHdr
+	start: i64
+	stop:  i64
+	step:  i64
+	len:   i64
+end
+
+export struct PySlice
+	hdr:   GcHdr
+	start: u64
+	stop:  u64
+	step:  u64
+end
+
+export struct PyIter
+	hdr:    GcHdr
+	target: u64
+	index:  i64
+	aux:    i64
+	extra:  u64
+end
+
+export struct PyCell
+	hdr: GcHdr
+	val: u64
+end
+
+export struct ExcHandler
+	start_pc:  u32
+	end_pc:    u32
+	target_pc: u32
+	flags_reg: u32  // low 16 = exc_reg, high 16 = HANDLER_*
+end
+
+export struct PyCodeImm
+	code:         *u32
+	lines:        *u32
+	handlers:     *ExcHandler
+	code_len:     u32
+	handler_len:  u32
+	arg_count:    u16
+	posonly_cnt:  u16
+	kwonly_cnt:   u16
+	nregs:        u16
+	ncells:       u16
+	nfree:        u16
+	flags:        u32
+	pad0:         u32
+end
+
+export struct PyCode
+	hdr:          GcHdr
+	imm:          *PyCodeImm
+	name:         *PyStr
+	filename:     *PyStr
+	consts:       *u64
+	names:        **PyStr
+	varnames:     **PyStr
+	cell_slots:   *u16
+	const_len:    u32
+	name_len:     u32
+	varname_len:  u32
+	cell_map_len: u32
+	hot_count:    u32
+	pad0:         u32
+	jit_code:     u64
+end
+
+export struct PyFunc
+	hdr:      GcHdr
+	code:     *PyCode
+	globals:  *PyDict
+	defaults: *PyTuple
+	freevars: **PyCell
+	name:     *PyStr
+	free_len: u32
+	pad0:     u32
+end
+
+export struct PyNative
+	hdr:       GcHdr
+	name:      *PyStr
+	self_val:  u64
+	native_id: u32
+	flags:     u32
+end
+
+export struct PyExc
+	hdr:       GcHdr
+	kind:      u32
+	line:      u32
+	type_name: *PyStr
+	msg:       *PyStr
+	tb:        *PyStr
+end
+
+export struct CallFrame
+	func:       *PyFunc
+	code:       *PyCode
+	globals:    *PyDict
+	cells:      **PyCell
+	pc:         u32
+	base:       u32
+	ret_reg:    u16
+	flags:      u16
+	ncells:     u32
+	exc_depth:  u32
+	active_exc: u64
+end
+
+export struct VmState
+	// Segregated free-list allocator (bins stored externally in initial segment to keep VmState <= 768B)
+	bins:            *u64
+	segments:        *HeapSegment
+	bump_ptr:        u64
+	bump_end:        u64
+	bytes_used:      u64
+	bytes_total:     u64
+	max_memory:      u64
+	bin_mask:        u32
+	in_gc:           u32
+
+	// Stop-the-world tri-color GC
+	gc_objects:      *GcHdr
+	gc_threshold:    u64
+	gc_collections:  u64
+	roots:           *u64
+	root_len:        u32
+	root_cap:        u32
+	gray_buf:        **GcHdr
+	gray_len:        u32
+	gray_cap:        u32
+	gray_overflow:   u32
+	pad_gc:          u32
+
+	// Weak string intern table & per-VM SipHash-1-3 key
+	intern_buckets:  **PyStr
+	intern_cap:      u32
+	intern_len:      u32
+	hash_k0:         u64
+	hash_k1:         u64
+
+	// Register VM execution state
+	stack:           *u64
+	stack_top:       u32
+	stack_cap:       u32
+	frames:          *CallFrame
+	frame_top:       u32
+	frame_cap:       u32
+	max_call_depth:  u32
+	status:          i32
+
+	// Fuel & exception state
+	fuel:            u64
+	fuel_limit:      u64
+	cur_exc:         u64
+	builtins:        *PyDict
+	globals:         *PyDict
+	empty_str:       *PyStr
+	empty_tuple:     *PyTuple
+
+	// Output capture buffer (optional embedder buffer)
+	out_buf:         *u8
+	out_len:         u64
+	out_cap:         u64
+
+	// Host OS / embedder hooks (all 0 = freestanding/disabled)
+	host_ctx:        u64
+	alloc_pages_fn:  u64
+	free_pages_fn:   u64
+	write_fn:        u64
+	write_err_fn:    u64
+	now_ms_fn:       u64
+	mono_ns_fn:      u64
+	random_fn:       u64
+	read_file_fn:    u64
+	jit_write_fn:    u64
+	jit_seal_fn:     u64
+	jit_slab_ptr:    u64
+	jit_slab_bytes:  u64
+end
+
+const assert(sizeof(BlockHeader) == 16)
+const assert(sizeof(FreeNode) == 16)
+const assert(sizeof(HeapSegment) == 32)
+const assert(sizeof(GcHdr) == 16)
+const assert(sizeof(PyStr) == 40)
+const assert(sizeof(PyDictEntry) == 24)
+const assert(sizeof(PyDict) == 48)
+const assert(sizeof(PyCodeImm) == 56)
+const assert(sizeof(PyCode) == 104)
+const assert(sizeof(CallFrame) == 64)
+const assert(sizeof(VmState) <= 768)
+
+region text
+
+// ============================================================================
+// 3. Value Constructors, Predicates & Exact i48 Arithmetic
+// ============================================================================
+
+export function val_from_f64_bits(bits: u64): u64
+	local exp = bits & 0x7FF0000000000000
+	local frac = bits & 0x000FFFFFFFFFFFFF
+	if exp == 0x7FF0000000000000 and frac ~= 0 then
+		// Dual canonical quiet NaNs: preserves sign bit while staying < TAG_BASE
+		return (bits & 0x8000000000000000) | VAL_POS_QNAN
+	end
+	return bits
+end
+
+export function val_is_float(v: u64): bool
+	return v < TAG_BASE
+end
+
+export function val_is_none(v: u64): bool
+	return v == VAL_NONE
+end
+
+export function val_is_bool(v: u64): bool
+	return (v & 0xFFFFFFFFFFFFFFFE) == VAL_FALSE
+end
+
+export function val_from_bool(b: bool): u64
+	if b then
+		return VAL_TRUE
+	end
+	return VAL_FALSE
+end
+
+export function val_as_bool(v: u64): bool
+	return (v & 1) ~= 0
+end
+
+export function val_is_int(v: u64): bool
+	return (v & TAG_MASK) == TAG_SMALLINT
+end
+
+export function val_is_int_or_bool(v: u64): bool
+	return val_is_int(v) or val_is_bool(v)
+end
+
+export function val_from_i64_checked(n: i64): (u64, bool)
+	if ((n << 16) >> 16) == n then
+		return TAG_SMALLINT | ((n as u64) & PTR_MASK), true
+	end
+	return VAL_EXC, false
+end
+
+export function val_from_i48(n: i64): u64
+	return TAG_SMALLINT | ((n as u64) & PTR_MASK)
+end
+
+export function val_as_i64(v: u64): i64
+	if val_is_bool(v) then
+		return (v & 1) as i64
+	end
+	return ((v << 16) as i64) >> 16
+end
+
+export function val_is_str(v: u64): bool
+	return (v & TAG_MASK) == TAG_STR
+end
+
+export function val_from_str(s: *PyStr): u64
+	return TAG_STR | ((s as u64) & PTR_MASK)
+end
+
+export function val_as_str(v: u64): *PyStr
+	return (v & PTR_MASK) as *PyStr
+end
+
+export function val_is_obj(v: u64): bool
+	return (v & TAG_MASK) == TAG_OBJ
+end
+
+export function val_from_obj(h: *GcHdr): u64
+	return TAG_OBJ | ((h as u64) & PTR_MASK)
+end
+
+export function val_from_internal(h: *GcHdr): u64
+	return TAG_INTERNAL | ((h as u64) & PTR_MASK)
+end
+
+export function val_as_gc(v: u64): *GcHdr
+	return (v & PTR_MASK) as *GcHdr
+end
+
+export function val_is_gc(v: u64): bool
+	return v >= TAG_STR
+end
+
+export function val_obj_kind(v: u64): u8
+	if not val_is_obj(v) then
+		return 0
+	end
+	local h = val_as_gc(v)
+	return h.kind
+end
+
+export function val_to_f64_bits(v: u64): (u64, bool)
+	if val_is_float(v) then
+		return v, true
+	end
+	if val_is_int_or_bool(v) then
+		return val_from_f64_bits(rt.f64_from_i64(val_as_i64(v))), true
+	end
+	return 0, false
+end
+
+// Exact i48 add/sub/mul/neg/floordiv/mod:
+// Returns (result, ok). ok == false on i48 overflow or div-by-zero.
+export function i48_add(a: i64, b: i64): (i64, bool)
+	local sa = a << 16
+	local sb = b << 16
+	local sum = sa + sb
+	if ((sa ^ sum) & (sb ^ sum)) < 0 then
+		return 0, false
+	end
+	return sum >> 16, true
+end
+
+export function i48_sub(a: i64, b: i64): (i64, bool)
+	local sa = a << 16
+	local sb = b << 16
+	local diff = sa - sb
+	if ((sa ^ sb) & (sa ^ diff)) < 0 then
+		return 0, false
+	end
+	return diff >> 16, true
+end
+
+export function i48_neg(a: i64): (i64, bool)
+	if a == I48_MIN then
+		return 0, false
+	end
+	return -a, true
+end
+
+export function i48_mul(a: i64, b: i64): (i64, bool)
+	local prod, ovf = rt.i48_mul_checked(a, b)
+	if ovf ~= 0 then
+		return 0, false
+	end
+	return prod, true
+end
+
+// Returns (q, status): status 0 = ok, 1 = ZeroDivisionError, 2 = OverflowError
+export function i48_floordiv(a: i64, b: i64): (i64, u32)
+	if b == 0 then
+		return 0, 1
+	end
+	if a == I48_MIN and b == -1 then
+		return 0, 2
+	end
+	local q = a / b
+	local r = a % b
+	if r ~= 0 and (r ^ b) < 0 then
+		q -= 1
+	end
+	return q, 0
+end
+
+export function i48_mod(a: i64, b: i64): (i64, u32)
+	if b == 0 then
+		return 0, 1
+	end
+	if a == I48_MIN and b == -1 then
+		return 0, 0
+	end
+	local r = a % b
+	if r ~= 0 and (r ^ b) < 0 then
+		r += b
+	end
+	return r, 0
+end
+
+// ============================================================================
+// 4. SipHash-1-3 & Python Unified M_61 Numeric Hashing
+// ============================================================================
+
+function _rotl64(x: u64, b: u64): u64
+	return (x << b) | (x >> (64 - b))
+end
+
+export function siphash13(k0: u64, k1: u64, data: *const u8, len: u64): u64
+	local v0: u64 = 0x736f6d6570736575 ^ k0
+	local v1: u64 = 0x646f72616e646f6d ^ k1
+	local v2: u64 = 0x6c7967656e657261 ^ k0
+	local v3: u64 = 0x7465646279746573 ^ k1
+
+	local nblocks = len >> 3
+	local i: u64 = 0
+	while i < nblocks do
+		local off = i << 3
+		local m: u64 =
+			(data[off] as u64) |
+			((data[off + 1] as u64) << 8) |
+			((data[off + 2] as u64) << 16) |
+			((data[off + 3] as u64) << 24) |
+			((data[off + 4] as u64) << 32) |
+			((data[off + 5] as u64) << 40) |
+			((data[off + 6] as u64) << 48) |
+			((data[off + 7] as u64) << 56)
+		v3 ^= m
+		// 1 SipRound
+		v0 += v1; v1 = _rotl64(v1, 13); v1 ^= v0; v0 = _rotl64(v0, 32)
+		v2 += v3; v3 = _rotl64(v3, 16); v3 ^= v2
+		v0 += v3; v3 = _rotl64(v3, 21); v3 ^= v0
+		v2 += v1; v1 = _rotl64(v1, 17); v1 ^= v2; v2 = _rotl64(v2, 32)
+		v0 ^= m
+		i += 1
+	end
+
+	local b: u64 = (len & 0xFF) << 56
+	local rem = len & 7
+	local base = nblocks << 3
+	if rem >= 7 then b |= (data[base + 6] as u64) << 48 end
+	if rem >= 6 then b |= (data[base + 5] as u64) << 40 end
+	if rem >= 5 then b |= (data[base + 4] as u64) << 32 end
+	if rem >= 4 then b |= (data[base + 3] as u64) << 24 end
+	if rem >= 3 then b |= (data[base + 2] as u64) << 16 end
+	if rem >= 2 then b |= (data[base + 1] as u64) << 8 end
+	if rem >= 1 then b |= (data[base] as u64) end
+
+	v3 ^= b
+	// 1 SipRound
+	v0 += v1; v1 = _rotl64(v1, 13); v1 ^= v0; v0 = _rotl64(v0, 32)
+	v2 += v3; v3 = _rotl64(v3, 16); v3 ^= v2
+	v0 += v3; v3 = _rotl64(v3, 21); v3 ^= v0
+	v2 += v1; v1 = _rotl64(v1, 17); v1 ^= v2; v2 = _rotl64(v2, 32)
+	v0 ^= b
+
+	v2 ^= 0xFF
+	// 3 finalization rounds
+	local r: u32 = 0
+	while r < 3 do
+		v0 += v1; v1 = _rotl64(v1, 13); v1 ^= v0; v0 = _rotl64(v0, 32)
+		v2 += v3; v3 = _rotl64(v3, 16); v3 ^= v2
+		v0 += v3; v3 = _rotl64(v3, 21); v3 ^= v0
+		v2 += v1; v1 = _rotl64(v1, 17); v1 ^= v2; v2 = _rotl64(v2, 32)
+		r += 1
+	end
+	return v0 ^ v1 ^ v2 ^ v3
+end
+
+export function hash_i64(n: i64): i64
+	if n == -1 then
+		return -2
+	end
+	return n
+end
+
+export function hash_f64_bits(bits: u64): i64
+	local sign = bits >> 63
+	local exp = ((bits >> 52) & 0x7FF) as i64
+	local frac = bits & 0x000FFFFFFFFFFFFF
+	if exp == 0x7FF then
+		if frac == 0 then
+			if sign ~= 0 then
+				return -PY_HASH_INF
+			end
+			return PY_HASH_INF
+		end
+		return 0
+	end
+	if exp == 0 and frac == 0 then
+		return 0
+	end
+	local m: u64 = frac
+	local e: i64 = 0
+	if exp > 0 then
+		m = (1 << 52) | frac
+		e = exp - 1075
+	else
+		e = -1074
+	end
+	local shift = e % 61
+	if shift < 0 then
+		shift += 61
+	end
+	local s = shift as u64
+	local lo = (m << s) & M61_PRIME
+	local hi: u64 = 0
+	if s > 0 then
+		hi = m >> (61 - s)
+	end
+	local h = lo + hi
+	if h >= M61_PRIME then
+		h -= M61_PRIME
+	end
+	local res = h as i64
+	if sign ~= 0 then
+		res = -res
+	end
+	if res == -1 then
+		return -2
+	end
+	return res
+end
+
+// ============================================================================
+// 5. Segmented Growable Boundary-Tag Allocator (48-bit VA Guarded)
+// ============================================================================
+
+function _align16(n: u64): u64
+	return (n + 15) & 0xFFFFFFFFFFFFFFF0
+end
+
+function _bin_index(size: u64): u32
+	if size <= 256 then
+		return ((size - 32) >> 4) as u32
+	end
+	local b: u32 = 15
+	local cur = size >> 8
+	while cur > 1 and b < (NUM_BINS - 1) do
+		cur >>= 1
+		b += 1
+	end
+	return b
+end
+
+function _blk_next(hdr: *BlockHeader): *BlockHeader
+	local sz = hdr.size_flags & BLK_SIZE_MASK
+	return ((hdr as u64) + sz) as *BlockHeader
+end
+
+function _blk_free_node(hdr: *BlockHeader): *FreeNode
+	return ((hdr as u64) + 16) as *FreeNode
+end
+
+function _free_list_push(vm: *VmState, blk: *BlockHeader)
+	local sz = blk.size_flags & BLK_SIZE_MASK
+	local idx = _bin_index(sz)
+	local head = vm.bins[idx as u64] as *BlockHeader
+	local node = _blk_free_node(blk)
+	node.next_free = head
+	node.prev_free = 0 as *BlockHeader
+	if (head as u64) ~= 0 then
+		local hnode = _blk_free_node(head)
+		hnode.prev_free = blk
+	end
+	vm.bins[idx as u64] = blk as u64
+	vm.bin_mask = vm.bin_mask | ((1 as u32) << idx)
+end
+
+function _free_list_remove(vm: *VmState, blk: *BlockHeader)
+	local sz = blk.size_flags & BLK_SIZE_MASK
+	local idx = _bin_index(sz)
+	local node = _blk_free_node(blk)
+	local prev = node.prev_free
+	local next = node.next_free
+	if (prev as u64) ~= 0 then
+		local pnode = _blk_free_node(prev)
+		pnode.next_free = next
+	else
+		vm.bins[idx as u64] = next as u64
+		if (next as u64) == 0 then
+			vm.bin_mask = vm.bin_mask & (~((1 as u32) << idx))
+		end
+	end
+	if (next as u64) ~= 0 then
+		local nnode = _blk_free_node(next)
+		nnode.prev_free = prev
+	end
+	node.next_free = 0 as *BlockHeader
+	node.prev_free = 0 as *BlockHeader
+end
+
+function _add_segment(vm: *VmState, base: *u8, total_bytes: u64, from_host: u32, skip_head: u64): bool
+	local base_u = base as u64
+	local end_addr = base_u + total_bytes
+	// Hard 48-bit VA guard (LA57 / ARM64 TBI safety for NaN-boxing)
+	if end_addr > VA_48_LIMIT or end_addr < base_u then
+		return false
+	end
+	local seg_hdr_sz = _align16((sizeof(HeapSegment) as u64) + skip_head)
+	if total_bytes < seg_hdr_sz + BLK_MIN_SIZE + 16 then
+		return false
+	end
+
+	if vm.bump_ptr ~= 0 then
+		local old_rem = vm.bump_end - vm.bump_ptr
+		if old_rem >= BLK_MIN_SIZE then
+			vm.bytes_used += old_rem
+			raw_free(vm, (vm.bump_ptr + 16) as *u8)
+		end
+		vm.bump_ptr = 0
+		vm.bump_end = 0
+	end
+
+	local seg = base as *HeapSegment
+	seg.next = vm.segments
+	seg.base = base
+	seg.size = total_bytes
+	seg.from_host = from_host
+	seg.pad0 = 0
+	vm.segments = seg
+	vm.bytes_total += total_bytes
+
+	local usable = (total_bytes - seg_hdr_sz - 16) & BLK_SIZE_MASK
+	local first = (base_u + seg_hdr_sz) as *BlockHeader
+	first.size_flags = usable | BLK_USED | BLK_PREV_USED
+	first.prev_size = 0
+
+	local sent = ((first as u64) + usable) as *BlockHeader
+	sent.size_flags = BLK_USED | BLK_PREV_USED
+	sent.prev_size = 0
+
+	vm.bump_ptr = first as u64
+	vm.bump_end = sent as u64
+	return true
+end
+
+function _try_grow_heap(vm: *VmState, min_block: u64): bool
+	if vm.alloc_pages_fn == 0 then
+		return false
+	end
+	local need = min_block + (sizeof(HeapSegment) as u64) + 64
+	local req = vm.bytes_total
+	if req < 262144 then
+		req = 262144
+	end
+	if req < need then
+		req = need
+	end
+	// Round up to 4 KiB page boundary
+	req = (req + 4095) & 0xFFFFFFFFFFFFF000
+	if vm.max_memory ~= 0 then
+		if vm.bytes_total >= vm.max_memory then
+			return false
+		end
+		local avail = vm.max_memory - vm.bytes_total
+		if req > avail then
+			req = avail & 0xFFFFFFFFFFFFF000
+			if req < need then
+				return false
+			end
+		end
+	end
+	local ptr = rt.call2(vm.alloc_pages_fn, vm.host_ctx, req) as *u8
+	if (ptr as u64) == 0 then
+		return false
+	end
+	if not _add_segment(vm, ptr, req, 1, 0) then
+		if vm.free_pages_fn ~= 0 then
+			local _ = rt.call3(vm.free_pages_fn, vm.host_ctx, ptr as u64, req)
+		end
+		return false
+	end
+	return true
+end
+
+function _alloc_from_bins(vm: *VmState, block_sz: u64): *u8
+	local start_bin = _bin_index(block_sz)
+	// Fast path 1: exact small bin head pop
+	if start_bin <= 14 then
+		local head = vm.bins[start_bin as u64] as *BlockHeader
+		if (head as u64) ~= 0 then
+			_free_list_remove(vm, head)
+			local hsz = head.size_flags & BLK_SIZE_MASK
+			head.size_flags = hsz | BLK_USED | (head.size_flags & BLK_PREV_USED)
+			local nxt = _blk_next(head)
+			nxt.size_flags = nxt.size_flags | BLK_PREV_USED
+			vm.bytes_used += hsz
+			return ((head as u64) + 16) as *u8
+		end
+	end
+
+	// Fast path 2: bump-pointer tail cursor
+	if vm.bump_ptr ~= 0 then
+		local rem = vm.bump_end - vm.bump_ptr
+		if rem >= block_sz then
+			local blk = vm.bump_ptr as *BlockHeader
+			local prev_used = blk.size_flags & BLK_PREV_USED
+			local left = rem - block_sz
+			if left >= BLK_MIN_SIZE then
+				blk.size_flags = block_sz | BLK_USED | prev_used
+				local ntail = (vm.bump_ptr + block_sz) as *BlockHeader
+				ntail.size_flags = left | BLK_USED | BLK_PREV_USED
+				ntail.prev_size = 0
+				vm.bump_ptr = ntail as u64
+				vm.bytes_used += block_sz
+			else
+				blk.size_flags = rem | BLK_USED | prev_used
+				local sent = vm.bump_end as *BlockHeader
+				sent.size_flags = sent.size_flags | BLK_PREV_USED
+				vm.bump_ptr = 0
+				vm.bump_end = 0
+				vm.bytes_used += rem
+			end
+			return ((blk as u64) + 16) as *u8
+		end
+	end
+
+	// Search non-empty bins >= start_bin via bitmask
+	local mask = vm.bin_mask & (~(((1 as u32) << start_bin) - 1))
+	while mask ~= 0 do
+		local b = ctz32(mask)
+		mask = mask & (mask - 1)
+		local cur = vm.bins[b as u64] as *BlockHeader
+		while (cur as u64) ~= 0 do
+			local csz = cur.size_flags & BLK_SIZE_MASK
+			if csz >= block_sz then
+				_free_list_remove(vm, cur)
+				local prev_used = cur.size_flags & BLK_PREV_USED
+				local left = csz - block_sz
+				if left >= BLK_MIN_SIZE then
+					cur.size_flags = block_sz | BLK_USED | prev_used
+					local rem_blk = ((cur as u64) + block_sz) as *BlockHeader
+					rem_blk.size_flags = left | BLK_PREV_USED
+					rem_blk.prev_size = 0
+					local after = _blk_next(rem_blk)
+					after.prev_size = left
+					after.size_flags = after.size_flags & (~BLK_PREV_USED)
+					_free_list_push(vm, rem_blk)
+					vm.bytes_used += block_sz
+				else
+					cur.size_flags = csz | BLK_USED | prev_used
+					local after = _blk_next(cur)
+					after.size_flags = after.size_flags | BLK_PREV_USED
+					vm.bytes_used += csz
+				end
+				return ((cur as u64) + 16) as *u8
+			end
+			cur = _blk_free_node(cur).next_free
+		end
+	end
+	return 0 as *u8
+end
+
+export function raw_alloc(vm: *VmState, bytes: u64): *u8
+	local block_sz = _align16(bytes + 16)
+	if block_sz < BLK_MIN_SIZE then
+		block_sz = BLK_MIN_SIZE
+	end
+	if vm.max_memory ~= 0 and vm.bytes_used + block_sz > vm.max_memory and vm.in_gc == 0 then
+		gc_collect(vm)
+	end
+	local p = _alloc_from_bins(vm, block_sz)
+	if (p as u64) ~= 0 then
+		return p
+	end
+	if vm.in_gc == 0 then
+		gc_collect(vm)
+		p = _alloc_from_bins(vm, block_sz)
+		if (p as u64) ~= 0 then
+			return p
+		end
+	end
+	if _try_grow_heap(vm, block_sz) then
+		p = _alloc_from_bins(vm, block_sz)
+		if (p as u64) ~= 0 then
+			return p
+		end
+	end
+	vm.status = STATUS_OOM
+	return 0 as *u8
+end
+
+export function raw_alloc_zero(vm: *VmState, bytes: u64): *u8
+	local p = raw_alloc(vm, bytes)
+	if (p as u64) ~= 0 and bytes > 0 then
+		mem.zero(p, bytes as usize)
+	end
+	return p
+end
+
+export function raw_free(vm: *VmState, ptr: *u8)
+	if (ptr as u64) == 0 then
+		return
+	end
+	local blk = ((ptr as u64) - 16) as *BlockHeader
+	local sz = blk.size_flags & BLK_SIZE_MASK
+	if vm.bytes_used >= sz then
+		vm.bytes_used -= sz
+	else
+		vm.bytes_used = 0
+	end
+
+	// Coalesce with previous block if free
+	if (blk.size_flags & BLK_PREV_USED) == 0 then
+		local prev_sz = blk.prev_size
+		local prev = ((blk as u64) - prev_sz) as *BlockHeader
+		_free_list_remove(vm, prev)
+		sz += prev_sz
+		blk = prev
+	end
+
+	// Coalesce with next block if free (never coalesces with bump tail or end sentinel because they have BLK_USED=1)
+	local nxt = ((blk as u64) + sz) as *BlockHeader
+	if (nxt.size_flags & BLK_USED) == 0 then
+		local nxt_sz = nxt.size_flags & BLK_SIZE_MASK
+		_free_list_remove(vm, nxt)
+		sz += nxt_sz
+		nxt = ((blk as u64) + sz) as *BlockHeader
+	end
+
+	local prev_used = blk.size_flags & BLK_PREV_USED
+	blk.size_flags = sz | prev_used
+	nxt.prev_size = sz
+	nxt.size_flags = nxt.size_flags & (~BLK_PREV_USED)
+	_free_list_push(vm, blk)
+end
+
+// ============================================================================
+// 6. Shadow Root Stack & Stop-The-World Tri-Color Mark-Sweep GC
+// ============================================================================
+
+export function gc_root_mark(vm: *VmState): u32
+	return vm.root_len
+end
+
+export function gc_root_restore(vm: *VmState, mark: u32)
+	vm.root_len = mark
+end
+
+export function gc_root_push(vm: *VmState, v: u64): bool
+	if vm.root_len >= vm.root_cap then
+		local ncap = vm.root_cap * 2
+		if ncap < 128 then
+			ncap = 128
+		end
+		local saved_in_gc = vm.in_gc
+		vm.in_gc = 1
+		local nbuf = raw_alloc(vm, (ncap as u64) * 8) as *u64
+		vm.in_gc = saved_in_gc
+		if (nbuf as u64) == 0 then
+			return false
+		end
+		if vm.root_len > 0 then
+			mem.copy(nbuf as *u8, vm.roots as *const u8, ((vm.root_len as u64) * 8) as usize)
+		end
+		if (vm.roots as u64) ~= 0 then
+			raw_free(vm, vm.roots as *u8)
+		end
+		vm.roots = nbuf
+		vm.root_cap = ncap
+	end
+	vm.roots[vm.root_len as u64] = v
+	vm.root_len += 1
+	return true
+end
+
+export function gc_root_push_obj(vm: *VmState, h: *GcHdr): bool
+	if (h as u64) == 0 then
+		return gc_root_push(vm, VAL_NONE)
+	end
+	return gc_root_push(vm, val_from_internal(h))
+end
+
+function _gc_mark_obj(vm: *VmState, h: *GcHdr)
+	if (h as u64) == 0 then
+		return
+	end
+	if h.mark ~= GC_WHITE then
+		return
+	end
+	h.mark = GC_GRAY
+	if vm.gray_len >= vm.gray_cap then
+		local ncap = vm.gray_cap * 2
+		if ncap < 256 then
+			ncap = 256
+		end
+		local nbuf = raw_alloc(vm, (ncap as u64) * 8) as **GcHdr
+		if (nbuf as u64) == 0 then
+			// OOM-safe fallback: leave GC_GRAY, drained via linear scan
+			vm.gray_overflow = 1
+			return
+		end
+		if vm.gray_len > 0 then
+			mem.copy(nbuf as *u8, vm.gray_buf as *const u8, ((vm.gray_len as u64) * 8) as usize)
+		end
+		if (vm.gray_buf as u64) ~= 0 then
+			raw_free(vm, vm.gray_buf as *u8)
+		end
+		vm.gray_buf = nbuf
+		vm.gray_cap = ncap
+	end
+	vm.gray_buf[vm.gray_len as u64] = h
+	vm.gray_len += 1
+end
+
+function _gc_mark_val(vm: *VmState, v: u64)
+	if val_is_gc(v) then
+		_gc_mark_obj(vm, val_as_gc(v))
+	end
+end
+
+function _gc_trace_obj(vm: *VmState, h: *GcHdr)
+	h.mark = GC_BLACK
+	local k = h.kind
+	if k == GC_LIST then
+		local lst = h as *PyList
+		local i: u32 = 0
+		while i < lst.len do
+			_gc_mark_val(vm, lst.items[i as u64])
+			i += 1
+		end
+	elseif k == GC_TUPLE then
+		local tup = h as *PyTuple
+		local items = ((tup as u64) + (sizeof(PyTuple) as u64)) as *u64
+		local i: u32 = 0
+		while i < tup.len do
+			_gc_mark_val(vm, items[i as u64])
+			i += 1
+		end
+	elseif k == GC_DICT then
+		local d = h as *PyDict
+		local i: u32 = 0
+		while i < d.ent_len do
+			local ent = &d.entries[i as u64]
+			if ent.key ~= VAL_UNBOUND then
+				_gc_mark_val(vm, ent.key)
+				_gc_mark_val(vm, ent.val)
+			end
+			i += 1
+		end
+	elseif k == GC_SLICE then
+		local sl = h as *PySlice
+		_gc_mark_val(vm, sl.start)
+		_gc_mark_val(vm, sl.stop)
+		_gc_mark_val(vm, sl.step)
+	elseif k == GC_ITER then
+		local it = h as *PyIter
+		_gc_mark_val(vm, it.target)
+		_gc_mark_val(vm, it.extra)
+	elseif k == GC_CELL then
+		local c = h as *PyCell
+		_gc_mark_val(vm, c.val)
+	elseif k == GC_CODE then
+		local co = h as *PyCode
+		_gc_mark_obj(vm, co.name as *GcHdr)
+		_gc_mark_obj(vm, co.filename as *GcHdr)
+		local i: u32 = 0
+		while i < co.const_len do
+			_gc_mark_val(vm, co.consts[i as u64])
+			i += 1
+		end
+		i = 0
+		while i < co.name_len do
+			_gc_mark_obj(vm, co.names[i as u64] as *GcHdr)
+			i += 1
+		end
+		i = 0
+		while i < co.varname_len do
+			_gc_mark_obj(vm, co.varnames[i as u64] as *GcHdr)
+			i += 1
+		end
+	elseif k == GC_FUNC then
+		local fn = h as *PyFunc
+		_gc_mark_obj(vm, fn.code as *GcHdr)
+		_gc_mark_obj(vm, fn.globals as *GcHdr)
+		_gc_mark_obj(vm, fn.defaults as *GcHdr)
+		_gc_mark_obj(vm, fn.name as *GcHdr)
+		local i: u32 = 0
+		while i < fn.free_len do
+			_gc_mark_obj(vm, fn.freevars[i as u64] as *GcHdr)
+			i += 1
+		end
+	elseif k == GC_NATIVE then
+		local nat = h as *PyNative
+		_gc_mark_obj(vm, nat.name as *GcHdr)
+		_gc_mark_val(vm, nat.self_val)
+	elseif k == GC_EXC then
+		local ex = h as *PyExc
+		_gc_mark_obj(vm, ex.type_name as *GcHdr)
+		_gc_mark_obj(vm, ex.msg as *GcHdr)
+		_gc_mark_obj(vm, ex.tb as *GcHdr)
+	end
+end
+
+function _gc_drain_gray(vm: *VmState)
+	while true do
+		while vm.gray_len > 0 do
+			vm.gray_len -= 1
+			local obj = vm.gray_buf[vm.gray_len as u64]
+			_gc_trace_obj(vm, obj)
+		end
+		if vm.gray_overflow == 0 then
+			break
+		end
+		vm.gray_overflow = 0
+		local cur = vm.gc_objects
+		while (cur as u64) ~= 0 do
+			if cur.mark == GC_GRAY then
+				_gc_trace_obj(vm, cur)
+			end
+			cur = cur.next
+		end
+	end
+end
+
+function _gc_sweep_intern(vm: *VmState)
+	if (vm.intern_buckets as u64) == 0 or vm.intern_cap == 0 then
+		return
+	end
+	// Compact live interned strings by clearing dead slots and reinserting
+	local cap = vm.intern_cap
+	local i: u32 = 0
+	local dead: u32 = 0
+	while i < cap do
+		local s = vm.intern_buckets[i as u64]
+		if (s as u64) ~= 0 and s.hdr.mark == GC_WHITE then
+			dead += 1
+		end
+		i += 1
+	end
+	if dead == 0 then
+		return
+	end
+	// Rehash live entries in-place using a temporary array or simple compaction
+	local saved_in_gc = vm.in_gc
+	vm.in_gc = 1
+	local nb = raw_alloc_zero(vm, (cap as u64) * 8) as **PyStr
+	vm.in_gc = saved_in_gc
+	if (nb as u64) == 0 then
+		// Fallback: clear intern table completely so no dangling pointers survive
+		i = 0
+		while i < cap do
+			local s = vm.intern_buckets[i as u64]
+			if (s as u64) ~= 0 then
+				s.hdr.flags = s.hdr.flags & (~STR_FLAG_INTERNED)
+				vm.intern_buckets[i as u64] = 0 as *PyStr
+			end
+			i += 1
+		end
+		vm.intern_len = 0
+		return
+	end
+	local mask = cap - 1
+	local nlen: u32 = 0
+	i = 0
+	while i < cap do
+		local s = vm.intern_buckets[i as u64]
+		if (s as u64) ~= 0 and s.hdr.mark ~= GC_WHITE then
+			local slot = (s.hash as u32) & mask
+			while (nb[slot as u64] as u64) ~= 0 do
+				slot = (slot + 1) & mask
+			end
+			nb[slot as u64] = s
+			nlen += 1
+		end
+		i += 1
+	end
+	raw_free(vm, vm.intern_buckets as *u8)
+	vm.intern_buckets = nb
+	vm.intern_len = nlen
+end
+
+function _gc_free_obj(vm: *VmState, h: *GcHdr)
+	local k = h.kind
+	if k == GC_STR then
+		local s = h as *PyStr
+		if (s.hdr.flags & (STR_FLAG_INLINE | STR_FLAG_EXTERNAL)) == 0 and (s.data as u64) ~= 0 then
+			raw_free(vm, s.data)
+		end
+	elseif k == GC_LIST then
+		local lst = h as *PyList
+		if (lst.items as u64) ~= 0 then
+			raw_free(vm, lst.items as *u8)
+		end
+	elseif k == GC_DICT then
+		local d = h as *PyDict
+		if (d.indices as u64) ~= 0 then
+			raw_free(vm, d.indices as *u8)
+		end
+		if (d.entries as u64) ~= 0 then
+			raw_free(vm, d.entries as *u8)
+		end
+	elseif k == GC_CODE then
+		local co = h as *PyCode
+		if (co.imm as u64) ~= 0 and (co.imm.flags & CODE_FLAG_IMM_RO) == 0 then
+			if (co.imm.code as u64) ~= 0 then raw_free(vm, co.imm.code as *u8) end
+			if (co.imm.lines as u64) ~= 0 then raw_free(vm, co.imm.lines as *u8) end
+			if (co.imm.handlers as u64) ~= 0 then raw_free(vm, co.imm.handlers as *u8) end
+			raw_free(vm, co.imm as *u8)
+		end
+		if (co.consts as u64) ~= 0 then raw_free(vm, co.consts as *u8) end
+		if (co.names as u64) ~= 0 then raw_free(vm, co.names as *u8) end
+		if (co.varnames as u64) ~= 0 then raw_free(vm, co.varnames as *u8) end
+		if (co.cell_slots as u64) ~= 0 then raw_free(vm, co.cell_slots as *u8) end
+	elseif k == GC_FUNC then
+		local fn = h as *PyFunc
+		if (fn.freevars as u64) ~= 0 then
+			raw_free(vm, fn.freevars as *u8)
+		end
+	end
+	raw_free(vm, h as *u8)
+end
+
+export function gc_collect(vm: *VmState)
+	if vm.in_gc ~= 0 then
+		return
+	end
+	vm.in_gc = 1
+	vm.gray_len = 0
+	vm.gray_overflow = 0
+
+	// Mark VM roots
+	_gc_mark_obj(vm, vm.builtins as *GcHdr)
+	_gc_mark_obj(vm, vm.globals as *GcHdr)
+	_gc_mark_obj(vm, vm.empty_str as *GcHdr)
+	_gc_mark_obj(vm, vm.empty_tuple as *GcHdr)
+	_gc_mark_val(vm, vm.cur_exc)
+
+	// Mark shadow root stack
+	local i: u32 = 0
+	while i < vm.root_len do
+		_gc_mark_val(vm, vm.roots[i as u64])
+		i += 1
+	end
+
+	// Mark VM register stack
+	i = 0
+	while i < vm.stack_top do
+		_gc_mark_val(vm, vm.stack[i as u64])
+		i += 1
+	end
+
+	// Mark active call frames
+	i = 0
+	while i < vm.frame_top do
+		local fr = &vm.frames[i as u64]
+		_gc_mark_obj(vm, fr.func as *GcHdr)
+		_gc_mark_obj(vm, fr.code as *GcHdr)
+		_gc_mark_obj(vm, fr.globals as *GcHdr)
+		_gc_mark_val(vm, fr.active_exc)
+		local ci: u32 = 0
+		while ci < fr.ncells do
+			_gc_mark_obj(vm, fr.cells[ci as u64] as *GcHdr)
+			ci += 1
+		end
+		i += 1
+	end
+
+	_gc_drain_gray(vm)
+	_gc_sweep_intern(vm)
+
+	// Sweep unreachable objects
+	local prev = 0 as *GcHdr
+	local cur = vm.gc_objects
+	while (cur as u64) ~= 0 do
+		local nxt = cur.next
+		if cur.mark == GC_WHITE then
+			if (prev as u64) == 0 then
+				vm.gc_objects = nxt
+			else
+				prev.next = nxt
+			end
+			_gc_free_obj(vm, cur)
+		else
+			cur.mark = GC_WHITE
+			prev = cur
+		end
+		cur = nxt
+	end
+
+	vm.gc_collections += 1
+	local next_thresh = vm.bytes_used * 2
+	if next_thresh < 262144 then
+		next_thresh = 262144
+	end
+	vm.gc_threshold = next_thresh
+	vm.in_gc = 0
+end
+
+export function gc_alloc(vm: *VmState, bytes: u64, kind: u8): *GcHdr
+	if vm.in_gc == 0 and vm.bytes_used >= vm.gc_threshold then
+		gc_collect(vm)
+	end
+	local h = raw_alloc_zero(vm, bytes) as *GcHdr
+	if (h as u64) == 0 then
+		return 0 as *GcHdr
+	end
+	h.kind = kind
+	h.mark = GC_WHITE
+	h.flags = 0
+	h.aux = 0
+	h.next = vm.gc_objects
+	vm.gc_objects = h
+	return h
+end
+
+// ============================================================================
+// 7. PEP 393 Compact Strings & Weak Interning
+// ============================================================================
+
+export function str_hash(vm: *VmState, s: *PyStr): i64
+	if (s.hdr.flags & STR_FLAG_HASHED) ~= 0 then
+		return s.hash
+	end
+	local h = siphash13(vm.hash_k0, vm.hash_k1, s.data as *const u8, s.byte_len as u64) as i64
+	if h == -1 then
+		h = -2
+	end
+	s.hash = h
+	s.hdr.flags = s.hdr.flags | STR_FLAG_HASHED
+	return h
+end
+
+export function str_eq_bytes(s: *PyStr, ptr: *const u8, len: u32): bool
+	if s.byte_len ~= len then
+		return false
+	end
+	if len == 0 then
+		return true
+	end
+	return mem.eq(s.data as *const u8, ptr, len as usize)
+end
+
+export function str_eq(a: *PyStr, b: *PyStr): bool
+	if a == b then
+		return true
+	end
+	if a.byte_len ~= b.byte_len or a.hdr.aux ~= b.hdr.aux then
+		return false
+	end
+	if (a.hdr.flags & STR_FLAG_HASHED) ~= 0 and (b.hdr.flags & STR_FLAG_HASHED) ~= 0 then
+		if a.hash ~= b.hash then
+			return false
+		end
+	end
+	if a.byte_len == 0 then
+		return true
+	end
+	return mem.eq(a.data as *const u8, b.data as *const u8, a.byte_len as usize)
+end
+
+export function str_cmp(a: *PyStr, b: *PyStr): i32
+	local min_len = a.byte_len
+	if b.byte_len < min_len then
+		min_len = b.byte_len
+	end
+	local i: u32 = 0
+	while i < min_len do
+		local ca = a.data[i as u64]
+		local cb = b.data[i as u64]
+		if ca < cb then return -1 end
+		if ca > cb then return 1 end
+		i += 1
+	end
+	if a.byte_len < b.byte_len then return -1 end
+	if a.byte_len > b.byte_len then return 1 end
+	return 0
+end
+
+export function str_new_bytes(vm: *VmState, ptr: *const u8, byte_len: u32): *PyStr
+	if byte_len == 0 and (vm.empty_str as u64) ~= 0 then
+		return vm.empty_str
+	end
+	// Check ASCII vs Latin-1/UTF-8 (M0 handles ASCII/Latin-1 compact 1-byte per char, UTF-8 passthrough)
+	local kind = STR_KIND_ASCII
+	local i: u32 = 0
+	while i < byte_len do
+		if ptr[i as u64] >= 128 then
+			kind = STR_KIND_LATIN1
+			break
+		end
+		i += 1
+	end
+	if byte_len <= 48 then
+		local h = gc_alloc(vm, (sizeof(PyStr) as u64) + (byte_len as u64) + 1, GC_STR)
+		if (h as u64) == 0 then
+			return 0 as *PyStr
+		end
+		local s = h as *PyStr
+		s.hdr.aux = kind
+		s.hdr.flags = STR_FLAG_INLINE
+		s.len = byte_len
+		s.byte_len = byte_len
+		s.data = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
+		if byte_len > 0 then
+			mem.copy(s.data, ptr, byte_len as usize)
+		end
+		s.data[byte_len as u64] = 0
+		return s
+	end
+	local h = gc_alloc(vm, sizeof(PyStr) as u64, GC_STR)
+	if (h as u64) == 0 then
+		return 0 as *PyStr
+	end
+	local s = h as *PyStr
+	s.hdr.aux = kind
+	s.len = byte_len
+	s.byte_len = byte_len
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, h)
+	local buf = raw_alloc(vm, (byte_len as u64) + 1)
+	gc_root_restore(vm, rm)
+	if (buf as u64) == 0 then
+		return 0 as *PyStr
+	end
+	mem.copy(buf, ptr, byte_len as usize)
+	buf[byte_len as u64] = 0
+	s.data = buf
+	return s
+end
+
+export function str_new_cstr(vm: *VmState, cstr: *const u8): *PyStr
+	local n: u32 = 0
+	while cstr[n as u64] ~= 0 do
+		n += 1
+	end
+	return str_new_bytes(vm, cstr, n)
+end
+
+function _intern_grow(vm: *VmState): bool
+	local ncap = vm.intern_cap * 2
+	if ncap < 128 then
+		ncap = 128
+	end
+	local nb = raw_alloc_zero(vm, (ncap as u64) * 8) as **PyStr
+	if (nb as u64) == 0 then
+		return false
+	end
+	local mask = ncap - 1
+	local i: u32 = 0
+	while i < vm.intern_cap do
+		local s = vm.intern_buckets[i as u64]
+		if (s as u64) ~= 0 then
+			local slot = (s.hash as u32) & mask
+			while (nb[slot as u64] as u64) ~= 0 do
+				slot = (slot + 1) & mask
+			end
+			nb[slot as u64] = s
+		end
+		i += 1
+	end
+	if (vm.intern_buckets as u64) ~= 0 then
+		raw_free(vm, vm.intern_buckets as *u8)
+	end
+	vm.intern_buckets = nb
+	vm.intern_cap = ncap
+	return true
+end
+
+export function str_intern(vm: *VmState, ptr: *const u8, byte_len: u32): *PyStr
+	if byte_len == 0 and (vm.empty_str as u64) ~= 0 then
+		return vm.empty_str
+	end
+	local h = siphash13(vm.hash_k0, vm.hash_k1, ptr, byte_len as u64) as i64
+	if h == -1 then
+		h = -2
+	end
+	if vm.intern_cap > 0 then
+		local mask = vm.intern_cap - 1
+		local slot = (h as u32) & mask
+		while true do
+			local cur = vm.intern_buckets[slot as u64]
+			if (cur as u64) == 0 then
+				break
+			end
+			if cur.hash == h and str_eq_bytes(cur, ptr, byte_len) then
+				return cur
+			end
+			slot = (slot + 1) & mask
+		end
+	end
+	local s = str_new_bytes(vm, ptr, byte_len)
+	if (s as u64) == 0 then
+		return 0 as *PyStr
+	end
+	s.hash = h
+	s.hdr.flags = s.hdr.flags | STR_FLAG_HASHED
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, s as *GcHdr)
+	if (vm.intern_len + 1) * 4 >= vm.intern_cap * 3 then
+		if not _intern_grow(vm) then
+			gc_root_restore(vm, rm)
+			return s
+		end
+	end
+	local mask = vm.intern_cap - 1
+	local slot = (h as u32) & mask
+	while (vm.intern_buckets[slot as u64] as u64) ~= 0 do
+		slot = (slot + 1) & mask
+	end
+	vm.intern_buckets[slot as u64] = s
+	vm.intern_len += 1
+	s.hdr.flags = s.hdr.flags | STR_FLAG_INTERNED
+	gc_root_restore(vm, rm)
+	return s
+end
+
+export function str_concat(vm: *VmState, a: *PyStr, b: *PyStr): *PyStr
+	if a.byte_len == 0 then return b end
+	if b.byte_len == 0 then return a end
+	local total = a.byte_len + b.byte_len
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, a as *GcHdr)
+	gc_root_push_obj(vm, b as *GcHdr)
+	local s: *PyStr = 0 as *PyStr
+	if total <= 48 then
+		local h = gc_alloc(vm, (sizeof(PyStr) as u64) + (total as u64) + 1, GC_STR)
+		if (h as u64) == 0 then
+			gc_root_restore(vm, rm)
+			return 0 as *PyStr
+		end
+		s = h as *PyStr
+		s.hdr.flags = STR_FLAG_INLINE
+		s.data = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
+	else
+		local h = gc_alloc(vm, sizeof(PyStr) as u64, GC_STR)
+		if (h as u64) == 0 then
+			gc_root_restore(vm, rm)
+			return 0 as *PyStr
+		end
+		s = h as *PyStr
+		gc_root_push_obj(vm, h)
+		local buf = raw_alloc(vm, (total as u64) + 1)
+		if (buf as u64) == 0 then
+			gc_root_restore(vm, rm)
+			return 0 as *PyStr
+		end
+		s.data = buf
+	end
+	if a.hdr.aux >= b.hdr.aux then
+		s.hdr.aux = a.hdr.aux
+	else
+		s.hdr.aux = b.hdr.aux
+	end
+	s.len = total
+	s.byte_len = total
+	mem.copy(s.data, a.data as *const u8, a.byte_len as usize)
+	mem.copy(((s.data as u64) + (a.byte_len as u64)) as *u8, b.data as *const u8, b.byte_len as usize)
+	s.data[total as u64] = 0
+	gc_root_restore(vm, rm)
+	return s
+end
+
+// ============================================================================
+// 8. Containers: PyList, PyTuple, PyRange, PySlice, PyIter, PyCell
+// ============================================================================
+
+export function list_new(vm: *VmState, cap: u32): *PyList
+	local h = gc_alloc(vm, sizeof(PyList) as u64, GC_LIST)
+	if (h as u64) == 0 then
+		return 0 as *PyList
+	end
+	local lst = h as *PyList
+	if cap > 0 then
+		local rm = gc_root_mark(vm)
+		gc_root_push_obj(vm, h)
+		local items = raw_alloc(vm, (cap as u64) * 8) as *u64
+		gc_root_restore(vm, rm)
+		if (items as u64) == 0 then
+			return 0 as *PyList
+		end
+		lst.items = items
+		lst.cap = cap
+	end
+	return lst
+end
+
+export function list_push(vm: *VmState, lst: *PyList, v: u64): bool
+	if lst.len >= lst.cap then
+		local ncap = lst.cap * 2
+		if ncap < 8 then
+			ncap = 8
+		end
+		local rm = gc_root_mark(vm)
+		gc_root_push_obj(vm, lst as *GcHdr)
+		gc_root_push(vm, v)
+		local nbuf = raw_alloc(vm, (ncap as u64) * 8) as *u64
+		gc_root_restore(vm, rm)
+		if (nbuf as u64) == 0 then
+			return false
+		end
+		if lst.len > 0 then
+			mem.copy(nbuf as *u8, lst.items as *const u8, ((lst.len as u64) * 8) as usize)
+		end
+		if (lst.items as u64) ~= 0 then
+			raw_free(vm, lst.items as *u8)
+		end
+		lst.items = nbuf
+		lst.cap = ncap
+	end
+	lst.items[lst.len as u64] = v
+	lst.len += 1
+	return true
+end
+
+export function tuple_new(vm: *VmState, len: u32): *PyTuple
+	if len == 0 and (vm.empty_tuple as u64) ~= 0 then
+		return vm.empty_tuple
+	end
+	local h = gc_alloc(vm, (sizeof(PyTuple) as u64) + (len as u64) * 8, GC_TUPLE)
+	if (h as u64) == 0 then
+		return 0 as *PyTuple
+	end
+	local tup = h as *PyTuple
+	tup.len = len
+	tup.hash_cached = 0
+	return tup
+end
+
+export function tuple_items(tup: *PyTuple): *u64
+	return ((tup as u64) + (sizeof(PyTuple) as u64)) as *u64
+end
+
+export function range_new(vm: *VmState, start: i64, stop: i64, step: i64): *PyRange
+	local h = gc_alloc(vm, sizeof(PyRange) as u64, GC_RANGE)
+	if (h as u64) == 0 then
+		return 0 as *PyRange
+	end
+	local r = h as *PyRange
+	r.start = start
+	r.stop = stop
+	r.step = step
+	local n: i64 = 0
+	if step > 0 and start < stop then
+		n = ((stop - start - 1) / step) + 1
+	elseif step < 0 and start > stop then
+		n = ((start - stop - 1) / (-step)) + 1
+	end
+	r.len = n
+	return r
+end
+
+export function slice_new(vm: *VmState, start: u64, stop: u64, step: u64): *PySlice
+	local rm = gc_root_mark(vm)
+	gc_root_push(vm, start)
+	gc_root_push(vm, stop)
+	gc_root_push(vm, step)
+	local h = gc_alloc(vm, sizeof(PySlice) as u64, GC_SLICE)
+	gc_root_restore(vm, rm)
+	if (h as u64) == 0 then
+		return 0 as *PySlice
+	end
+	local sl = h as *PySlice
+	sl.start = start
+	sl.stop = stop
+	sl.step = step
+	return sl
+end
+
+export function cell_new(vm: *VmState, v: u64): *PyCell
+	local rm = gc_root_mark(vm)
+	gc_root_push(vm, v)
+	local h = gc_alloc(vm, sizeof(PyCell) as u64, GC_CELL)
+	gc_root_restore(vm, rm)
+	if (h as u64) == 0 then
+		return 0 as *PyCell
+	end
+	local c = h as *PyCell
+	c.val = v
+	return c
+end
+
+// ============================================================================
+// 9. Python Equality, Truthiness & Unified Hash
+// ============================================================================
+
+export function val_truthy(v: u64): bool
+	if v == VAL_NONE or v == VAL_FALSE then
+		return false
+	end
+	if v == VAL_TRUE then
+		return true
+	end
+	if val_is_int(v) then
+		return val_as_i64(v) ~= 0
+	end
+	if val_is_float(v) then
+		// 0.0 and -0.0 are falsy; all other floats (including NaN) are truthy
+		return (v & 0x7FFFFFFFFFFFFFFF) ~= 0
+	end
+	if val_is_str(v) then
+		return val_as_str(v).len ~= 0
+	end
+	if val_is_obj(v) then
+		local h = val_as_gc(v)
+		if h.kind == GC_LIST then
+			return (h as *PyList).len ~= 0
+		elseif h.kind == GC_TUPLE then
+			return (h as *PyTuple).len ~= 0
+		elseif h.kind == GC_DICT then
+			return (h as *PyDict).count ~= 0
+		elseif h.kind == GC_RANGE then
+			return (h as *PyRange).len ~= 0
+		end
+	end
+	return true
+end
+
+export function val_hash(vm: *VmState, v: u64): (i64, bool)
+	if val_is_int(v) then
+		return hash_i64(val_as_i64(v)), true
+	end
+	if val_is_bool(v) then
+		return (v & 1) as i64, true
+	end
+	if val_is_float(v) then
+		return hash_f64_bits(v), true
+	end
+	if v == VAL_NONE then
+		return 0x1234567, true
+	end
+	if val_is_str(v) then
+		return str_hash(vm, val_as_str(v)), true
+	end
+	if val_is_obj(v) then
+		local h = val_as_gc(v)
+		if h.kind == GC_TUPLE then
+			local tup = h as *PyTuple
+			if tup.hash_cached ~= 0 then
+				return tup.hash, true
+			end
+			// xxHash-style tuple mixing
+			local acc: u64 = 0x27D4EB2F165667C5
+			local items = tuple_items(tup)
+			local i: u32 = 0
+			while i < tup.len do
+				local eh, ok = val_hash(vm, items[i as u64])
+				if not ok then
+					return 0, false
+				end
+				acc += (eh as u64) * 14029467366897019727
+				acc = _rotl64(acc, 31)
+				acc *= 11400714785074694791
+				i += 1
+			end
+			acc += (tup.len as u64) ^ 2870177450012600261
+			local res = acc as i64
+			if res == -1 then res = -2 end
+			tup.hash = res
+			tup.hash_cached = 1
+			return res, true
+		elseif h.kind == GC_FUNC or h.kind == GC_NATIVE or h.kind == GC_CODE or h.kind == GC_RANGE then
+			local ptr_h = ((v & PTR_MASK) >> 4) as i64
+			if ptr_h == -1 then ptr_h = -2 end
+			return ptr_h, true
+		end
+	end
+	return 0, false
+end
+
+export function val_eq(vm: *VmState, a: u64, b: u64): bool
+	// Fast path: identical non-float bits (NaN != NaN so float must check IEEE-754)
+	if a == b then
+		if val_is_float(a) then
+			return rt.f64_cmp_eq(a, b)
+		end
+		return true
+	end
+	// Numeric cross-type equality: int, bool, float
+	if val_is_int_or_bool(a) and val_is_int_or_bool(b) then
+		return val_as_i64(a) == val_as_i64(b)
+	end
+	if (val_is_float(a) or val_is_int_or_bool(a)) and (val_is_float(b) or val_is_int_or_bool(b)) then
+		local fa, _ = val_to_f64_bits(a)
+		local fb, _ = val_to_f64_bits(b)
+		return rt.f64_cmp_eq(fa, fb)
+	end
+	if val_is_str(a) and val_is_str(b) then
+		return str_eq(val_as_str(a), val_as_str(b))
+	end
+	if val_is_obj(a) and val_is_obj(b) then
+		local ha = val_as_gc(a)
+		local hb = val_as_gc(b)
+		if ha.kind ~= hb.kind then
+			return false
+		end
+		if ha.kind == GC_LIST then
+			local la = ha as *PyList
+			local lb = hb as *PyList
+			if la.len ~= lb.len then return false end
+			local i: u32 = 0
+			while i < la.len do
+				local va = la.items[i as u64]
+				local vb = lb.items[i as u64]
+				if va ~= vb and not val_eq(vm, va, vb) then
+					return false
+				end
+				i += 1
+			end
+			return true
+		elseif ha.kind == GC_TUPLE then
+			local ta = ha as *PyTuple
+			local tb = hb as *PyTuple
+			if ta.len ~= tb.len then return false end
+			local ia = tuple_items(ta)
+			local ib = tuple_items(tb)
+			local i: u32 = 0
+			while i < ta.len do
+				local va = ia[i as u64]
+				local vb = ib[i as u64]
+				if va ~= vb and not val_eq(vm, va, vb) then
+					return false
+				end
+				i += 1
+			end
+			return true
+		elseif ha.kind == GC_DICT then
+			local da = ha as *PyDict
+			local db = hb as *PyDict
+			if da.count ~= db.count then return false end
+			local i: u32 = 0
+			while i < da.ent_len do
+				local ent = &da.entries[i as u64]
+				if ent.key ~= VAL_UNBOUND then
+					local bv, found = dict_get(vm, db, ent.key)
+					if not found then return false end
+					if ent.val ~= bv and not val_eq(vm, ent.val, bv) then
+						return false
+					end
+				end
+				i += 1
+			end
+			return true
+		elseif ha.kind == GC_RANGE then
+			local ra = ha as *PyRange
+			local rb = hb as *PyRange
+			if ra.len ~= rb.len then return false end
+			if ra.len == 0 then return true end
+			if ra.start ~= rb.start then return false end
+			if ra.len == 1 then return true end
+			return ra.step == rb.step
+		end
+	end
+	return false
+end
+
+// Python container membership / dict key match: `a is b or a == b`
+export function val_key_eq(vm: *VmState, a: u64, b: u64): bool
+	if a == b then
+		return true
+	end
+	return val_eq(vm, a, b)
+end
+
+// ============================================================================
+// 10. PEP 412 Compact Insertion-Ordered PyDict
+// ============================================================================
+
+const DICT_EMPTY: i32 = -1
+const DICT_DUMMY: i32 = -2
+
+export function dict_new(vm: *VmState): *PyDict
+	local h = gc_alloc(vm, sizeof(PyDict) as u64, GC_DICT)
+	return h as *PyDict
+end
+
+function _dict_resize(vm: *VmState, d: *PyDict, min_idx_cap: u32): bool
+	local nidx: u32 = 8
+	while nidx < min_idx_cap do
+		nidx *= 2
+	end
+	local nent = (nidx * 2) / 3
+	if nent < 5 then
+		nent = 5
+	end
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, d as *GcHdr)
+	local new_idx = raw_alloc(vm, (nidx as u64) * 4) as *i32
+	if (new_idx as u64) == 0 then
+		gc_root_restore(vm, rm)
+		return false
+	end
+	local new_ent = raw_alloc(vm, (nent as u64) * (sizeof(PyDictEntry) as u64)) as *PyDictEntry
+	if (new_ent as u64) == 0 then
+		raw_free(vm, new_idx as *u8)
+		gc_root_restore(vm, rm)
+		return false
+	end
+	local i: u32 = 0
+	while i < nidx do
+		new_idx[i as u64] = DICT_EMPTY
+		i += 1
+	end
+	local mask = nidx - 1
+	local out_n: u32 = 0
+	i = 0
+	while i < d.ent_len do
+		local ent = &d.entries[i as u64]
+		if ent.key ~= VAL_UNBOUND then
+			new_ent[out_n as u64].hash = ent.hash
+			new_ent[out_n as u64].key = ent.key
+			new_ent[out_n as u64].val = ent.val
+			local slot = (ent.hash as u32) & mask
+			local perturb = (ent.hash as u64)
+			while new_idx[slot as u64] ~= DICT_EMPTY do
+				perturb >>= 5
+				slot = ((slot * 5) + 1 + (perturb as u32)) & mask
+			end
+			new_idx[slot as u64] = out_n as i32
+			out_n += 1
+		end
+		i += 1
+	end
+	if (d.indices as u64) ~= 0 then raw_free(vm, d.indices as *u8) end
+	if (d.entries as u64) ~= 0 then raw_free(vm, d.entries as *u8) end
+	d.indices = new_idx
+	d.entries = new_ent
+	d.idx_cap = nidx
+	d.ent_len = out_n
+	d.ent_cap = nent
+	d.count = out_n
+	gc_root_restore(vm, rm)
+	return true
+end
+
+export function dict_get_hashed(vm: *VmState, d: *PyDict, key: u64, h: i64): (u64, bool)
+	if d.count == 0 or d.idx_cap == 0 then
+		return VAL_NONE, false
+	end
+	local mask = d.idx_cap - 1
+	local slot = (h as u32) & mask
+	local perturb = h as u64
+	while true do
+		local idx = d.indices[slot as u64]
+		if idx == DICT_EMPTY then
+			return VAL_NONE, false
+		end
+		if idx >= 0 then
+			local ent = &d.entries[idx as u64]
+			if ent.hash == h and val_key_eq(vm, ent.key, key) then
+				return ent.val, true
+			end
+		end
+		perturb >>= 5
+		slot = ((slot * 5) + 1 + (perturb as u32)) & mask
+	end
+	return VAL_NONE, false
+end
+
+export function dict_get(vm: *VmState, d: *PyDict, key: u64): (u64, bool)
+	local h, ok = val_hash(vm, key)
+	if not ok then
+		return VAL_NONE, false
+	end
+	local v, found = dict_get_hashed(vm, d, key, h)
+	return v, found
+end
+
+export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h: i64): bool
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, d as *GcHdr)
+	gc_root_push(vm, key)
+	gc_root_push(vm, val)
+	if d.idx_cap == 0 then
+		if not _dict_resize(vm, d, 8) then
+			gc_root_restore(vm, rm)
+			return false
+		end
+	end
+	local mask = d.idx_cap - 1
+	local slot = (h as u32) & mask
+	local perturb = h as u64
+	local first_dummy: i64 = -1
+	while true do
+		local idx = d.indices[slot as u64]
+		if idx == DICT_EMPTY then
+			local ins_slot: u32 = slot
+			if first_dummy >= 0 then
+				ins_slot = first_dummy as u32
+			end
+			if d.ent_len >= d.ent_cap then
+				local target_cap = d.count * 3
+				if target_cap < 8 then target_cap = 8 end
+				if not _dict_resize(vm, d, target_cap) then
+					gc_root_restore(vm, rm)
+					return false
+				end
+				// Re-probe after resize
+				mask = d.idx_cap - 1
+				ins_slot = (h as u32) & mask
+				perturb = h as u64
+				while d.indices[ins_slot as u64] ~= DICT_EMPTY do
+					perturb >>= 5
+					ins_slot = ((ins_slot * 5) + 1 + (perturb as u32)) & mask
+				end
+			end
+			local ei = d.ent_len
+			d.entries[ei as u64].hash = h
+			d.entries[ei as u64].key = key
+			d.entries[ei as u64].val = val
+			d.indices[ins_slot as u64] = ei as i32
+			d.ent_len += 1
+			d.count += 1
+			gc_root_restore(vm, rm)
+			return true
+		end
+		if idx == DICT_DUMMY then
+			if first_dummy < 0 then
+				first_dummy = slot as i64
+			end
+		else
+			local ent = &d.entries[idx as u64]
+			if ent.hash == h and val_key_eq(vm, ent.key, key) then
+				ent.val = val
+				gc_root_restore(vm, rm)
+				return true
+			end
+		end
+		perturb >>= 5
+		slot = ((slot * 5) + 1 + (perturb as u32)) & mask
+	end
+	gc_root_restore(vm, rm)
+	return false
+end
+
+export function dict_set(vm: *VmState, d: *PyDict, key: u64, val: u64): bool
+	local h, ok = val_hash(vm, key)
+	if not ok then
+		return false
+	end
+	return dict_set_hashed(vm, d, key, val, h)
+end
+
+export function dict_set_str(vm: *VmState, d: *PyDict, key: *PyStr, val: u64): bool
+	local h = str_hash(vm, key)
+	return dict_set_hashed(vm, d, val_from_str(key), val, h)
+end
+
+export function dict_get_str(vm: *VmState, d: *PyDict, key: *PyStr): (u64, bool)
+	local h = str_hash(vm, key)
+	local v, found = dict_get_hashed(vm, d, val_from_str(key), h)
+	return v, found
+end
+
+export function dict_del(vm: *VmState, d: *PyDict, key: u64): bool
+	if d.count == 0 or d.idx_cap == 0 then
+		return false
+	end
+	local h, ok = val_hash(vm, key)
+	if not ok then
+		return false
+	end
+	local mask = d.idx_cap - 1
+	local slot = (h as u32) & mask
+	local perturb = h as u64
+	while true do
+		local idx = d.indices[slot as u64]
+		if idx == DICT_EMPTY then
+			return false
+		end
+		if idx >= 0 then
+			local ent = &d.entries[idx as u64]
+			if ent.hash == h and val_key_eq(vm, ent.key, key) then
+				d.indices[slot as u64] = DICT_DUMMY
+				ent.key = VAL_UNBOUND
+				ent.val = VAL_NONE
+				d.count -= 1
+				return true
+			end
+		end
+		perturb >>= 5
+		slot = ((slot * 5) + 1 + (perturb as u32)) & mask
+	end
+	return false
+end
+
+// ============================================================================
+// 11. Output Buffer, Float Formatting & Exceptions
+// ============================================================================
+
+export function vm_write_out(vm: *VmState, ptr: *const u8, len: u64)
+	if len == 0 then
+		return
+	end
+	if vm.write_fn ~= 0 then
+		local _ = rt.call3(vm.write_fn, vm.host_ctx, ptr as u64, len)
+		return
+	end
+	if (vm.out_buf as u64) ~= 0 and vm.out_len < vm.out_cap then
+		local avail = vm.out_cap - vm.out_len
+		local n: u64 = avail
+		if len < avail then
+			n = len
+		end
+		mem.copy(((vm.out_buf as u64) + vm.out_len) as *u8, ptr, n as usize)
+		vm.out_len += n
+	end
+end
+
+export function fmt_f64_python(bits: u64, dst: *u8, cap: u64): u64
+	if cap < 32 then
+		return 0
+	end
+	local exp = bits & 0x7FF0000000000000
+	local frac = bits & 0x000FFFFFFFFFFFFF
+	if exp == 0x7FF0000000000000 then
+		if frac ~= 0 then
+			dst[0] = 110; dst[1] = 97; dst[2] = 110 // "nan"
+			return 3
+		end
+		if (bits >> 63) ~= 0 then
+			dst[0] = 45; dst[1] = 105; dst[2] = 110; dst[3] = 102 // "-inf"
+			return 4
+		end
+		dst[0] = 105; dst[1] = 110; dst[2] = 102 // "inf"
+		return 3
+	end
+	local n, ok = fmtf.write_f64_shortest(bits, dst, cap as usize)
+	if not ok or n == 0 then
+		dst[0] = 48; dst[1] = 46; dst[2] = 48 // "0.0"
+		return 3
+	end
+	local len = n as u64
+	// Python requires floats without '.' or 'e'/'E' to end with ".0" (e.g. 1.0, -0.0)
+	local has_dot_or_e = false
+	local i: u64 = 0
+	while i < len do
+		local c = dst[i]
+		if c == 46 or c == 101 or c == 69 then
+			has_dot_or_e = true
+			break
+		end
+		i += 1
+	end
+	if not has_dot_or_e and len + 2 <= cap then
+		dst[len] = 46 // '.'
+		dst[len + 1] = 48 // '0'
+		len += 2
+	end
+	return len
+end
+
+export function fmt_i64_dec(n: i64, dst: *u8): u64
+	local tmp: [32]u8
+	local neg = false
+	local u: u64 = 0
+	if n < 0 then
+		neg = true
+		u = (-(n + 1) as u64) + 1
+	else
+		u = n as u64
+	end
+	local pos: u64 = 0
+	if u == 0 then
+		tmp[0] = 48
+		pos = 1
+	else
+		while u > 0 do
+			tmp[pos] = ((u % 10) + 48) as u8
+			u /= 10
+			pos += 1
+		end
+	end
+	local out: u64 = 0
+	if neg then
+		dst[0] = 45
+		out = 1
+	end
+	while pos > 0 do
+		pos -= 1
+		dst[out] = tmp[pos]
+		out += 1
+	end
+	return out
+end
+
+export function exc_type_cstr(kind: u32): *const u8
+	if kind == EXC_SYNTAX then return "SyntaxError" as *const u8 end
+	if kind == EXC_NAME then return "NameError" as *const u8 end
+	if kind == EXC_TYPE then return "TypeError" as *const u8 end
+	if kind == EXC_VALUE then return "ValueError" as *const u8 end
+	if kind == EXC_INDEX then return "IndexError" as *const u8 end
+	if kind == EXC_KEY then return "KeyError" as *const u8 end
+	if kind == EXC_ZERO_DIV then return "ZeroDivisionError" as *const u8 end
+	if kind == EXC_OVERFLOW then return "OverflowError" as *const u8 end
+	if kind == EXC_ATTR then return "AttributeError" as *const u8 end
+	if kind == EXC_ASSERTION then return "AssertionError" as *const u8 end
+	if kind == EXC_RUNTIME then return "RuntimeError" as *const u8 end
+	if kind == EXC_RECURSION then return "RecursionError" as *const u8 end
+	if kind == EXC_STOP_ITERATION then return "StopIteration" as *const u8 end
+	if kind == EXC_UNBOUND_LOCAL then return "UnboundLocalError" as *const u8 end
+	if kind == EXC_MEMORY then return "MemoryError" as *const u8 end
+	if kind == EXC_NOT_IMPL then return "NotImplementedError" as *const u8 end
+	return "Exception" as *const u8
+end
+
+export function vm_raise(vm: *VmState, kind: u32, msg_cstr: *const u8, line: u32): u64
+	local rm = gc_root_mark(vm)
+	local tname = str_new_cstr(vm, exc_type_cstr(kind))
+	if (tname as u64) ~= 0 then gc_root_push_obj(vm, tname as *GcHdr) end
+	local mstr = str_new_cstr(vm, msg_cstr)
+	if (mstr as u64) ~= 0 then gc_root_push_obj(vm, mstr as *GcHdr) end
+	local h = gc_alloc(vm, sizeof(PyExc) as u64, GC_EXC)
+	gc_root_restore(vm, rm)
+	if (h as u64) == 0 then
+		vm.status = STATUS_OOM
+		return VAL_EXC
+	end
+	local ex = h as *PyExc
+	ex.kind = kind
+	ex.line = line
+	ex.type_name = tname
+	ex.msg = mstr
+	ex.tb = 0 as *PyStr
+	vm.cur_exc = val_from_obj(h)
+	if kind == EXC_SYNTAX then
+		vm.status = STATUS_SYNTAX_ERR
+	elseif kind == EXC_MEMORY then
+		vm.status = STATUS_OOM
+	else
+		vm.status = STATUS_RUNTIME_ERR
+	end
+	return VAL_EXC
+end
+
+export function vm_raise_str(vm: *VmState, kind: u32, mstr: *PyStr, line: u32): u64
+	local rm = gc_root_mark(vm)
+	if (mstr as u64) ~= 0 then gc_root_push_obj(vm, mstr as *GcHdr) end
+	local tname = str_new_cstr(vm, exc_type_cstr(kind))
+	if (tname as u64) ~= 0 then gc_root_push_obj(vm, tname as *GcHdr) end
+	local h = gc_alloc(vm, sizeof(PyExc) as u64, GC_EXC)
+	gc_root_restore(vm, rm)
+	if (h as u64) == 0 then
+		vm.status = STATUS_OOM
+		return VAL_EXC
+	end
+	local ex = h as *PyExc
+	ex.kind = kind
+	ex.line = line
+	ex.type_name = tname
+	ex.msg = mstr
+	ex.tb = 0 as *PyStr
+	vm.cur_exc = val_from_obj(h)
+	if kind == EXC_SYNTAX then
+		vm.status = STATUS_SYNTAX_ERR
+	elseif kind == EXC_MEMORY then
+		vm.status = STATUS_OOM
+	else
+		vm.status = STATUS_RUNTIME_ERR
+	end
+	return VAL_EXC
+end
+
+// ============================================================================
+// 12. VM Lifecycle & Embedder Hooks
+// ============================================================================
+
+export function core_init(vm: *VmState, heap_ptr: *u8, heap_bytes: u64): i32
+	mem.zero(vm as *u8, sizeof(VmState) as usize)
+	if (heap_ptr as u64) == 0 or heap_bytes < 4096 then
+		return STATUS_OOM
+	end
+	// Carve 256 bytes (32 * 8) right after initial HeapSegment for free-list bins
+	local bins_off = sizeof(HeapSegment) as u64
+	vm.bins = ((heap_ptr as u64) + bins_off) as *u64
+	mem.zero(vm.bins as *u8, ((NUM_BINS as u64) * 8) as usize)
+	if not _add_segment(vm, heap_ptr, heap_bytes, 0, (NUM_BINS as u64) * 8) then
+		return STATUS_OOM
+	end
+
+	// Deterministic default SipHash-1-3 key (overridden with OS CSPRNG via core_set_hash_seed)
+	vm.hash_k0 = 0x0706050403020100
+	vm.hash_k1 = 0x0F0E0D0C0B0A0908
+
+	vm.gc_threshold = 262144
+	vm.max_call_depth = 1000
+	vm.cur_exc = VAL_NONE
+	vm.status = STATUS_OK
+
+	// Allocate initial VM register stack (512 slots) and call frame stack (64 frames)
+	vm.stack_cap = 512
+	vm.stack = raw_alloc_zero(vm, 512 * 8) as *u64
+	if (vm.stack as u64) == 0 then
+		return STATUS_OOM
+	end
+	vm.frame_cap = 64
+	vm.frames = raw_alloc_zero(vm, 64 * (sizeof(CallFrame) as u64)) as *CallFrame
+	if (vm.frames as u64) == 0 then
+		return STATUS_OOM
+	end
+
+	// Allocate cached singletons: empty string & empty tuple
+	local es = gc_alloc(vm, (sizeof(PyStr) as u64) + 1, GC_STR) as *PyStr
+	if (es as u64) == 0 then return STATUS_OOM end
+	es.hdr.aux = STR_KIND_ASCII
+	es.hdr.flags = STR_FLAG_INLINE
+	es.data = ((es as u64) + (sizeof(PyStr) as u64)) as *u8
+	es.data[0] = 0
+	vm.empty_str = es
+
+	local et = gc_alloc(vm, sizeof(PyTuple) as u64, GC_TUPLE) as *PyTuple
+	if (et as u64) == 0 then return STATUS_OOM end
+	et.len = 0
+	vm.empty_tuple = et
+
+	vm.builtins = dict_new(vm)
+	vm.globals = dict_new(vm)
+	if (vm.builtins as u64) == 0 or (vm.globals as u64) == 0 then
+		return STATUS_OOM
+	end
+	return STATUS_OK
+end
+
+export function core_destroy(vm: *VmState)
+	if (vm as u64) == 0 then
+		return
+	end
+	local seg = vm.segments
+	while (seg as u64) ~= 0 do
+		local nxt = seg.next
+		if seg.from_host ~= 0 and vm.free_pages_fn ~= 0 then
+			local _ = rt.call3(vm.free_pages_fn, vm.host_ctx, seg.base as u64, seg.size)
+		end
+		seg = nxt
+	end
+	mem.zero(vm as *u8, sizeof(VmState) as usize)
+end
+
+export function core_set_host_ctx(vm: *VmState, ctx: u64)
+	vm.host_ctx = ctx
+end
+
+export function core_set_page_hooks(vm: *VmState, alloc_fn: u64, free_fn: u64)
+	vm.alloc_pages_fn = alloc_fn
+	vm.free_pages_fn = free_fn
+end
+
+export function core_set_write_hooks(vm: *VmState, write_fn: u64, write_err_fn: u64)
+	vm.write_fn = write_fn
+	vm.write_err_fn = write_err_fn
+end
+
+export function core_set_output(vm: *VmState, buf: *u8, cap: u64)
+	vm.out_buf = buf
+	vm.out_len = 0
+	vm.out_cap = cap
+end
+
+export function core_get_output_len(vm: *const VmState): u64
+	return vm.out_len
+end
+
+export function core_set_fuel(vm: *VmState, fuel_limit: u64)
+	vm.fuel_limit = fuel_limit
+	vm.fuel = fuel_limit
+end
+
+export function core_set_max_memory(vm: *VmState, max_bytes: u64)
+	vm.max_memory = max_bytes
+end
+
+export function core_set_hash_seed(vm: *VmState, k0: u64, k1: u64)
+	vm.hash_k0 = k0
+	vm.hash_k1 = k1
+end
+
+export function core_ensure_stack(vm: *VmState, needed: u32): bool
+	if needed <= vm.stack_cap then
+		return true
+	end
+	local ncap = vm.stack_cap * 2
+	while ncap < needed do
+		ncap *= 2
+	end
+	local nbuf = raw_alloc_zero(vm, (ncap as u64) * 8) as *u64
+	if (nbuf as u64) == 0 then
+		return false
+	end
+	if vm.stack_top > 0 then
+		mem.copy(nbuf as *u8, vm.stack as *const u8, ((vm.stack_top as u64) * 8) as usize)
+	end
+	raw_free(vm, vm.stack as *u8)
+	vm.stack = nbuf
+	vm.stack_cap = ncap
+	return true
+end
+
+export function core_ensure_frames(vm: *VmState, needed: u32): bool
+	if needed <= vm.frame_cap then
+		return true
+	end
+	local ncap = vm.frame_cap * 2
+	while ncap < needed do
+		ncap *= 2
+	end
+	local nbuf = raw_alloc_zero(vm, (ncap as u64) * (sizeof(CallFrame) as u64)) as *CallFrame
+	if (nbuf as u64) == 0 then
+		return false
+	end
+	if vm.frame_top > 0 then
+		mem.copy(nbuf as *u8, vm.frames as *const u8, ((vm.frame_top as u64) * (sizeof(CallFrame) as u64)) as usize)
+	end
+	raw_free(vm, vm.frames as *u8)
+	vm.frames = nbuf
+	vm.frame_cap = ncap
+	return true
+end
+
+end
