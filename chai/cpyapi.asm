@@ -6917,7 +6917,7 @@ end
 // @hydro-input kind=asm path=chai/jit_rt.asm ver=1.0.0 blake3=68610e392a3af1a3b6667de327412f181a51de25dcf76c785a2ad7f53500c1a7
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
 // @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=c53d9661fbbc028ae0d207cb240feab0f47b2919c663129420ac1a33c87baffd
-// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=94082f5173094eb81668185a1320124a5a456f5e45be0fa834d295929f12b92b
+// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=1e989546786a52fdb430c96e79d67d6004129d5376adb24699fe622f2bab7642
 // @hydro-input kind=hydro path=cpyapi.hydro ver=0.0.0 blake3=4aaa3cdaef3ee7c3da714ab6d1f249bbe94812db8cda3efa4294eb2ff526ddf3
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=a86eec5b60b78a88416c9a523d92801cb980ab3e9d92f0bcf546a90d1f71e00c
 // @hydro-input kind=hydro path=parser.hydro ver=1.0.0 blake3=a8fcc58ba4290da1b0f65eeeeba6246e13821b8d84babd474ee343102f33f3eb

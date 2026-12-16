@@ -3718,7 +3718,7 @@ _cr_code:
         // @loc cbc.hydro:443
             t0 = mem64[r_s0]
             a0 := t0
-            t0 = 112
+            t0 = 120
             a1 := t0
             a2 = 10
             invoke core.gc_alloc
@@ -4669,7 +4669,7 @@ end
 // @hydro-input kind=hydro path=cbc.hydro ver=1.0.0 blake3=09c642ef4641f52d720b68c2913e8bd03aca066a464bec2f8e3db7796d69c09f
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
 // @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=c53d9661fbbc028ae0d207cb240feab0f47b2919c663129420ac1a33c87baffd
-// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=94082f5173094eb81668185a1320124a5a456f5e45be0fa834d295929f12b92b
+// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=1e989546786a52fdb430c96e79d67d6004129d5376adb24699fe622f2bab7642
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=a86eec5b60b78a88416c9a523d92801cb980ab3e9d92f0bcf546a90d1f71e00c
 // @hydro-input kind=hydro path=parser.hydro ver=1.0.0 blake3=a8fcc58ba4290da1b0f65eeeeba6246e13821b8d84babd474ee343102f33f3eb
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43

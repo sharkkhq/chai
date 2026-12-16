@@ -227,6 +227,12 @@ function _ldrbz(e: *X64Emit, dst: u32, base: u32, disp: i32)
 	_modrm_disp(e, dst, base, disp)
 end
 
+function _ldr16z(e: *X64Emit, dst: u32, base: u32, disp: i32)
+	if dst >= 8 or base >= 8 then _rex(e, 0, dst, 0, base) end
+	_b(e, 0x0F); _b(e, 0xB7)
+	_modrm_disp(e, dst, base, disp)
+end
+
 // MOV dst, [base + idx*8] (idx must not be X_RSP)
 function _ldr64_idx8(e: *X64Emit, dst: u32, base: u32, idx: u32)
 	_rex(e, 1, dst, idx, base)
@@ -1077,6 +1083,128 @@ function _emit_call_gen(e: *X64Emit, a: u32, b: u32, c: u32)
 	_str64(e, X_RAX, X_R12, (a * 8) as i32)
 end
 
+// Direct native JIT-to-JIT call into ANY deopt-free JIT-compiled GC_FUNC (co.jit_fast_code ~= 0, same globals)!
+function _emit_call_fast_jit(e: *X64Emit, a: u32, b: u32, c: u32, is_method: bool)
+	local nargs = c
+	if is_method then nargs = c + 1 end
+	local j_unb: u32 = 0
+	if is_method then
+		_ldr64(e, X_R8, X_R12, ((b + 1) * 8) as i32)
+		_lea_disp(e, X_R9, X_R15, 5) // VAL_UNBOUND
+		_cmp_rr(e, X_R8, X_R9)
+		j_unb = _jcc_ph(e, CC_E)
+	end
+	_ldr64(e, X_R8, X_R12, (b * 8) as i32)
+	_mov_rr(e, X_R9, X_R8); _shr_imm(e, X_R9, 48); _cmp_imm(e, X_R9, 0xFFFD)
+	local jf1 = _jcc_ph(e, CC_NE)
+	_shl_imm(e, X_R8, 16); _shr_imm(e, X_R8, 16) // X_R8 = *PyFunc
+	_ldrbz(e, X_R9, X_R8, offsetof(core.GcHdr, kind) as i32)
+	_cmp_imm(e, X_R9, core.GC_FUNC as i32)
+	local jf2 = _jcc_ph(e, CC_NE)
+	_ldr64(e, X_R9, X_R8, offsetof(core.PyFunc, globals) as i32)
+	_ldr64(e, X_R10, X_RBP, -48) // caller globals
+	_cmp_rr(e, X_R9, X_R10)
+	local jf3 = _jcc_ph(e, CC_NE)
+	_ldr64(e, X_R9, X_R8, offsetof(core.PyFunc, code) as i32) // X_R9 = *PyCode
+	_ldr64(e, X_RAX, X_R9, offsetof(core.PyCode, jit_fast_code) as i32) // X_RAX = fast entry
+	_test_rr(e, X_RAX, X_RAX)
+	local jf4 = _jcc_ph(e, CC_E)
+	_ldr64(e, X_RDX, X_R9, offsetof(core.PyCode, imm) as i32) // X_RDX = *PyCodeImm
+	_ldr16z(e, X_RCX, X_RDX, offsetof(core.PyCodeImm, arg_count) as i32)
+	_cmp_imm(e, X_RCX, nargs as i32)
+	local jf5 = _jcc_ph(e, CC_NE)
+	_ldr16z(e, X_R11, X_RDX, offsetof(core.PyCodeImm, nregs) as i32) // X_R11 = callee_nregs
+	// Check rec_depth < max_call_depth AND stack_top + callee_nregs + 4 <= stack_cap
+	_ldr64(e, X_RSI, X_RBP, -64)
+	_ldr32z(e, X_RDI, X_RBX, offsetof(core.VmState, max_call_depth) as i32)
+	_cmp_rr(e, X_RSI, X_RDI)
+	local jf6 = _jcc_ph(e, CC_AE)
+	_ldr32z(e, X_R8, X_RBX, offsetof(core.VmState, stack_top) as i32) // X_R8 = old stack_top
+	_mov_rr(e, X_RCX, X_R8); _add_rr(e, X_RCX, X_R11); _add_imm(e, X_RCX, 4)
+	_ldr32z(e, X_RDI, X_RBX, offsetof(core.VmState, stack_cap) as i32)
+	_cmp_rr(e, X_RCX, X_RDI)
+	local jf7 = _jcc_ph(e, CC_A)
+	// child_base (X_R10) = vm.stack + old_stack_top * 8
+	_ldr64(e, X_RDI, X_RBX, offsetof(core.VmState, stack) as i32)
+	_mov_rr(e, X_R10, X_R8); _shl_imm(e, X_R10, 3); _add_rr(e, X_R10, X_RDI)
+	// Copy nargs args from R[b+1..b+nargs] into child_base[0..nargs-1]
+	local i: u32 = 0
+	while i < nargs do
+		_ldr64(e, X_RCX, X_R12, ((b + 1 + i) * 8) as i32)
+		_str64(e, X_RCX, X_R10, (i * 8) as i32)
+		i += 1
+	end
+	// Fill child_base[nargs..callee_nregs-1] = VAL_NONE (X_R15)
+	_mov_imm32(e, X_RCX, nargs)
+	local fill_lp = e.len
+	_cmp_rr(e, X_RCX, X_R11)
+	local j_fill_done = _jcc_ph(e, CC_AE)
+	_str64_idx8(e, X_R15, X_R10, X_RCX)
+	_add_imm(e, X_RCX, 1)
+	_b(e, 0xE9)
+	local back_rel = ((fill_lp as i32) - ((e.len + 4) as i32)) as u32
+	_u32(e, back_rel)
+	_patch_rel32_here(e, j_fill_done)
+	// Advance vm.stack_top += callee_nregs, vm.jit_rec_depth += 1, [rbp-64] += 1
+	_add_rr(e, X_R8, X_R11)
+	_str32(e, X_R8, X_RBX, offsetof(core.VmState, stack_top) as i32)
+	_ldr32z(e, X_RCX, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+	_add_imm(e, X_RCX, 1)
+	_str32(e, X_RCX, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+	_add_imm(e, X_RSI, 1)
+	_str64(e, X_RSI, X_RBP, -64)
+	// Push 4 qwords (32B, keeps rsp%16==0!): X_R13 (consts), base_byte_off, X_R11 (callee_nregs), dummy
+	_mov_rr(e, X_RSI, X_R12); _sub_rr(e, X_RSI, X_RDI) // base_byte_off = X_R12 - vm.stack
+	_push(e, X_R13)
+	_push(e, X_RSI)
+	_push(e, X_R11)
+	_push(e, X_R11)
+	// Switch to callee: X_R12 = child_base, X_R13 = callee_co.consts, [rbp-56] = callee stack_limit
+	_mov_rr(e, X_R12, X_R10)
+	_ldr64(e, X_R13, X_R9, offsetof(core.PyCode, consts) as i32)
+	_ldr32z(e, X_RDX, X_RBX, offsetof(core.VmState, stack_cap) as i32)
+	_sub_rr(e, X_RDX, X_R11); _sub_imm(e, X_RDX, 4); _shl_imm(e, X_RDX, 3); _add_rr(e, X_RDX, X_RDI)
+	_str64(e, X_RDX, X_RBP, -56)
+	_call_r(e, X_RAX)
+	// Restore caller state (preserving X_RAX = status, X_RDX = ret_val!)
+	_pop(e, X_RCX)
+	_pop(e, X_R11) // callee_nregs
+	_pop(e, X_RSI) // base_byte_off
+	_pop(e, X_R13) // caller consts
+	_ldr64(e, X_RDI, X_RBX, offsetof(core.VmState, stack) as i32)
+	_mov_rr(e, X_R12, X_RDI); _add_rr(e, X_R12, X_RSI)
+	_ldr32z(e, X_RCX, X_RBX, offsetof(core.VmState, stack_cap) as i32)
+	_sub_imm(e, X_RCX, (e.nregs + 4) as i32); _shl_imm(e, X_RCX, 3); _add_rr(e, X_RCX, X_RDI)
+	_str64(e, X_RCX, X_RBP, -56)
+	_ldr64(e, X_RCX, X_RBP, -64); _sub_imm(e, X_RCX, 1); _str64(e, X_RCX, X_RBP, -64)
+	_ldr32z(e, X_RCX, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+	_sub_imm(e, X_RCX, 1)
+	_str32(e, X_RCX, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+	_ldr32z(e, X_RCX, X_RBX, offsetof(core.VmState, stack_top) as i32)
+	_sub_rr(e, X_RCX, X_R11)
+	_str32(e, X_RCX, X_RBX, offsetof(core.VmState, stack_top) as i32)
+	_test_rr(e, X_RAX, X_RAX)
+	local jprop = _jcc_ph(e, CC_NE)
+	_add_patch(e, jprop, 0xFFFFFFFD)
+	_str64(e, X_RDX, X_R12, (a * 8) as i32)
+	local jd = _jmp_ph(e)
+
+	if is_method then _patch_rel32_here(e, j_unb) end
+	_patch_rel32_here(e, jf1); _patch_rel32_here(e, jf2); _patch_rel32_here(e, jf3)
+	_patch_rel32_here(e, jf4); _patch_rel32_here(e, jf5); _patch_rel32_here(e, jf6); _patch_rel32_here(e, jf7)
+	if is_method then
+		_mov_rr(e, X_RDI, X_RBX)
+		_lea_disp(e, X_RSI, X_R12, (b * 8) as i32)
+		_mov_imm32(e, X_RDX, c)
+		_call_helper(e, offsetof(core.JitHelpers, call_method) as i32)
+		_emit_check_exc(e)
+		_str64(e, X_RAX, X_R12, (a * 8) as i32)
+	else
+		_emit_call_gen(e, a, b, c)
+	end
+	_patch_rel32_here(e, jd)
+end
+
 function _emit_call(e: *X64Emit, a: u32, b: u32, c: u32)
 	local fixed = e.co.imm.arg_count as u32
 	if e.can_self_rec ~= 0 and c == fixed then
@@ -1142,11 +1270,11 @@ function _emit_call(e: *X64Emit, a: u32, b: u32, c: u32)
 		local jd = _jmp_ph(e)
 
 		_patch_rel32_here(e, js1); _patch_rel32_here(e, js2); _patch_rel32_here(e, js3); _patch_rel32_here(e, js4); _patch_rel32_here(e, js5)
-		_emit_call_gen(e, a, b, c)
+		_emit_call_fast_jit(e, a, b, c, false)
 		_patch_rel32_here(e, jd)
 		return
 	end
-	_emit_call_gen(e, a, b, c)
+	_emit_call_fast_jit(e, a, b, c, false)
 end
 
 function _is_jit_slow_op(op: u32): bool
@@ -1200,6 +1328,7 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 	local all_supported = true
 	local any_osr = false
 	local has_attr = false
+	local has_check_local = false
 	local pc: u32 = 0
 	while pc < imm.code_len do
 		local ins = imm.code[pc as u64]
@@ -1207,6 +1336,7 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 		if not _is_jit_supported_op(op) then all_supported = false end
 		if op == comp.OP_JMP and ((ins as i32) >> 8) < 0 then any_osr = true end
 		if op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_MATCH_POS_ATTR then has_attr = true end
+		if op == comp.OP_CHECK_LOCAL then has_check_local = true end
 		pc += 1
 	end
 	if has_attr and (co.attr_ic as u64) == 0 then
@@ -1547,12 +1677,7 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
 			_str64(&e, X_RDX, X_R12, ((a + 1) * 8) as i32)
 		elseif op == comp.OP_CALL_METHOD then
-			_mov_rr(&e, X_RDI, X_RBX)
-			_lea_disp(&e, X_RSI, X_R12, (b * 8) as i32)
-			_mov_imm32(&e, X_RDX, c)
-			_call_helper(&e, offsetof(core.JitHelpers, call_method) as i32)
-			_emit_check_exc(&e)
-			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
+			_emit_call_fast_jit(&e, a, b, c, true)
 		elseif op == comp.OP_LOAD_UNBOUND then
 			_lea_disp(&e, X_RAX, X_R15, 5) // VAL_UNBOUND
 			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
@@ -1639,6 +1764,9 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 				if jrt.jit_host_seal(vm.jit_seal_fn, vm.jit_slab_ptr as *u8, vm.jit_slab_bytes) == 0 then
 					code_ptr = dst as u64
 					co.jit_code = code_ptr
+					if e.can_self_rec ~= 0 and not has_check_local then
+						co.jit_fast_code = code_ptr + (e.self_fast as u64)
+					end
 				end
 			end
 		end

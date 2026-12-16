@@ -189,6 +189,10 @@ function _ldrb(e: *A64Emit, rt: u32, rn: u32, byte_off: u32)
 	_emit(e, 0x39400000 | ((byte_off & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31))
 end
 
+function _ldrh(e: *A64Emit, rt: u32, rn: u32, byte_off: u32)
+	_emit(e, 0x79400000 | (((byte_off >> 1) & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31))
+end
+
 // LDR Xt, [Xn, Xm, LSL #3]
 function _ldr64_idx(e: *A64Emit, rt: u32, rn: u32, rm: u32)
 	_emit(e, 0xF8607800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31))
@@ -1117,6 +1121,129 @@ function _emit_call_gen(e: *A64Emit, a: u32, b: u32, c: u32)
 	_str64(e, 0, 20, a * 8)
 end
 
+// Direct native JIT-to-JIT call into ANY deopt-free JIT-compiled GC_FUNC (co.jit_fast_code ~= 0, same globals)!
+function _emit_call_fast_jit(e: *A64Emit, a: u32, b: u32, c: u32, is_method: bool)
+	local nargs = c
+	if is_method then nargs = c + 1 end
+	local j_unb: u32 = 0
+	if is_method then
+		// Require R[b+1] ~= VAL_UNBOUND (bound method; unbound falls back to call_method helper!)
+		_ldr64(e, 9, 20, (b + 1) * 8)
+		_add_imm(e, 10, 24, 5) // VAL_UNBOUND
+		_cmp_rr(e, 9, 10)
+		j_unb = _bcond_placeholder(e, CC_EQ)
+	end
+	_ldr64(e, 9, 20, b * 8)
+	_lsr_imm(e, 10, 9, 48)
+	_movz(e, 11, 0xFFFD, 0)
+	_cmp_rr(e, 10, 11)
+	local jf1 = _bcond_placeholder(e, CC_NE)
+	_ubfx48(e, 9, 9) // x9 = *PyFunc
+	_ldrb(e, 10, 9, offsetof(core.GcHdr, kind) as u32)
+	_cmp_imm32(e, 10, core.GC_FUNC as u32)
+	local jf2 = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 10, 9, offsetof(core.PyFunc, globals) as u32)
+	_cmp_rr(e, 10, 25) // same module globals dict
+	local jf3 = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 10, 9, offsetof(core.PyFunc, code) as u32) // x10 = *PyCode
+	_ldr64(e, 16, 10, offsetof(core.PyCode, jit_fast_code) as u32) // x16 = fast entry
+	local jf4 = _cbz_placeholder(e, 16, false)
+	_ldr64(e, 11, 10, offsetof(core.PyCode, imm) as u32) // x11 = *PyCodeImm
+	_ldrh(e, 12, 11, offsetof(core.PyCodeImm, arg_count) as u32)
+	_cmp_imm32(e, 12, nargs)
+	local jf5 = _bcond_placeholder(e, CC_NE)
+	_ldrh(e, 13, 11, offsetof(core.PyCodeImm, nregs) as u32) // x13 = callee_nregs
+	// Check rec_depth < max_call_depth AND stack_top + callee_nregs + 4 <= stack_cap
+	_ldr32(e, 12, 19, offsetof(core.VmState, max_call_depth) as u32)
+	_cmp_rr(e, 27, 12)
+	local jf6 = _bcond_placeholder(e, CC_HS)
+	_ldr32(e, 14, 19, offsetof(core.VmState, stack_top) as u32) // x14 = old stack_top
+	_add_rr(e, 15, 14, 13)
+	_add_imm(e, 15, 15, 4)
+	_ldr32(e, 12, 19, offsetof(core.VmState, stack_cap) as u32)
+	_cmp_rr(e, 15, 12)
+	local jf7 = _bcond_placeholder(e, CC_HI)
+	// child_base (x11) = vm.stack + old_stack_top * 8
+	_ldr64(e, 12, 19, offsetof(core.VmState, stack) as u32)
+	_lsl_imm(e, 15, 14, 3)
+	_add_rr(e, 11, 12, 15)
+	// Copy nargs args from R[b+1..b+nargs] into child_base[0..nargs-1]
+	local i: u32 = 0
+	while i < nargs do
+		_ldr64(e, 15, 20, (b + 1 + i) * 8)
+		_str64(e, 15, 11, i * 8)
+		i += 1
+	end
+	// Fill child_base[nargs..callee_nregs-1] = VAL_NONE (x24)
+	_movz(e, 15, nargs, 0)
+	local fill_lp = e.len
+	_cmp_rr(e, 15, 13)
+	local j_fill_done = _bcond_placeholder(e, CC_HS)
+	_str64_idx(e, 24, 11, 15)
+	_add_imm(e, 15, 15, 1)
+	local back_w = ((fill_lp as i32) - (e.len as i32)) as u32
+	_emit(e, 0x14000000 | (back_w & 0x03FFFFFF))
+	_patch_b19_here(e, j_fill_done)
+	// Advance stack_top += callee_nregs, jit_rec_depth += 1, x27 += 1
+	_add_rr(e, 15, 14, 13)
+	_str32(e, 15, 19, offsetof(core.VmState, stack_top) as u32)
+	_ldr32(e, 15, 19, offsetof(core.VmState, jit_rec_depth) as u32)
+	_add_imm(e, 15, 15, 1)
+	_str32(e, 15, 19, offsetof(core.VmState, jit_rec_depth) as u32)
+	_add_imm(e, 27, 27, 1)
+	// Save caller (x21=consts, x15=x20-vm.stack) and (x13=callee_nregs, xzr) on C stack (32B)
+	_sub_rr(e, 15, 20, 12)
+	_emit(e, 0xA9BF3FF5) // stp x21, x15, [sp, #-16]!
+	_emit(e, 0xA9BF7FED) // stp x13, xzr, [sp, #-16]!
+	// Switch to callee: x20 = child_base, x21 = callee_co.consts, x26 = &vm.stack[stack_cap - callee_nregs - 4]
+	_mov_rr(e, 20, 11)
+	_ldr64(e, 21, 10, offsetof(core.PyCode, consts) as u32)
+	_ldr32(e, 15, 19, offsetof(core.VmState, stack_cap) as u32)
+	_sub_rr(e, 15, 15, 13)
+	_sub_imm(e, 15, 15, 4)
+	_lsl_imm(e, 15, 15, 3)
+	_add_rr(e, 26, 12, 15)
+	_blr(e, 16)
+	// Restore caller state (re-basing x20 and x26 against current vm.stack!)
+	_emit(e, 0xA8C17FED) // ldp x13, xzr, [sp], #16 (callee_nregs)
+	_emit(e, 0xA8C13FF5) // ldp x21, x15, [sp], #16 (caller consts, base_byte_off)
+	_ldr64(e, 14, 19, offsetof(core.VmState, stack) as u32)
+	_add_rr(e, 20, 14, 15)
+	_ldr32(e, 15, 19, offsetof(core.VmState, stack_cap) as u32)
+	_sub_imm(e, 15, 15, e.nregs + 4)
+	_lsl_imm(e, 15, 15, 3)
+	_add_rr(e, 26, 14, 15)
+	_sub_imm(e, 27, 27, 1)
+	_ldr32(e, 15, 19, offsetof(core.VmState, jit_rec_depth) as u32)
+	_sub_imm(e, 15, 15, 1)
+	_str32(e, 15, 19, offsetof(core.VmState, jit_rec_depth) as u32)
+	_ldr32(e, 15, 19, offsetof(core.VmState, stack_top) as u32)
+	_sub_rr(e, 15, 15, 13)
+	_str32(e, 15, 19, offsetof(core.VmState, stack_top) as u32)
+	// If x0 ~= 0 (exception from callee), propagate via 0xFFFFFFFD!
+	local jok = _cbz_placeholder(e, 0, false)
+	local jprop = _b_placeholder(e)
+	_add_patch(e, jprop, 0xFFFFFFFD, PK_B, 0)
+	_patch_b19_here(e, jok)
+	_str64(e, 1, 20, a * 8)
+	local jdone = _b_placeholder(e)
+
+	if is_method then _patch_b19_here(e, j_unb) end
+	_patch_b19_here(e, jf1); _patch_b19_here(e, jf2); _patch_b19_here(e, jf3)
+	_patch_b19_here(e, jf4); _patch_b19_here(e, jf5); _patch_b19_here(e, jf6); _patch_b19_here(e, jf7)
+	if is_method then
+		_mov_rr(e, 0, 19)
+		_add_imm(e, 1, 20, b * 8)
+		_movz(e, 2, c, 0)
+		_call_helper(e, offsetof(core.JitHelpers, call_method) as u32)
+		_emit_check_exc(e)
+		_str64(e, 0, 20, a * 8)
+	else
+		_emit_call_gen(e, a, b, c)
+	end
+	_patch_b_here(e, jdone)
+end
+
 function _emit_call(e: *A64Emit, a: u32, b: u32, c: u32)
 	local imm = e.co.imm
 	local fixed = imm.arg_count as u32
@@ -1186,12 +1313,12 @@ function _emit_call(e: *A64Emit, a: u32, b: u32, c: u32)
 		_patch_b19_here(e, js3)
 		_patch_b19_here(e, js4)
 		_patch_b19_here(e, js5)
-		// Generic call fallback (with inline len/ord fast path when c == 1)
-		_emit_call_gen(e, a, b, c)
+		// General JIT-to-JIT direct call fallback (with inline len/ord fast path inside _emit_call_gen)
+		_emit_call_fast_jit(e, a, b, c, false)
 		_patch_b_here(e, jdone)
 		return
 	end
-	_emit_call_gen(e, a, b, c)
+	_emit_call_fast_jit(e, a, b, c, false)
 end
 
 function _is_jit_slow_op(op: u32): bool
@@ -1248,6 +1375,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	local all_supported = true
 	local any_osr = false
 	local has_attr = false
+	local has_check_local = false
 	local pc: u32 = 0
 	while pc < imm.code_len do
 		local ins = imm.code[pc as u64]
@@ -1255,6 +1383,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 		if not _is_jit_supported_op(op) then all_supported = false end
 		if op == comp.OP_JMP and ((ins as i32) >> 8) < 0 then any_osr = true end
 		if op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_MATCH_POS_ATTR then has_attr = true end
+		if op == comp.OP_CHECK_LOCAL then has_check_local = true end
 		pc += 1
 	end
 	if has_attr and (co.attr_ic as u64) == 0 then
@@ -1641,12 +1770,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			_str64(&e, 0, 20, a * 8)
 			_str64(&e, 1, 20, (a + 1) * 8)
 		elseif op == comp.OP_CALL_METHOD then
-			_mov_rr(&e, 0, 19)
-			_add_imm(&e, 1, 20, b * 8)
-			_movz(&e, 2, c, 0)
-			_call_helper(&e, offsetof(core.JitHelpers, call_method) as u32)
-			_emit_check_exc(&e)
-			_str64(&e, 0, 20, a * 8)
+			_emit_call_fast_jit(&e, a, b, c, true)
 		elseif op == comp.OP_LOAD_UNBOUND then
 			_add_imm(&e, 9, 24, 5) // VAL_UNBOUND
 			_str64(&e, 9, 20, a * 8)
@@ -1743,6 +1867,9 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 				if jrt.jit_host_seal(vm.jit_seal_fn, vm.jit_slab_ptr as *u8, vm.jit_slab_bytes) == 0 then
 					code_ptr = dst as u64
 					co.jit_code = code_ptr
+					if e.can_self_rec ~= 0 and not has_check_local then
+						co.jit_fast_code = code_ptr + (e.self_fast_w as u64) * 4
+					end
 				end
 			end
 		end

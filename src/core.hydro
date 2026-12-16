@@ -370,10 +370,11 @@ export struct PyCode
 	name_len:     u32
 	varname_len:  u32
 	cell_map_len: u32
-	hot_count:    u32
-	deopt_count:  u32
-	jit_code:     u64
-	attr_ic:      *AttrIC
+	hot_count:     u32
+	deopt_count:   u32
+	jit_code:      u64
+	jit_fast_code: u64
+	attr_ic:       *AttrIC
 end
 
 export struct PyFunc
@@ -769,7 +770,7 @@ const assert(sizeof(PyDictEntry) == 24)
 const assert(sizeof(PyDict) == 48)
 const assert(sizeof(PyCodeImm) == 56)
 const assert(sizeof(AttrIC) == 32)
-const assert(sizeof(PyCode) == 112)
+const assert(sizeof(PyCode) == 120)
 const assert(sizeof(CallFrame) == 80)
 const assert(sizeof(PyInstance) == 48)
 const assert(sizeof(ShapeDesc) == 16)
@@ -4362,7 +4363,7 @@ export function core_jit_invalidate_all(vm: *VmState)
 	while (cur as u64) ~= 0 do
 		if cur.kind == GC_CODE then
 			local co = cur as *PyCode
-			if co.jit_code > 1 then co.jit_code = 0 end
+			if co.jit_code > 1 then co.jit_code = 0; co.jit_fast_code = 0 end
 		end
 		cur = cur.next
 	end

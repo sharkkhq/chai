@@ -88459,7 +88459,7 @@ vm_jit_slow_op:
             mem64[stack + frame.l77] = t0
         // @loc vm.hydro:11322
             t0 = mem64[stack + frame.l2]
-            t0 = mem64[t0 + 104]
+            t0 = mem64[t0 + 112]
             if t0 == 0 then
                 goto .L1975
             end
@@ -88470,7 +88470,7 @@ vm_jit_slow_op:
             end
         // @loc vm.hydro:11323
             t0 = mem64[stack + frame.l2]
-            t0 = mem64[t0 + 104]
+            t0 = mem64[t0 + 112]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l3]
             t1 = 32
@@ -88643,7 +88643,7 @@ vm_jit_slow_op:
             mem64[stack + frame.l76] = t0
         // @loc vm.hydro:11346
             t0 = mem64[stack + frame.l2]
-            t0 = mem64[t0 + 104]
+            t0 = mem64[t0 + 112]
             if t0 == 0 then
                 goto .L1980
             end
@@ -88708,7 +88708,7 @@ vm_jit_slow_op:
             end
         // @loc vm.hydro:11351
             t0 = mem64[stack + frame.l2]
-            t0 = mem64[t0 + 104]
+            t0 = mem64[t0 + 112]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l3]
             t1 = 32
@@ -91633,7 +91633,7 @@ end
 // @hydro-input kind=asm path=chai/jit_rt.asm ver=1.0.0 blake3=68610e392a3af1a3b6667de327412f181a51de25dcf76c785a2ad7f53500c1a7
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
 // @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=c53d9661fbbc028ae0d207cb240feab0f47b2919c663129420ac1a33c87baffd
-// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=94082f5173094eb81668185a1320124a5a456f5e45be0fa834d295929f12b92b
+// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=1e989546786a52fdb430c96e79d67d6004129d5376adb24699fe622f2bab7642
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=a86eec5b60b78a88416c9a523d92801cb980ab3e9d92f0bcf546a90d1f71e00c
 // @hydro-input kind=hydro path=parser.hydro ver=1.0.0 blake3=a8fcc58ba4290da1b0f65eeeeba6246e13821b8d84babd474ee343102f33f3eb
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43
