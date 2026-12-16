@@ -988,14 +988,19 @@ function _emit_call(e: *A64Emit, a: u32, b: u32, c: u32)
 	_str64(e, 0, 20, a * 8)
 end
 
+function _is_jit_slow_op(op: u32): bool
+	return op == comp.OP_BUILD_SLICE or op == comp.OP_BUILD_SET or op == comp.OP_SET_ADD or op == comp.OP_DICT_SET or op == comp.OP_FORMAT_VAL or op == comp.OP_STR_JOIN or op == comp.OP_UNPACK_SEQ or op == comp.OP_CALL_KW or op == comp.OP_MAKE_FUNC or op == comp.OP_MATCH_SEQ or op == comp.OP_MATCH_MAP or op == comp.OP_MATCH_CLASS or op == comp.OP_MATCH_POS_ATTR or op == comp.OP_HAS_ATTR
+end
+
 function _is_jit_supported_op(op: u32): bool
-	if op == comp.OP_NOP or op == comp.OP_MOVE or op == comp.OP_LOAD_K or op == comp.OP_LOAD_INT or op == comp.OP_LOAD_NONE or op == comp.OP_LOAD_BOOL or op == comp.OP_LOAD_ELLIPSIS or op == comp.OP_CHECK_LOCAL then return true end
+	if op == comp.OP_NOP or op == comp.OP_MOVE or op == comp.OP_LOAD_K or op == comp.OP_LOAD_INT or op == comp.OP_LOAD_NONE or op == comp.OP_LOAD_BOOL or op == comp.OP_LOAD_ELLIPSIS or op == comp.OP_LOAD_UNBOUND or op == comp.OP_CHECK_LOCAL then return true end
 	if op == comp.OP_LOAD_GLOBAL or op == comp.OP_STORE_GLOBAL or op == comp.OP_RETURN then return true end
 	if (op >= comp.OP_ADD and op <= comp.OP_BITOR) or (op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR) then return true end
 	if op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_NOT or op == comp.OP_UNARY_INV then return true end
 	if op >= comp.OP_CMP_LT and op <= comp.OP_CMP_IS_NOT then return true end
 	if op == comp.OP_JMP or op == comp.OP_JMP_FALSE or op == comp.OP_JMP_TRUE or op == comp.OP_GET_ITER or op == comp.OP_FOR_ITER then return true end
 	if op == comp.OP_GET_SUBSCR or op == comp.OP_SET_SUBSCR or op == comp.OP_DEL_SUBSCR or op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_LIST_APPEND or op == comp.OP_BUILD_LIST or op == comp.OP_BUILD_TUPLE or op == comp.OP_BUILD_DICT or op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF or op == comp.OP_CALL then return true end
+	if _is_jit_slow_op(op) then return true end
 	return false
 end
 
@@ -1403,6 +1408,19 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			end
 		elseif op == comp.OP_CALL then
 			_emit_call(&e, a, b, c)
+		elseif op == comp.OP_LOAD_UNBOUND then
+			_add_imm(&e, 9, 24, 5) // VAL_UNBOUND
+			_str64(&e, 9, 20, a * 8)
+		elseif _is_jit_slow_op(op) then
+			_mov_rr(&e, 0, 19)
+			_mov_rr(&e, 1, 20)
+			_mov_imm64(&e, 2, co as u64)
+			_movz(&e, 3, pc, 0)
+			_call_helper(&e, offsetof(core.JitHelpers, slow_op) as u32)
+			local jok = _cbz_placeholder(&e, 0, false)
+			local jex = _b_placeholder(&e)
+			_add_patch(&e, jex, 0xFFFFFFFE, PK_B, 0)
+			_patch_b19_here(&e, jok)
 		elseif op == comp.OP_RETURN then
 			_ldr64(&e, 1, 20, a * 8)
 			_movz(&e, 0, 0, 0)

@@ -601,6 +601,7 @@ export struct JitHelpers
 	list_append:  u64
 	build_seq:    u64
 	del_subscr:   u64
+	slow_op:      u64
 end
 
 export struct ShapeDesc
@@ -4303,7 +4304,8 @@ export function core_set_jit_helper(vm: *VmState, slot: u32, fn_ptr: u64)
 	elseif slot == 10 then h.call_gen = fn_ptr
 	elseif slot == 11 then h.list_append = fn_ptr
 	elseif slot == 12 then h.build_seq = fn_ptr
-	elseif slot == 13 then h.del_subscr = fn_ptr end
+	elseif slot == 13 then h.del_subscr = fn_ptr
+	elseif slot == 14 then h.slow_op = fn_ptr end
 end
 
 export function core_jit_invalidate_all(vm: *VmState)

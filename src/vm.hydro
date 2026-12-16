@@ -8112,7 +8112,18 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	if not core.core_ensure_frames(vm, vm.frame_top + 1) then return core.VAL_EXC, false end
 	local new_base = vm.stack_top
 	local nregs = imm.nregs as u32
+	local old_stack_addr = vm.stack as u64
+	local old_stack_end = old_stack_addr + (vm.stack_cap as u64) * 8
 	if not core.core_ensure_stack(vm, new_base + nregs + 4) then return core.VAL_EXC, false end
+	local new_stack_addr = vm.stack as u64
+	local pos_args = cs.pos_args
+	local kw_vals = cs.kw_vals
+	if new_stack_addr ~= old_stack_addr then
+		local pa = pos_args as u64
+		if pa >= old_stack_addr and pa < old_stack_end then pos_args = (new_stack_addr + (pa - old_stack_addr)) as *u64 end
+		local kv = kw_vals as u64
+		if kv >= old_stack_addr and kv < old_stack_end then kw_vals = (new_stack_addr + (kv - old_stack_addr)) as *u64 end
+	end
 
 	// Initialize all named param slots to VAL_UNBOUND to detect missing & duplicate bindings
 	local ri: u32 = 0
@@ -8138,7 +8149,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	if copy_n > fixed then copy_n = fixed end
 	local i: u32 = 0
 	while i < copy_n do
-		vm.stack[(new_base + i) as u64] = cs.pos_args[i as u64]
+		vm.stack[(new_base + i) as u64] = pos_args[i as u64]
 		i += 1
 	end
 
@@ -8152,7 +8163,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 		local titems = core.tuple_items(tup)
 		local j: u32 = 0
 		while j < extra do
-			titems[j as u64] = cs.pos_args[(fixed + j) as u64]
+			titems[j as u64] = pos_args[(fixed + j) as u64]
 			j += 1
 		end
 		vm.stack[(new_base + extra_slot) as u64] = core.val_from_obj(tup as *core.GcHdr)
@@ -8171,7 +8182,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	local kwi: u32 = 0
 	while kwi < cs.kw_cnt do
 		local kname = core.val_as_str(cs.kw_names[kwi as u64])
-		local kval = cs.kw_vals[kwi as u64]
+		local kval = kw_vals[kwi as u64]
 		local matched: i32 = -1
 		local pi: u32 = imm.posonly_cnt as u32
 		while pi < total_named and pi < co.varname_len do
@@ -10559,6 +10570,290 @@ export function vm_jit_del_subscr(vm: *core.VmState, obj: u64, idx: u64): u64
 		end
 	end
 	core.vm_raise(vm, core.EXC_TYPE, "object does not support item deletion" as *const u8, 0)
+	return 1
+end
+
+export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCode, pc: u32): u64
+	// Re-base index from vm.stack so any stack growth inside calls is 100% safe!
+	local base: u32 = (((base_ptr as u64) - (vm.stack as u64)) >> 3) as u32
+	local ins = co.imm.code[pc as u64]
+	local line = co.imm.lines[pc as u64]
+	local op = ins & 0xFF
+	local a = (ins >> 8) & 0xFF
+	local b = (ins >> 16) & 0xFF
+	local c = (ins >> 24) & 0xFF
+	if op == comp.OP_BUILD_SLICE then
+		local sl = core.slice_new(vm, vm.stack[(base + b) as u64], vm.stack[(base + b + 1) as u64], vm.stack[(base + b + 2) as u64])
+		if (sl as u64) == 0 then return 1 end
+		vm.stack[(base + a) as u64] = core.val_from_obj(sl as *core.GcHdr)
+		return 0
+	elseif op == comp.OP_BUILD_SET then
+		local st = core.set_new_cap(vm, c, false)
+		if (st as u64) == 0 then return 1 end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push_obj(vm, st as *core.GcHdr)
+		local i: u32 = 0
+		while i < c do
+			local ok_a, h_ok = core.set_add(vm, st, vm.stack[(base + b + i) as u64])
+			if not h_ok then core.gc_root_restore(vm, rm); core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line); return 1 end
+			if not ok_a then core.gc_root_restore(vm, rm); return 1 end
+			i += 1
+		end
+		core.gc_root_restore(vm, rm)
+		vm.stack[(base + a) as u64] = core.val_from_obj(st as *core.GcHdr)
+		return 0
+	elseif op == comp.OP_SET_ADD then
+		local st = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PySet
+		local ok_a, h_ok = core.set_add(vm, st, vm.stack[(base + b) as u64])
+		if not h_ok then core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line); return 1 end
+		if not ok_a then return 1 end
+		return 0
+	elseif op == comp.OP_DICT_SET then
+		local d = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyDict
+		local kv = vm.stack[(base + b) as u64]
+		local vv = vm.stack[(base + c) as u64]
+		local hk, hok = core.val_hash(vm, kv)
+		if not hok then core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line); return 1 end
+		if not core.dict_set_hashed(vm, d, kv, vv, hk) then return 1 end
+		return 0
+	elseif op == comp.OP_FORMAT_VAL then
+		local val = vm.stack[(base + b) as u64]
+		local spec_v = vm.stack[(base + c) as u64]
+		local out_s = 0 as *core.PyStr
+		if core.val_is_int(spec_v) then
+			local conv = core.val_as_i64(spec_v)
+			if conv == 3 then out_s = _val_to_ascii(vm, val)
+			else out_s = val_to_str(vm, val, conv == 2) end
+		elseif core.val_is_str(spec_v) then
+			local sp = core.val_as_str(spec_v)
+			out_s = _format_with_spec(vm, val, sp.data as *const u8, sp.byte_len, line)
+		else
+			out_s = val_to_str(vm, val, false)
+		end
+		if (out_s as u64) == 0 then return 1 end
+		vm.stack[(base + a) as u64] = core.val_from_str(out_s)
+		return 0
+	elseif op == comp.OP_STR_JOIN then
+		local tot_b: u64 = 0; local tot_cp: u64 = 0
+		local all_ascii = true
+		local all_str = true
+		local i: u32 = 0
+		while i < c do
+			local pv = vm.stack[(base + b + i) as u64]
+			if core.val_is_str(pv) then
+				local ps = core.val_as_str(pv)
+				tot_b += ps.byte_len as u64; tot_cp += ps.len as u64
+				if ps.hdr.aux ~= core.STR_KIND_ASCII then all_ascii = false end
+			else
+				all_str = false; break
+			end
+			i += 1
+		end
+		if all_str then
+			local ns = core.str_alloc_raw(vm, tot_b as u32, tot_cp as u32, all_ascii)
+			if (ns as u64) == 0 then return 1 end
+			local pos: u64 = 0
+			i = 0
+			while i < c do
+				local ps = core.val_as_str(vm.stack[(base + b + i) as u64])
+				if ps.byte_len > 0 then
+					mem.copy(((ns.data as u64) + pos) as *u8, ps.data as *const u8, ps.byte_len as usize)
+					pos += ps.byte_len as u64
+				end
+				i += 1
+			end
+			vm.stack[(base + a) as u64] = core.val_from_str(ns)
+		else
+			local sb: StrBuf
+			_sb_init(&sb, vm)
+			i = 0
+			while i < c do
+				local pv = vm.stack[(base + b + i) as u64]
+				if core.val_is_str(pv) then
+					local ps = core.val_as_str(pv)
+					_sb_append(&sb, ps.data as *const u8, ps.byte_len as u64)
+				else
+					local ps = val_to_str(vm, pv, false)
+					if (ps as u64) == 0 then _sb_free(&sb); return 1 end
+					_sb_append(&sb, ps.data as *const u8, ps.byte_len as u64)
+				end
+				i += 1
+			end
+			local res = _sb_finish(&sb)
+			if (res as u64) == 0 then return 1 end
+			vm.stack[(base + a) as u64] = core.val_from_str(res)
+		end
+		return 0
+	elseif op == comp.OP_UNPACK_SEQ then
+		local src_v = vm.stack[(base + b) as u64]
+		local sk = core.val_obj_kind(src_v)
+		if sk == core.GC_TUPLE then
+			local tup = core.val_as_gc(src_v) as *core.PyTuple
+			if tup.len ~= c then
+				if tup.len < c then core.vm_raise(vm, core.EXC_VALUE, "not enough values to unpack" as *const u8, line)
+				else core.vm_raise(vm, core.EXC_VALUE, "too many values to unpack" as *const u8, line) end
+				return 1
+			end
+			local items = core.tuple_items(tup)
+			local i: u32 = 0
+			while i < c do vm.stack[(base + a + i) as u64] = items[i as u64]; i += 1 end
+			return 0
+		elseif sk == core.GC_LIST then
+			local lst = core.val_as_gc(src_v) as *core.PyList
+			if lst.len ~= c then
+				if lst.len < c then core.vm_raise(vm, core.EXC_VALUE, "not enough values to unpack" as *const u8, line)
+				else core.vm_raise(vm, core.EXC_VALUE, "too many values to unpack" as *const u8, line) end
+				return 1
+			end
+			local i: u32 = 0
+			while i < c do vm.stack[(base + a + i) as u64] = lst.items[i as u64]; i += 1 end
+			return 0
+		end
+		local it = _make_iter(vm, src_v, line)
+		if it == core.VAL_EXC then return 1 end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, it)
+		local i: u32 = 0
+		while i < c do
+			local item = _iter_next(vm, it, line)
+			if item == core.VAL_EXC then core.gc_root_restore(vm, rm); return 1 end
+			if item == core.VAL_STOP_ITER then core.gc_root_restore(vm, rm); core.vm_raise(vm, core.EXC_VALUE, "not enough values to unpack" as *const u8, line); return 1 end
+			vm.stack[(base + a + i) as u64] = item
+			i += 1
+		end
+		local extra = _iter_next(vm, it, line)
+		core.gc_root_restore(vm, rm)
+		if extra ~= core.VAL_STOP_ITER then
+			if extra ~= core.VAL_EXC then core.vm_raise(vm, core.EXC_VALUE, "too many values to unpack" as *const u8, line) end
+			return 1
+		end
+		return 0
+	elseif op == comp.OP_CALL_KW then
+		local callee = vm.stack[(base + b) as u64]
+		local kwtup = core.val_as_gc(vm.stack[(base + b + c + 1) as u64]) as *core.PyTuple
+		local kw_cnt = kwtup.len
+		local pos_argc = c - kw_cnt
+		local cs: CallSpec
+		cs.pos_args = &vm.stack[(base + b + 1) as u64]
+		cs.pos_argc = pos_argc
+		cs.kw_names = core.tuple_items(kwtup)
+		cs.kw_vals = &vm.stack[(base + b + 1 + pos_argc) as u64]
+		cs.kw_dict = 0 as *core.PyDict
+		cs.kw_cnt = kw_cnt
+		cs.ret_reg = 0; cs.line = line
+		local res = _vm_call_sync(vm, callee, &cs)
+		if res == core.VAL_EXC then return 1 end
+		vm.stack[(base + a) as u64] = res
+		return 0
+	elseif op == comp.OP_MAKE_FUNC then
+		local code_v = vm.stack[(base + b) as u64]
+		if (code_v & core.TAG_MASK) ~= core.TAG_INTERNAL or core.val_as_gc(code_v).kind ~= core.GC_CODE then
+			core.vm_raise(vm, core.EXC_RUNTIME, "invalid code object in MAKE_FUNC" as *const u8, line)
+			return 1
+		end
+		local child_co = core.val_as_gc(code_v) as *core.PyCode
+		local defs_val = vm.stack[(base + c) as u64]
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push_obj(vm, child_co as *core.GcHdr); core.gc_root_push(vm, defs_val)
+		local fn = core.gc_alloc(vm, sizeof(core.PyFunc) as u64, core.GC_FUNC) as *core.PyFunc
+		if (fn as u64) == 0 then core.gc_root_restore(vm, rm); return 1 end
+		core.gc_root_push_obj(vm, fn as *core.GcHdr)
+		fn.code = child_co
+		fn.globals = vm.globals
+		local pcells = 0 as **core.PyCell
+		if vm.frame_top > 0 then
+			local pfr = &vm.frames[(vm.frame_top - 1) as u64]
+			fn.globals = pfr.globals
+			pcells = pfr.cells
+		end
+		fn.name = child_co.name
+		if core.val_obj_kind(defs_val) == core.GC_TUPLE then fn.defaults = core.val_as_gc(defs_val) as *core.PyTuple end
+		local nf = child_co.imm.nfree as u32
+		if nf > 0 then
+			local fv = core.raw_alloc(vm, (nf as u64) * 8) as **core.PyCell
+			if (fv as u64) == 0 then core.gc_root_restore(vm, rm); return 1 end
+			local ncells_child = child_co.imm.ncells as u32
+			local fi: u32 = 0
+			while fi < nf do
+				local pcell_idx = child_co.cell_slots[(ncells_child + fi) as u64] as u32
+				fv[fi as u64] = pcells[pcell_idx as u64]
+				fi += 1
+			end
+			fn.freevars = fv
+			fn.free_len = nf
+		end
+		core.gc_root_restore(vm, rm)
+		vm.stack[(base + a) as u64] = core.val_from_obj(fn as *core.GcHdr)
+		return 0
+	elseif op == comp.OP_MATCH_SEQ then
+		local sv = vm.stack[(base + b) as u64]
+		local sk = core.val_obj_kind(sv)
+		local ok_seq = false
+		if sk == core.GC_LIST or sk == core.GC_TUPLE or sk == core.GC_RANGE then
+			local slen: i64 = 0
+			if sk == core.GC_LIST then slen = (core.val_as_gc(sv) as *core.PyList).len as i64
+			elseif sk == core.GC_TUPLE then slen = (core.val_as_gc(sv) as *core.PyTuple).len as i64
+			else slen = (core.val_as_gc(sv) as *core.PyRange).len end
+			if (c & 0x80) ~= 0 then ok_seq = slen >= ((c & 0x7F) as i64)
+			else ok_seq = slen == (c as i64) end
+		end
+		vm.stack[(base + a) as u64] = core.val_from_bool(ok_seq)
+		return 0
+	elseif op == comp.OP_MATCH_MAP then
+		vm.stack[(base + a) as u64] = core.val_from_bool(core.val_obj_kind(vm.stack[(base + b) as u64]) == core.GC_DICT)
+		return 0
+	elseif op == comp.OP_MATCH_CLASS then
+		local cls_v = vm.stack[(base + c) as u64]
+		local ck = core.val_obj_kind(cls_v)
+		local is_valid_cls = (ck == core.GC_TYPE)
+		if not is_valid_cls and ck == core.GC_NATIVE then
+			local nid = (core.val_as_gc(cls_v) as *core.PyNative).native_id
+			if nid == NAT_INT or nid == NAT_BOOL or nid == NAT_FLOAT or nid == NAT_STR or nid == NAT_LIST or nid == NAT_TUPLE or nid == NAT_DICT or nid == NAT_SET or nid == NAT_FROZENSET or nid == NAT_BYTES or nid == NAT_BYTEARRAY or nid == NAT_RANGE or nid == NAT_TYPE then
+				is_valid_cls = true
+			end
+		end
+		if not is_valid_cls then
+			core.vm_raise(vm, core.EXC_TYPE, "called match pattern must be a type" as *const u8, line)
+			return 1
+		end
+		vm.stack[(base + a) as u64] = core.val_from_bool(_check_isinstance(vm.stack[(base + b) as u64], cls_v, vm))
+		return 0
+	elseif op == comp.OP_MATCH_POS_ATTR then
+		local sv = vm.stack[(base + b) as u64]
+		local out_v = core.VAL_UNBOUND
+		if core.val_obj_kind(sv) == core.GC_INSTANCE then
+			local inst = core.val_as_gc(sv) as *core.PyInstance
+			local ma, has_ma = core.type_lookup_mro(vm, inst.cls, vm.btypes.d_match_args)
+			if not has_ma or core.val_obj_kind(ma) ~= core.GC_TUPLE then
+				core.vm_raise(vm, core.EXC_TYPE, "class accepts 0 positional sub-patterns" as *const u8, line); return 1
+			end
+			local mt = core.val_as_gc(ma) as *core.PyTuple
+			if c >= mt.len then core.vm_raise(vm, core.EXC_TYPE, "too many positional sub-patterns for class" as *const u8, line); return 1 end
+			if core.val_is_str(core.tuple_items(mt)[c as u64]) then
+				local av = _do_get_attr(vm, sv, core.val_as_str(core.tuple_items(mt)[c as u64]), line)
+				if av == core.VAL_EXC then vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
+				else out_v = av end
+			end
+		elseif c == 0 then
+			out_v = sv
+		else
+			core.vm_raise(vm, core.EXC_TYPE, "type accepts at most 1 positional sub-pattern" as *const u8, line); return 1
+		end
+		vm.stack[(base + a) as u64] = out_v
+		return 0
+	elseif op == comp.OP_HAS_ATTR then
+		local r = _do_get_attr(vm, vm.stack[(base + b) as u64], core.val_as_str(vm.stack[(base + c) as u64]), line)
+		if r == core.VAL_EXC then
+			if core.val_obj_kind(vm.cur_exc) == core.GC_EXC and (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind == core.EXC_ATTR then
+				vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
+				vm.stack[(base + a) as u64] = core.VAL_FALSE
+				return 0
+			end
+			return 1
+		end
+		vm.stack[(base + a) as u64] = core.VAL_TRUE
+		return 0
+	end
 	return 1
 end
 
