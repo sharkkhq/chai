@@ -5,12 +5,12 @@
 
 module_version 1, 0, 0
 
-import "chai/core.asm" as core
-import "chai/bigint.asm" as bi
+import "core.hydro" as core
+import "bigint.hydro" as bi
 import "chai/rt.asm" as rt
 import "chai/jit_rt.asm" as jrt
-import "chai/lexer.asm" as lex
-import "chai/comp.asm" as comp
+import "lexer.hydro" as lex
+import "comp.hydro" as comp
 import "std/mem.asm" as mem
 import "std/fmt_float.asm" as fmtf
 

@@ -2,10 +2,10 @@
 // Zero mutable globals (all state lives in caller-owned `CpyState`).
 // Pinned `PyObject*` handles keep Chai GC values alive via `vm.modules["__cpy_pins__"]`.
 
-import "chai/core.asm" as core
-import "chai/bigint.asm" as bi
+import "core.hydro" as core
+import "bigint.hydro" as bi
 import "chai/rt.asm" as rt
-import "chai/vm.asm" as vm_m
+import "vm.hydro" as vm_m
 import "std/mem.asm" as mem
 
 // ---- Exact CPython 3.12 ABI Struct Layouts (LP64) ----

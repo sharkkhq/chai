@@ -7,8 +7,8 @@
 
 module_version 1, 0, 0
 
-import "chai/core.asm" as core
-import "chai/lexer.asm" as lex
+import "core.hydro" as core
+import "lexer.hydro" as lex
 import "std/mem.asm" as mem
 
 // ---- AST Node Kinds ----

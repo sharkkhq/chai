@@ -5,8 +5,8 @@
 
 module_version 1, 0, 0
 
-import "chai/core.asm" as core
-import "chai/bigint.asm" as bi
+import "core.hydro" as core
+import "bigint.hydro" as bi
 import "chai/rt.asm" as rt
 import "std/mem.asm" as mem
 

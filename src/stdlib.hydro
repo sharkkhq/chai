@@ -6,12 +6,12 @@
 
 module_version 1, 0, 0
 
-import "chai/core.asm" as core
-import "chai/bigint.asm" as bi
+import "core.hydro" as core
+import "bigint.hydro" as bi
 import "chai/rt.asm" as rt
-import "chai/comp.asm" as comp
-import "chai/cbc.asm" as cbc
-import "chai/vm.asm" as vm_m
+import "comp.hydro" as comp
+import "cbc.hydro" as cbc
+import "vm.hydro" as vm_m
 import "std/mem.asm" as mem
 import "std/crypto/sha256.asm" as sha256
 import "std/crypto/sha512.asm" as sha512
