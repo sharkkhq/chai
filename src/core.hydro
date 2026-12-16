@@ -2412,6 +2412,9 @@ export function val_truthy(v: u64): bool
 			return (h as *PyBytes).len ~= 0
 		elseif h.kind == GC_RANGE then
 			return (h as *PyRange).len ~= 0
+		elseif h.kind == GC_COMPLEX then
+			local z = h as *PyComplex
+			return ((z.real & 0x7FFFFFFFFFFFFFFF) ~= 0) or ((z.imag & 0x7FFFFFFFFFFFFFFF) ~= 0)
 		end
 	end
 	return true

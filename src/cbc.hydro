@@ -25,6 +25,7 @@ const CK_BYTES:    u8 = 7
 const CK_TUPLE:    u8 = 8
 const CK_CODE:     u8 = 9
 const CK_BIGINT:   u8 = 10
+const CK_COMPLEX:  u8 = 11
 
 struct CbcWriter
 	vm:  *core.VmState
@@ -131,6 +132,11 @@ function _cw_val(w: *CbcWriter, v: u64, dep: u32)
 		_cw_u32(w, tup.len)
 		local i: u32 = 0
 		while i < tup.len do _cw_val(w, items[i as u64], dep + 1); i += 1 end
+	elseif core.val_obj_kind(v) == core.GC_COMPLEX then
+		local z = core.val_as_gc(v) as *core.PyComplex
+		_cw_u8(w, CK_COMPLEX)
+		_cw_u64(w, z.real)
+		_cw_u64(w, z.imag)
 	else
 		w.err = 1
 	end
@@ -295,6 +301,13 @@ function _cr_val(r: *CbcReader, dep: u32): u64
 			if b.limbs[(n - 1) as u64] == 0 then r.err = 1; return core.VAL_NONE end
 		end
 		return bi.bi_to_val(b)
+	elseif tag == CK_COMPLEX then
+		local rr = _cr_u64(r)
+		local ri = _cr_u64(r)
+		if r.err ~= 0 then return core.VAL_NONE end
+		local z = core.complex_new(r.vm, rr, ri)
+		if (z as u64) == 0 then r.err = 1; return core.VAL_NONE end
+		return core.val_from_obj(z as *core.GcHdr)
 	end
 	r.err = 1
 	return core.VAL_NONE

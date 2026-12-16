@@ -1816,11 +1816,15 @@ function _do_get_subscr(vm: *core.VmState, obj: u64, idx: u64, line: u32): u64
 					nmv.target = mv.target; nmv.offset = mv.offset + (sp.start as u32); nmv.len = sp.len as u32
 					return core.val_from_obj(nmv as *core.GcHdr)
 				end
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push(vm, mv.target)
 				local nb = core.bytes_new(vm, 0 as *const u8, sp.len as u32, false)
-				if (nb as u64) == 0 then return core.VAL_EXC end
+				if (nb as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				core.gc_root_push_obj(vm, nb as *core.GcHdr)
 				local cur = sp.start; local i: i64 = 0
 				while i < sp.len do nb.data[i as u64] = bs.data[((mv.offset as i64) + cur) as u64]; cur += sp.step; i += 1 end
 				local nmv = core.gc_alloc(vm, sizeof(core.PyMemView) as u64, core.GC_MEMVIEW) as *core.PyMemView
+				core.gc_root_restore(vm, rm)
 				if (nmv as u64) == 0 then return core.VAL_EXC end
 				nmv.target = core.val_from_obj(nb as *core.GcHdr); nmv.offset = 0; nmv.len = sp.len as u32
 				return core.val_from_obj(nmv as *core.GcHdr)
@@ -3595,8 +3599,8 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_COMPLEX then
 			local z = h as *core.PyComplex
-			if core.str_eq_bytes(attr, "real" as *const u8, 4) then return z.real end
-			if core.str_eq_bytes(attr, "imag" as *const u8, 4) then return z.imag end
+			if core.str_eq_bytes(attr, "real" as *const u8, 4) then return core.val_from_f64_bits(z.real) end
+			if core.str_eq_bytes(attr, "imag" as *const u8, 4) then return core.val_from_f64_bits(z.imag) end
 			if core.str_eq_bytes(attr, "conjugate" as *const u8, 9) then return _make_native(vm, attr, NAT_COMPLEX_CONJ, obj) end
 			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_MEMVIEW then
@@ -5216,8 +5220,10 @@ function _call_native_str_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		else
 			local p = pos as u32
 			local s0 = core.str_new_bytes(vm, s.data as *const u8, p)
-			if (s0 as u64) ~= 0 then core.gc_root_push_obj(vm, s0 as *core.GcHdr) end
+			if (s0 as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			core.gc_root_push_obj(vm, s0 as *core.GcHdr)
 			local s2 = core.str_new_bytes(vm, ((s.data as u64) + ((p + sep.byte_len) as u64)) as *const u8, s.byte_len - p - sep.byte_len)
+			if (s2 as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			items[0] = core.val_from_str(s0); items[1] = args[0]; items[2] = core.val_from_str(s2)
 		end
 		core.gc_root_restore(vm, rm)
