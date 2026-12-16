@@ -353,6 +353,81 @@ for i in range(600):
     acc += d["n"][1]
 print(acc)
 """),
+
+    ("audit_regressions", """
+# 1. PyRange equality & hash invariant
+r1 = range(0, 1, 1)
+r2 = range(0, 2, 2)
+r3 = range(0, 0, 1)
+r4 = range(5, 5, 3)
+print(r1 == r2, hash(r1) == hash(r2), r3 == r4, hash(r3) == hash(r4))
+rd = {r1: "hit", r3: "empty"}
+print(rd[r2], rd[r4])
+
+# 2. dict.update(d) self-update (must not UAF!)
+sd = dict([(i, i) for i in range(30)])
+for i in range(0, 30, 2):
+    del sd[i]
+sd.update(sd)
+print(len(sd), sd[1], sd[29])
+
+# 3. List comprehension variable isolation (PEP 709)
+x = 999
+def comp_test():
+    res = [y * 2 for y in range(4)]
+    return res
+print(comp_test(), [x + 1 for x in range(3)], x)
+try:
+    print(y)
+except NameError:
+    print("y_isolated")
+
+# 4. try/finally on return, break, continue
+flog = []
+def fin_ret():
+    try:
+        return 42
+    finally:
+        flog.append("ret_fin")
+print(fin_ret())
+
+for i in range(5):
+    try:
+        if i == 1:
+            continue
+        if i == 3:
+            break
+        flog.append("body_" + str(i))
+    finally:
+        flog.append("loop_fin_" + str(i))
+print(flog)
+
+# 5. Nested try/except inside finally must preserve outer exception!
+def nested_fin():
+    try:
+        1 / 0
+    finally:
+        try:
+            int("bad")
+        except ValueError:
+            pass
+try:
+    nested_fin()
+except ZeroDivisionError:
+    print("outer_zdiv_preserved")
+
+# 6. Non-exception type in except must raise TypeError
+try:
+    try:
+        1 / 0
+    except 123:
+        pass
+except TypeError:
+    print("bad_except_type")
+
+# 7. Exact I48_MIN literal & int() parsing
+print(-140737488355328, int("-140737488355328"))
+"""),
 ]
 
 
@@ -443,6 +518,64 @@ def main():
             passed += 1
         else:
             print(f"FAIL [cli_syntax_err]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+            failed += 1
+
+        # 6. Audit crash/overflow regressions: list * huge, >256 consts + def, u64 int wrap, bad flags
+        r = run_cmd(chai_cmd + ["-c", "x = [1] * (2**32 + 1)"])
+        if r.returncode != 0 and r.returncode != -11 and r.returncode != 139:
+            passed += 1
+        else:
+            print(f"FAIL [audit_list_mul_ovf]: rc={r.returncode} err={r.stderr!r}")
+            failed += 1
+
+        many_consts = "\n".join(f"x{i} = {i + 100000}" for i in range(270)) + "\ndef f(): return 77\nprint(f())\n"
+        r = run_cmd(chai_cmd + ["-"], stdin_data=many_consts.encode())
+        if r.returncode == 0 and r.stdout == b"77\n":
+            passed += 1
+        else:
+            print(f"FAIL [audit_270_consts_def]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+            failed += 1
+
+        r = run_cmd(chai_cmd + ["-c", "print(18446744073709551616)"])
+        if r.returncode != 0 and b"OverflowError" in r.stderr:
+            passed += 1
+        else:
+            print(f"FAIL [audit_lex_u64_wrap]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+            failed += 1
+
+        r = run_cmd(chai_cmd + ["-c", "print(int('18446744073709551616'))"])
+        if r.returncode != 0 and b"OverflowError" in r.stderr:
+            passed += 1
+        else:
+            print(f"FAIL [audit_int_str_wrap]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+            failed += 1
+
+        r = run_cmd(chai_cmd + ["-c", "print(round(1e20))"])
+        if r.returncode != 0 and b"OverflowError" in r.stderr:
+            passed += 1
+        else:
+            print(f"FAIL [audit_round_ovf]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+            failed += 1
+
+        r = run_cmd(chai_cmd + ["-c", "x = '\\x1'"])
+        if r.returncode != 0 and b"SyntaxError" in r.stderr:
+            passed += 1
+        else:
+            print(f"FAIL [audit_short_hex_escape]: rc={r.returncode} err={r.stderr!r}")
+            failed += 1
+
+        r = run_cmd(chai_cmd + ["-c", "try:\n    pass\nelse:\n    pass\nfinally:\n    pass"])
+        if r.returncode != 0 and b"SyntaxError" in r.stderr:
+            passed += 1
+        else:
+            print(f"FAIL [audit_try_else_no_except]: rc={r.returncode} err={r.stderr!r}")
+            failed += 1
+
+        r = run_cmd(chai_cmd + ["--fuel", "10abc", "-c", "print(1)"])
+        if r.returncode == 2 and b"\x00" not in r.stderr:
+            passed += 1
+        else:
+            print(f"FAIL [audit_cli_bad_fuel]: rc={r.returncode} err={r.stderr!r}")
             failed += 1
 
     label = f"{args.bin}" + (f" ({args.qemu})" if args.qemu else " (native)")

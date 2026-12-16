@@ -370,7 +370,12 @@ function _lex_string(lex: *Lexer, tok: *Token, quote: u8, is_raw: bool): bool
 				elseif nxt == 118 then // \v
 					if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
 					lex.tmp_buf[out_len] = 11; out_len += 1
-				elseif nxt == 120 and lex.pos + 1 < lex.len then // \xHH
+				elseif nxt == 120 then // \xHH
+					if lex.pos + 1 >= lex.len then
+						core.vm_raise(lex.vm, core.EXC_SYNTAX, "truncated \\xXX escape" as *const u8, lex.line)
+						tok.kind = TOK_ERROR
+						return false
+					end
 					local h1 = _hex_val(lex.src[lex.pos])
 					local h2 = _hex_val(lex.src[lex.pos + 1])
 					if h1 < 0 or h2 < 0 then
@@ -532,21 +537,35 @@ function _lex_number(lex: *Lexer, tok: *Token): bool
 			lex.pos += 2
 			local acc: u64 = 0
 			local cnt: u32 = 0
+			local prev_us = false
 			while lex.pos < lex.len do
 				local c = lex.src[lex.pos]
 				if c == 95 then
+					if prev_us then
+						core.vm_raise(lex.vm, core.EXC_SYNTAX, "invalid underscore in numeric literal" as *const u8, line)
+						tok.kind = TOK_ERROR
+						return false
+					end
+					prev_us = true
 					lex.pos += 1
 				else
 					local d = _hex_val(c)
 					if d < 0 or (d as u64) >= base then
 						break
 					end
-					acc = acc * base + (d as u64)
+					prev_us = false
+					local du = d as u64
+					if acc > (0x0000800000000000 - du) / base then
+						core.vm_raise(lex.vm, core.EXC_OVERFLOW, "integer literal exceeds i48 range (BigInt in M1)" as *const u8, line)
+						tok.kind = TOK_ERROR
+						return false
+					end
+					acc = acc * base + du
 					cnt += 1
 					lex.pos += 1
 				end
 			end
-			if cnt == 0 then
+			if cnt == 0 or prev_us then
 				core.vm_raise(lex.vm, core.EXC_SYNTAX, "invalid integer literal" as *const u8, line)
 				tok.kind = TOK_ERROR
 				return false
@@ -559,15 +578,49 @@ function _lex_number(lex: *Lexer, tok: *Token): bool
 	end
 
 	local is_float = false
+	local prev_us = false
 	while lex.pos < lex.len and (_is_digit(lex.src[lex.pos]) or lex.src[lex.pos] == 95) do
+		local c = lex.src[lex.pos]
+		if c == 95 then
+			if prev_us or lex.pos == start then
+				core.vm_raise(lex.vm, core.EXC_SYNTAX, "invalid underscore in numeric literal" as *const u8, line)
+				tok.kind = TOK_ERROR
+				return false
+			end
+			prev_us = true
+		else
+			prev_us = false
+		end
 		lex.pos += 1
 	end
+	if prev_us then
+		core.vm_raise(lex.vm, core.EXC_SYNTAX, "invalid trailing underscore in numeric literal" as *const u8, line)
+		tok.kind = TOK_ERROR
+		return false
+	end
 	if lex.pos < lex.len and lex.src[lex.pos] == 46 then
-		// Distinguish 1.5 / 1. from attribute access only if not followed by another dot
 		is_float = true
 		lex.pos += 1
+		local frac_start = lex.pos
+		prev_us = false
 		while lex.pos < lex.len and (_is_digit(lex.src[lex.pos]) or lex.src[lex.pos] == 95) do
+			local c = lex.src[lex.pos]
+			if c == 95 then
+				if prev_us or lex.pos == frac_start then
+					core.vm_raise(lex.vm, core.EXC_SYNTAX, "invalid underscore in float literal" as *const u8, line)
+					tok.kind = TOK_ERROR
+					return false
+				end
+				prev_us = true
+			else
+				prev_us = false
+			end
 			lex.pos += 1
+		end
+		if prev_us then
+			core.vm_raise(lex.vm, core.EXC_SYNTAX, "invalid trailing underscore in float literal" as *const u8, line)
+			tok.kind = TOK_ERROR
+			return false
 		end
 	end
 	if lex.pos < lex.len and (lex.src[lex.pos] == 101 or lex.src[lex.pos] == 69) then
@@ -576,8 +629,26 @@ function _lex_number(lex: *Lexer, tok: *Token): bool
 		if lex.pos < lex.len and (lex.src[lex.pos] == 43 or lex.src[lex.pos] == 45) then
 			lex.pos += 1
 		end
+		local exp_start = lex.pos
+		prev_us = false
 		while lex.pos < lex.len and (_is_digit(lex.src[lex.pos]) or lex.src[lex.pos] == 95) do
+			local c = lex.src[lex.pos]
+			if c == 95 then
+				if prev_us or lex.pos == exp_start then
+					core.vm_raise(lex.vm, core.EXC_SYNTAX, "invalid underscore in exponent" as *const u8, line)
+					tok.kind = TOK_ERROR
+					return false
+				end
+				prev_us = true
+			else
+				prev_us = false
+			end
 			lex.pos += 1
+		end
+		if prev_us then
+			core.vm_raise(lex.vm, core.EXC_SYNTAX, "invalid trailing underscore in exponent" as *const u8, line)
+			tok.kind = TOK_ERROR
+			return false
 		end
 	end
 
@@ -596,19 +667,25 @@ function _lex_number(lex: *Lexer, tok: *Token): bool
 		return true
 	end
 
-	// Decimal integer
-	local acc: i64 = 0
+	// Decimal integer with strict overflow check (up to 2^47 so unary -I48_MIN works)
+	local acc: u64 = 0
 	local i: u64 = 0
 	while i < span_len do
 		local c = span_ptr[i]
 		if c ~= 95 then
-			acc = acc * 10 + ((c - 48) as i64)
+			local d = (c - 48) as u64
+			if acc > (0x0000800000000000 - d) / 10 then
+				core.vm_raise(lex.vm, core.EXC_OVERFLOW, "integer literal exceeds i48 range (BigInt in M1)" as *const u8, line)
+				tok.kind = TOK_ERROR
+				return false
+			end
+			acc = acc * 10 + d
 		end
 		i += 1
 	end
 	tok.kind = TOK_INT
 	tok.line = line
-	tok.int_val = acc
+	tok.int_val = acc as i64
 	return true
 end
 

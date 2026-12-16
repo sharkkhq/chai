@@ -1230,6 +1230,10 @@ function _parse_try(p: *Parser): u32
 		fin_b = _parse_suite(p)
 	end
 	local hstart, hcnt = _commit_items(p.arena, mark)
+	if hcnt == 0 and else_b ~= 0 then
+		_syntax_err(p, "try statement with 'else' requires at least one 'except'" as *const u8)
+		return 0
+	end
 	if hcnt == 0 and fin_b == 0 then
 		_syntax_err(p, "try statement requires except or finally" as *const u8)
 		return 0

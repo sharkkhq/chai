@@ -154,6 +154,16 @@ struct Compiler
 	breaks:      *u32
 	brk_len:     u32
 	brk_cap:     u32
+
+	// Active enclosing `finally` blocks (for return/break/continue unwinding)
+	fin_blocks:  [32]u32
+	fin_loop_d:  [32]u32
+	fin_len:     u32
+
+	// Inlined list-comprehension local variable overrides (PEP 709 isolation)
+	comp_names:  [32]*core.PyStr
+	comp_regs:   [32]u32
+	comp_len:    u32
 end
 
 region text
@@ -298,6 +308,10 @@ function _add_const(c: *Compiler, v: u64): u32
 	end
 	core.gc_root_push(c.vm, v)
 	local idx = c.const_len
+	if idx >= 65535 then
+		_comp_err(c, "constant pool limit exceeded" as *const u8, 1)
+		return 0
+	end
 	c.consts[idx as u64] = v
 	c.const_len += 1
 	return idx
@@ -325,6 +339,10 @@ function _add_name(c: *Compiler, s: *core.PyStr): u32
 		c.name_cap = ncap
 	end
 	local idx = c.name_len
+	if idx >= 65535 then
+		_comp_err(c, "name table limit exceeded" as *const u8, 1)
+		return 0
+	end
 	c.names[idx as u64] = s
 	c.name_len += 1
 	return idx
@@ -727,7 +745,44 @@ end
 // 4. Expression & Statement Codegen
 // ============================================================================
 
+function _comp_var_find(c: *Compiler, name: *core.PyStr): i32
+	local i = c.comp_len
+	while i > 0 do
+		i -= 1
+		if core.str_eq(c.comp_names[i as u64], name) then
+			return c.comp_regs[i as u64] as i32
+		end
+	end
+	return -1
+end
+
+function _comp_bind_target_vars(c: *Compiler, target_id: u32)
+	if target_id == 0 then return end
+	local n = &c.arena.nodes[target_id as u64]
+	if n.kind == par.AST_NAME then
+		if c.comp_len < 32 then
+			local r = _alloc_reg(c)
+			c.comp_names[c.comp_len as u64] = n.str_val
+			c.comp_regs[c.comp_len as u64] = r
+			c.comp_len += 1
+		end
+	elseif n.kind == par.AST_TUPLE or n.kind == par.AST_LIST then
+		local i: u32 = 0
+		while i < n.b do
+			_comp_bind_target_vars(c, c.arena.items[(n.a + i) as u64])
+			i += 1
+		end
+	end
+end
+
 function _compile_load_name(c: *Compiler, name: *core.PyStr, dst: u32, line: u32)
+	local cr = _comp_var_find(c, name)
+	if cr >= 0 then
+		if dst ~= (cr as u32) then
+			_emit(c, enc_abc(OP_MOVE, dst, cr as u32, 0), line)
+		end
+		return
+	end
 	if c.is_module == 0 then
 		local idx = _sym_find(c, name)
 		if idx >= 0 then
@@ -755,6 +810,13 @@ function _compile_load_name(c: *Compiler, name: *core.PyStr, dst: u32, line: u32
 end
 
 function _compile_store_name(c: *Compiler, name: *core.PyStr, src: u32, line: u32)
+	local cr = _comp_var_find(c, name)
+	if cr >= 0 then
+		if src ~= (cr as u32) then
+			_emit(c, enc_abc(OP_MOVE, cr as u32, src, 0), line)
+		end
+		return
+	end
 	if c.is_module == 0 then
 		local idx = _sym_find(c, name)
 		if idx >= 0 then
@@ -789,9 +851,11 @@ function _compile_store_target(c: *Compiler, target_id: u32, val_reg: u32, line:
 	elseif n.kind == par.AST_ATTR then
 		local saved = c.reg_top
 		local obj_r = _alloc_reg(c)
+		local attr_r = _alloc_reg(c)
 		_compile_expr(c, n.a, obj_r)
-		local nidx = _add_name(c, n.str_val)
-		_emit(c, enc_abc(OP_SET_ATTR, obj_r, val_reg, nidx), line)
+		local kidx = _add_const(c, core.val_from_str(n.str_val))
+		_emit(c, enc_abx(OP_LOAD_K, attr_r, kidx), line)
+		_emit(c, enc_abc(OP_SET_ATTR, obj_r, val_reg, attr_r), line)
 		c.reg_top = saved
 	elseif n.kind == par.AST_TUPLE or n.kind == par.AST_LIST then
 		local cnt = n.b
@@ -923,7 +987,9 @@ function _compile_func_obj(c: *Compiler, name: *core.PyStr, node_id: u32, is_exp
 		return
 	end
 	local kidx = _add_const(c, core.val_from_internal(fn_code as *core.GcHdr))
-	_emit(c, enc_abc(OP_MAKE_FUNC, dst, kidx, defs_r), line)
+	local code_r = _alloc_reg(c)
+	_emit(c, enc_abx(OP_LOAD_K, code_r, kidx), line)
+	_emit(c, enc_abc(OP_MAKE_FUNC, dst, code_r, defs_r), line)
 	c.reg_top = saved
 end
 
@@ -959,6 +1025,21 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 	elseif k == par.AST_NAME then
 		_compile_load_name(c, n.str_val, dst, line)
 	elseif k == par.AST_UNARY then
+		// Fold unary '-' on int literal so -140737488355328 (I48_MIN) works without intermediate overflow
+		if n.op == par.UN_NEG and c.arena.nodes[n.a as u64].kind == par.AST_INT_LIT then
+			local raw = c.arena.nodes[n.a as u64].num_val as i64
+			local neg_v = -raw
+			if neg_v >= -32768 and neg_v <= 32767 then
+				_emit(c, enc_asbx(OP_LOAD_INT, dst, neg_v as i32), line)
+				return
+			end
+			local v, ok = core.val_from_i64_checked(neg_v)
+			if ok then
+				local kidx = _add_const(c, v)
+				_emit(c, enc_abx(OP_LOAD_K, dst, kidx), line)
+				return
+			end
+		end
 		local saved = c.reg_top
 		local sub_r = _alloc_reg(c)
 		_compile_expr(c, n.a, sub_r)
@@ -1071,9 +1152,11 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 	elseif k == par.AST_ATTR then
 		local saved = c.reg_top
 		local obj_r = _alloc_reg(c)
+		local attr_r = _alloc_reg(c)
 		_compile_expr(c, n.a, obj_r)
-		local nidx = _add_name(c, n.str_val)
-		_emit(c, enc_abc(OP_GET_ATTR, dst, obj_r, nidx), line)
+		local kidx = _add_const(c, core.val_from_str(n.str_val))
+		_emit(c, enc_abx(OP_LOAD_K, attr_r, kidx), line)
+		_emit(c, enc_abc(OP_GET_ATTR, dst, obj_r, attr_r), line)
 		c.reg_top = saved
 	elseif k == par.AST_CALL then
 		local argc = n.c
@@ -1091,14 +1174,17 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 		local lname = core.str_intern(c.vm, "<lambda>" as *const u8, 8)
 		_compile_func_obj(c, lname, node_id, true, dst)
 	elseif k == par.AST_LISTCOMP then
-		// PEP 709 Inlined List Comprehension: zero closure allocation!
+		// PEP 709 Inlined List Comprehension with isolated comprehension loop variables!
 		local saved = c.reg_top
 		_emit(c, enc_abc(OP_BUILD_LIST, dst, 0, 0), line)
 		local iter_r = _alloc_reg(c)
 		local item_r = _alloc_reg(c)
 		local elt_r = _alloc_reg(c)
+		// Evaluate iterable in enclosing scope BEFORE binding comprehension target vars
 		_compile_expr(c, n.c, iter_r)
 		_emit(c, enc_abc(OP_GET_ITER, iter_r, iter_r, 0), line)
+		local saved_comp = c.comp_len
+		_comp_bind_target_vars(c, n.b)
 		local loop_pc = c.code_len
 		local jexit = _emit(c, enc_asbx(OP_FOR_ITER, iter_r, 0), line)
 		_compile_store_target(c, n.b, item_r, line)
@@ -1116,6 +1202,7 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 		local back_rel = (loop_pc as i32) - ((c.code_len + 1) as i32)
 		_emit(c, enc_sj(OP_JMP, back_rel), line)
 		_patch_jmp(c, jexit, c.code_len)
+		c.comp_len = saved_comp
 		c.reg_top = saved
 	end
 end
@@ -1277,12 +1364,33 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			_comp_err(c, "'break' outside loop" as *const u8, line)
 			return
 		end
+		// Run enclosing finally blocks that live inside the broken loop
+		local fi = c.fin_len
+		while fi > 0 do
+			fi -= 1
+			if c.fin_loop_d[fi as u64] >= c.loop_len then
+				local saved_fl = c.fin_len
+				c.fin_len = fi
+				_compile_stmt(c, c.fin_blocks[fi as u64])
+				c.fin_len = saved_fl
+			end
+		end
 		local jpc = _emit(c, enc_sj(OP_JMP, 0), line)
 		_push_brk(c, jpc)
 	elseif k == par.AST_CONTINUE then
 		if c.loop_len == 0 then
 			_comp_err(c, "'continue' not properly in loop" as *const u8, line)
 			return
+		end
+		local fi = c.fin_len
+		while fi > 0 do
+			fi -= 1
+			if c.fin_loop_d[fi as u64] >= c.loop_len then
+				local saved_fl = c.fin_len
+				c.fin_len = fi
+				_compile_stmt(c, c.fin_blocks[fi as u64])
+				c.fin_len = saved_fl
+			end
 		end
 		local lp = &c.loops[(c.loop_len - 1) as u64]
 		local rel = (lp.continue_pc as i32) - ((c.code_len + 1) as i32)
@@ -1304,6 +1412,15 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			_compile_expr(c, n.a, r)
 		else
 			_emit(c, enc_abc(OP_LOAD_NONE, r, 0, 0), line)
+		end
+		// Execute all enclosing finally blocks innermost-first BEFORE returning
+		local fi = c.fin_len
+		while fi > 0 do
+			fi -= 1
+			local saved_fl = c.fin_len
+			c.fin_len = fi
+			_compile_stmt(c, c.fin_blocks[fi as u64])
+			c.fin_len = saved_fl
 		end
 		_emit(c, enc_abc(OP_RETURN, r, 0, 0), line)
 		c.reg_top = saved
@@ -1370,6 +1487,13 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 		// Zero-cost exception table: happy path executes 0 try-setup instructions!
 		local saved = c.reg_top
 		local exc_r = _alloc_reg(c)
+		local pushed_fin = false
+		if n.d ~= 0 and c.fin_len < 32 then
+			c.fin_blocks[c.fin_len as u64] = n.d
+			c.fin_loop_d[c.fin_len as u64] = c.loop_len
+			c.fin_len += 1
+			pushed_fin = true
+		end
 		local try_start = c.code_len
 		_compile_stmt(c, n.a)
 		local try_end = c.code_len
@@ -1427,8 +1551,9 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 				end
 				i += 1
 			end
-			// No handler matched -> re-raise active exception!
-			_emit(c, enc_abc(OP_RAISE, exc_r, 1, 0), line)
+			// No handler matched -> pop and re-raise caught exception!
+			_emit(c, enc_abc(OP_POP_EXCEPT, 0, 0, 0), line)
+			_emit(c, enc_abc(OP_RAISE, exc_r, 0, 0), line)
 			local after_except = c.code_len
 			while c.brk_len > done_mark do
 				c.brk_len -= 1
@@ -1436,6 +1561,9 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			end
 		end
 
+		if pushed_fin then
+			c.fin_len -= 1
+		end
 		_patch_jmp(c, j_done_try, c.code_len)
 		if n.d ~= 0 then
 			// Finally block: run on normal path; also attach HANDLER_FINALLY for unwinding path
@@ -1445,7 +1573,8 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			local fin_exc_entry = c.code_len
 			_add_handler(c, try_start, fin_start, fin_exc_entry, exc_r, core.HANDLER_FINALLY)
 			_compile_stmt(c, n.d)
-			_emit(c, enc_abc(OP_RAISE, exc_r, 1, 0), line)
+			_emit(c, enc_abc(OP_POP_EXCEPT, 0, 0, 0), line)
+			_emit(c, enc_abc(OP_RAISE, exc_r, 0, 0), line)
 			_patch_jmp(c, j_after_fin, c.code_len)
 		end
 		c.reg_top = saved

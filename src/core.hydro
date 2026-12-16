@@ -372,6 +372,9 @@ export struct VmState
 	fuel:            u64
 	fuel_limit:      u64
 	cur_exc:         u64
+	exc_stack:       *u64
+	exc_len:         u32
+	exc_cap:         u32
 	builtins:        *PyDict
 	globals:         *PyDict
 	empty_str:       *PyStr
@@ -1079,7 +1082,9 @@ function _gc_mark_obj(vm: *VmState, h: *GcHdr)
 		if ncap < 256 then
 			ncap = 256
 		end
+		local saved_st = vm.status
 		local nbuf = raw_alloc(vm, (ncap as u64) * 8) as **GcHdr
+		vm.status = saved_st
 		if (nbuf as u64) == 0 then
 			// OOM-safe fallback: leave GC_GRAY, drained via linear scan
 			vm.gray_overflow = 1
@@ -1325,6 +1330,13 @@ export function gc_collect(vm: *VmState)
 	local i: u32 = 0
 	while i < vm.root_len do
 		_gc_mark_val(vm, vm.roots[i as u64])
+		i += 1
+	end
+
+	// Mark active exception stack
+	i = 0
+	while i < vm.exc_len do
+		_gc_mark_val(vm, vm.exc_stack[i as u64])
 		i += 1
 	end
 
@@ -1844,7 +1856,20 @@ export function val_hash(vm: *VmState, v: u64): (i64, bool)
 			tup.hash = res
 			tup.hash_cached = 1
 			return res, true
-		elseif h.kind == GC_FUNC or h.kind == GC_NATIVE or h.kind == GC_CODE or h.kind == GC_RANGE then
+		elseif h.kind == GC_RANGE then
+			local r = h as *PyRange
+			local acc: u64 = (r.len as u64) * 14029467366897019727
+			if r.len > 0 then
+				acc ^= (r.start as u64) * 11400714785074694791
+				acc = _rotl64(acc, 31)
+				if r.len > 1 then
+					acc ^= (r.step as u64) * 2870177450012600261
+				end
+			end
+			local res = acc as i64
+			if res == -1 then res = -2 end
+			return res, true
+		elseif h.kind == GC_FUNC or h.kind == GC_NATIVE or h.kind == GC_CODE then
 			local ptr_h = ((v & PTR_MASK) >> 4) as i64
 			if ptr_h == -1 then ptr_h = -2 end
 			return ptr_h, true
@@ -2531,6 +2556,40 @@ export function core_ensure_stack(vm: *VmState, needed: u32): bool
 	vm.stack = nbuf
 	vm.stack_cap = ncap
 	return true
+end
+
+export function core_exc_push(vm: *VmState, exc: u64): bool
+	if vm.exc_len >= vm.exc_cap then
+		local ncap = vm.exc_cap * 2
+		if ncap < 16 then ncap = 16 end
+		local rm = gc_root_mark(vm)
+		gc_root_push(vm, exc)
+		local nb = raw_alloc(vm, (ncap as u64) * 8) as *u64
+		gc_root_restore(vm, rm)
+		if (nb as u64) == 0 then return false end
+		if vm.exc_len > 0 then
+			mem.copy(nb as *u8, vm.exc_stack as *const u8, ((vm.exc_len as u64) * 8) as usize)
+			raw_free(vm, vm.exc_stack as *u8)
+		end
+		vm.exc_stack = nb
+		vm.exc_cap = ncap
+	end
+	vm.exc_stack[vm.exc_len as u64] = exc
+	vm.exc_len += 1
+	return true
+end
+
+export function core_exc_pop(vm: *VmState)
+	if vm.exc_len > 0 then
+		vm.exc_len -= 1
+	end
+end
+
+export function core_exc_top(vm: *const VmState): u64
+	if vm.exc_len == 0 then
+		return VAL_NONE
+	end
+	return vm.exc_stack[(vm.exc_len - 1) as u64]
 end
 
 export function core_ensure_frames(vm: *VmState, needed: u32): bool

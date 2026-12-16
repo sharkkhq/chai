@@ -922,14 +922,24 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 		if core.val_is_str(a) then s = core.val_as_str(a); cnt = core.val_as_i64(b)
 		else s = core.val_as_str(b); cnt = core.val_as_i64(a) end
 		if cnt <= 0 or s.byte_len == 0 then return core.val_from_str(vm.empty_str) end
-		local sb: StrBuf
-		_sb_init(&sb, vm)
-		local i: i64 = 0
-		while i < cnt do
-			if not _sb_append(&sb, s.data as *const u8, s.byte_len as u64) then _sb_free(&sb); return core.VAL_EXC end
+		local ucnt = cnt as u64
+		local blen = s.byte_len as u64
+		if ucnt > (0x3FFFFFFF / blen) then
+			return core.vm_raise(vm, core.EXC_MEMORY, "repeated string is too long" as *const u8, line)
+		end
+		local total = ucnt * blen
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push_obj(vm, s as *core.GcHdr)
+		local buf = core.raw_alloc(vm, total)
+		if (buf as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		local i: u64 = 0
+		while i < ucnt do
+			mem.copy(((buf as u64) + i * blen) as *u8, s.data as *const u8, blen as usize)
 			i += 1
 		end
-		local ns = _sb_finish(&sb)
+		local ns = core.str_new_bytes(vm, buf as *const u8, total as u32)
+		core.raw_free(vm, buf)
+		core.gc_root_restore(vm, rm)
 		if (ns as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(ns)
 	end
@@ -972,16 +982,21 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 			if (nl as u64) == 0 then return core.VAL_EXC end
 			return core.val_from_obj(nl as *core.GcHdr)
 		end
-		local total = (lst.len as u64) * (cnt as u64)
+		local ucnt = cnt as u64
+		local llen = lst.len as u64
+		if ucnt > (0x0FFFFFFF / llen) then
+			return core.vm_raise(vm, core.EXC_MEMORY, "repeated list is too long" as *const u8, line)
+		end
+		local total = llen * ucnt
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, lv)
 		local nl = core.list_new(vm, total as u32)
 		core.gc_root_restore(vm, rm)
 		if (nl as u64) == 0 then return core.VAL_EXC end
-		local k: i64 = 0
-		while k < cnt do
-			local off = (k as u64) * (lst.len as u64) * 8
-			mem.copy(((nl.items as u64) + off) as *u8, lst.items as *const u8, ((lst.len as u64) * 8) as usize)
+		local k: u64 = 0
+		while k < ucnt do
+			local off = k * llen * 8
+			mem.copy(((nl.items as u64) + off) as *u8, lst.items as *const u8, (llen * 8) as usize)
 			k += 1
 		end
 		nl.len = total as u32
@@ -1074,7 +1089,8 @@ export function vm_init_builtins(vm: *core.VmState)
 	_reg_builtin(vm, "NotImplementedError" as *const u8, NAT_EXC_BASE + core.EXC_NOT_IMPL)
 end
 
-function _parse_int_str(s: *core.PyStr, base: i64): (i64, bool)
+// Returns (value, status): 0 = ok, 1 = ValueError, 2 = OverflowError
+function _parse_int_str(s: *core.PyStr, base: i64): (i64, u32)
 	local i: u32 = 0
 	local n = s.byte_len
 	while i < n and (s.data[i as u64] == 32 or s.data[i as u64] == 9 or s.data[i as u64] == 10 or s.data[i as u64] == 13) do
@@ -1100,8 +1116,10 @@ function _parse_int_str(s: *core.PyStr, base: i64): (i64, bool)
 	elseif base == 2 and i + 1 < n and s.data[i as u64] == 48 and (s.data[(i + 1) as u64] == 98 or s.data[(i + 1) as u64] == 66) then
 		i += 2
 	end
-	local acc: i64 = 0
+	local ubase = base as u64
+	local uacc: u64 = 0
 	local digits: u32 = 0
+	local ovf = false
 	while i < n do
 		local c = s.data[i as u64]
 		if c == 95 then
@@ -1112,7 +1130,12 @@ function _parse_int_str(s: *core.PyStr, base: i64): (i64, bool)
 			elseif c >= 97 and c <= 122 then d = (c - 87) as i64
 			elseif c >= 65 and c <= 90 then d = (c - 55) as i64 end
 			if d < 0 or d >= base then break end
-			acc = acc * base + d
+			local du = d as u64
+			if uacc > (0x0000800000000000 - du) / ubase then
+				ovf = true
+			else
+				uacc = uacc * ubase + du
+			end
 			digits += 1
 			i += 1
 		end
@@ -1120,9 +1143,16 @@ function _parse_int_str(s: *core.PyStr, base: i64): (i64, bool)
 	while i < n and (s.data[i as u64] == 32 or s.data[i as u64] == 9 or s.data[i as u64] == 10 or s.data[i as u64] == 13) do
 		i += 1
 	end
-	if digits == 0 or i ~= n then return 0, false end
-	if neg then acc = -acc end
-	return acc, true
+	if digits == 0 or i ~= n then return 0, 1 end
+	if ovf then return 0, 2 end
+	if neg then
+		if uacc == 0x0000800000000000 then
+			return core.I48_MIN, 0
+		end
+		return -(uacc as i64), 0
+	end
+	if uacc > (core.I48_MAX as u64) then return 0, 2 end
+	return uacc as i64, 0
 end
 
 function _sort_list_inplace(vm: *core.VmState, lst: *core.PyList, line: u32): bool
@@ -1248,7 +1278,11 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			if h.kind == core.GC_LIST then return core.val_from_i48((h as *core.PyList).len as i64) end
 			if h.kind == core.GC_TUPLE then return core.val_from_i48((h as *core.PyTuple).len as i64) end
 			if h.kind == core.GC_DICT then return core.val_from_i48((h as *core.PyDict).count as i64) end
-			if h.kind == core.GC_RANGE then return core.val_from_i48((h as *core.PyRange).len) end
+			if h.kind == core.GC_RANGE then
+				local out, ok = core.val_from_i64_checked((h as *core.PyRange).len)
+				if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "range length exceeds i48" as *const u8, line) end
+				return out
+			end
 		end
 		return core.vm_raise(vm, core.EXC_TYPE, "object has no len()" as *const u8, line)
 
@@ -1284,25 +1318,34 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			if base ~= 0 and (base < 2 or base > 36) then
 				return core.vm_raise(vm, core.EXC_VALUE, "int() base must be >= 2 and <= 36, or 0" as *const u8, line)
 			end
-			local r, ok = _parse_int_str(core.val_as_str(v), base)
-			if not ok then return core.vm_raise(vm, core.EXC_VALUE, "invalid literal for int()" as *const u8, line) end
-			local out, fok = core.val_from_i64_checked(r)
-			if not fok then return core.vm_raise(vm, core.EXC_OVERFLOW, "int overflow (i48)" as *const u8, line) end
-			return out
+			local r, pst = _parse_int_str(core.val_as_str(v), base)
+			if pst == 1 then return core.vm_raise(vm, core.EXC_VALUE, "invalid literal for int()" as *const u8, line) end
+			if pst == 2 then return core.vm_raise(vm, core.EXC_OVERFLOW, "int overflow (i48)" as *const u8, line) end
+			return core.val_from_i48(r)
 		end
 		if core.val_is_int_or_bool(v) then return core.val_from_i48(core.val_as_i64(v)) end
 		if core.val_is_float(v) then
+			local exp = v & 0x7FF0000000000000
+			if exp == 0x7FF0000000000000 then
+				if (v & 0x000FFFFFFFFFFFFF) ~= 0 then
+					return core.vm_raise(vm, core.EXC_VALUE, "cannot convert float NaN to integer" as *const u8, line)
+				end
+				return core.vm_raise(vm, core.EXC_OVERFLOW, "cannot convert float infinity to integer" as *const u8, line)
+			end
+			// Check |v| < 2^47 (0x42E0000000000000 == 140737488355328.0)
+			if rt.f64_cmp_ge(v & 0x7FFFFFFFFFFFFFFF, 0x42E0000000000000) then
+				return core.vm_raise(vm, core.EXC_OVERFLOW, "float out of i48 range" as *const u8, line)
+			end
 			local n = rt.f64_to_i64(v)
 			local out, fok = core.val_from_i64_checked(n)
 			if not fok then return core.vm_raise(vm, core.EXC_OVERFLOW, "float out of i48 range" as *const u8, line) end
 			return out
 		end
 		if core.val_is_str(v) then
-			local r, ok = _parse_int_str(core.val_as_str(v), 10)
-			if not ok then return core.vm_raise(vm, core.EXC_VALUE, "invalid literal for int()" as *const u8, line) end
-			local out, fok = core.val_from_i64_checked(r)
-			if not fok then return core.vm_raise(vm, core.EXC_OVERFLOW, "int overflow (i48)" as *const u8, line) end
-			return out
+			local r, pst = _parse_int_str(core.val_as_str(v), 10)
+			if pst == 1 then return core.vm_raise(vm, core.EXC_VALUE, "invalid literal for int()" as *const u8, line) end
+			if pst == 2 then return core.vm_raise(vm, core.EXC_OVERFLOW, "int overflow (i48)" as *const u8, line) end
+			return core.val_from_i48(r)
 		end
 		return core.vm_raise(vm, core.EXC_TYPE, "int() argument must be a string or a number" as *const u8, line)
 
@@ -1393,7 +1436,10 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 				while i < src.ent_len do
 					local ent = &src.entries[i as u64]
 					if ent.key ~= core.VAL_UNBOUND then
-						core.dict_set_hashed(vm, d, ent.key, ent.val, ent.hash)
+						if not core.dict_set_hashed(vm, d, ent.key, ent.val, ent.hash) then
+							core.gc_root_restore(vm, rm)
+							return core.VAL_EXC
+						end
 					end
 					i += 1
 				end
@@ -1667,7 +1713,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			local item = _iter_next(vm, it, line)
 			if item == core.VAL_STOP_ITER then break end
 			if item == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-			core.list_push(vm, lst, item)
+			if not core.list_push(vm, lst, item) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		end
 		if not _sort_list_inplace(vm, lst, line) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		core.gc_root_restore(vm, rm)
@@ -1738,6 +1784,16 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		local v = args[0]
 		if core.val_is_int_or_bool(v) then return core.val_from_i48(core.val_as_i64(v)) end
 		if core.val_is_float(v) then
+			local exp = v & 0x7FF0000000000000
+			if exp == 0x7FF0000000000000 then
+				if (v & 0x000FFFFFFFFFFFFF) ~= 0 then
+					return core.vm_raise(vm, core.EXC_VALUE, "cannot convert float NaN to integer" as *const u8, line)
+				end
+				return core.vm_raise(vm, core.EXC_OVERFLOW, "cannot convert float infinity to integer" as *const u8, line)
+			end
+			if rt.f64_cmp_ge(v & 0x7FFFFFFFFFFFFFFF, 0x42E0000000000000) then
+				return core.vm_raise(vm, core.EXC_OVERFLOW, "float out of i48 range for round()" as *const u8, line)
+			end
 			// Half-to-even rounding for round(f)
 			local fl = rt.f64_floor(v)
 			local half: u64 = 0x3FE0000000000000
@@ -1748,7 +1804,9 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			elseif rt.f64_cmp_eq(diff, half) and ((fi & 1) ~= 0) then
 				fi += 1
 			end
-			return core.val_from_i48(fi)
+			local out, ok = core.val_from_i64_checked(fi)
+			if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "round() overflow (i48)" as *const u8, line) end
+			return out
 		end
 		return core.vm_raise(vm, core.EXC_TYPE, "round() unsupported type" as *const u8, line)
 
@@ -1805,7 +1863,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			local item = _iter_next(vm, it, line)
 			if item == core.VAL_STOP_ITER then break end
 			if item == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-			core.list_push(vm, lst, item)
+			if not core.list_push(vm, lst, item) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		end
 		core.gc_root_restore(vm, rm)
 		return core.VAL_NONE
@@ -1916,7 +1974,9 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		local i: u32 = 0
 		while i < src.ent_len do
 			local ent = &src.entries[i as u64]
-			if ent.key ~= core.VAL_UNBOUND then core.dict_set_hashed(vm, nd, ent.key, ent.val, ent.hash) end
+			if ent.key ~= core.VAL_UNBOUND then
+				if not core.dict_set_hashed(vm, nd, ent.key, ent.val, ent.hash) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			end
 			i += 1
 		end
 		core.gc_root_restore(vm, rm)
@@ -1925,12 +1985,21 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		if argc ~= 1 or core.val_obj_kind(args[0]) ~= core.GC_DICT then return core.vm_raise(vm, core.EXC_TYPE, "dict.update() requires dict" as *const u8, line) end
 		local dst = core.val_as_gc(nat.self_val) as *core.PyDict
 		local src = core.val_as_gc(args[0]) as *core.PyDict
+		if dst == src then
+			return core.VAL_NONE
+		end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, nat.self_val)
+		core.gc_root_push(vm, args[0])
 		local i: u32 = 0
 		while i < src.ent_len do
 			local ent = &src.entries[i as u64]
-			if ent.key ~= core.VAL_UNBOUND then core.dict_set_hashed(vm, dst, ent.key, ent.val, ent.hash) end
+			if ent.key ~= core.VAL_UNBOUND then
+				if not core.dict_set_hashed(vm, dst, ent.key, ent.val, ent.hash) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			end
 			i += 1
 		end
+		core.gc_root_restore(vm, rm)
 		return core.VAL_NONE
 
 	// ---- Bound String Methods ----
@@ -1979,7 +2048,8 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 				local st = i
 				while i < s.byte_len and s.data[i as u64] ~= 32 and s.data[i as u64] ~= 9 and s.data[i as u64] ~= 10 and s.data[i as u64] ~= 13 do i += 1 end
 				local part = core.str_new_bytes(vm, ((s.data as u64) + (st as u64)) as *const u8, i - st)
-				core.list_push(vm, lst, core.val_from_str(part))
+				if (part as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				if not core.list_push(vm, lst, core.val_from_str(part)) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			end
 		else
 			if not core.val_is_str(args[0]) then core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_TYPE, "sep must be str" as *const u8, line) end
@@ -1990,7 +2060,8 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			while i + sep.byte_len <= s.byte_len do
 				if mem.eq(((s.data as u64) + (i as u64)) as *const u8, sep.data as *const u8, sep.byte_len as usize) then
 					local part = core.str_new_bytes(vm, ((s.data as u64) + (pos as u64)) as *const u8, i - pos)
-					core.list_push(vm, lst, core.val_from_str(part))
+					if (part as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+					if not core.list_push(vm, lst, core.val_from_str(part)) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 					i += sep.byte_len
 					pos = i
 				else
@@ -1998,7 +2069,8 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 				end
 			end
 			local tail = core.str_new_bytes(vm, ((s.data as u64) + (pos as u64)) as *const u8, s.byte_len - pos)
-			core.list_push(vm, lst, core.val_from_str(tail))
+			if (tail as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			if not core.list_push(vm, lst, core.val_from_str(tail)) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(lst as *core.GcHdr)
@@ -2154,12 +2226,19 @@ function _unwind_exception(vm: *core.VmState): bool
 			local h = &imm.handlers[best_idx as u64]
 			local exc_reg = h.flags_reg & 0xFFFF
 			vm.stack[(fr.base + exc_reg) as u64] = vm.cur_exc
+			if core.core_exc_push(vm, vm.cur_exc) then
+				fr.exc_depth += 1
+			end
 			fr.active_exc = vm.cur_exc
 			fr.pc = h.target_pc
 			vm.status = core.STATUS_OK
 			return true
 		end
-		// Pop frame
+		// Pop frame & unwind any active exceptions belonging to this frame
+		while fr.exc_depth > 0 do
+			core.core_exc_pop(vm)
+			fr.exc_depth -= 1
+		end
 		if (fr.cells as u64) ~= 0 then
 			core.raw_free(vm, fr.cells as *u8)
 			fr.cells = 0 as **core.PyCell
@@ -2307,6 +2386,7 @@ export function vm_exec_code(vm: *core.VmState, co: *core.PyCode): (u64, i32)
 
 	vm.status = core.STATUS_OK
 	vm.cur_exc = core.VAL_NONE
+	vm.exc_len = 0
 	vm.frame_top = 0
 	vm.stack_top = 0
 	if vm.fuel_limit ~= 0 then
@@ -2333,6 +2413,7 @@ export function vm_exec_code(vm: *core.VmState, co: *core.PyCode): (u64, i32)
 		local pc = fr.pc
 		if pc >= imm.code_len then
 			// Implicit return None
+			while fr.exc_depth > 0 do core.core_exc_pop(vm); fr.exc_depth -= 1 end
 			if (fr.cells as u64) ~= 0 then core.raw_free(vm, fr.cells as *u8); fr.cells = 0 as **core.PyCell; fr.ncells = 0 end
 			local rreg = fr.ret_reg as u32
 			vm.stack_top = fr.base
@@ -2583,8 +2664,14 @@ export function vm_exec_code(vm: *core.VmState, co: *core.PyCode): (u64, i32)
 				core.vm_raise(vm, core.EXC_TYPE, "object does not support item deletion" as *const u8, line); exc_hit = true
 			end
 		elseif op == comp.OP_GET_ATTR then
-			local r = _do_get_attr(vm, vm.stack[(base + b) as u64], co_cur.names[c as u64], line)
-			if r == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = r end
+			local attr_v = vm.stack[(base + c) as u64]
+			if not core.val_is_str(attr_v) then
+				core.vm_raise(vm, core.EXC_TYPE, "attribute name must be string" as *const u8, line)
+				exc_hit = true
+			else
+				local r = _do_get_attr(vm, vm.stack[(base + b) as u64], core.val_as_str(attr_v), line)
+				if r == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = r end
+			end
 		elseif op == comp.OP_SET_ATTR then
 			core.vm_raise(vm, core.EXC_ATTR, "object has no writable attributes in M0" as *const u8, line)
 			exc_hit = true
@@ -2619,7 +2706,12 @@ export function vm_exec_code(vm: *core.VmState, co: *core.PyCode): (u64, i32)
 				core.gc_root_restore(vm, rm)
 			end
 		elseif op == comp.OP_MAKE_FUNC then
-			local child_co = core.val_as_gc(co_cur.consts[b as u64]) as *core.PyCode
+			local code_v = vm.stack[(base + b) as u64]
+			if (code_v & core.TAG_MASK) ~= core.TAG_INTERNAL or core.val_as_gc(code_v).kind ~= core.GC_CODE then
+				core.vm_raise(vm, core.EXC_RUNTIME, "invalid code object in MAKE_FUNC" as *const u8, line)
+				exc_hit = true
+			else
+			local child_co = core.val_as_gc(code_v) as *core.PyCode
 			local defs_val = vm.stack[(base + c) as u64]
 			local rm = core.gc_root_mark(vm)
 			core.gc_root_push_obj(vm, child_co as *core.GcHdr)
@@ -2657,6 +2749,7 @@ export function vm_exec_code(vm: *core.VmState, co: *core.PyCode): (u64, i32)
 				core.gc_root_restore(vm, rm)
 				if not exc_hit then vm.stack[(base + a) as u64] = core.val_from_obj(nfn as *core.GcHdr) end
 			end
+			end
 		elseif op == comp.OP_CALL then
 			local callee = vm.stack[(base + b) as u64]
 			local ck = core.val_obj_kind(callee)
@@ -2673,6 +2766,10 @@ export function vm_exec_code(vm: *core.VmState, co: *core.PyCode): (u64, i32)
 			end
 		elseif op == comp.OP_RETURN then
 			local rv = vm.stack[(base + a) as u64]
+			while fr.exc_depth > 0 do
+				core.core_exc_pop(vm)
+				fr.exc_depth -= 1
+			end
 			if (fr.cells as u64) ~= 0 then core.raw_free(vm, fr.cells as *u8); fr.cells = 0 as **core.PyCell; fr.ncells = 0 end
 			local rreg = fr.ret_reg as u32
 			vm.stack_top = fr.base
@@ -2685,8 +2782,9 @@ export function vm_exec_code(vm: *core.VmState, co: *core.PyCode): (u64, i32)
 			vm.stack[(pfr.base + rreg) as u64] = rv
 		elseif op == comp.OP_RAISE then
 			if b == 1 then
-				if fr.active_exc ~= core.VAL_NONE then
-					vm.cur_exc = fr.active_exc
+				local top_exc = core.core_exc_top(vm)
+				if top_exc ~= core.VAL_NONE then
+					vm.cur_exc = top_exc
 					vm.status = core.STATUS_RUNTIME_ERR
 				else
 					core.vm_raise(vm, core.EXC_RUNTIME, "No active exception to reraise" as *const u8, line)
@@ -2723,34 +2821,55 @@ export function vm_exec_code(vm: *core.VmState, co: *core.PyCode): (u64, i32)
 			local ev = vm.stack[(base + b) as u64]
 			local tv = vm.stack[(base + c) as u64]
 			local matched = false
-			if core.val_obj_kind(ev) == core.GC_EXC then
-				local ek = (core.val_as_gc(ev) as *core.PyExc).kind
-				if core.val_obj_kind(tv) == core.GC_NATIVE then
-					local nid = (core.val_as_gc(tv) as *core.PyNative).native_id
-					if nid >= NAT_EXC_BASE and nid < 200 then
+			local valid_type = false
+			if core.val_obj_kind(tv) == core.GC_NATIVE then
+				local nid = (core.val_as_gc(tv) as *core.PyNative).native_id
+				if nid >= NAT_EXC_BASE and nid < 200 then
+					valid_type = true
+					if core.val_obj_kind(ev) == core.GC_EXC then
+						local ek = (core.val_as_gc(ev) as *core.PyExc).kind
 						local want = nid - NAT_EXC_BASE
 						if want == core.EXC_EXCEPTION or ek == want then matched = true end
 					end
-				elseif core.val_obj_kind(tv) == core.GC_TUPLE then
-					local tup = core.val_as_gc(tv) as *core.PyTuple
-					local items = core.tuple_items(tup)
-					local ti: u32 = 0
-					while ti < tup.len do
-						local elem = items[ti as u64]
-						if core.val_obj_kind(elem) == core.GC_NATIVE then
-							local nid = (core.val_as_gc(elem) as *core.PyNative).native_id
-							if nid >= NAT_EXC_BASE and nid < 200 then
+				end
+			elseif core.val_obj_kind(tv) == core.GC_TUPLE then
+				valid_type = true
+				local tup = core.val_as_gc(tv) as *core.PyTuple
+				local items = core.tuple_items(tup)
+				local ti: u32 = 0
+				while ti < tup.len do
+					local elem = items[ti as u64]
+					if core.val_obj_kind(elem) == core.GC_NATIVE then
+						local nid = (core.val_as_gc(elem) as *core.PyNative).native_id
+						if nid >= NAT_EXC_BASE and nid < 200 then
+							if core.val_obj_kind(ev) == core.GC_EXC then
+								local ek = (core.val_as_gc(ev) as *core.PyExc).kind
 								local want = nid - NAT_EXC_BASE
-								if want == core.EXC_EXCEPTION or ek == want then matched = true; break end
+								if want == core.EXC_EXCEPTION or ek == want then matched = true end
 							end
+						else
+							valid_type = false
+							break
 						end
-						ti += 1
+					else
+						valid_type = false
+						break
 					end
+					ti += 1
 				end
 			end
-			vm.stack[(base + a) as u64] = core.val_from_bool(matched)
+			if not valid_type then
+				core.vm_raise(vm, core.EXC_TYPE, "catching classes that do not inherit from BaseException is not allowed" as *const u8, line)
+				exc_hit = true
+			else
+				vm.stack[(base + a) as u64] = core.val_from_bool(matched)
+			end
 		elseif op == comp.OP_POP_EXCEPT then
-			fr.active_exc = core.VAL_NONE
+			if fr.exc_depth > 0 then
+				core.core_exc_pop(vm)
+				fr.exc_depth -= 1
+			end
+			fr.active_exc = core.core_exc_top(vm)
 		end
 
 		if exc_hit or vm.status ~= core.STATUS_OK then

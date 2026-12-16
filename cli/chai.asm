@@ -78,8 +78,8 @@ end
 
 contract parse_u64
 	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.arg0, abi.arg1, abi.t0, abi.t1, flags
+	outputs   abi.ret0, abi.ret1
+	clobbers  abi.arg0, abi.arg1, abi.arg2, abi.t0, abi.t1, flags
 	stack_max 0
 	stack_net 0
 end
@@ -195,28 +195,57 @@ cstr_eq:
 		ret
 	end
 
+// parse_u64(cstr) -> (r0: val, r1: 1 if valid non-empty decimal without overflow else 0)
 align 4
 parse_u64:
 	do
-		let p @ abi.arg0, cur @ abi.arg1, r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+		let p @ abi.arg0, cur @ abi.arg1, max10 @ abi.arg2, r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 		cur := p
+		t0 = mem8[cur]
+		if t0 == 0 then
+			r0 = 0
+			r1 = 0
+			ret
+		end
+		movi @max10, 1844674407370955161
 		r0 = 0
 		repeat
 			t0 = mem8[cur]
+			if t0 == 0 then
+				r1 = 1
+				ret
+			end
 			if t0 <u 48 then
-				break
+				r0 = 0
+				r1 = 0
+				ret
 			end
 			if t0 >u 57 then
-				break
+				r0 = 0
+				r1 = 0
+				ret
+			end
+			t0 -= 48
+			if r0 >u max10 then
+				r0 = 0
+				r1 = 0
+				ret
+			end
+			if r0 == max10 then
+				if t0 >u 5 then
+					r0 = 0
+					r1 = 0
+					ret
+				end
 			end
 			t1 := r0
 			r0 <<= 3
 			t1 <<= 1
 			r0 += t1
-			t0 -= 48
 			r0 += t0
 			cur += 1
-		until t0 == 0
+		until t0 == 255
+		r1 = 1
 		ret
 	end
 
@@ -250,8 +279,11 @@ read_all_fd:
 					a2 := ncap
 					invoke osvm.remap
 					if r0 == 0 then
-						r0 := buf
-						r1 := len
+						a0 := buf
+						a1 := cap
+						invoke osvm.free
+						r0 = 0
+						r1 = 0
 						goto .done
 					end
 					buf := r0
@@ -334,13 +366,27 @@ main:
 				invoke cstr_eq
 				if r0 ~= 0 then
 					arg_i += 1
-					if arg_i <u argc then
-						t0 := arg_i
-						t0 <<= 3
-						a0 = mem64[argv + t0]
-						invoke parse_u64
-						mem64[stack + frame.fuel] = r0
+					if arg_i >=u argc then
+						movi @a0, STDERR_FD
+						addr @a1, msg_usage
+						movi @a2, 60
+						invoke _write_fd
+						r0 = 2
+						goto .exit
 					end
+					t0 := arg_i
+					t0 <<= 3
+					a0 = mem64[argv + t0]
+					invoke parse_u64
+					if r1 == 0 then
+						movi @a0, STDERR_FD
+						addr @a1, msg_usage
+						movi @a2, 60
+						invoke _write_fd
+						r0 = 2
+						goto .exit
+					end
+					mem64[stack + frame.fuel] = r0
 					arg_i += 1
 					continue
 				end
@@ -352,13 +398,27 @@ main:
 				invoke cstr_eq
 				if r0 ~= 0 then
 					arg_i += 1
-					if arg_i <u argc then
-						t0 := arg_i
-						t0 <<= 3
-						a0 = mem64[argv + t0]
-						invoke parse_u64
-						mem64[stack + frame.max_mem] = r0
+					if arg_i >=u argc then
+						movi @a0, STDERR_FD
+						addr @a1, msg_usage
+						movi @a2, 60
+						invoke _write_fd
+						r0 = 2
+						goto .exit
 					end
+					t0 := arg_i
+					t0 <<= 3
+					a0 = mem64[argv + t0]
+					invoke parse_u64
+					if r1 == 0 then
+						movi @a0, STDERR_FD
+						addr @a1, msg_usage
+						movi @a2, 60
+						invoke _write_fd
+						r0 = 2
+						goto .exit
+					end
+					mem64[stack + frame.max_mem] = r0
 					arg_i += 1
 					continue
 				end
@@ -373,7 +433,7 @@ main:
 					if arg_i >=u argc then
 						movi @a0, STDERR_FD
 						addr @a1, msg_usage
-						movi @a2, 62
+						movi @a2, 60
 						invoke _write_fd
 						r0 = 2
 						goto .exit
@@ -414,6 +474,10 @@ main:
 				if t0 ~= 0 then
 					movi @a0, STDIN_FD
 					invoke read_all_fd
+					if r0 == 0 then
+						r0 = 1
+						goto .exit
+					end
 					src_ptr := r0
 					src_len := r1
 				else
@@ -421,7 +485,7 @@ main:
 					if t0 == 0 then
 						movi @a0, STDERR_FD
 						addr @a1, msg_usage
-						movi @a2, 62
+						movi @a2, 60
 						invoke _write_fd
 						r0 = 2
 						goto .exit
@@ -431,7 +495,7 @@ main:
 					if r0 <s 0 then
 						movi @a0, STDERR_FD
 						addr @a1, msg_open_err
-						movi @a2, 29
+						movi @a2, 28
 						invoke _write_fd
 						r0 = 1
 						goto .exit
@@ -443,6 +507,10 @@ main:
 					src_len := r1
 					a0 := arg_i
 					invoke osfs.close
+					if src_ptr == 0 then
+						r0 = 1
+						goto .exit
+					end
 				end
 			end
 
