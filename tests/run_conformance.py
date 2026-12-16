@@ -2175,6 +2175,34 @@ for bad in [[(1,)], [(1, 2, 3)]]:
     except ValueError:
         u2_err.append("VE")
 print("C1:", m_order, r1, r2, u2_a, u2_b, u2_c, u2_err)
+
+# 10. break/continue inside except & match inside loops (c.aux_jmps isolation + OP_POP_EXCEPT)
+def test_brk_exc_match():
+    s = "abc"
+    pos = 0
+    seen = []
+    while True:
+        try:
+            seen.append(s[pos])
+        except IndexError:
+            break
+        pos += 1
+    out = []
+    for x in [1, 2, 3, 4]:
+        match x:
+            case 3:
+                break
+            case v:
+                out.append(v)
+    c_out = []
+    for x in [1, 0, 2]:
+        try:
+            c_out.append(10 // x)
+        except ZeroDivisionError:
+            continue
+        c_out.append(-x)
+    return (seen, out, c_out)
+print("BRK_EXC:", test_brk_exc_match())
 """),
 ]
 

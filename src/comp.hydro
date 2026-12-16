@@ -160,7 +160,7 @@ end
 struct LoopCtx
 	continue_pc: u32
 	break_start: u32
-	break_count: u32
+	exc_depth:   u32
 end
 
 struct Compiler
@@ -216,6 +216,10 @@ struct Compiler
 	breaks:      *u32
 	brk_len:     u32
 	brk_cap:     u32
+	aux_jmps:    *u32
+	aux_len:     u32
+	aux_cap:     u32
+	exc_depth:   u32
 
 	// Active enclosing `finally` / `with` cleanups (for return/break/continue unwinding)
 	fin_blocks:  [32]u32
@@ -278,6 +282,7 @@ function _comp_free(c: *Compiler)
 	if (c.syms as u64) ~= 0 then core.raw_free(c.vm, c.syms as *u8) end
 	if (c.loops as u64) ~= 0 then core.raw_free(c.vm, c.loops as *u8) end
 	if (c.breaks as u64) ~= 0 then core.raw_free(c.vm, c.breaks as *u8) end
+	if (c.aux_jmps as u64) ~= 0 then core.raw_free(c.vm, c.aux_jmps as *u8) end
 end
 
 function _comp_err(c: *Compiler, msg: *const u8, line: u32)
@@ -1678,21 +1683,21 @@ function _compile_comp_body(c: *Compiler, comp_node_id: u32, dst: u32, clause_st
 	end
 
 	// Emit zero or more `if` filter conditions for this clause
-	local skip_mark = c.brk_len
+	local skip_mark = c.aux_len
 	local fi: u32 = 0
 	while fi < cl.d do
 		local cr = _compile_expr_reg(c, c.arena.items[(cl.c + fi) as u64])
 		local jskip = _emit(c, enc_asbx(OP_JMP_FALSE, cr, 0), cl.line)
-		_push_brk(c, jskip)
+		_push_aux(c, jskip)
 		fi += 1
 	end
 
 	_compile_comp_body(c, comp_node_id, dst, clause_start, clause_cnt, ci + 1)
 
 	local back_pc = c.code_len
-	while c.brk_len > skip_mark do
-		c.brk_len -= 1
-		_patch_jmp(c, c.breaks[c.brk_len as u64], back_pc)
+	while c.aux_len > skip_mark do
+		c.aux_len -= 1
+		_patch_jmp(c, c.aux_jmps[c.aux_len as u64], back_pc)
 	end
 	local back_rel = (loop_pc as i32) - ((c.code_len + 1) as i32)
 	_emit(c, enc_sj(OP_JMP, back_rel), cl.line)
@@ -1730,22 +1735,22 @@ function _compile_genexpr_body(sub: *Compiler, gen_node_id: u32, clause_start: u
 	local jexit = _emit(sub, enc_asbx(OP_FOR_ITER, iter_r, 0), cl.line)
 	_compile_store_target(sub, cl.a, item_r, cl.line)
 
-	local skip_mark = sub.brk_len
+	local skip_mark = sub.aux_len
 	local fi: u32 = 0
 	while fi < cl.d do
 		local cr = _alloc_reg(sub)
 		_compile_expr(sub, sub.arena.items[(cl.c + fi) as u64], cr)
 		local jskip = _emit(sub, enc_asbx(OP_JMP_FALSE, cr, 0), cl.line)
-		_push_brk(sub, jskip)
+		_push_aux(sub, jskip)
 		fi += 1
 	end
 
 	_compile_genexpr_body(sub, gen_node_id, clause_start, clause_cnt, ci + 1)
 
 	local back_pc = sub.code_len
-	while sub.brk_len > skip_mark do
-		sub.brk_len -= 1
-		_patch_jmp(sub, sub.breaks[sub.brk_len as u64], back_pc)
+	while sub.aux_len > skip_mark do
+		sub.aux_len -= 1
+		_patch_jmp(sub, sub.aux_jmps[sub.aux_len as u64], back_pc)
 	end
 	local back_rel = (loop_pc as i32) - ((sub.code_len + 1) as i32)
 	_emit(sub, enc_sj(OP_JMP, back_rel), cl.line)
@@ -2042,7 +2047,7 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 			local rhs_r = _alloc_reg(c)
 			_compile_expr(c, n.a, lhs_r)
 			local pre_m = c.bound_mask
-			local fail_jmps_base = c.brk_len
+			local fail_jmps_base = c.aux_len
 			local i: u32 = 0
 			while i < cnt do
 				local pid = c.arena.items[(n.b + i) as u64]
@@ -2051,16 +2056,16 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 				_emit(c, enc_abc(_cmpop_to_opcode(pn.op), dst, lhs_r, rhs_r), line)
 				if i + 1 < cnt then
 					local jf = _emit(c, enc_asbx(OP_JMP_FALSE, dst, 0), line)
-					_push_brk(c, jf)
+					_push_aux(c, jf)
 					_emit(c, enc_abc(OP_MOVE, lhs_r, rhs_r, 0), line)
 				end
 				i += 1
 			end
 			c.bound_mask = pre_m
 			local end_pc = c.code_len
-			while c.brk_len > fail_jmps_base do
-				c.brk_len -= 1
-				_patch_jmp(c, c.breaks[c.brk_len as u64], end_pc)
+			while c.aux_len > fail_jmps_base do
+				c.aux_len -= 1
+				_patch_jmp(c, c.aux_jmps[c.aux_len as u64], end_pc)
 			end
 		end
 		c.reg_top = saved
@@ -2420,6 +2425,23 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 	end
 end
 
+function _push_aux(c: *Compiler, pc: u32)
+	if c.aux_len >= c.aux_cap then
+		local ncap = c.aux_cap * 2
+		if ncap < 32 then ncap = 32 end
+		local nb = core.raw_alloc(c.vm, (ncap as u64) * 4) as *u32
+		if (nb as u64) == 0 then c.err = 1; return end
+		if c.aux_len > 0 then
+			mem.copy(nb as *u8, c.aux_jmps as *const u8, ((c.aux_len as u64) * 4) as usize)
+			core.raw_free(c.vm, c.aux_jmps as *u8)
+		end
+		c.aux_jmps = nb
+		c.aux_cap = ncap
+	end
+	c.aux_jmps[c.aux_len as u64] = pc
+	c.aux_len += 1
+end
+
 function _push_brk(c: *Compiler, pc: u32)
 	if c.brk_len >= c.brk_cap then
 		local ncap = c.brk_cap * 2
@@ -2453,7 +2475,7 @@ function _push_loop(c: *Compiler, cont_pc: u32)
 	local lp = &c.loops[c.loop_len as u64]
 	lp.continue_pc = cont_pc
 	lp.break_start = c.brk_len
-	lp.break_count = 0
+	lp.exc_depth = c.exc_depth
 	c.loop_len += 1
 end
 
@@ -2558,7 +2580,7 @@ function _compile_with_nested(c: *Compiler, items_start: u32, items_cnt: u32, id
 	c.reg_top = saved
 end
 
-// Compile match pattern against `subj_r`: pushes jump PCs onto `c.breaks` that jump to fail target
+// Compile match pattern against `subj_r`: pushes jump PCs onto `c.aux_jmps` that jump to fail target
 function _compile_pattern(c: *Compiler, pat_id: u32, subj_r: u32)
 	if c.err ~= 0 or pat_id == 0 then return end
 	local n = &c.arena.nodes[pat_id as u64]
@@ -2579,7 +2601,7 @@ function _compile_pattern(c: *Compiler, pat_id: u32, subj_r: u32)
 		else
 			_emit(c, enc_abc(OP_CMP_EQ, mr, subj_r, lr), line)
 		end
-		_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
+		_push_aux(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
 	elseif k == par.AST_PAT_AS then
 		_compile_pattern(c, n.a, subj_r)
 		if (n.str_val as u64) ~= 0 then
@@ -2591,7 +2613,7 @@ function _compile_pattern(c: *Compiler, pat_id: u32, subj_r: u32)
 		local ok_n: u32 = 0
 		local i: u32 = 0
 		while i < n.b do
-			local sub_fail_mark = c.brk_len
+			local sub_fail_mark = c.aux_len
 			_compile_pattern(c, c.arena.items[(n.a + i) as u64], subj_r)
 			if i + 1 < n.b then
 				if ok_n < 32 then
@@ -2599,9 +2621,9 @@ function _compile_pattern(c: *Compiler, pat_id: u32, subj_r: u32)
 					ok_n += 1
 				end
 				local next_alt = c.code_len
-				while c.brk_len > sub_fail_mark do
-					c.brk_len -= 1
-					_patch_jmp(c, c.breaks[c.brk_len as u64], next_alt)
+				while c.aux_len > sub_fail_mark do
+					c.aux_len -= 1
+					_patch_jmp(c, c.aux_jmps[c.aux_len as u64], next_alt)
 				end
 			end
 			i += 1
@@ -2616,7 +2638,7 @@ function _compile_pattern(c: *Compiler, pat_id: u32, subj_r: u32)
 		local flag_c = cnt
 		if star > 0 then flag_c = ((cnt - 1) & 0x7F) | 0x80 end
 		_emit(c, enc_abc(OP_MATCH_SEQ, mr, subj_r, flag_c), line)
-		_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
+		_push_aux(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
 		local elem_r = _alloc_reg(c)
 		local idx_r = _alloc_reg(c)
 		if star == 0 then
@@ -2669,7 +2691,7 @@ function _compile_pattern(c: *Compiler, pat_id: u32, subj_r: u32)
 	elseif k == par.AST_PAT_MAP then
 		local mr = _alloc_reg(c)
 		_emit(c, enc_abc(OP_MATCH_MAP, mr, subj_r, 0), line)
-		_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
+		_push_aux(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
 		local pairs = n.b
 		local keys_base = _alloc_regs(c, pairs)
 		local val_r = _alloc_reg(c)
@@ -2678,7 +2700,7 @@ function _compile_pattern(c: *Compiler, pat_id: u32, subj_r: u32)
 			local kr = keys_base + i
 			_compile_expr(c, c.arena.items[(n.a + i * 2) as u64], kr)
 			_emit(c, enc_abc(OP_CMP_IN, mr, kr, subj_r), line)
-			_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
+			_push_aux(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
 			_emit(c, enc_abc(OP_GET_SUBSCR, val_r, subj_r, kr), line)
 			_compile_pattern(c, c.arena.items[(n.a + i * 2 + 1) as u64], val_r)
 			i += 1
@@ -2695,7 +2717,7 @@ function _compile_pattern(c: *Compiler, pat_id: u32, subj_r: u32)
 		local mr = _alloc_reg(c)
 		_compile_expr(c, n.a, cls_r)
 		_emit(c, enc_abc(OP_MATCH_CLASS, mr, subj_r, cls_r), line)
-		_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
+		_push_aux(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
 		local attr_v = _alloc_reg(c)
 		local unb_r = _alloc_reg(c)
 		_emit(c, enc_abc(OP_LOAD_UNBOUND, unb_r, 0, 0), line)
@@ -2704,7 +2726,7 @@ function _compile_pattern(c: *Compiler, pat_id: u32, subj_r: u32)
 		while i < n.c do
 			_emit(c, enc_abc(OP_MATCH_POS_ATTR, attr_v, subj_r, i), line)
 			_emit(c, enc_abc(OP_CMP_IS_NOT, mr, attr_v, unb_r), line)
-			_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
+			_push_aux(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), line))
 			_compile_pattern(c, c.arena.items[(n.b + i) as u64], attr_v)
 			i += 1
 		end
@@ -2716,7 +2738,7 @@ function _compile_pattern(c: *Compiler, pat_id: u32, subj_r: u32)
 			local kidx = _add_const(c, core.val_from_str(kw.str_val))
 			_emit(c, enc_abx(OP_LOAD_K, aname_r, kidx), kw.line)
 			_emit(c, enc_abc(OP_HAS_ATTR, mr, subj_r, aname_r), kw.line)
-			_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), kw.line))
+			_push_aux(c, _emit(c, enc_asbx(OP_JMP_FALSE, mr, 0), kw.line))
 			_emit(c, enc_abc(OP_GET_ATTR, attr_v, subj_r, aname_r), kw.line)
 			_compile_pattern(c, kw.a, attr_v)
 			i += 1
@@ -3041,6 +3063,12 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			_comp_err(c, "'break' outside loop" as *const u8, line)
 			return
 		end
+		local lp = &c.loops[(c.loop_len - 1) as u64]
+		local ep = c.exc_depth
+		while ep > lp.exc_depth do
+			_emit(c, enc_abc(OP_POP_EXCEPT, 0, 0, 0), line)
+			ep -= 1
+		end
 		_emit_fin_unwind(c, c.loop_len, line)
 		local jpc = _emit(c, enc_sj(OP_JMP, 0), line)
 		_push_brk(c, jpc)
@@ -3049,8 +3077,13 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			_comp_err(c, "'continue' not properly in loop" as *const u8, line)
 			return
 		end
-		_emit_fin_unwind(c, c.loop_len, line)
 		local lp = &c.loops[(c.loop_len - 1) as u64]
+		local ep = c.exc_depth
+		while ep > lp.exc_depth do
+			_emit(c, enc_abc(OP_POP_EXCEPT, 0, 0, 0), line)
+			ep -= 1
+		end
+		_emit_fin_unwind(c, c.loop_len, line)
 		local rel = (lp.continue_pc as i32) - ((c.code_len + 1) as i32)
 		_emit(c, enc_sj(OP_JMP, rel), line)
 	elseif k == par.AST_DEF then
@@ -3191,11 +3224,11 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 		while i < n.c do
 			c.bound_mask = pre_m
 			local cn = &c.arena.nodes[c.arena.items[(n.b + i) as u64] as u64]
-			local fail_mark = c.brk_len
+			local fail_mark = c.aux_len
 			_compile_pattern(c, cn.a, subj_r)
 			if cn.b ~= 0 then
 				local gr = _compile_expr_reg(c, cn.b)
-				_push_brk(c, _emit(c, enc_asbx(OP_JMP_FALSE, gr, 0), cn.line))
+				_push_aux(c, _emit(c, enc_asbx(OP_JMP_FALSE, gr, 0), cn.line))
 			end
 			_compile_stmt(c, cn.c)
 			if end_n < 64 then
@@ -3203,9 +3236,9 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 				end_n += 1
 			end
 			local next_case_pc = c.code_len
-			while c.brk_len > fail_mark do
-				c.brk_len -= 1
-				_patch_jmp(c, c.breaks[c.brk_len as u64], next_case_pc)
+			while c.aux_len > fail_mark do
+				c.aux_len -= 1
+				_patch_jmp(c, c.aux_jmps[c.aux_len as u64], next_case_pc)
 			end
 			i += 1
 		end
@@ -3342,7 +3375,7 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 		if n.c > 0 then
 			local h_entry = c.code_len
 			_add_handler(c, try_start, try_end, h_entry, exc_r, core.HANDLER_EXCEPT)
-			local done_mark = c.brk_len
+			local done_mark = c.aux_len
 			local i: u32 = 0
 			while i < n.c do
 				c.bound_mask = pre_m
@@ -3359,7 +3392,9 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 				if (hn.str_val as u64) ~= 0 then
 					_compile_store_name(c, hn.str_val, exc_r, hn.line)
 				end
+				c.exc_depth += 1
 				_compile_stmt(c, hn.b)
+				c.exc_depth -= 1
 				// Python 3 deletes `except E as e:` variable at end of handler (quiet if user already deleted it)
 				if (hn.str_val as u64) ~= 0 then
 					if c.is_module == 0 then
@@ -3382,7 +3417,7 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 				end
 				_emit(c, enc_abc(OP_POP_EXCEPT, 0, 0, 0), hn.line)
 				local j_exit = _emit(c, enc_sj(OP_JMP, 0), hn.line)
-				_push_brk(c, j_exit)
+				_push_aux(c, j_exit)
 				if j_next ~= 0 then
 					_patch_jmp(c, j_next, c.code_len)
 				end
@@ -3392,9 +3427,9 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			_emit(c, enc_abc(OP_POP_EXCEPT, 0, 0, 0), line)
 			_emit(c, enc_abc(OP_RAISE, exc_r, 0, 0), line)
 			local after_except = c.code_len
-			while c.brk_len > done_mark do
-				c.brk_len -= 1
-				_patch_jmp(c, c.breaks[c.brk_len as u64], after_except)
+			while c.aux_len > done_mark do
+				c.aux_len -= 1
+				_patch_jmp(c, c.aux_jmps[c.aux_len as u64], after_except)
 			end
 		end
 
