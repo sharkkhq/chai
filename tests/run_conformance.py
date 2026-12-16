@@ -2104,6 +2104,44 @@ res_after_prop = mk_and_match(3, 7)
 DynBox.__init__ = lambda self, x, y: (setattr(self, "x", x + 1), setattr(self, "y", y + 1)) and None
 res_after_init = mk_and_match(3, 7)
 print("DYN_IC:", res_before, res_after_prop, res_after_init)
+
+# 8. Wave A3 compiler soundness: del-in-loop UnboundLocalError, walrus aliasing, atomic-dst exception safety
+def test_del_loop():
+    x = 10
+    out = []
+    for i in range(3):
+        try:
+            out.append(x)
+        except UnboundLocalError:
+            out.append("ULE")
+        if i == 0:
+            del x
+    return out
+
+def test_walrus_alias(x):
+    return (x + (x := x + 5), x)
+
+def test_exc_assign():
+    x = 99
+    try:
+        x = [1, 2, 1 // 0]
+    except ZeroDivisionError:
+        pass
+    try:
+        x = 1 // 0
+    except ZeroDivisionError:
+        pass
+    return x
+
+def test_cond_unbound(flag):
+    if flag:
+        v = 7
+    try:
+        return v
+    except UnboundLocalError:
+        return -1
+
+print("A3:", test_del_loop(), test_walrus_alias(10), test_exc_assign(), test_cond_unbound(False), test_cond_unbound(True))
 """),
 ]
 
@@ -2181,9 +2219,9 @@ def main():
             print(f"FAIL [cli_fuel]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
             failed += 1
 
-        # 4. Disassembler --disasm
-        r = run_cmd(chai_cmd + ["--disasm", "-c", "x = 1 + 2"])
-        if r.returncode == 0 and b"ADD" in r.stdout and b"STORE_GLOBAL" in r.stdout:
+        # 4. Disassembler --disasm (also verifies integer constant folding + ADD)
+        r = run_cmd(chai_cmd + ["--disasm", "-c", "x = 1 + 2; y = x + 3"])
+        if r.returncode == 0 and b"LOAD_INT R0, 3" in r.stdout and b"ADD" in r.stdout and b"STORE_GLOBAL" in r.stdout:
             passed += 1
         else:
             print(f"FAIL [cli_disasm]: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
