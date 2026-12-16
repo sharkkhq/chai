@@ -2652,17 +2652,41 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 		return core.val_from_obj(nl as *core.GcHdr)
 	end
 
-	// Set / frozenset algebra: |, &, -, ^
+	// Set / frozenset / dict_keys algebra: |, &, -, ^
 	if core.val_is_obj(a) and core.val_is_obj(b) then
 		local ka = core.val_as_gc(a).kind
 		local kb = core.val_as_gc(b).kind
-		if (ka == core.GC_SET or ka == core.GC_FROZENSET) and (kb == core.GC_SET or kb == core.GC_FROZENSET) then
+		local a_is_dk = (ka == core.GC_ITER and (core.val_as_gc(a) as *core.PyIter).hdr.aux == core.ITER_DICT_KEYS)
+		local b_is_dk = (kb == core.GC_ITER and (core.val_as_gc(b) as *core.PyIter).hdr.aux == core.ITER_DICT_KEYS)
+		if (ka == core.GC_SET or ka == core.GC_FROZENSET or a_is_dk) and (kb == core.GC_SET or kb == core.GC_FROZENSET or b_is_dk) then
 			if op == comp.OP_BITOR or op == comp.OP_BITAND or op == comp.OP_SUB or op == comp.OP_BITXOR then
-				local sa = core.val_as_gc(a) as *core.PySet
-				local sb = core.val_as_gc(b) as *core.PySet
-				local frozen = (ka == core.GC_FROZENSET)
 				local rm = core.gc_root_mark(vm)
 				core.gc_root_push(vm, a); core.gc_root_push(vm, b)
+				local sa = 0 as *core.PySet
+				if a_is_dk then
+					local da = core.val_as_gc((core.val_as_gc(a) as *core.PyIter).target) as *core.PyDict
+					sa = core.set_new_cap(vm, da.count, false)
+					if (sa as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+					core.gc_root_push_obj(vm, sa as *core.GcHdr)
+					local di: u32 = 0
+					while di < da.ent_len do
+						if da.entries[di as u64].key ~= core.VAL_UNBOUND then core.set_add_hashed(vm, sa, da.entries[di as u64].key, da.entries[di as u64].hash) end
+						di += 1
+					end
+				else sa = core.val_as_gc(a) as *core.PySet end
+				local sb = 0 as *core.PySet
+				if b_is_dk then
+					local db = core.val_as_gc((core.val_as_gc(b) as *core.PyIter).target) as *core.PyDict
+					sb = core.set_new_cap(vm, db.count, false)
+					if (sb as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+					core.gc_root_push_obj(vm, sb as *core.GcHdr)
+					local di: u32 = 0
+					while di < db.ent_len do
+						if db.entries[di as u64].key ~= core.VAL_UNBOUND then core.set_add_hashed(vm, sb, db.entries[di as u64].key, db.entries[di as u64].hash) end
+						di += 1
+					end
+				else sb = core.val_as_gc(b) as *core.PySet end
+				local frozen = (ka == core.GC_FROZENSET)
 				local est: u32 = sa.count
 				if op == comp.OP_BITOR or op == comp.OP_BITXOR then est = sa.count + sb.count
 				elseif op == comp.OP_BITAND and sb.count < est then est = sb.count end
