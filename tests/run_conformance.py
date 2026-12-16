@@ -2142,6 +2142,39 @@ def test_cond_unbound(flag):
         return -1
 
 print("A3:", test_del_loop(), test_walrus_alias(10), test_exc_assign(), test_cond_unbound(False), test_cond_unbound(True))
+
+# 9. Wave C1 OP_FOR_ITER_U2 & OP_LOAD_METHOD/OP_CALL_METHOD edge cases
+class MethBox:
+    def f(self, x): return x + 10
+    @staticmethod
+    def sm(x): return x + 20
+    @classmethod
+    def cm(cls, x): return cls.__name__ + ":" + str(x)
+
+mb = MethBox()
+m_order = []
+def _mark():
+    m_order.append("arg")
+    return 1
+try:
+    mb.missing(_mark())
+except AttributeError:
+    m_order.append("AE")
+r1 = (mb.f(5), mb.sm(5), mb.cm(5))
+mb.f = lambda x: x * 100
+r2 = mb.f(5)
+# OP_FOR_ITER_U2: enumerate, dict.items, zip, list-of-pairs, wrong-length ValueError
+u2_a = [(i, x) for i, x in enumerate(["a", "b"])]
+u2_b = [(k, v) for k, v in {"x": 1, "y": 2}.items()]
+u2_c = [(a, b) for a, b in zip([1, 2], [3, 4])]
+u2_err = []
+for bad in [[(1,)], [(1, 2, 3)]]:
+    try:
+        for a, b in bad:
+            pass
+    except ValueError:
+        u2_err.append("VE")
+print("C1:", m_order, r1, r2, u2_a, u2_b, u2_c, u2_err)
 """),
 ]
 

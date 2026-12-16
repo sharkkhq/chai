@@ -139,6 +139,8 @@ export const OP_GET_AITER:     u32 = 113 // iABC:  R[A] = aiter(R[B])
 export const OP_GET_ANEXT:     u32 = 114 // iABC:  R[A] = anext(R[B])
 export const OP_AWITH_ENTER:   u32 = 115 // iABC:  R[A] = ctx.__aenter__(), R[C] = bound __aexit__
 export const OP_FOR_ITER_U2:   u32 = 116 // iAsBx: next2(R[A]) -> R[A+1], R[A+2]; if STOP_ITER pc += sBx
+export const OP_LOAD_METHOD:   u32 = 117 // iABC:  R[A], R[A+1] = load_method(R[B], R[C])
+export const OP_CALL_METHOD:   u32 = 118 // iABC:  R[A] = call_method(R[B], R[B+1], R[B+2..B+2+C-1])
 
 // ---- Scope Variable Kinds ----
 const VAR_LOCAL:    u32 = 1
@@ -2267,6 +2269,20 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 			core.gc_root_restore(c.vm, rm)
 			_emit(c, enc_abx(OP_LOAD_K, base + 1 + argc, kidx), line)
 			_emit(c, enc_abc(OP_CALL_KW, dst, base, argc), line)
+		elseif c.arena.nodes[n.a as u64].kind == par.AST_ATTR then
+			// Zero-alloc method call: OP_LOAD_METHOD evaluates obj.attr BEFORE args!
+			local base = _alloc_regs(c, argc + 2)
+			local an = &c.arena.nodes[n.a as u64]
+			local obj_r = _compile_expr_reg(c, an.a)
+			local kidx = _add_const(c, core.val_from_str(an.str_val))
+			_emit(c, enc_abx(OP_LOAD_K, base + 1, kidx), line)
+			_emit(c, enc_abc(OP_LOAD_METHOD, base, obj_r, base + 1), line)
+			i = 0
+			while i < argc do
+				_compile_expr(c, c.arena.items[(n.b + i) as u64], base + 2 + i)
+				i += 1
+			end
+			_emit(c, enc_abc(OP_CALL_METHOD, dst, base, argc), line)
 		else
 			local base = _alloc_regs(c, argc + 1)
 			_compile_expr(c, n.a, base)
@@ -3594,6 +3610,8 @@ function _op_name(op: u32): *const u8
 	if op == OP_GET_ITER then return "GET_ITER" as *const u8 end
 	if op == OP_FOR_ITER then return "FOR_ITER" as *const u8 end
 	if op == OP_FOR_ITER_U2 then return "FOR_ITER_U2" as *const u8 end
+	if op == OP_LOAD_METHOD then return "LOAD_METHOD" as *const u8 end
+	if op == OP_CALL_METHOD then return "CALL_METHOD" as *const u8 end
 	if op == OP_BUILD_LIST then return "BUILD_LIST" as *const u8 end
 	if op == OP_BUILD_TUPLE then return "BUILD_TUPLE" as *const u8 end
 	if op == OP_BUILD_DICT then return "BUILD_DICT" as *const u8 end

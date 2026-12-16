@@ -1205,7 +1205,7 @@ function _is_jit_supported_op(op: u32): bool
 	if op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_NOT or op == comp.OP_UNARY_INV then return true end
 	if op >= comp.OP_CMP_LT and op <= comp.OP_CMP_IS_NOT then return true end
 	if op == comp.OP_JMP or op == comp.OP_JMP_FALSE or op == comp.OP_JMP_TRUE or op == comp.OP_GET_ITER or op == comp.OP_FOR_ITER or op == comp.OP_FOR_ITER_U2 then return true end
-	if op == comp.OP_GET_SUBSCR or op == comp.OP_SET_SUBSCR or op == comp.OP_DEL_SUBSCR or op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_LIST_APPEND or op == comp.OP_BUILD_LIST or op == comp.OP_BUILD_TUPLE or op == comp.OP_BUILD_DICT or op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF or op == comp.OP_CALL then return true end
+	if op == comp.OP_GET_SUBSCR or op == comp.OP_SET_SUBSCR or op == comp.OP_DEL_SUBSCR or op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_LIST_APPEND or op == comp.OP_BUILD_LIST or op == comp.OP_BUILD_TUPLE or op == comp.OP_BUILD_DICT or op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF or op == comp.OP_CALL or op == comp.OP_LOAD_METHOD or op == comp.OP_CALL_METHOD then return true end
 	if _is_jit_slow_op(op) then return true end
 	return false
 end
@@ -1632,6 +1632,21 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			end
 		elseif op == comp.OP_CALL then
 			_emit_call(&e, a, b, c)
+		elseif op == comp.OP_LOAD_METHOD then
+			_mov_rr(&e, 0, 19)
+			_ldr64(&e, 1, 20, b * 8)
+			_ldr64(&e, 2, 20, c * 8)
+			_call_helper(&e, offsetof(core.JitHelpers, load_method) as u32)
+			_emit_check_exc(&e)
+			_str64(&e, 0, 20, a * 8)
+			_str64(&e, 1, 20, (a + 1) * 8)
+		elseif op == comp.OP_CALL_METHOD then
+			_mov_rr(&e, 0, 19)
+			_add_imm(&e, 1, 20, b * 8)
+			_movz(&e, 2, c, 0)
+			_call_helper(&e, offsetof(core.JitHelpers, call_method) as u32)
+			_emit_check_exc(&e)
+			_str64(&e, 0, 20, a * 8)
 		elseif op == comp.OP_LOAD_UNBOUND then
 			_add_imm(&e, 9, 24, 5) // VAL_UNBOUND
 			_str64(&e, 9, 20, a * 8)

@@ -222,6 +222,14 @@ chai_init:
 			addr @a2, vm.vm_jit_for_iter_u2
 			invoke core.core_set_jit_helper
 			a0 := vm_p
+			a1 = 16
+			addr @a2, vm.vm_jit_load_method
+			invoke core.core_set_jit_helper
+			a0 := vm_p
+			a1 = 17
+			addr @a2, vm.vm_jit_call_method
+			invoke core.core_set_jit_helper
+			a0 := vm_p
 			invoke _chai_bind_jit
 			r0 = 0
 		.done:
