@@ -415,6 +415,7 @@ export struct PyType
 	cached_new:        u64
 	cached_init:       u64
 	cached_match_args: u64
+	cached_add:        u64
 	cache_epoch:       u32
 	pad_tp:            u32
 end
@@ -1605,6 +1606,7 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 		_gc_mark_val(vm, tp.cached_new)
 		_gc_mark_val(vm, tp.cached_init)
 		_gc_mark_val(vm, tp.cached_match_args)
+		_gc_mark_val(vm, tp.cached_add)
 	elseif k == GC_INSTANCE then
 		local inst = h as *PyInstance
 		_gc_mark_obj(vm, inst.cls as *GcHdr)
@@ -3731,6 +3733,7 @@ function _type_refresh_one(vm: *VmState, cls: *PyType)
 	cls.cached_new = VAL_UNBOUND
 	cls.cached_init = VAL_UNBOUND
 	cls.cached_match_args = VAL_UNBOUND
+	cls.cached_add = VAL_UNBOUND
 	if (vm.btypes as u64) ~= 0 then
 		local bt = vm.btypes
 		local j: u32 = 0
@@ -3748,6 +3751,10 @@ function _type_refresh_one(vm: *VmState, cls: *PyType)
 				if cls.cached_match_args == VAL_UNBOUND and (bt.d_match_args as u64) ~= 0 then
 					local v, ok = dict_get_str(vm, t.dict, bt.d_match_args)
 					if ok then cls.cached_match_args = v end
+				end
+				if cls.cached_add == VAL_UNBOUND and (bt.d_add as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.d_add)
+					if ok then cls.cached_add = v end
 				end
 			end
 			j += 1
@@ -3796,6 +3803,7 @@ export function type_new(vm: *VmState, name: *PyStr, bases: *PyTuple, ns: *PyDic
 	tp.cached_new = VAL_UNBOUND
 	tp.cached_init = VAL_UNBOUND
 	tp.cached_match_args = VAL_UNBOUND
+	tp.cached_add = VAL_UNBOUND
 	tp.metaclass = vm.type_type
 	tp.inst_shape = shape_new_root(vm)
 	tp.dict_shape = shape_new_root(vm)
