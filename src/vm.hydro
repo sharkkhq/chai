@@ -6168,18 +6168,28 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 	// ---- Bound String Methods ----
 	if id == NAT_STR_UPPER or id == NAT_STR_LOWER then
 		local s = core.val_as_str(nat.self_val)
-		local sb: StrBuf
-		_sb_init(&sb, vm)
-		local i: u32 = 0
-		while i < s.byte_len do
-			local c = s.data[i as u64]
-			if id == NAT_STR_UPPER and c >= 97 and c <= 122 then c -= 32 end
-			if id == NAT_STR_LOWER and c >= 65 and c <= 90 then c += 32 end
-			_sb_push(&sb, c)
-			i += 1
-		end
-		local ns = _sb_finish(&sb)
+		if s.byte_len == 0 then return nat.self_val end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, nat.self_val)
+		local ns = core.str_alloc_raw(vm, s.byte_len, s.len, s.hdr.aux == core.STR_KIND_ASCII)
+		core.gc_root_restore(vm, rm)
 		if (ns as u64) == 0 then return core.VAL_EXC end
+		local i: u32 = 0
+		if id == NAT_STR_UPPER then
+			while i < s.byte_len do
+				local c = s.data[i as u64]
+				if c >= 97 and c <= 122 then c -= 32 end
+				ns.data[i as u64] = c
+				i += 1
+			end
+		else
+			while i < s.byte_len do
+				local c = s.data[i as u64]
+				if c >= 65 and c <= 90 then c += 32 end
+				ns.data[i as u64] = c
+				i += 1
+			end
+		end
 		return core.val_from_str(ns)
 	elseif id == NAT_STR_STRIP or id == NAT_STR_LSTRIP or id == NAT_STR_RSTRIP then
 		local s = core.val_as_str(nat.self_val)
@@ -6221,40 +6231,87 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		return core.val_from_str(ns)
 	elseif id == NAT_STR_SPLIT then
 		local s = core.val_as_str(nat.self_val)
+		local is_ascii = (s.hdr.aux == core.STR_KIND_ASCII)
+		local maxsp: i64 = -1
+		if argc >= 2 and core.val_is_int_or_bool(args[1]) then maxsp = core.val_as_i64(args[1]) end
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, nat.self_val)
-		local lst = core.list_new(vm, 4)
+		local lst = core.list_new(vm, 12)
 		if (lst as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		core.gc_root_push_obj(vm, lst as *core.GcHdr)
 		if argc == 0 or args[0] == core.VAL_NONE then
 			local i: u32 = 0
+			local splits: i64 = 0
 			while i < s.byte_len do
 				while i < s.byte_len and (s.data[i as u64] == 32 or s.data[i as u64] == 9 or s.data[i as u64] == 10 or s.data[i as u64] == 13) do i += 1 end
 				if i >= s.byte_len then break end
+				if maxsp >= 0 and splits >= maxsp then
+					local part = core.str_new_bytes(vm, ((s.data as u64) + (i as u64)) as *const u8, s.byte_len - i)
+					if (part as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+					if not core.list_push(vm, lst, core.val_from_str(part)) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+					break
+				end
 				local st = i
 				while i < s.byte_len and s.data[i as u64] ~= 32 and s.data[i as u64] ~= 9 and s.data[i as u64] ~= 10 and s.data[i as u64] ~= 13 do i += 1 end
-				local part = core.str_new_bytes(vm, ((s.data as u64) + (st as u64)) as *const u8, i - st)
+				local plen = i - st
+				local part = 0 as *core.PyStr
+				if is_ascii then
+					part = core.str_alloc_raw(vm, plen, plen, true)
+					if (part as u64) ~= 0 and plen > 0 then mem.copy(part.data, ((s.data as u64) + (st as u64)) as *const u8, plen as usize) end
+				else
+					part = core.str_new_bytes(vm, ((s.data as u64) + (st as u64)) as *const u8, plen)
+				end
 				if (part as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 				if not core.list_push(vm, lst, core.val_from_str(part)) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				splits += 1
 			end
 		else
 			if not core.val_is_str(args[0]) then core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_TYPE, "sep must be str" as *const u8, line) end
 			local sep = core.val_as_str(args[0])
 			if sep.byte_len == 0 then core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_VALUE, "empty separator" as *const u8, line) end
+			core.gc_root_push(vm, args[0])
 			local pos: u32 = 0
 			local i: u32 = 0
-			while i + sep.byte_len <= s.byte_len do
-				if mem.eq(((s.data as u64) + (i as u64)) as *const u8, sep.data as *const u8, sep.byte_len as usize) then
-					local part = core.str_new_bytes(vm, ((s.data as u64) + (pos as u64)) as *const u8, i - pos)
-					if (part as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-					if not core.list_push(vm, lst, core.val_from_str(part)) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-					i += sep.byte_len
-					pos = i
-				else
-					i += 1
+			local splits: i64 = 0
+			if sep.byte_len == 1 then
+				local sb0 = sep.data[0]
+				while i < s.byte_len do
+					if s.data[i as u64] == sb0 and (maxsp < 0 or splits < maxsp) then
+						local plen = i - pos
+						local part = 0 as *core.PyStr
+						if is_ascii then
+							part = core.str_alloc_raw(vm, plen, plen, true)
+							if (part as u64) ~= 0 and plen > 0 then mem.copy(part.data, ((s.data as u64) + (pos as u64)) as *const u8, plen as usize) end
+						else
+							part = core.str_new_bytes(vm, ((s.data as u64) + (pos as u64)) as *const u8, plen)
+						end
+						if (part as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+						if not core.list_push(vm, lst, core.val_from_str(part)) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+						i += 1; pos = i; splits += 1
+					else
+						i += 1
+					end
+				end
+			else
+				while i + sep.byte_len <= s.byte_len do
+					if (maxsp < 0 or splits < maxsp) and mem.eq(((s.data as u64) + (i as u64)) as *const u8, sep.data as *const u8, sep.byte_len as usize) then
+						local part = core.str_new_bytes(vm, ((s.data as u64) + (pos as u64)) as *const u8, i - pos)
+						if (part as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+						if not core.list_push(vm, lst, core.val_from_str(part)) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+						i += sep.byte_len; pos = i; splits += 1
+					else
+						i += 1
+					end
 				end
 			end
-			local tail = core.str_new_bytes(vm, ((s.data as u64) + (pos as u64)) as *const u8, s.byte_len - pos)
+			local tlen = s.byte_len - pos
+			local tail = 0 as *core.PyStr
+			if is_ascii then
+				tail = core.str_alloc_raw(vm, tlen, tlen, true)
+				if (tail as u64) ~= 0 and tlen > 0 then mem.copy(tail.data, ((s.data as u64) + (pos as u64)) as *const u8, tlen as usize) end
+			else
+				tail = core.str_new_bytes(vm, ((s.data as u64) + (pos as u64)) as *const u8, tlen)
+			end
 			if (tail as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			if not core.list_push(vm, lst, core.val_from_str(tail)) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		end
@@ -6341,21 +6398,45 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local s = core.val_as_str(nat.self_val)
 		local old_s = core.val_as_str(args[0])
 		local new_s = core.val_as_str(args[1])
+		local maxc: i64 = -1
+		if argc >= 3 and core.val_is_int_or_bool(args[2]) then maxc = core.val_as_i64(args[2]) end
+		if maxc == 0 then return nat.self_val end
+		// Fast 1-byte -> 1-byte ASCII replace (zero StrBuf, zero alloc if not present!)
+		if old_s.byte_len == 1 and new_s.byte_len == 1 and old_s.hdr.aux == core.STR_KIND_ASCII and new_s.hdr.aux == core.STR_KIND_ASCII then
+			local ob = old_s.data[0]; local nb = new_s.data[0]
+			local first: u32 = 0
+			while first < s.byte_len and s.data[first as u64] ~= ob do first += 1 end
+			if first == s.byte_len then return nat.self_val end
+			local rm = core.gc_root_mark(vm)
+			core.gc_root_push(vm, nat.self_val)
+			local ns = core.str_alloc_raw(vm, s.byte_len, s.len, s.hdr.aux == core.STR_KIND_ASCII)
+			core.gc_root_restore(vm, rm)
+			if (ns as u64) == 0 then return core.VAL_EXC end
+			if first > 0 then mem.copy(ns.data, s.data as *const u8, first as usize) end
+			local i = first; local cnt: i64 = 0
+			while i < s.byte_len do
+				local c = s.data[i as u64]
+				if c == ob and (maxc < 0 or cnt < maxc) then c = nb; cnt += 1 end
+				ns.data[i as u64] = c
+				i += 1
+			end
+			return core.val_from_str(ns)
+		end
 		local sb: StrBuf
 		_sb_init(&sb, vm)
 		if old_s.byte_len == 0 then
-			local i: u32 = 0
+			local i: u32 = 0; local cnt: i64 = 0
 			while i <= s.byte_len do
-				_sb_append(&sb, new_s.data as *const u8, new_s.byte_len as u64)
+				if maxc < 0 or cnt < maxc then _sb_append(&sb, new_s.data as *const u8, new_s.byte_len as u64); cnt += 1 end
 				if i < s.byte_len then _sb_push(&sb, s.data[i as u64]) end
 				i += 1
 			end
 		else
-			local i: u32 = 0
+			local i: u32 = 0; local cnt: i64 = 0
 			while i < s.byte_len do
-				if i + old_s.byte_len <= s.byte_len and mem.eq(((s.data as u64) + (i as u64)) as *const u8, old_s.data as *const u8, old_s.byte_len as usize) then
+				if (maxc < 0 or cnt < maxc) and i + old_s.byte_len <= s.byte_len and mem.eq(((s.data as u64) + (i as u64)) as *const u8, old_s.data as *const u8, old_s.byte_len as usize) then
 					_sb_append(&sb, new_s.data as *const u8, new_s.byte_len as u64)
-					i += old_s.byte_len
+					i += old_s.byte_len; cnt += 1
 				else
 					_sb_push(&sb, s.data[i as u64])
 					i += 1

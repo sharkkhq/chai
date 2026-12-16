@@ -6784,7 +6784,7 @@ _hstr_6084:
     byte "NULL returned without setting exception", 0
 end
 // @hydro-provenance v1
-// @hydro-tool ver=0.1.0 commit=dev blake3=507a62125483f9916741693c4b59113c9bcb81e34d54ccc31c491a0efbf9df5a target=portable
+// @hydro-tool ver=0.1.0 commit=dev blake3=4dd942635e4e79f5797a130480826b4f2fdbdae831c602f5aded451151f6e0ce target=portable
 // @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=024efe99488e96d6e954e51b12a89465090cd17e4cec73dc9d3fb018722be044
 // @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=41566861eeb87dd3daf0dd08a4a34386f997ab643bf08ef6a0d5567a2f9237ae
 // @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=5300a7ecd0e613e0859c256742f96e18a306e37f12997c4fbd2861ce03810c7a
@@ -6792,7 +6792,7 @@ end
 // @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=bc62182faa3bbcfd82b7e473954b4b3c840dbda8c056a0419ce846539d784e0b
 // @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=7bdd3c48edd6e58e63085921c1a3f632d99c7e82cc9c5889df2419354bc396d4
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
-// @hydro-input kind=asm path=chai/vm.asm ver=1.0.0 blake3=658697244a3235e5af1ee0981eaba3f8006099759e2ffc4b3de2f11ca320c08d
+// @hydro-input kind=asm path=chai/vm.asm ver=1.0.0 blake3=d7844886b16ccd44924af3aca190faaf76bb03307aee91d9bda3abd11676929d
 // @hydro-input kind=hydro path=cpyapi.hydro ver=0.0.0 blake3=bdc13a77eea8bcda1e1a0bd8fac8c0e0961456eeb395debcb521997941e1d8f4
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43
 // @hydro-input kind=asm path=std/math_f64.asm ver=1.0.0 blake3=7ba7e1bf3485eec78f467e8b45172b84264f8a0948fe7a03bac9b788eac79ace
