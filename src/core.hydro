@@ -2498,6 +2498,23 @@ export function tuple_items(tup: *PyTuple): *u64
 	return ((tup as u64) + (sizeof(PyTuple) as u64)) as *u64
 end
 
+export function tuple_new_2(vm: *VmState, v0: u64, v1: u64): *PyTuple
+	local rm = gc_root_mark(vm)
+	gc_root_push(vm, v0)
+	gc_root_push(vm, v1)
+	local h = gc_alloc_uninit(vm, (sizeof(PyTuple) as u64) + 16, GC_TUPLE)
+	gc_root_restore(vm, rm)
+	if (h as u64) == 0 then return 0 as *PyTuple end
+	local t = h as *PyTuple
+	t.hash = 0
+	t.len = 2
+	t.hash_cached = 0
+	local items = tuple_items(t)
+	items[0] = v0
+	items[1] = v1
+	return t
+end
+
 export function range_new(vm: *VmState, start: i64, stop: i64, step: i64): *PyRange
 	local h = gc_alloc(vm, sizeof(PyRange) as u64, GC_RANGE)
 	if (h as u64) == 0 then

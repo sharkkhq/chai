@@ -1948,6 +1948,39 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 		end
 		c.reg_top = saved
 	elseif k == par.AST_SLICE then
+		// Constant-slice folding: fold immutable literal slices (1:-1, ::-1, :4, etc.) to a single LOAD_K!
+		local c_ok = true
+		local sv: [3]u64
+		local sids: [3]u32
+		sids[0] = n.a; sids[1] = n.b; sids[2] = n.c
+		local si: u32 = 0
+		while si < 3 do
+			local nid = sids[si as u64]
+			if nid == 0 then
+				sv[si as u64] = core.VAL_NONE
+			else
+				local bn = &c.arena.nodes[nid as u64]
+				if bn.kind == par.AST_NONE_LIT then
+					sv[si as u64] = core.VAL_NONE
+				elseif bn.kind == par.AST_INT_LIT then
+					local cv, okv = core.val_from_i64_checked(bn.num_val as i64)
+					if okv then sv[si as u64] = cv else c_ok = false; break end
+				elseif bn.kind == par.AST_UNARY and bn.op == par.UN_NEG and c.arena.nodes[bn.a as u64].kind == par.AST_INT_LIT then
+					local cv, okv = core.val_from_i64_checked(-(c.arena.nodes[bn.a as u64].num_val as i64))
+					if okv then sv[si as u64] = cv else c_ok = false; break end
+				else
+					c_ok = false; break
+				end
+			end
+			si += 1
+		end
+		if c_ok then
+			local sl = core.slice_new(c.vm, sv[0], sv[1], sv[2])
+			if (sl as u64) == 0 then c.err = 1; return end
+			local kidx = _add_const(c, core.val_from_obj(sl as *core.GcHdr))
+			_emit(c, enc_abx(OP_LOAD_K, dst, kidx), line)
+			return
+		end
 		local saved = c.reg_top
 		local base = _alloc_regs(c, 3)
 		if n.a ~= 0 then _compile_expr(c, n.a, base) else _emit(c, enc_abc(OP_LOAD_NONE, base, 0, 0), line) end
@@ -2150,7 +2183,13 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 			local base = _alloc_regs(c, cnt)
 			local i: u32 = 0
 			while i < cnt do
-				_compile_expr(c, c.arena.items[(n.a + i) as u64], base + i)
+				local pid = c.arena.items[(n.a + i) as u64]
+				local pn = &c.arena.nodes[pid as u64]
+				if pn.kind == par.AST_FORMAT_VAL and pn.op == 0 and pn.b == 0 and (pn.str_val as u64) == 0 then
+					_compile_expr(c, pn.a, base + i)
+				else
+					_compile_expr(c, pid, base + i)
+				end
 				i += 1
 			end
 			_emit(c, enc_abc(OP_STR_JOIN, dst, base, cnt), line)

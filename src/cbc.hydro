@@ -26,6 +26,7 @@ const CK_TUPLE:    u8 = 8
 const CK_CODE:     u8 = 9
 const CK_BIGINT:   u8 = 10
 const CK_COMPLEX:  u8 = 11
+const CK_SLICE:    u8 = 12
 
 struct CbcWriter
 	vm:  *core.VmState
@@ -137,6 +138,12 @@ function _cw_val(w: *CbcWriter, v: u64, dep: u32)
 		_cw_u8(w, CK_COMPLEX)
 		_cw_u64(w, z.real)
 		_cw_u64(w, z.imag)
+	elseif core.val_obj_kind(v) == core.GC_SLICE then
+		local sl = core.val_as_gc(v) as *core.PySlice
+		_cw_u8(w, CK_SLICE)
+		_cw_val(w, sl.start, dep + 1)
+		_cw_val(w, sl.stop, dep + 1)
+		_cw_val(w, sl.step, dep + 1)
 	else
 		w.err = 1
 	end
@@ -308,6 +315,21 @@ function _cr_val(r: *CbcReader, dep: u32): u64
 		local z = core.complex_new(r.vm, rr, ri)
 		if (z as u64) == 0 then r.err = 1; return core.VAL_NONE end
 		return core.val_from_obj(z as *core.GcHdr)
+	elseif tag == CK_SLICE then
+		local rm = core.gc_root_mark(r.vm)
+		local v0 = _cr_val(r, dep + 1)
+		if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return core.VAL_NONE end
+		core.gc_root_push(r.vm, v0)
+		local v1 = _cr_val(r, dep + 1)
+		if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return core.VAL_NONE end
+		core.gc_root_push(r.vm, v1)
+		local v2 = _cr_val(r, dep + 1)
+		if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return core.VAL_NONE end
+		core.gc_root_push(r.vm, v2)
+		local sl = core.slice_new(r.vm, v0, v1, v2)
+		core.gc_root_restore(r.vm, rm)
+		if (sl as u64) == 0 then r.err = 1; return core.VAL_NONE end
+		return core.val_from_obj(sl as *core.GcHdr)
 	end
 	r.err = 1
 	return core.VAL_NONE
