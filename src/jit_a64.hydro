@@ -823,10 +823,13 @@ function _emit_call(e: *A64Emit, a: u32, b: u32, c: u32)
 			_str64(e, 24, 11, i * 8)
 			i += 1
 		end
-		// Advance vm.stack_top += nregs and rec_depth += 1
+		// Advance vm.stack_top += nregs, vm.jit_rec_depth += 1, rec_depth (x27) += 1
 		_ldr32(e, 12, 19, offsetof(core.VmState, stack_top) as u32)
 		_add_imm(e, 12, 12, e.nregs)
 		_str32(e, 12, 19, offsetof(core.VmState, stack_top) as u32)
+		_ldr32(e, 12, 19, offsetof(core.VmState, jit_rec_depth) as u32)
+		_add_imm(e, 12, 12, 1)
+		_str32(e, 12, 19, offsetof(core.VmState, jit_rec_depth) as u32)
 		_add_imm(e, 27, 27, 1)
 		// Advance x20 = child_base, BL self_fast_w, then restore x20 -= nregs*8 (immune to vm.stack realloc!)
 		_mov_rr(e, 20, 11)
@@ -834,6 +837,9 @@ function _emit_call(e: *A64Emit, a: u32, b: u32, c: u32)
 		_emit(e, 0x94000000 | (bl_rel & 0x03FFFFFF)) // BL self_fast_w
 		_sub_imm(e, 20, 20, e.nregs * 8)
 		_sub_imm(e, 27, 27, 1)
+		_ldr32(e, 12, 19, offsetof(core.VmState, jit_rec_depth) as u32)
+		_sub_imm(e, 12, 12, 1)
+		_str32(e, 12, 19, offsetof(core.VmState, jit_rec_depth) as u32)
 		_ldr32(e, 12, 19, offsetof(core.VmState, stack_top) as u32)
 		_sub_imm(e, 12, 12, e.nregs)
 		_str32(e, 12, 19, offsetof(core.VmState, stack_top) as u32)
@@ -877,7 +883,7 @@ function _is_jit_supported_op(op: u32): bool
 	if op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_NOT or op == comp.OP_UNARY_INV then return true end
 	if op >= comp.OP_CMP_LT and op <= comp.OP_CMP_IS_NOT then return true end
 	if op == comp.OP_JMP or op == comp.OP_JMP_FALSE or op == comp.OP_JMP_TRUE or op == comp.OP_GET_ITER or op == comp.OP_FOR_ITER then return true end
-	if op == comp.OP_GET_SUBSCR or op == comp.OP_SET_SUBSCR or op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_LIST_APPEND or op == comp.OP_CALL then return true end
+	if op == comp.OP_GET_SUBSCR or op == comp.OP_SET_SUBSCR or op == comp.OP_DEL_SUBSCR or op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_LIST_APPEND or op == comp.OP_BUILD_LIST or op == comp.OP_BUILD_TUPLE or op == comp.OP_BUILD_DICT or op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF or op == comp.OP_CALL then return true end
 	return false
 end
 
@@ -951,9 +957,10 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	_movz(&e, 22, 0xFFFA, 3) // x22 = TAG_SMALLINT
 	_movz(&e, 24, 0xFFF9, 3) // x24 = TAG_BASE (VAL_NONE)
 	_add_imm(&e, 23, 24, 2)  // x23 = VAL_FALSE
-	// x25 = vm.frames[vm.frame_top - 1].globals
+	// x25 = vm.frames[vm.frame_top - 1].globals; x27 = vm.frame_top + vm.jit_rec_depth
 	_ldr32(&e, 9, 19, offsetof(core.VmState, frame_top) as u32)
-	_mov_rr(&e, 27, 9) // x27 = rec_depth
+	_ldr32(&e, 10, 19, offsetof(core.VmState, jit_rec_depth) as u32)
+	_add_rr(&e, 27, 9, 10)
 	_sub_imm(&e, 9, 9, 1)
 	_movz(&e, 10, sizeof(core.CallFrame) as u32, 0)
 	_mul_rr(&e, 9, 9, 10)
@@ -1245,6 +1252,49 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			local jex = _b_placeholder(&e)
 			_add_patch(&e, jex, 0xFFFFFFFE, PK_B, 0)
 			_patch_b19_here(&e, jok)
+		elseif op == comp.OP_BUILD_LIST or op == comp.OP_BUILD_TUPLE or op == comp.OP_BUILD_DICT then
+			local sk: u32 = 0
+			if op == comp.OP_BUILD_TUPLE then sk = 1 elseif op == comp.OP_BUILD_DICT then sk = 2 end
+			_mov_rr(&e, 0, 19)
+			_movz(&e, 1, sk, 0)
+			_add_imm(&e, 2, 20, b * 8)
+			_movz(&e, 3, c, 0)
+			_call_helper(&e, offsetof(core.JitHelpers, build_seq) as u32)
+			_emit_check_exc(&e)
+			_str64(&e, 0, 20, a * 8)
+		elseif op == comp.OP_DEL_SUBSCR then
+			_mov_rr(&e, 0, 19)
+			_ldr64(&e, 1, 20, a * 8)
+			_ldr64(&e, 2, 20, b * 8)
+			_call_helper(&e, offsetof(core.JitHelpers, del_subscr) as u32)
+			local jok = _cbz_placeholder(&e, 0, false)
+			local jex = _b_placeholder(&e)
+			_add_patch(&e, jex, 0xFFFFFFFE, PK_B, 0)
+			_patch_b19_here(&e, jok)
+		elseif op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF then
+			// Load fr.cells[b] directly!
+			_ldr32(&e, 9, 19, offsetof(core.VmState, frame_top) as u32)
+			_sub_imm(&e, 9, 9, 1)
+			_movz(&e, 10, sizeof(core.CallFrame) as u32, 0)
+			_mul_rr(&e, 9, 9, 10)
+			_ldr64(&e, 10, 19, offsetof(core.VmState, frames) as u32)
+			_add_rr(&e, 9, 10, 9)
+			_ldr64(&e, 9, 9, offsetof(core.CallFrame, cells) as u32)
+			_ldr64(&e, 9, 9, b * 8) // *PyCell
+			if op == comp.OP_LOAD_DEREF then
+				_ldr64(&e, 10, 9, offsetof(core.PyCell, val) as u32)
+				_add_imm(&e, 11, 24, 5) // VAL_UNBOUND
+				_cmp_rr(&e, 10, 11)
+				local jok = _bcond_placeholder(&e, CC_NE)
+				_mov_imm64(&e, 0, (pc + 1) as u64)
+				local jd = _b_placeholder(&e)
+				_add_patch(&e, jd, 0xFFFFFFFD, PK_B, 0)
+				_patch_b19_here(&e, jok)
+				_str64(&e, 10, 20, a * 8)
+			else
+				_ldr64(&e, 10, 20, a * 8)
+				_str64(&e, 10, 9, offsetof(core.PyCell, val) as u32)
+			end
 		elseif op == comp.OP_CALL then
 			_emit_call(&e, a, b, c)
 		elseif op == comp.OP_RETURN then

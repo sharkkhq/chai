@@ -6007,7 +6007,7 @@ end
 
 function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpec): (u64, bool)
 	local line = cs.line
-	if vm.frame_top >= vm.max_call_depth then
+	if vm.frame_top + vm.jit_rec_depth >= vm.max_call_depth then
 		core.vm_raise(vm, core.EXC_RECURSION, "maximum recursion depth exceeded" as *const u8, line)
 		return core.VAL_EXC, false
 	end
@@ -8073,6 +8073,66 @@ end
 
 export function vm_jit_list_append(vm: *core.VmState, lst_val: u64, item: u64): u64
 	if core.list_push(vm, core.val_as_gc(lst_val) as *core.PyList, item) then return 0 end
+	return 1
+end
+
+// kind: 0 = list, 1 = tuple, 2 = dict (src_ptr holds c items, or 2*c k/v pairs for dict)
+export function vm_jit_build_seq(vm: *core.VmState, kind: u32, src_ptr: *u64, cnt: u32): u64
+	if kind == 0 then
+		local lst = core.list_new(vm, cnt)
+		if (lst as u64) == 0 then return core.VAL_EXC end
+		local i: u32 = 0
+		while i < cnt do lst.items[i as u64] = src_ptr[i as u64]; i += 1 end
+		lst.len = cnt
+		return core.val_from_obj(lst as *core.GcHdr)
+	elseif kind == 1 then
+		local tup = core.tuple_new(vm, cnt)
+		if (tup as u64) == 0 then return core.VAL_EXC end
+		local items = core.tuple_items(tup)
+		local i: u32 = 0
+		while i < cnt do items[i as u64] = src_ptr[i as u64]; i += 1 end
+		return core.val_from_obj(tup as *core.GcHdr)
+	else
+		local d = core.dict_new(vm)
+		if (d as u64) == 0 then return core.VAL_EXC end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push_obj(vm, d as *core.GcHdr)
+		local i: u32 = 0
+		while i < cnt do
+			local kv = src_ptr[(i * 2) as u64]
+			local vv = src_ptr[(i * 2 + 1) as u64]
+			local hk, hok = core.val_hash(vm, kv)
+			if not hok then core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, 0) end
+			if not core.dict_set_hashed(vm, d, kv, vv, hk) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			i += 1
+		end
+		core.gc_root_restore(vm, rm)
+		return core.val_from_obj(d as *core.GcHdr)
+	end
+end
+
+export function vm_jit_del_subscr(vm: *core.VmState, obj: u64, idx: u64): u64
+	if core.val_obj_kind(obj) == core.GC_DICT then
+		local d = core.val_as_gc(obj) as *core.PyDict
+		if core.dict_del(vm, d, idx) then return 0 end
+		core.vm_raise(vm, core.EXC_KEY, "key not found" as *const u8, 0)
+		return 1
+	elseif core.val_obj_kind(obj) == core.GC_LIST then
+		local lst = core.val_as_gc(obj) as *core.PyList
+		if not core.val_is_int_or_bool(idx) then
+			core.vm_raise(vm, core.EXC_TYPE, "list indices must be integers" as *const u8, 0); return 1
+		end
+		local ii = core.val_as_i64(idx)
+		if ii < 0 then ii += lst.len as i64 end
+		if ii < 0 or ii >= (lst.len as i64) then
+			core.vm_raise(vm, core.EXC_INDEX, "list assignment index out of range" as *const u8, 0); return 1
+		end
+		local j = ii as u32
+		while j + 1 < lst.len do lst.items[j as u64] = lst.items[(j + 1) as u64]; j += 1 end
+		lst.len -= 1
+		return 0
+	end
+	core.vm_raise(vm, core.EXC_TYPE, "object does not support item deletion" as *const u8, 0)
 	return 1
 end
 

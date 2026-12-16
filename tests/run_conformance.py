@@ -1412,6 +1412,98 @@ print("lru_kw:", kwf(2, y=3), kwf(2, y=3), kwf(2, y=5))
 print("re_sub:", re.sub(r"(\w+)", r"\1!", "hi there"))
 print("re_split:", re.split(r"(,)", "a,b,c"))
 """),
+
+    ("jit_edge_cases_and_stress", r"""
+# 1. OSR mid-loop + break + i48 overflow -> BigInt promotion inside hot JITted loop
+acc = 1
+for i in range(1, 65):
+    acc = acc * 2
+print("jit_bigint_pow:", acc)
+
+# 2. Hot i48 & f64 math, floor/mod with negative operands, NaN canonicalization
+def hot_math(n):
+    s = 0
+    f = 0.0
+    for i in range(1, n + 1):
+        s += (i * 3 - 1) // 2 + (i % 7)
+        f += 1.5 * i - 0.5
+    return s, f, (-7 // 2), (-7 % 2)
+for _ in range(20):
+    res_m = hot_math(100)
+print("hot_math:", res_m)
+
+# 3. f64 NaN comparisons inside JITted function
+def nan_cmp(x, y):
+    return (x < y, x <= y, x > y, x >= y, x == y, x != y)
+nan = float("nan")
+for _ in range(20):
+    nc = nan_cmp(nan, 1.0)
+    nc2 = nan_cmp(nan, nan)
+print("nan_cmp:", nc, nc2)
+
+# 4. Global mutation invalidates cached global slot inside JITted function!
+GVAL = 10
+def read_g(n):
+    s = 0
+    for i in range(n):
+        s += GVAL
+    return s
+for _ in range(20):
+    v1 = read_g(5)
+GVAL = 100
+v2 = read_g(5)
+del GVAL
+try:
+    read_g(5)
+    v3 = "BAD"
+except NameError:
+    v3 = "NAME_ERR_OK"
+print("global_cache:", v1, v2, v3)
+
+# 5. Direct native self-recursion + RecursionError guard + recovery
+def rec_sum(n):
+    if n <= 0:
+        return 0
+    return n + rec_sum(n - 1)
+print("rec_sum:", rec_sum(50))
+
+def inf_rec(n):
+    return inf_rec(n + 1)
+try:
+    inf_rec(0)
+    r_ok = "BAD"
+except RecursionError:
+    r_ok = "REC_ERR_OK"
+print("inf_rec:", r_ok)
+
+# 6. Exception thrown from helper inside JITted function unwinds cleanly
+def div_loop(items):
+    tot = 0
+    for x in items:
+        tot += 100 // x
+    return tot
+for _ in range(20):
+    dv = div_loop([1, 2, 4, 5])
+try:
+    div_loop([1, 2, 0, 5])
+    z_ok = "BAD"
+except ZeroDivisionError:
+    z_ok = "ZERO_DIV_OK"
+print("jit_exc:", dv, z_ok)
+
+# 7. Closures (OP_LOAD_DEREF / OP_STORE_DEREF) in hot JITted function
+def make_acc(init):
+    total = init
+    def step(x):
+        nonlocal total
+        total += x
+        return total
+    return step
+a = make_acc(10)
+for i in range(1, 51):
+    last_a = a(i)
+print("jit_closure:", last_a)
+"""),
 ]
 
 

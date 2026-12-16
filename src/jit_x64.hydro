@@ -799,10 +799,13 @@ function _emit_call(e: *X64Emit, a: u32, b: u32, c: u32)
 			_str64(e, X_R15, X_R10, (i * 8) as i32)
 			i += 1
 		end
-		// Advance vm.stack_top += nregs, rec_depth += 1, r12 = child_base
+		// Advance vm.stack_top += nregs, vm.jit_rec_depth += 1, rec_depth += 1, r12 = child_base
 		_ldr32z(e, X_R11, X_RBX, offsetof(core.VmState, stack_top) as i32)
 		_add_imm(e, X_R11, e.nregs as i32)
 		_str32(e, X_R11, X_RBX, offsetof(core.VmState, stack_top) as i32)
+		_ldr32z(e, X_R11, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+		_add_imm(e, X_R11, 1)
+		_str32(e, X_R11, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
 		_add_imm(e, X_R9, 1)
 		_str64(e, X_R9, X_RBP, -64)
 		_mov_rr(e, X_R12, X_R10)
@@ -810,9 +813,12 @@ function _emit_call(e: *X64Emit, a: u32, b: u32, c: u32)
 		_b(e, 0xE8)
 		local call_rel = ((e.self_fast as i32) - ((e.len + 4) as i32)) as u32
 		_u32(e, call_rel)
-		// Restore r12 -= nregs*8, rec_depth -= 1, vm.stack_top -= nregs
+		// Restore r12 -= nregs*8, rec_depth -= 1, vm.jit_rec_depth -= 1, vm.stack_top -= nregs
 		_sub_imm(e, X_R12, (e.nregs * 8) as i32)
 		_ldr64(e, X_R9, X_RBP, -64); _sub_imm(e, X_R9, 1); _str64(e, X_R9, X_RBP, -64)
+		_ldr32z(e, X_R11, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+		_sub_imm(e, X_R11, 1)
+		_str32(e, X_R11, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
 		_ldr32z(e, X_R11, X_RBX, offsetof(core.VmState, stack_top) as i32)
 		_sub_imm(e, X_R11, e.nregs as i32)
 		_str32(e, X_R11, X_RBX, offsetof(core.VmState, stack_top) as i32)
@@ -850,7 +856,7 @@ function _is_jit_supported_op(op: u32): bool
 	if op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_NOT or op == comp.OP_UNARY_INV then return true end
 	if op >= comp.OP_CMP_LT and op <= comp.OP_CMP_IS_NOT then return true end
 	if op == comp.OP_JMP or op == comp.OP_JMP_FALSE or op == comp.OP_JMP_TRUE or op == comp.OP_GET_ITER or op == comp.OP_FOR_ITER then return true end
-	if op == comp.OP_GET_SUBSCR or op == comp.OP_SET_SUBSCR or op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_LIST_APPEND or op == comp.OP_CALL then return true end
+	if op == comp.OP_GET_SUBSCR or op == comp.OP_SET_SUBSCR or op == comp.OP_DEL_SUBSCR or op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_LIST_APPEND or op == comp.OP_BUILD_LIST or op == comp.OP_BUILD_TUPLE or op == comp.OP_BUILD_DICT or op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF or op == comp.OP_CALL then return true end
 	return false
 end
 
@@ -931,9 +937,11 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 	_mov_imm64(&e, X_R14, 0xFFFA000000000000)
 	_mov_imm64(&e, X_R15, 0xFFF9000000000000)
 
-	// [rbp - 48] = fr.globals, [rbp - 64] = rec_depth = vm.frame_top
+	// [rbp - 48] = fr.globals, [rbp - 64] = rec_depth = vm.frame_top + vm.jit_rec_depth
 	_ldr32z(&e, X_RAX, X_RBX, offsetof(core.VmState, frame_top) as i32)
-	_str64(&e, X_RAX, X_RBP, -64)
+	_ldr32z(&e, X_RDX, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+	_add_rr(&e, X_RDX, X_RAX)
+	_str64(&e, X_RDX, X_RBP, -64)
 	_sub_imm(&e, X_RAX, 1)
 	_mov_imm32(&e, X_RDX, sizeof(core.CallFrame) as u32)
 	_imul_rr(&e, X_RAX, X_RDX)
@@ -1168,6 +1176,47 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 			_test_rr(&e, X_RAX, X_RAX)
 			local jex = _jcc_ph(&e, CC_NE)
 			_add_patch(&e, jex, 0xFFFFFFFE)
+		elseif op == comp.OP_BUILD_LIST or op == comp.OP_BUILD_TUPLE or op == comp.OP_BUILD_DICT then
+			local sk: u32 = 0
+			if op == comp.OP_BUILD_TUPLE then sk = 1 elseif op == comp.OP_BUILD_DICT then sk = 2 end
+			_mov_rr(&e, X_RDI, X_RBX)
+			_mov_imm32(&e, X_RSI, sk)
+			_lea_disp(&e, X_RDX, X_R12, (b * 8) as i32)
+			_mov_imm32(&e, X_RCX, c)
+			_call_helper(&e, offsetof(core.JitHelpers, build_seq) as i32)
+			_emit_check_exc(&e)
+			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
+		elseif op == comp.OP_DEL_SUBSCR then
+			_mov_rr(&e, X_RDI, X_RBX)
+			_ldr64(&e, X_RSI, X_R12, (a * 8) as i32)
+			_ldr64(&e, X_RDX, X_R12, (b * 8) as i32)
+			_call_helper(&e, offsetof(core.JitHelpers, del_subscr) as i32)
+			_test_rr(&e, X_RAX, X_RAX)
+			local jex = _jcc_ph(&e, CC_NE)
+			_add_patch(&e, jex, 0xFFFFFFFE)
+		elseif op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF then
+			_ldr32z(&e, X_RAX, X_RBX, offsetof(core.VmState, frame_top) as i32)
+			_sub_imm(&e, X_RAX, 1)
+			_mov_imm32(&e, X_RDX, sizeof(core.CallFrame) as u32)
+			_imul_rr(&e, X_RAX, X_RDX)
+			_ldr64(&e, X_RDX, X_RBX, offsetof(core.VmState, frames) as i32)
+			_add_rr(&e, X_RAX, X_RDX)
+			_ldr64(&e, X_RAX, X_RAX, offsetof(core.CallFrame, cells) as i32)
+			_ldr64(&e, X_RAX, X_RAX, (b * 8) as i32)
+			if op == comp.OP_LOAD_DEREF then
+				_ldr64(&e, X_RCX, X_RAX, offsetof(core.PyCell, val) as i32)
+				_lea_disp(&e, X_RDX, X_R15, 5)
+				_cmp_rr(&e, X_RCX, X_RDX)
+				local jok = _jcc_ph(&e, CC_NE)
+				_mov_imm32(&e, X_RAX, pc + 1)
+				local jd = _jmp_ph(&e)
+				_add_patch(&e, jd, 0xFFFFFFFD)
+				_patch_rel32_here(&e, jok)
+				_str64(&e, X_RCX, X_R12, (a * 8) as i32)
+			else
+				_ldr64(&e, X_RCX, X_R12, (a * 8) as i32)
+				_str64(&e, X_RCX, X_RAX, offsetof(core.PyCell, val) as i32)
+			end
 		elseif op == comp.OP_CALL then
 			_emit_call(&e, a, b, c)
 		elseif op == comp.OP_RETURN then

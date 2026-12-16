@@ -11,8 +11,19 @@ import time
 from pathlib import Path
 
 
-def run_once(cmd):
+def run_once(cmd, measure_bin=None):
     """Execute cmd once, returning (exit_code, stdout_bytes, stderr_bytes, elapsed_ms, maxrss_kib)."""
+    if measure_bin and Path(measure_bin).exists():
+        proc = subprocess.run([measure_bin, *cmd], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        lines = proc.stderr.splitlines()
+        for i in range(len(lines) - 1, -1, -1):
+            if lines[i].startswith(b"__MEASURE__ "):
+                parts = lines[i].decode("ascii").split()
+                dt_ms = int(parts[1]) / 1e6
+                rss_kib = float(int(parts[2]))
+                code = int(parts[3])
+                clean_err = b"\n".join(lines[:i] + lines[i + 1:])
+                return code, proc.stdout, clean_err, dt_ms, rss_kib
     with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
         t0 = time.perf_counter()
         proc = subprocess.Popen(cmd, stdout=out_f, stderr=err_f)
@@ -30,12 +41,12 @@ def run_once(cmd):
     return exit_code, stdout, stderr, elapsed_ms, rss_kib
 
 
-def benchmark_workload(cmd, runs):
+def benchmark_workload(cmd, runs, measure_bin=None):
     """Run cmd `runs` times and return (median_ms, median_rss_kib)."""
     times = []
     rss_vals = []
     for _ in range(runs):
-        code, _, stderr, elapsed_ms, rss_kib = run_once(cmd)
+        code, _, stderr, elapsed_ms, rss_kib = run_once(cmd, measure_bin)
         if code != 0:
             raise RuntimeError(
                 f"Command {' '.join(cmd)} failed with exit code {code}:\n"
@@ -84,6 +95,11 @@ def main():
         "--filter",
         default="",
         help="Only run workloads whose filename contains this substring",
+    )
+    parser.add_argument(
+        "--measure",
+        default="",
+        help="Path to freestanding bench_measure helper for true peak RSS",
     )
     args = parser.parse_args()
 
@@ -138,8 +154,8 @@ def main():
             )
 
         runs = args.startup_runs if "startup" in wl.stem else args.runs
-        chai_ms, chai_rss = benchmark_workload(chai_cmd, runs)
-        py_ms, py_rss = benchmark_workload(py_cmd, runs)
+        chai_ms, chai_rss = benchmark_workload(chai_cmd, runs, args.measure or None)
+        py_ms, py_rss = benchmark_workload(py_cmd, runs, args.measure or None)
 
         rows.append((wl.stem, chai_ms, py_ms, chai_rss, py_rss))
 

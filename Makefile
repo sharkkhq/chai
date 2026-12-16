@@ -116,8 +116,12 @@ test: test-m0-x64 test-conformance-x64
 endif
 
 # Cross-runtime benchmark suite vs host CPython 3
-bench: $(BUILD_DIR)/chai_a64
-	python3 bench/run_bench.py --bin ./$(BUILD_DIR)/chai_a64
+$(BUILD_DIR)/bench_measure: bench/measure.asm | $(BUILD_DIR)
+	$(SAPPHIRE) build --target $(HOST_ABI) -o $@ bench/measure.asm
+	@chmod +x $@
+
+bench: $(BUILD_DIR)/chai_a64 $(BUILD_DIR)/bench_measure
+	python3 bench/run_bench.py --bin ./$(BUILD_DIR)/chai_a64 --measure ./$(BUILD_DIR)/bench_measure
 
 # Dual-arch freestanding strict-W^X EXE1 smoke binaries
 exe: $(CHAI_DEPS) tests/exe_smoke.asm | $(BUILD_DIR)

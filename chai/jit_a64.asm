@@ -6118,10 +6118,10 @@ _emit_load_global:
 // @hydro-local _emit_call js4 u32 jit_a64.hydro 811 0 0 40 4 2
 // @hydro-local _emit_call js5 u32 jit_a64.hydro 814 0 0 48 4 2
 // @hydro-local _emit_call i u32 jit_a64.hydro 816 1 1 0 4 6
-// @hydro-local _emit_call bl_rel u32 jit_a64.hydro 833 0 0 56 4 2
-// @hydro-local _emit_call jok u32 jit_a64.hydro 841 0 0 64 4 2
-// @hydro-local _emit_call jprop u32 jit_a64.hydro 842 0 0 72 4 2
-// @hydro-local _emit_call jdone u32 jit_a64.hydro 846 0 0 80 4 2
+// @hydro-local _emit_call bl_rel u32 jit_a64.hydro 836 0 0 56 4 2
+// @hydro-local _emit_call jok u32 jit_a64.hydro 847 0 0 64 4 2
+// @hydro-local _emit_call jprop u32 jit_a64.hydro 848 0 0 72 4 2
+// @hydro-local _emit_call jdone u32 jit_a64.hydro 852 0 0 80 4 2
 // @loc jit_a64.hydro:790
 align 4
 _emit_call:
@@ -6362,16 +6362,38 @@ _emit_call:
             invoke _str32
         // @loc jit_a64.hydro:830
             a0 := r_s0
-            a1 = 27
-            a2 = 27
+            a1 = 12
+            a2 = 19
+            t0 = 328
+            t0:32 := t0:32
+            a3 := t0
+            invoke _ldr32
+        // @loc jit_a64.hydro:831
+            a0 := r_s0
+            a1 = 12
+            a2 = 12
             a3 = 1
             invoke _add_imm
         // @loc jit_a64.hydro:832
             a0 := r_s0
+            a1 = 12
+            a2 = 19
+            t0 = 328
+            t0:32 := t0:32
+            a3 := t0
+            invoke _str32
+        // @loc jit_a64.hydro:833
+            a0 := r_s0
+            a1 = 27
+            a2 = 27
+            a3 = 1
+            invoke _add_imm
+        // @loc jit_a64.hydro:835
+            a0 := r_s0
             a1 = 20
             a2 = 11
             invoke _mov_rr
-        // @loc jit_a64.hydro:833
+        // @loc jit_a64.hydro:836
             t0 = mem32[r_s0 + 64]
             t0 = sext32(t0)
             mem64[stack + frame.e0] = t0
@@ -6383,7 +6405,7 @@ _emit_call:
             t0 = sext32(t0)
             t0:32 := t0:32
             mem64[stack + frame.l12] = t0
-        // @loc jit_a64.hydro:834
+        // @loc jit_a64.hydro:837
             a0 := r_s0
             movi @t0, 2483027968
             mem64[stack + frame.e0] = t0
@@ -6395,7 +6417,7 @@ _emit_call:
             t0 |= t1
             a1 := t0
             invoke _emit
-        // @loc jit_a64.hydro:835
+        // @loc jit_a64.hydro:838
             a0 := r_s0
             a1 = 20
             a2 = 20
@@ -6404,13 +6426,35 @@ _emit_call:
             t0:32 := t0:32
             a3 := t0
             invoke _sub_imm
-        // @loc jit_a64.hydro:836
+        // @loc jit_a64.hydro:839
             a0 := r_s0
             a1 = 27
             a2 = 27
             a3 = 1
             invoke _sub_imm
-        // @loc jit_a64.hydro:837
+        // @loc jit_a64.hydro:840
+            a0 := r_s0
+            a1 = 12
+            a2 = 19
+            t0 = 328
+            t0:32 := t0:32
+            a3 := t0
+            invoke _ldr32
+        // @loc jit_a64.hydro:841
+            a0 := r_s0
+            a1 = 12
+            a2 = 12
+            a3 = 1
+            invoke _sub_imm
+        // @loc jit_a64.hydro:842
+            a0 := r_s0
+            a1 = 12
+            a2 = 19
+            t0 = 328
+            t0:32 := t0:32
+            a3 := t0
+            invoke _str32
+        // @loc jit_a64.hydro:843
             a0 := r_s0
             a1 = 12
             a2 = 19
@@ -6418,14 +6462,14 @@ _emit_call:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr32
-        // @loc jit_a64.hydro:838
+        // @loc jit_a64.hydro:844
             a0 := r_s0
             a1 = 12
             a2 = 12
             t0 = mem32[r_s0 + 72]
             a3 := t0
             invoke _sub_imm
-        // @loc jit_a64.hydro:839
+        // @loc jit_a64.hydro:845
             a0 := r_s0
             a1 = 12
             a2 = 19
@@ -6433,7 +6477,7 @@ _emit_call:
             t0:32 := t0:32
             a3 := t0
             invoke _str32
-        // @loc jit_a64.hydro:841
+        // @loc jit_a64.hydro:847
             a0 := r_s0
             a1 = 0
             a2 = 0
@@ -6441,13 +6485,13 @@ _emit_call:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l13] = t0
-        // @loc jit_a64.hydro:842
+        // @loc jit_a64.hydro:848
             a0 := r_s0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l14] = t0
-        // @loc jit_a64.hydro:843
+        // @loc jit_a64.hydro:849
             a0 := r_s0
             a1 = mem64[stack + frame.l14]
             movi @a2, 4294967293
@@ -6461,11 +6505,11 @@ _emit_call:
                 mov x4, @t0
             end
             invoke _add_patch
-        // @loc jit_a64.hydro:844
+        // @loc jit_a64.hydro:850
             a0 := r_s0
             a1 = mem64[stack + frame.l13]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:845
+        // @loc jit_a64.hydro:851
             a0 := r_s0
             a1 = 1
             a2 = 20
@@ -6474,38 +6518,38 @@ _emit_call:
             t0:32 := t0:32
             a3 := t0
             invoke _str64
-        // @loc jit_a64.hydro:846
+        // @loc jit_a64.hydro:852
             a0 := r_s0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l15] = t0
-        // @loc jit_a64.hydro:848
+        // @loc jit_a64.hydro:854
             a0 := r_s0
             a1 = mem64[stack + frame.l6]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:849
+        // @loc jit_a64.hydro:855
             a0 := r_s0
             a1 = mem64[stack + frame.l7]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:850
+        // @loc jit_a64.hydro:856
             a0 := r_s0
             a1 = mem64[stack + frame.l8]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:851
+        // @loc jit_a64.hydro:857
             a0 := r_s0
             a1 = mem64[stack + frame.l9]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:852
+        // @loc jit_a64.hydro:858
             a0 := r_s0
             a1 = mem64[stack + frame.l10]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:854
+        // @loc jit_a64.hydro:860
             a0 := r_s0
             a1 = 0
             a2 = 19
             invoke _mov_rr
-        // @loc jit_a64.hydro:855
+        // @loc jit_a64.hydro:861
             a0 := r_s0
             a1 = 1
             a2 = 20
@@ -6514,7 +6558,7 @@ _emit_call:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:856
+        // @loc jit_a64.hydro:862
             a0 := r_s0
             a1 = 2
             a2 = 20
@@ -6525,22 +6569,22 @@ _emit_call:
             t0:32 := t0:32
             a3 := t0
             invoke _add_imm
-        // @loc jit_a64.hydro:857
+        // @loc jit_a64.hydro:863
             a0 := r_s0
             a1 = 3
             a2 := r_s3
             a3 = 0
             invoke _movz
-        // @loc jit_a64.hydro:858
+        // @loc jit_a64.hydro:864
             a0 := r_s0
             t0 = 80
             t0:32 := t0:32
             a1 := t0
             invoke _call_helper
-        // @loc jit_a64.hydro:859
+        // @loc jit_a64.hydro:865
             a0 := r_s0
             invoke _emit_check_exc
-        // @loc jit_a64.hydro:860
+        // @loc jit_a64.hydro:866
             a0 := r_s0
             a1 = 0
             a2 = 20
@@ -6549,19 +6593,19 @@ _emit_call:
             t0:32 := t0:32
             a3 := t0
             invoke _str64
-        // @loc jit_a64.hydro:861
+        // @loc jit_a64.hydro:867
             a0 := r_s0
             a1 = mem64[stack + frame.l15]
             invoke _patch_b_here
-        // @loc jit_a64.hydro:862
+        // @loc jit_a64.hydro:868
             goto .ret
             .L20:
-        // @loc jit_a64.hydro:864
+        // @loc jit_a64.hydro:870
             a0 := r_s0
             a1 = 0
             a2 = 19
             invoke _mov_rr
-        // @loc jit_a64.hydro:865
+        // @loc jit_a64.hydro:871
             a0 := r_s0
             a1 = 1
             a2 = 20
@@ -6570,7 +6614,7 @@ _emit_call:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:866
+        // @loc jit_a64.hydro:872
             a0 := r_s0
             a1 = 2
             a2 = 20
@@ -6581,22 +6625,22 @@ _emit_call:
             t0:32 := t0:32
             a3 := t0
             invoke _add_imm
-        // @loc jit_a64.hydro:867
+        // @loc jit_a64.hydro:873
             a0 := r_s0
             a1 = 3
             a2 := r_s3
             a3 = 0
             invoke _movz
-        // @loc jit_a64.hydro:868
+        // @loc jit_a64.hydro:874
             a0 := r_s0
             t0 = 80
             t0:32 := t0:32
             a1 := t0
             invoke _call_helper
-        // @loc jit_a64.hydro:869
+        // @loc jit_a64.hydro:875
             a0 := r_s0
             invoke _emit_check_exc
-        // @loc jit_a64.hydro:870
+        // @loc jit_a64.hydro:876
             a0 := r_s0
             a1 = 0
             a2 = 20
@@ -6610,8 +6654,8 @@ _emit_call:
         ret
     end
 
-// @hydro-local _is_jit_supported_op op u32 jit_a64.hydro 873 1 0 0 4 7
-// @loc jit_a64.hydro:873
+// @hydro-local _is_jit_supported_op op u32 jit_a64.hydro 879 1 0 0 4 7
+// @loc jit_a64.hydro:879
 align 4
 _is_jit_supported_op:
     do
@@ -6622,7 +6666,7 @@ _is_jit_supported_op:
         frame save abi.s0, align 16
             r_s0 := a0
             r_s0:32 := r_s0:32
-        // @loc jit_a64.hydro:874
+        // @loc jit_a64.hydro:880
             if r_s0 == 0 then
                 goto .L26
             end
@@ -6652,7 +6696,7 @@ _is_jit_supported_op:
             r0 := t0
             goto .ret
             .L25:
-        // @loc jit_a64.hydro:875
+        // @loc jit_a64.hydro:881
             if r_s0 == 9 then
                 goto .L28
             end
@@ -6667,7 +6711,7 @@ _is_jit_supported_op:
             r0 := t0
             goto .ret
             .L27:
-        // @loc jit_a64.hydro:876
+        // @loc jit_a64.hydro:882
             if r_s0 <u 15 then
                 goto .L31
             end
@@ -6686,7 +6730,7 @@ _is_jit_supported_op:
             r0 := t0
             goto .ret
             .L29:
-        // @loc jit_a64.hydro:877
+        // @loc jit_a64.hydro:883
             if r_s0 == 28 then
                 goto .L33
             end
@@ -6704,7 +6748,7 @@ _is_jit_supported_op:
             r0 := t0
             goto .ret
             .L32:
-        // @loc jit_a64.hydro:878
+        // @loc jit_a64.hydro:884
             if r_s0 <u 31 then
                 goto .L34
             end
@@ -6715,7 +6759,7 @@ _is_jit_supported_op:
             r0 := t0
             goto .ret
             .L34:
-        // @loc jit_a64.hydro:879
+        // @loc jit_a64.hydro:885
             if r_s0 == 41 then
                 goto .L36
             end
@@ -6736,11 +6780,14 @@ _is_jit_supported_op:
             r0 := t0
             goto .ret
             .L35:
-        // @loc jit_a64.hydro:880
+        // @loc jit_a64.hydro:886
             if r_s0 == 51 then
                 goto .L38
             end
             if r_s0 == 52 then
+                goto .L38
+            end
+            if r_s0 == 53 then
                 goto .L38
             end
             if r_s0 == 54 then
@@ -6752,6 +6799,21 @@ _is_jit_supported_op:
             if r_s0 == 49 then
                 goto .L38
             end
+            if r_s0 == 46 then
+                goto .L38
+            end
+            if r_s0 == 47 then
+                goto .L38
+            end
+            if r_s0 == 48 then
+                goto .L38
+            end
+            if r_s0 == 12 then
+                goto .L38
+            end
+            if r_s0 == 13 then
+                goto .L38
+            end
             if r_s0 ~= 58 then
                 goto .L37
             end
@@ -6760,7 +6822,7 @@ _is_jit_supported_op:
             r0 := t0
             goto .ret
             .L37:
-        // @loc jit_a64.hydro:881
+        // @loc jit_a64.hydro:887
             t0 = 0
             r0 := t0
         .ret:
@@ -6768,12 +6830,12 @@ _is_jit_supported_op:
         ret
     end
 
-// @hydro-local _alloc_slab_block vm *core.VmState jit_a64.hydro 884 1 0 0 8 7
-// @hydro-local _alloc_slab_block nbytes u64 jit_a64.hydro 884 1 3 0 8 7
-// @hydro-local _alloc_slab_block aligned u64 jit_a64.hydro 886 1 1 0 8 6
-// @hydro-local _alloc_slab_block p *u8 jit_a64.hydro 889 1 2 0 8 6
-// @hydro-local _alloc_slab_block dst *u8 jit_a64.hydro 900 1 4 0 8 6
-// @loc jit_a64.hydro:884
+// @hydro-local _alloc_slab_block vm *core.VmState jit_a64.hydro 890 1 0 0 8 7
+// @hydro-local _alloc_slab_block nbytes u64 jit_a64.hydro 890 1 3 0 8 7
+// @hydro-local _alloc_slab_block aligned u64 jit_a64.hydro 892 1 1 0 8 6
+// @hydro-local _alloc_slab_block p *u8 jit_a64.hydro 895 1 2 0 8 6
+// @hydro-local _alloc_slab_block dst *u8 jit_a64.hydro 906 1 4 0 8 6
+// @loc jit_a64.hydro:890
 align 4
 _alloc_slab_block:
     do
@@ -6784,7 +6846,7 @@ _alloc_slab_block:
         frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64), align 16
             r_s0 := a0
             r_s3 := a1
-        // @loc jit_a64.hydro:886
+        // @loc jit_a64.hydro:892
             t0 := r_s3
             t0 += 15
             mem64[stack + frame.e0] = t0
@@ -6794,73 +6856,73 @@ _alloc_slab_block:
             t0 = mem64[stack + frame.e0]
             t0 &= t1
             r_s1 := t0
-        // @loc jit_a64.hydro:887
+        // @loc jit_a64.hydro:893
             movi @t0, 2097152
             if r_s1 >u t0 then
             t0 = 0
             r0 := t0
             goto .ret
             end
-        // @loc jit_a64.hydro:888
-            t0 = mem64[r_s0 + 544]
+        // @loc jit_a64.hydro:894
+            t0 = mem64[r_s0 + 552]
             if t0 == 0 then
-        // @loc jit_a64.hydro:889
-            t0 = mem64[r_s0 + 512]
+        // @loc jit_a64.hydro:895
+            t0 = mem64[r_s0 + 520]
             a0 := t0
             movi @a1, 2097152
             invoke jrt.jit_host_alloc
             t0 := r0
             r_s2 := t0
-        // @loc jit_a64.hydro:890
+        // @loc jit_a64.hydro:896
             t0 := r_s2
             if t0 == 0 then
             t0 = 0
             r0 := t0
             goto .ret
             end
-        // @loc jit_a64.hydro:891
+        // @loc jit_a64.hydro:897
             t0 := r_s2
-            mem64[r_s0 + 544] = t0
-        // @loc jit_a64.hydro:892
-            movi @t0, 2097152
             mem64[r_s0 + 552] = t0
-        // @loc jit_a64.hydro:893
-            t0 = 0
+        // @loc jit_a64.hydro:898
+            movi @t0, 2097152
             mem64[r_s0 + 560] = t0
+        // @loc jit_a64.hydro:899
+            t0 = 0
+            mem64[r_s0 + 568] = t0
             end
-        // @loc jit_a64.hydro:895
-            t0 = mem64[r_s0 + 560]
+        // @loc jit_a64.hydro:901
+            t0 = mem64[r_s0 + 568]
             t0 += r_s1
             mem64[stack + frame.e0] = t0
-            t0 = mem64[r_s0 + 552]
+            t0 = mem64[r_s0 + 560]
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 >u t1 then
-        // @loc jit_a64.hydro:897
+        // @loc jit_a64.hydro:903
             a0 := r_s0
             invoke core.core_jit_invalidate_all
-        // @loc jit_a64.hydro:898
+        // @loc jit_a64.hydro:904
             t0 = 0
-            mem64[r_s0 + 560] = t0
+            mem64[r_s0 + 568] = t0
             end
-        // @loc jit_a64.hydro:900
-            t0 = mem64[r_s0 + 544]
+        // @loc jit_a64.hydro:906
+            t0 = mem64[r_s0 + 552]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[r_s0 + 560]
+            t0 = mem64[r_s0 + 568]
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 += t1
             r_s4 := t0
-        // @loc jit_a64.hydro:901
+        // @loc jit_a64.hydro:907
             t0 := r_s0
-            t0 += 560
+            t0 += 568
             mem64[stack + frame.e0] = t0
             t0 = mem64[t0]
             t1 := r_s1
             t0 += t1
             t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
-        // @loc jit_a64.hydro:902
+        // @loc jit_a64.hydro:908
             t0 := r_s4
             r0 := t0
         .ret:
@@ -6868,72 +6930,77 @@ _alloc_slab_block:
         ret
     end
 
-// @hydro-local jit_compile_a64 vm *core.VmState jit_a64.hydro 905 0 0 0 8 3
-// @hydro-local jit_compile_a64 co *core.PyCode jit_a64.hydro 905 0 0 8 8 3
-// @hydro-local jit_compile_a64 imm *core.PyCodeImm jit_a64.hydro 909 0 0 16 8 2
-// @hydro-local jit_compile_a64 all_supported bool jit_a64.hydro 918 0 0 24 1 2
-// @hydro-local jit_compile_a64 any_osr bool jit_a64.hydro 919 0 0 32 1 2
-// @hydro-local jit_compile_a64 pc u32 jit_a64.hydro 920 1 2 0 4 6
-// @hydro-local jit_compile_a64 ins u32 jit_a64.hydro 922 0 0 40 4 2
-// @hydro-local jit_compile_a64 op u32 jit_a64.hydro 923 0 0 48 4 2
-// @hydro-local jit_compile_a64 e A64Emit jit_a64.hydro 929 0 0 56 80 2
-// @hydro-local jit_compile_a64 j_osr_branch u32 jit_a64.hydro 973 0 0 136 4 2
-// @hydro-local jit_compile_a64 bl_main u32 jit_a64.hydro 974 0 0 144 4 2
-// @hydro-local jit_compile_a64 inner_ret_w u32 jit_a64.hydro 988 0 0 152 4 2
-// @hydro-local jit_compile_a64 adr_off i32 jit_a64.hydro 1001 0 0 160 4 2
-// @hydro-local jit_compile_a64 immlo u32 jit_a64.hydro 1002 0 0 168 4 2
-// @hydro-local jit_compile_a64 immhi u32 jit_a64.hydro 1003 0 0 176 4 2
-// @hydro-local jit_compile_a64 ins u32 jit_a64.hydro 1009 0 0 184 4 2
-// @hydro-local jit_compile_a64 tgt u32 jit_a64.hydro 1011 0 0 192 4 2
-// @hydro-local jit_compile_a64 jo u32 jit_a64.hydro 1014 0 0 200 4 2
-// @hydro-local jit_compile_a64 jb_inner u32 jit_a64.hydro 1022 0 0 208 4 2
-// @hydro-local jit_compile_a64 bl_off u32 jit_a64.hydro 1027 0 0 216 4 2
-// @hydro-local jit_compile_a64 ins u32 jit_a64.hydro 1035 0 0 224 4 2
-// @hydro-local jit_compile_a64 op u32 jit_a64.hydro 1036 1 0 0 4 6
-// @hydro-local jit_compile_a64 a u32 jit_a64.hydro 1037 1 1 0 4 6
-// @hydro-local jit_compile_a64 b u32 jit_a64.hydro 1038 1 3 0 4 6
-// @hydro-local jit_compile_a64 c u32 jit_a64.hydro 1039 0 0 232 4 2
-// @hydro-local jit_compile_a64 bx u32 jit_a64.hydro 1040 0 0 240 4 2
-// @hydro-local jit_compile_a64 sbx i32 jit_a64.hydro 1041 0 0 248 4 2
-// @hydro-local jit_compile_a64 sj i32 jit_a64.hydro 1042 0 0 256 4 2
-// @hydro-local jit_compile_a64 jok u32 jit_a64.hydro 1082 0 0 264 4 2
-// @hydro-local jit_compile_a64 jd u32 jit_a64.hydro 1084 0 0 272 4 2
-// @hydro-local jit_compile_a64 name *core.PyStr jit_a64.hydro 1090 0 0 280 8 2
-// @hydro-local jit_compile_a64 jok u32 jit_a64.hydro 1096 0 0 288 4 2
-// @hydro-local jit_compile_a64 jex u32 jit_a64.hydro 1097 0 0 296 4 2
-// @hydro-local jit_compile_a64 jni u32 jit_a64.hydro 1106 0 0 304 4 2
-// @hydro-local jit_compile_a64 jov u32 jit_a64.hydro 1109 0 0 312 4 2
-// @hydro-local jit_compile_a64 jd u32 jit_a64.hydro 1113 0 0 320 4 2
-// @hydro-local jit_compile_a64 jnb u32 jit_a64.hydro 1130 0 0 328 4 2
-// @hydro-local jit_compile_a64 jd u32 jit_a64.hydro 1134 0 0 336 4 2
-// @hydro-local jit_compile_a64 tgt u32 jit_a64.hydro 1155 0 0 344 4 2
-// @hydro-local jit_compile_a64 jb u32 jit_a64.hydro 1156 0 0 352 4 2
-// @hydro-local jit_compile_a64 tgt u32 jit_a64.hydro 1159 0 0 360 4 2
-// @hydro-local jit_compile_a64 j_is_f u32 jit_a64.hydro 1163 0 0 368 4 2
-// @hydro-local jit_compile_a64 j_is_t u32 jit_a64.hydro 1166 0 0 376 4 2
-// @hydro-local jit_compile_a64 j_is_n u32 jit_a64.hydro 1168 0 0 384 4 2
-// @hydro-local jit_compile_a64 j_slow u32 jit_a64.hydro 1171 0 0 392 4 2
-// @hydro-local jit_compile_a64 j_int_zero u32 jit_a64.hydro 1174 0 0 400 4 2
-// @hydro-local jit_compile_a64 j_int_nz u32 jit_a64.hydro 1176 0 0 408 4 2
-// @hydro-local jit_compile_a64 j_st u32 jit_a64.hydro 1187 0 0 416 4 2
-// @hydro-local jit_compile_a64 jt u32 jit_a64.hydro 1193 0 0 424 4 2
-// @hydro-local jit_compile_a64 jskip u32 jit_a64.hydro 1196 0 0 432 4 2
-// @hydro-local jit_compile_a64 jt u32 jit_a64.hydro 1200 0 0 440 4 2
-// @hydro-local jit_compile_a64 tgt u32 jit_a64.hydro 1216 0 0 448 4 2
-// @hydro-local jit_compile_a64 jok u32 jit_a64.hydro 1235 0 0 456 4 2
-// @hydro-local jit_compile_a64 jex u32 jit_a64.hydro 1236 0 0 464 4 2
-// @hydro-local jit_compile_a64 jok u32 jit_a64.hydro 1244 0 0 472 4 2
-// @hydro-local jit_compile_a64 jex u32 jit_a64.hydro 1245 0 0 480 4 2
-// @hydro-local jit_compile_a64 jr u32 jit_a64.hydro 1253 0 0 488 4 2
-// @hydro-local jit_compile_a64 jr u32 jit_a64.hydro 1258 0 0 496 4 2
-// @hydro-local jit_compile_a64 pi u32 jit_a64.hydro 1272 0 0 504 4 2
-// @hydro-local jit_compile_a64 p *Patch jit_a64.hydro 1274 1 4 0 8 6
-// @hydro-local jit_compile_a64 tw u32 jit_a64.hydro 1275 0 0 512 4 2
-// @hydro-local jit_compile_a64 rel i32 jit_a64.hydro 1280 0 0 520 4 2
-// @hydro-local jit_compile_a64 code_ptr u64 jit_a64.hydro 1291 0 0 528 8 2
-// @hydro-local jit_compile_a64 nbytes u64 jit_a64.hydro 1293 0 0 536 8 2
-// @hydro-local jit_compile_a64 dst *u8 jit_a64.hydro 1294 0 0 544 8 2
-// @loc jit_a64.hydro:905
+// @hydro-local jit_compile_a64 vm *core.VmState jit_a64.hydro 911 0 0 0 8 3
+// @hydro-local jit_compile_a64 co *core.PyCode jit_a64.hydro 911 0 0 8 8 3
+// @hydro-local jit_compile_a64 imm *core.PyCodeImm jit_a64.hydro 915 0 0 16 8 2
+// @hydro-local jit_compile_a64 all_supported bool jit_a64.hydro 924 0 0 24 1 2
+// @hydro-local jit_compile_a64 any_osr bool jit_a64.hydro 925 0 0 32 1 2
+// @hydro-local jit_compile_a64 pc u32 jit_a64.hydro 926 1 2 0 4 6
+// @hydro-local jit_compile_a64 ins u32 jit_a64.hydro 928 0 0 40 4 2
+// @hydro-local jit_compile_a64 op u32 jit_a64.hydro 929 0 0 48 4 2
+// @hydro-local jit_compile_a64 e A64Emit jit_a64.hydro 935 0 0 56 80 2
+// @hydro-local jit_compile_a64 j_osr_branch u32 jit_a64.hydro 980 0 0 136 4 2
+// @hydro-local jit_compile_a64 bl_main u32 jit_a64.hydro 981 0 0 144 4 2
+// @hydro-local jit_compile_a64 inner_ret_w u32 jit_a64.hydro 995 0 0 152 4 2
+// @hydro-local jit_compile_a64 adr_off i32 jit_a64.hydro 1008 0 0 160 4 2
+// @hydro-local jit_compile_a64 immlo u32 jit_a64.hydro 1009 0 0 168 4 2
+// @hydro-local jit_compile_a64 immhi u32 jit_a64.hydro 1010 0 0 176 4 2
+// @hydro-local jit_compile_a64 ins u32 jit_a64.hydro 1016 0 0 184 4 2
+// @hydro-local jit_compile_a64 tgt u32 jit_a64.hydro 1018 0 0 192 4 2
+// @hydro-local jit_compile_a64 jo u32 jit_a64.hydro 1021 0 0 200 4 2
+// @hydro-local jit_compile_a64 jb_inner u32 jit_a64.hydro 1029 0 0 208 4 2
+// @hydro-local jit_compile_a64 bl_off u32 jit_a64.hydro 1034 0 0 216 4 2
+// @hydro-local jit_compile_a64 ins u32 jit_a64.hydro 1042 0 0 224 4 2
+// @hydro-local jit_compile_a64 op u32 jit_a64.hydro 1043 1 0 0 4 6
+// @hydro-local jit_compile_a64 a u32 jit_a64.hydro 1044 1 1 0 4 6
+// @hydro-local jit_compile_a64 b u32 jit_a64.hydro 1045 1 3 0 4 6
+// @hydro-local jit_compile_a64 c u32 jit_a64.hydro 1046 0 0 232 4 2
+// @hydro-local jit_compile_a64 bx u32 jit_a64.hydro 1047 0 0 240 4 2
+// @hydro-local jit_compile_a64 sbx i32 jit_a64.hydro 1048 0 0 248 4 2
+// @hydro-local jit_compile_a64 sj i32 jit_a64.hydro 1049 0 0 256 4 2
+// @hydro-local jit_compile_a64 jok u32 jit_a64.hydro 1089 0 0 264 4 2
+// @hydro-local jit_compile_a64 jd u32 jit_a64.hydro 1091 0 0 272 4 2
+// @hydro-local jit_compile_a64 name *core.PyStr jit_a64.hydro 1097 0 0 280 8 2
+// @hydro-local jit_compile_a64 jok u32 jit_a64.hydro 1103 0 0 288 4 2
+// @hydro-local jit_compile_a64 jex u32 jit_a64.hydro 1104 0 0 296 4 2
+// @hydro-local jit_compile_a64 jni u32 jit_a64.hydro 1113 0 0 304 4 2
+// @hydro-local jit_compile_a64 jov u32 jit_a64.hydro 1116 0 0 312 4 2
+// @hydro-local jit_compile_a64 jd u32 jit_a64.hydro 1120 0 0 320 4 2
+// @hydro-local jit_compile_a64 jnb u32 jit_a64.hydro 1137 0 0 328 4 2
+// @hydro-local jit_compile_a64 jd u32 jit_a64.hydro 1141 0 0 336 4 2
+// @hydro-local jit_compile_a64 tgt u32 jit_a64.hydro 1162 0 0 344 4 2
+// @hydro-local jit_compile_a64 jb u32 jit_a64.hydro 1163 0 0 352 4 2
+// @hydro-local jit_compile_a64 tgt u32 jit_a64.hydro 1166 0 0 360 4 2
+// @hydro-local jit_compile_a64 j_is_f u32 jit_a64.hydro 1170 0 0 368 4 2
+// @hydro-local jit_compile_a64 j_is_t u32 jit_a64.hydro 1173 0 0 376 4 2
+// @hydro-local jit_compile_a64 j_is_n u32 jit_a64.hydro 1175 0 0 384 4 2
+// @hydro-local jit_compile_a64 j_slow u32 jit_a64.hydro 1178 0 0 392 4 2
+// @hydro-local jit_compile_a64 j_int_zero u32 jit_a64.hydro 1181 0 0 400 4 2
+// @hydro-local jit_compile_a64 j_int_nz u32 jit_a64.hydro 1183 0 0 408 4 2
+// @hydro-local jit_compile_a64 j_st u32 jit_a64.hydro 1194 0 0 416 4 2
+// @hydro-local jit_compile_a64 jt u32 jit_a64.hydro 1200 0 0 424 4 2
+// @hydro-local jit_compile_a64 jskip u32 jit_a64.hydro 1203 0 0 432 4 2
+// @hydro-local jit_compile_a64 jt u32 jit_a64.hydro 1207 0 0 440 4 2
+// @hydro-local jit_compile_a64 tgt u32 jit_a64.hydro 1223 0 0 448 4 2
+// @hydro-local jit_compile_a64 jok u32 jit_a64.hydro 1242 0 0 456 4 2
+// @hydro-local jit_compile_a64 jex u32 jit_a64.hydro 1243 0 0 464 4 2
+// @hydro-local jit_compile_a64 jok u32 jit_a64.hydro 1251 0 0 472 4 2
+// @hydro-local jit_compile_a64 jex u32 jit_a64.hydro 1252 0 0 480 4 2
+// @hydro-local jit_compile_a64 sk u32 jit_a64.hydro 1256 0 0 488 4 2
+// @hydro-local jit_compile_a64 jok u32 jit_a64.hydro 1270 0 0 496 4 2
+// @hydro-local jit_compile_a64 jex u32 jit_a64.hydro 1271 0 0 504 4 2
+// @hydro-local jit_compile_a64 jok u32 jit_a64.hydro 1288 0 0 512 4 2
+// @hydro-local jit_compile_a64 jd u32 jit_a64.hydro 1290 0 0 520 4 2
+// @hydro-local jit_compile_a64 jr u32 jit_a64.hydro 1303 0 0 528 4 2
+// @hydro-local jit_compile_a64 jr u32 jit_a64.hydro 1308 0 0 536 4 2
+// @hydro-local jit_compile_a64 pi u32 jit_a64.hydro 1322 0 0 544 4 2
+// @hydro-local jit_compile_a64 p *Patch jit_a64.hydro 1324 1 4 0 8 6
+// @hydro-local jit_compile_a64 tw u32 jit_a64.hydro 1325 0 0 552 4 2
+// @hydro-local jit_compile_a64 rel i32 jit_a64.hydro 1330 0 0 560 4 2
+// @hydro-local jit_compile_a64 code_ptr u64 jit_a64.hydro 1341 0 0 568 8 2
+// @hydro-local jit_compile_a64 nbytes u64 jit_a64.hydro 1343 0 0 576 8 2
+// @hydro-local jit_compile_a64 dst *u8 jit_a64.hydro 1344 0 0 584 8 2
+// @loc jit_a64.hydro:911
 align 4
 jit_compile_a64:
     do
@@ -6941,15 +7008,10 @@ jit_compile_a64:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l0: u64, l1: u64, l2: u64, l3: u64, l4: u64, l6: u64, l7: u64, l8: u8[80], l9: u64, l10: u64, l11: u64, l12: u64, l13: u64, l14: u64, l15: u64, l16: u64, l17: u64, l18: u64, l19: u64, l20: u64, l24: u64, l25: u64, l26: u64, l27: u64, l28: u64, l29: u64, l30: u64, l31: u64, l32: u64, l33: u64, l34: u64, l35: u64, l36: u64, l37: u64, l38: u64, l39: u64, l40: u64, l41: u64, l42: u64, l43: u64, l44: u64, l45: u64, l46: u64, l47: u64, l48: u64, l49: u64, l50: u64, l51: u64, l52: u64, l53: u64, l54: u64, l55: u64, l56: u64, l57: u64, l58: u64, l60: u64, l61: u64, l62: u64, l63: u64, l64: u64, e0: u64, e1: u64), outargs 48, align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l0: u64, l1: u64, l2: u64, l3: u64, l4: u64, l6: u64, l7: u64, l8: u8[80], l9: u64, l10: u64, l11: u64, l12: u64, l13: u64, l14: u64, l15: u64, l16: u64, l17: u64, l18: u64, l19: u64, l20: u64, l24: u64, l25: u64, l26: u64, l27: u64, l28: u64, l29: u64, l30: u64, l31: u64, l32: u64, l33: u64, l34: u64, l35: u64, l36: u64, l37: u64, l38: u64, l39: u64, l40: u64, l41: u64, l42: u64, l43: u64, l44: u64, l45: u64, l46: u64, l47: u64, l48: u64, l49: u64, l50: u64, l51: u64, l52: u64, l53: u64, l54: u64, l55: u64, l56: u64, l57: u64, l58: u64, l59: u64, l60: u64, l61: u64, l62: u64, l63: u64, l65: u64, l66: u64, l67: u64, l68: u64, l69: u64, e0: u64, e1: u64), outargs 48, align 16
             mem64[stack + frame.l0] = a0
             mem64[stack + frame.l1] = a1
-        // @loc jit_a64.hydro:906
-            t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 512]
-            if t0 == 0 then
-                goto .L40
-            end
+        // @loc jit_a64.hydro:912
             t0 = mem64[stack + frame.l0]
             t0 = mem64[t0 + 520]
             if t0 == 0 then
@@ -6961,21 +7023,26 @@ jit_compile_a64:
                 goto .L40
             end
             t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 576]
+            t0 = mem64[t0 + 536]
+            if t0 == 0 then
+                goto .L40
+            end
+            t0 = mem64[stack + frame.l0]
+            t0 = mem64[t0 + 584]
             if t0 ~= 0 then
                 goto .L39
             end
             .L40:
-        // @loc jit_a64.hydro:907
+        // @loc jit_a64.hydro:913
             t0 = 0
             r0 := t0
             goto .ret
             .L39:
-        // @loc jit_a64.hydro:909
+        // @loc jit_a64.hydro:915
             t0 = mem64[stack + frame.l1]
             t0 = mem64[t0 + 16]
             mem64[stack + frame.l2] = t0
-        // @loc jit_a64.hydro:910
+        // @loc jit_a64.hydro:916
             t0 = mem64[stack + frame.l2]
             t0 = mem32[t0 + 24]
             if t0 == 0 then
@@ -6997,7 +7064,7 @@ jit_compile_a64:
                 goto .L41
             end
             .L42:
-        // @loc jit_a64.hydro:911
+        // @loc jit_a64.hydro:917
             t0 = mem64[stack + frame.l1]
             t0 += 96
             mem64[stack + frame.e0] = t0
@@ -7008,7 +7075,7 @@ jit_compile_a64:
             r0 := t0
             goto .ret
             .L41:
-        // @loc jit_a64.hydro:914
+        // @loc jit_a64.hydro:920
             t0 = mem64[stack + frame.l2]
             t0 = mem32[t0 + 28]
             if t0 >u 0 then
@@ -7029,7 +7096,7 @@ jit_compile_a64:
                 goto .L43
             end
             .L44:
-        // @loc jit_a64.hydro:915
+        // @loc jit_a64.hydro:921
             t0 = mem64[stack + frame.l1]
             t0 += 96
             mem64[stack + frame.e0] = t0
@@ -7040,22 +7107,22 @@ jit_compile_a64:
             r0 := t0
             goto .ret
             .L43:
-        // @loc jit_a64.hydro:918
+        // @loc jit_a64.hydro:924
             t0 = 1
             mem64[stack + frame.l3] = t0
-        // @loc jit_a64.hydro:919
+        // @loc jit_a64.hydro:925
             t0 = 0
             mem64[stack + frame.l4] = t0
-        // @loc jit_a64.hydro:920
+        // @loc jit_a64.hydro:926
             r_s2 = 0
-        // @loc jit_a64.hydro:921
+        // @loc jit_a64.hydro:927
             .L45:
             t0 = mem64[stack + frame.l2]
             t0 = mem32[t0 + 24]
             if r_s2 >=u t0 then
                 goto .L46
             end
-        // @loc jit_a64.hydro:922
+        // @loc jit_a64.hydro:928
             t0 = mem64[stack + frame.l2]
             t0 = mem64[t0]
             mem64[stack + frame.e0] = t0
@@ -7065,12 +7132,12 @@ jit_compile_a64:
             t0 += t1
             t0 = mem32[t0]
             mem64[stack + frame.l6] = t0
-        // @loc jit_a64.hydro:923
+        // @loc jit_a64.hydro:929
             t0 = mem64[stack + frame.l6]
             t1 = 255
             t0 &= t1
             mem64[stack + frame.l7] = t0
-        // @loc jit_a64.hydro:924
+        // @loc jit_a64.hydro:930
             a0 = mem64[stack + frame.l7]
             invoke _is_jit_supported_op
             t0 := r0
@@ -7080,7 +7147,7 @@ jit_compile_a64:
             t0 = 0
             mem64[stack + frame.l3] = t0
             .L47:
-        // @loc jit_a64.hydro:925
+        // @loc jit_a64.hydro:931
             t0 = mem64[stack + frame.l7]
             if t0 ~= 41 then
                 goto .L48
@@ -7094,20 +7161,20 @@ jit_compile_a64:
             t0 = 1
             mem64[stack + frame.l4] = t0
             .L48:
-        // @loc jit_a64.hydro:926
+        // @loc jit_a64.hydro:932
             r_s2 += 1
             r_s2:32 := r_s2:32
             goto .L45
             .L46:
-        // @loc jit_a64.hydro:929
-        // @loc jit_a64.hydro:930
+        // @loc jit_a64.hydro:935
+        // @loc jit_a64.hydro:936
             addr_stack @t0, frame.l8
             a0 := t0
             t0 = 80
             a1 := t0
             invoke mem.zero
             t0 := r0
-        // @loc jit_a64.hydro:931
+        // @loc jit_a64.hydro:937
             addr_stack @t0, frame.l8
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l0]
@@ -7127,7 +7194,7 @@ jit_compile_a64:
             t0:32 := t0:32
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-        // @loc jit_a64.hydro:932
+        // @loc jit_a64.hydro:938
             t0 = mem64[stack + frame.l3]
             if t0 == 0 then
                 goto .L49
@@ -7159,7 +7226,7 @@ jit_compile_a64:
             if t0 ~= 0 then
                 goto .L49
             end
-        // @loc jit_a64.hydro:933
+        // @loc jit_a64.hydro:939
             addr_stack @t0, frame.l8
             t0 += 68
             mem64[stack + frame.e0] = t0
@@ -7167,7 +7234,7 @@ jit_compile_a64:
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             .L49:
-        // @loc jit_a64.hydro:935
+        // @loc jit_a64.hydro:941
             addr_stack @t0, frame.l8
             t0 += 32
             mem64[stack + frame.e0] = t0
@@ -7182,7 +7249,7 @@ jit_compile_a64:
             t0 := r0
             t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
-        // @loc jit_a64.hydro:936
+        // @loc jit_a64.hydro:942
             addr_stack @t0, frame.l8
             t0 = mem64[t0 + 32]
             if t0 == 0 then
@@ -7190,81 +7257,81 @@ jit_compile_a64:
             r0 := t0
             goto .ret
             end
-        // @loc jit_a64.hydro:939
+        // @loc jit_a64.hydro:945
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2847570941
             invoke _emit
-        // @loc jit_a64.hydro:940
+        // @loc jit_a64.hydro:946
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2432697341
             invoke _emit
-        // @loc jit_a64.hydro:941
+        // @loc jit_a64.hydro:947
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2835436531
             invoke _emit
-        // @loc jit_a64.hydro:942
+        // @loc jit_a64.hydro:948
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2835504117
             invoke _emit
-        // @loc jit_a64.hydro:943
+        // @loc jit_a64.hydro:949
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2835571703
             invoke _emit
-        // @loc jit_a64.hydro:944
+        // @loc jit_a64.hydro:950
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2835639289
             invoke _emit
-        // @loc jit_a64.hydro:945
+        // @loc jit_a64.hydro:951
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2835706875
             invoke _emit
-        // @loc jit_a64.hydro:948
+        // @loc jit_a64.hydro:954
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 19
             a2 = 0
             invoke _mov_rr
-        // @loc jit_a64.hydro:949
+        // @loc jit_a64.hydro:955
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 20
             a2 = 1
             invoke _mov_rr
-        // @loc jit_a64.hydro:950
+        // @loc jit_a64.hydro:956
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 21
             a2 = 2
             invoke _mov_rr
-        // @loc jit_a64.hydro:951
+        // @loc jit_a64.hydro:957
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 22
             a2 = 65530
             a3 = 3
             invoke _movz
-        // @loc jit_a64.hydro:952
+        // @loc jit_a64.hydro:958
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 24
             a2 = 65529
             a3 = 3
             invoke _movz
-        // @loc jit_a64.hydro:953
+        // @loc jit_a64.hydro:959
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 23
             a2 = 24
             a3 = 2
             invoke _add_imm
-        // @loc jit_a64.hydro:955
+        // @loc jit_a64.hydro:961
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -7273,20 +7340,30 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr32
-        // @loc jit_a64.hydro:956
+        // @loc jit_a64.hydro:962
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 10
+            a2 = 19
+            t0 = 328
+            t0:32 := t0:32
+            a3 := t0
+            invoke _ldr32
+        // @loc jit_a64.hydro:963
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 27
             a2 = 9
-            invoke _mov_rr
-        // @loc jit_a64.hydro:957
+            a3 = 10
+            invoke _add_rr
+        // @loc jit_a64.hydro:964
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
             a2 = 9
             a3 = 1
             invoke _sub_imm
-        // @loc jit_a64.hydro:958
+        // @loc jit_a64.hydro:965
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
@@ -7295,14 +7372,14 @@ jit_compile_a64:
             a2 := t0
             a3 = 0
             invoke _movz
-        // @loc jit_a64.hydro:959
+        // @loc jit_a64.hydro:966
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
             a2 = 9
             a3 = 10
             invoke _mul_rr
-        // @loc jit_a64.hydro:960
+        // @loc jit_a64.hydro:967
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
@@ -7311,14 +7388,14 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:961
+        // @loc jit_a64.hydro:968
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
             a2 = 10
             a3 = 9
             invoke _add_rr
-        // @loc jit_a64.hydro:962
+        // @loc jit_a64.hydro:969
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 25
@@ -7327,7 +7404,7 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:964
+        // @loc jit_a64.hydro:971
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -7336,7 +7413,7 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:965
+        // @loc jit_a64.hydro:972
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
@@ -7345,7 +7422,7 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr32
-        // @loc jit_a64.hydro:966
+        // @loc jit_a64.hydro:973
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
@@ -7356,30 +7433,30 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _sub_imm
-        // @loc jit_a64.hydro:967
+        // @loc jit_a64.hydro:974
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 10
             a3 = 3
             invoke _lsl_imm
-        // @loc jit_a64.hydro:968
+        // @loc jit_a64.hydro:975
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 26
             a2 = 9
             a3 = 10
             invoke _add_rr
-        // @loc jit_a64.hydro:970
+        // @loc jit_a64.hydro:977
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 28
             a2 = 19
-            t0 = 576
+            t0 = 584
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:973
+        // @loc jit_a64.hydro:980
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 3
@@ -7388,16 +7465,16 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l9] = t0
-        // @loc jit_a64.hydro:974
+        // @loc jit_a64.hydro:981
             addr_stack @t0, frame.l8
             t0 = mem32[t0 + 24]
             mem64[stack + frame.l10] = t0
-        // @loc jit_a64.hydro:975
+        // @loc jit_a64.hydro:982
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2483027968
             invoke _emit
-        // @loc jit_a64.hydro:978
+        // @loc jit_a64.hydro:985
             addr_stack @t0, frame.l8
             t0 += 56
             mem64[stack + frame.e0] = t0
@@ -7405,77 +7482,45 @@ jit_compile_a64:
             t0 = mem32[t0 + 24]
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-        // @loc jit_a64.hydro:979
+        // @loc jit_a64.hydro:986
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2839630835
             invoke _emit
-        // @loc jit_a64.hydro:980
+        // @loc jit_a64.hydro:987
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2839698421
             invoke _emit
-        // @loc jit_a64.hydro:981
+        // @loc jit_a64.hydro:988
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2839766007
             invoke _emit
-        // @loc jit_a64.hydro:982
+        // @loc jit_a64.hydro:989
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2839833593
             invoke _emit
-        // @loc jit_a64.hydro:983
+        // @loc jit_a64.hydro:990
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2839901179
             invoke _emit
-        // @loc jit_a64.hydro:984
+        // @loc jit_a64.hydro:991
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2831580157
             invoke _emit
-        // @loc jit_a64.hydro:985
+        // @loc jit_a64.hydro:992
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 3596551104
             invoke _emit
-        // @loc jit_a64.hydro:988
+        // @loc jit_a64.hydro:995
             addr_stack @t0, frame.l8
             t0 = mem32[t0 + 24]
             mem64[stack + frame.l11] = t0
-        // @loc jit_a64.hydro:989
-            addr_stack @t0, frame.l8
-            a0 := t0
-            movi @a1, 2831252477
-            invoke _emit
-        // @loc jit_a64.hydro:990
-            addr_stack @t0, frame.l8
-            a0 := t0
-            movi @a1, 3596551104
-            invoke _emit
-        // @loc jit_a64.hydro:993
-            addr_stack @t0, frame.l8
-            t0 += 60
-            mem64[stack + frame.e0] = t0
-            addr_stack @t0, frame.l8
-            t0 = mem32[t0 + 24]
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-        // @loc jit_a64.hydro:994
-            addr_stack @t0, frame.l8
-            a0 := t0
-            a1 = 0
-            a2 = 0
-            a3 = 0
-            invoke _movn
-        // @loc jit_a64.hydro:995
-            addr_stack @t0, frame.l8
-            a0 := t0
-            a1 = 1
-            a2 = 0
-            a3 = 0
-            invoke _movz
         // @loc jit_a64.hydro:996
             addr_stack @t0, frame.l8
             a0 := t0
@@ -7488,10 +7533,42 @@ jit_compile_a64:
             invoke _emit
         // @loc jit_a64.hydro:1000
             addr_stack @t0, frame.l8
+            t0 += 60
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l8
+            t0 = mem32[t0 + 24]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+        // @loc jit_a64.hydro:1001
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 0
+            a2 = 0
+            a3 = 0
+            invoke _movn
+        // @loc jit_a64.hydro:1002
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 1
+            a2 = 0
+            a3 = 0
+            invoke _movz
+        // @loc jit_a64.hydro:1003
+            addr_stack @t0, frame.l8
+            a0 := t0
+            movi @a1, 2831252477
+            invoke _emit
+        // @loc jit_a64.hydro:1004
+            addr_stack @t0, frame.l8
+            a0 := t0
+            movi @a1, 3596551104
+            invoke _emit
+        // @loc jit_a64.hydro:1007
+            addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l9]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:1001
+        // @loc jit_a64.hydro:1008
             addr_stack @t0, frame.l8
             t0 = mem32[t0 + 56]
             t0 = sext32(t0)
@@ -7506,20 +7583,20 @@ jit_compile_a64:
             t0 <<= 2
             t0 = sext32(t0)
             mem64[stack + frame.l12] = t0
-        // @loc jit_a64.hydro:1002
+        // @loc jit_a64.hydro:1009
             t0 = mem64[stack + frame.l12]
             t0:32 := t0:32
             t1 = 3
             t0 &= t1
             mem64[stack + frame.l13] = t0
-        // @loc jit_a64.hydro:1003
+        // @loc jit_a64.hydro:1010
             t0 = mem64[stack + frame.l12]
             t0 >>>= 2
             t0:32 := t0:32
             movi @t1, 524287
             t0 &= t1
             mem64[stack + frame.l14] = t0
-        // @loc jit_a64.hydro:1004
+        // @loc jit_a64.hydro:1011
             addr_stack @t0, frame.l8
             mem64[stack + frame.e0] = t0
             movi @t0, 268435486
@@ -7540,24 +7617,24 @@ jit_compile_a64:
             a1 := t0
             a0 = mem64[stack + frame.e0]
             invoke _emit
-        // @loc jit_a64.hydro:1005
+        // @loc jit_a64.hydro:1012
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2847898621
             invoke _emit
-        // @loc jit_a64.hydro:1006
+        // @loc jit_a64.hydro:1013
             t0 = mem64[stack + frame.l4]
             if t0 ~= 0 then
-        // @loc jit_a64.hydro:1007
+        // @loc jit_a64.hydro:1014
             r_s2 = 0
-        // @loc jit_a64.hydro:1008
+        // @loc jit_a64.hydro:1015
             .L50:
             t0 = mem64[stack + frame.l2]
             t0 = mem32[t0 + 24]
             if r_s2 >=u t0 then
                 goto .L51
             end
-        // @loc jit_a64.hydro:1009
+        // @loc jit_a64.hydro:1016
             t0 = mem64[stack + frame.l2]
             t0 = mem64[t0]
             mem64[stack + frame.e0] = t0
@@ -7567,7 +7644,7 @@ jit_compile_a64:
             t0 += t1
             t0 = mem32[t0]
             mem64[stack + frame.l15] = t0
-        // @loc jit_a64.hydro:1010
+        // @loc jit_a64.hydro:1017
             t0 = mem64[stack + frame.l15]
             t1 = 255
             t0 &= t1
@@ -7580,7 +7657,7 @@ jit_compile_a64:
             if t0 >=s 0 then
                 goto .L52
             end
-        // @loc jit_a64.hydro:1011
+        // @loc jit_a64.hydro:1018
             t0 := r_s2
             t0 = sext32(t0)
             t0 += 1
@@ -7595,7 +7672,7 @@ jit_compile_a64:
             t0 = sext32(t0)
             t0:32 := t0:32
             mem64[stack + frame.l16] = t0
-        // @loc jit_a64.hydro:1012
+        // @loc jit_a64.hydro:1019
             t0 = mem64[stack + frame.l16]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l2]
@@ -7603,13 +7680,13 @@ jit_compile_a64:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 <u t1 then
-        // @loc jit_a64.hydro:1013
+        // @loc jit_a64.hydro:1020
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 3
             a2 = mem64[stack + frame.l16]
             invoke _cmp_imm
-        // @loc jit_a64.hydro:1014
+        // @loc jit_a64.hydro:1021
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -7617,7 +7694,7 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l17] = t0
-        // @loc jit_a64.hydro:1015
+        // @loc jit_a64.hydro:1022
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l17]
@@ -7634,27 +7711,27 @@ jit_compile_a64:
             invoke _add_patch
             end
             .L52:
-        // @loc jit_a64.hydro:1018
+        // @loc jit_a64.hydro:1025
             r_s2 += 1
             r_s2:32 := r_s2:32
             goto .L50
             .L51:
             end
-        // @loc jit_a64.hydro:1021
+        // @loc jit_a64.hydro:1028
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
             a2 = 3
             a3 = 1
             invoke _add_imm
-        // @loc jit_a64.hydro:1022
+        // @loc jit_a64.hydro:1029
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l18] = t0
-        // @loc jit_a64.hydro:1023
+        // @loc jit_a64.hydro:1030
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l18]
@@ -7669,7 +7746,7 @@ jit_compile_a64:
                 mov x4, @t0
             end
             invoke _add_patch
-        // @loc jit_a64.hydro:1026
+        // @loc jit_a64.hydro:1033
             addr_stack @t0, frame.l8
             t0 += 64
             mem64[stack + frame.e0] = t0
@@ -7677,7 +7754,7 @@ jit_compile_a64:
             t0 = mem32[t0 + 24]
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-        // @loc jit_a64.hydro:1027
+        // @loc jit_a64.hydro:1034
             addr_stack @t0, frame.l8
             t0 = mem32[t0 + 64]
             t0 = sext32(t0)
@@ -7690,7 +7767,7 @@ jit_compile_a64:
             t0 = sext32(t0)
             t0:32 := t0:32
             mem64[stack + frame.l19] = t0
-        // @loc jit_a64.hydro:1028
+        // @loc jit_a64.hydro:1035
             addr_stack @t0, frame.l8
             t0 = mem64[t0 + 16]
             mem64[stack + frame.e0] = t0
@@ -7709,21 +7786,21 @@ jit_compile_a64:
             t0 |= t1
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-        // @loc jit_a64.hydro:1029
+        // @loc jit_a64.hydro:1036
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2847898621
             invoke _emit
-        // @loc jit_a64.hydro:1032
+        // @loc jit_a64.hydro:1039
             r_s2 = 0
-        // @loc jit_a64.hydro:1033
+        // @loc jit_a64.hydro:1040
             .L53:
             t0 = mem64[stack + frame.l2]
             t0 = mem32[t0 + 24]
             if r_s2 >=u t0 then
                 goto .L54
             end
-        // @loc jit_a64.hydro:1034
+        // @loc jit_a64.hydro:1041
             addr_stack @t0, frame.l8
             t0 = mem64[t0 + 32]
             mem64[stack + frame.e0] = t0
@@ -7736,7 +7813,7 @@ jit_compile_a64:
             t0 = mem32[t0 + 24]
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-        // @loc jit_a64.hydro:1035
+        // @loc jit_a64.hydro:1042
             t0 = mem64[stack + frame.l2]
             t0 = mem64[t0]
             mem64[stack + frame.e0] = t0
@@ -7746,51 +7823,51 @@ jit_compile_a64:
             t0 += t1
             t0 = mem32[t0]
             mem64[stack + frame.l20] = t0
-        // @loc jit_a64.hydro:1036
+        // @loc jit_a64.hydro:1043
             t0 = mem64[stack + frame.l20]
             t1 = 255
             t0 &= t1
             r_s0 := t0
-        // @loc jit_a64.hydro:1037
+        // @loc jit_a64.hydro:1044
             t0 = mem64[stack + frame.l20]
             t0 >>= 8
             t1 = 255
             t0 &= t1
             r_s1 := t0
-        // @loc jit_a64.hydro:1038
+        // @loc jit_a64.hydro:1045
             t0 = mem64[stack + frame.l20]
             t0 >>= 16
             t1 = 255
             t0 &= t1
             r_s3 := t0
-        // @loc jit_a64.hydro:1039
+        // @loc jit_a64.hydro:1046
             t0 = mem64[stack + frame.l20]
             t0 >>= 24
             t1 = 255
             t0 &= t1
             mem64[stack + frame.l24] = t0
-        // @loc jit_a64.hydro:1040
+        // @loc jit_a64.hydro:1047
             t0 = mem64[stack + frame.l20]
             t0 >>= 16
             t1 = 65535
             t0 &= t1
             mem64[stack + frame.l25] = t0
-        // @loc jit_a64.hydro:1041
+        // @loc jit_a64.hydro:1048
             t0 = mem64[stack + frame.l20]
             t0 = sext32(t0)
             t0 >>>= 16
             mem64[stack + frame.l26] = t0
-        // @loc jit_a64.hydro:1042
+        // @loc jit_a64.hydro:1049
             t0 = mem64[stack + frame.l20]
             t0 = sext32(t0)
             t0 >>>= 8
             mem64[stack + frame.l27] = t0
-        // @loc jit_a64.hydro:1044
+        // @loc jit_a64.hydro:1051
             if r_s0 == 0 then
             else
-        // @loc jit_a64.hydro:1045
+        // @loc jit_a64.hydro:1052
             if r_s0 == 2 then
-        // @loc jit_a64.hydro:1046
+        // @loc jit_a64.hydro:1053
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -7800,7 +7877,7 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1047
+        // @loc jit_a64.hydro:1054
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -7811,13 +7888,13 @@ jit_compile_a64:
             a3 := t0
             invoke _str64
             else
-        // @loc jit_a64.hydro:1048
+        // @loc jit_a64.hydro:1055
             if r_s0 == 3 then
-        // @loc jit_a64.hydro:1049
+        // @loc jit_a64.hydro:1056
             t0 = mem64[stack + frame.l25]
             t1 = 4096
             if t0 <u t1 then
-        // @loc jit_a64.hydro:1050
+        // @loc jit_a64.hydro:1057
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -7828,7 +7905,7 @@ jit_compile_a64:
             a3 := t0
             invoke _ldr64
             else
-        // @loc jit_a64.hydro:1052
+        // @loc jit_a64.hydro:1059
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
@@ -7836,14 +7913,14 @@ jit_compile_a64:
             t0 <<= 3
             a2 := t0
             invoke _mov_imm64
-        // @loc jit_a64.hydro:1053
+        // @loc jit_a64.hydro:1060
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 21
             a3 = 10
             invoke _add_rr
-        // @loc jit_a64.hydro:1054
+        // @loc jit_a64.hydro:1061
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -7851,7 +7928,7 @@ jit_compile_a64:
             a3 = 0
             invoke _ldr64
             end
-        // @loc jit_a64.hydro:1056
+        // @loc jit_a64.hydro:1063
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -7862,12 +7939,12 @@ jit_compile_a64:
             a3 := t0
             invoke _str64
             else
-        // @loc jit_a64.hydro:1057
+        // @loc jit_a64.hydro:1064
             if r_s0 == 6 then
-        // @loc jit_a64.hydro:1058
+        // @loc jit_a64.hydro:1065
             t0 = mem64[stack + frame.l26]
             if t0 >=s 0 then
-        // @loc jit_a64.hydro:1059
+        // @loc jit_a64.hydro:1066
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -7879,7 +7956,7 @@ jit_compile_a64:
             a3 = 0
             invoke _movz
             else
-        // @loc jit_a64.hydro:1061
+        // @loc jit_a64.hydro:1068
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -7893,14 +7970,14 @@ jit_compile_a64:
             a3 = 0
             invoke _movn
             end
-        // @loc jit_a64.hydro:1063
+        // @loc jit_a64.hydro:1070
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
             a2 = 65530
             a3 = 3
             invoke _movk
-        // @loc jit_a64.hydro:1064
+        // @loc jit_a64.hydro:1071
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -7911,9 +7988,9 @@ jit_compile_a64:
             a3 := t0
             invoke _str64
             else
-        // @loc jit_a64.hydro:1065
+        // @loc jit_a64.hydro:1072
             if r_s0 == 4 then
-        // @loc jit_a64.hydro:1066
+        // @loc jit_a64.hydro:1073
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 24
@@ -7924,11 +8001,11 @@ jit_compile_a64:
             a3 := t0
             invoke _str64
             else
-        // @loc jit_a64.hydro:1067
+        // @loc jit_a64.hydro:1074
             if r_s0 == 5 then
-        // @loc jit_a64.hydro:1068
+        // @loc jit_a64.hydro:1075
             if r_s3 == 0 then
-        // @loc jit_a64.hydro:1069
+        // @loc jit_a64.hydro:1076
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 23
@@ -7939,14 +8016,14 @@ jit_compile_a64:
             a3 := t0
             invoke _str64
             else
-        // @loc jit_a64.hydro:1071
+        // @loc jit_a64.hydro:1078
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
             a2 = 23
             a3 = 1
             invoke _add_imm
-        // @loc jit_a64.hydro:1072
+        // @loc jit_a64.hydro:1079
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -7958,16 +8035,16 @@ jit_compile_a64:
             invoke _str64
             end
             else
-        // @loc jit_a64.hydro:1074
+        // @loc jit_a64.hydro:1081
             if r_s0 == 82 then
-        // @loc jit_a64.hydro:1075
+        // @loc jit_a64.hydro:1082
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
             a2 = 24
             a3 = 4
             invoke _add_imm
-        // @loc jit_a64.hydro:1076
+        // @loc jit_a64.hydro:1083
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -7978,9 +8055,9 @@ jit_compile_a64:
             a3 := t0
             invoke _str64
             else
-        // @loc jit_a64.hydro:1077
+        // @loc jit_a64.hydro:1084
             if r_s0 == 8 then
-        // @loc jit_a64.hydro:1079
+        // @loc jit_a64.hydro:1086
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -7990,20 +8067,20 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1080
+        // @loc jit_a64.hydro:1087
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 24
             a3 = 5
             invoke _add_imm
-        // @loc jit_a64.hydro:1081
+        // @loc jit_a64.hydro:1088
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
             a2 = 10
             invoke _cmp_rr
-        // @loc jit_a64.hydro:1082
+        // @loc jit_a64.hydro:1089
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 1
@@ -8011,7 +8088,7 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l28] = t0
-        // @loc jit_a64.hydro:1083
+        // @loc jit_a64.hydro:1090
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -8020,14 +8097,14 @@ jit_compile_a64:
             t0:32 := t0:32
             a2 := t0
             invoke _mov_imm64
-        // @loc jit_a64.hydro:1084
+        // @loc jit_a64.hydro:1091
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l29] = t0
-        // @loc jit_a64.hydro:1085
+        // @loc jit_a64.hydro:1092
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l29]
@@ -8042,24 +8119,24 @@ jit_compile_a64:
                 mov x4, @t0
             end
             invoke _add_patch
-        // @loc jit_a64.hydro:1086
+        // @loc jit_a64.hydro:1093
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l28]
             invoke _patch_b19_here
             else
-        // @loc jit_a64.hydro:1087
+        // @loc jit_a64.hydro:1094
             if r_s0 == 9 then
-        // @loc jit_a64.hydro:1088
+        // @loc jit_a64.hydro:1095
             addr_stack @t0, frame.l8
             a0 := t0
             a1 := r_s1
             a2 = mem64[stack + frame.l25]
             invoke _emit_load_global
             else
-        // @loc jit_a64.hydro:1089
+        // @loc jit_a64.hydro:1096
             if r_s0 == 10 then
-        // @loc jit_a64.hydro:1090
+        // @loc jit_a64.hydro:1097
             t0 = mem64[stack + frame.l1]
             t0 = mem64[t0 + 48]
             mem64[stack + frame.e0] = t0
@@ -8069,26 +8146,26 @@ jit_compile_a64:
             t0 += t1
             t0 = mem64[t0]
             mem64[stack + frame.l30] = t0
-        // @loc jit_a64.hydro:1091
+        // @loc jit_a64.hydro:1098
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
             a2 = 19
             invoke _mov_rr
-        // @loc jit_a64.hydro:1092
+        // @loc jit_a64.hydro:1099
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 1
             a2 = 25
             invoke _mov_rr
-        // @loc jit_a64.hydro:1093
+        // @loc jit_a64.hydro:1100
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 2
             t0 = mem64[stack + frame.l30]
             a2 := t0
             invoke _mov_imm64
-        // @loc jit_a64.hydro:1094
+        // @loc jit_a64.hydro:1101
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 3
@@ -8098,14 +8175,14 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1095
+        // @loc jit_a64.hydro:1102
             addr_stack @t0, frame.l8
             a0 := t0
             t0 = 8
             t0:32 := t0:32
             a1 := t0
             invoke _call_helper
-        // @loc jit_a64.hydro:1096
+        // @loc jit_a64.hydro:1103
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -8114,14 +8191,14 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l31] = t0
-        // @loc jit_a64.hydro:1097
+        // @loc jit_a64.hydro:1104
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l32] = t0
-        // @loc jit_a64.hydro:1098
+        // @loc jit_a64.hydro:1105
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l32]
@@ -8136,13 +8213,13 @@ jit_compile_a64:
                 mov x4, @t0
             end
             invoke _add_patch
-        // @loc jit_a64.hydro:1099
+        // @loc jit_a64.hydro:1106
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l31]
             invoke _patch_b19_here
             else
-        // @loc jit_a64.hydro:1100
+        // @loc jit_a64.hydro:1107
             if r_s0 <u 15 then
                 goto .L57
             end
@@ -8157,7 +8234,7 @@ jit_compile_a64:
                 goto .L55
             end
             .L56:
-        // @loc jit_a64.hydro:1101
+        // @loc jit_a64.hydro:1108
             addr_stack @t0, frame.l8
             a0 := t0
             a1 := r_s2
@@ -8182,9 +8259,9 @@ jit_compile_a64:
             invoke _emit_binop
             goto .L58
             .L55:
-        // @loc jit_a64.hydro:1102
+        // @loc jit_a64.hydro:1109
             if r_s0 == 28 then
-        // @loc jit_a64.hydro:1103
+        // @loc jit_a64.hydro:1110
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -8194,21 +8271,21 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1104
+        // @loc jit_a64.hydro:1111
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 9
             a3 = 22
             invoke _eor_rr
-        // @loc jit_a64.hydro:1105
+        // @loc jit_a64.hydro:1112
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 10
             a3 = 48
             invoke _lsr_imm
-        // @loc jit_a64.hydro:1106
+        // @loc jit_a64.hydro:1113
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
@@ -8217,21 +8294,21 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l33] = t0
-        // @loc jit_a64.hydro:1107
+        // @loc jit_a64.hydro:1114
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 9
             a3 = 16
             invoke _lsl_imm
-        // @loc jit_a64.hydro:1108
+        // @loc jit_a64.hydro:1115
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 31
             a3 = 10
             invoke _subs_rr
-        // @loc jit_a64.hydro:1109
+        // @loc jit_a64.hydro:1116
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 6
@@ -8239,21 +8316,21 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l34] = t0
-        // @loc jit_a64.hydro:1110
+        // @loc jit_a64.hydro:1117
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 10
             a3 = 16
             invoke _lsr_imm
-        // @loc jit_a64.hydro:1111
+        // @loc jit_a64.hydro:1118
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 10
             a3 = 22
             invoke _orr_rr
-        // @loc jit_a64.hydro:1112
+        // @loc jit_a64.hydro:1119
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
@@ -8263,37 +8340,37 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _str64
-        // @loc jit_a64.hydro:1113
+        // @loc jit_a64.hydro:1120
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l35] = t0
-        // @loc jit_a64.hydro:1114
+        // @loc jit_a64.hydro:1121
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l33]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:1115
+        // @loc jit_a64.hydro:1122
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l34]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:1116
+        // @loc jit_a64.hydro:1123
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
             a2 = 19
             invoke _mov_rr
-        // @loc jit_a64.hydro:1117
+        // @loc jit_a64.hydro:1124
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 1
             a2 := r_s0
             a3 = 0
             invoke _movz
-        // @loc jit_a64.hydro:1118
+        // @loc jit_a64.hydro:1125
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 2
@@ -8303,25 +8380,25 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1119
+        // @loc jit_a64.hydro:1126
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 3
             a2 = 0
             a3 = 0
             invoke _movz
-        // @loc jit_a64.hydro:1120
+        // @loc jit_a64.hydro:1127
             addr_stack @t0, frame.l8
             a0 := t0
             t0 = 32
             t0:32 := t0:32
             a1 := t0
             invoke _call_helper
-        // @loc jit_a64.hydro:1121
+        // @loc jit_a64.hydro:1128
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _emit_check_exc
-        // @loc jit_a64.hydro:1122
+        // @loc jit_a64.hydro:1129
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -8331,15 +8408,15 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _str64
-        // @loc jit_a64.hydro:1123
+        // @loc jit_a64.hydro:1130
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l35]
             invoke _patch_b_here
             else
-        // @loc jit_a64.hydro:1124
+        // @loc jit_a64.hydro:1131
             if r_s0 == 30 then
-        // @loc jit_a64.hydro:1125
+        // @loc jit_a64.hydro:1132
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -8349,7 +8426,7 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1127
+        // @loc jit_a64.hydro:1134
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
@@ -8357,20 +8434,20 @@ jit_compile_a64:
             t0 = ~t0
             a2 := t0
             invoke _mov_imm64
-        // @loc jit_a64.hydro:1128
+        // @loc jit_a64.hydro:1135
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 9
             a3 = 10
             invoke _and_rr
-        // @loc jit_a64.hydro:1129
+        // @loc jit_a64.hydro:1136
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 23
             invoke _cmp_rr
-        // @loc jit_a64.hydro:1130
+        // @loc jit_a64.hydro:1137
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 1
@@ -8378,21 +8455,21 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l36] = t0
-        // @loc jit_a64.hydro:1131
+        // @loc jit_a64.hydro:1138
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 11
             a2 = 1
             a3 = 0
             invoke _movz
-        // @loc jit_a64.hydro:1132
+        // @loc jit_a64.hydro:1139
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
             a2 = 9
             a3 = 11
             invoke _eor_rr
-        // @loc jit_a64.hydro:1133
+        // @loc jit_a64.hydro:1140
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -8402,32 +8479,32 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _str64
-        // @loc jit_a64.hydro:1134
+        // @loc jit_a64.hydro:1141
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l37] = t0
-        // @loc jit_a64.hydro:1135
+        // @loc jit_a64.hydro:1142
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l36]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:1136
+        // @loc jit_a64.hydro:1143
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
             a2 = 19
             invoke _mov_rr
-        // @loc jit_a64.hydro:1137
+        // @loc jit_a64.hydro:1144
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 1
             a2 := r_s0
             a3 = 0
             invoke _movz
-        // @loc jit_a64.hydro:1138
+        // @loc jit_a64.hydro:1145
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 2
@@ -8437,25 +8514,25 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1139
+        // @loc jit_a64.hydro:1146
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 3
             a2 = 0
             a3 = 0
             invoke _movz
-        // @loc jit_a64.hydro:1140
+        // @loc jit_a64.hydro:1147
             addr_stack @t0, frame.l8
             a0 := t0
             t0 = 32
             t0:32 := t0:32
             a1 := t0
             invoke _call_helper
-        // @loc jit_a64.hydro:1141
+        // @loc jit_a64.hydro:1148
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _emit_check_exc
-        // @loc jit_a64.hydro:1142
+        // @loc jit_a64.hydro:1149
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -8465,13 +8542,13 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _str64
-        // @loc jit_a64.hydro:1143
+        // @loc jit_a64.hydro:1150
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l37]
             invoke _patch_b_here
             else
-        // @loc jit_a64.hydro:1144
+        // @loc jit_a64.hydro:1151
             if r_s0 == 27 then
                 goto .L60
             end
@@ -8479,20 +8556,20 @@ jit_compile_a64:
                 goto .L59
             end
             .L60:
-        // @loc jit_a64.hydro:1145
+        // @loc jit_a64.hydro:1152
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
             a2 = 19
             invoke _mov_rr
-        // @loc jit_a64.hydro:1146
+        // @loc jit_a64.hydro:1153
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 1
             a2 := r_s0
             a3 = 0
             invoke _movz
-        // @loc jit_a64.hydro:1147
+        // @loc jit_a64.hydro:1154
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 2
@@ -8502,25 +8579,25 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1148
+        // @loc jit_a64.hydro:1155
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 3
             a2 = 0
             a3 = 0
             invoke _movz
-        // @loc jit_a64.hydro:1149
+        // @loc jit_a64.hydro:1156
             addr_stack @t0, frame.l8
             a0 := t0
             t0 = 32
             t0:32 := t0:32
             a1 := t0
             invoke _call_helper
-        // @loc jit_a64.hydro:1150
+        // @loc jit_a64.hydro:1157
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _emit_check_exc
-        // @loc jit_a64.hydro:1151
+        // @loc jit_a64.hydro:1158
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -8532,14 +8609,14 @@ jit_compile_a64:
             invoke _str64
             goto .L61
             .L59:
-        // @loc jit_a64.hydro:1152
+        // @loc jit_a64.hydro:1159
             if r_s0 <u 31 then
                 goto .L62
             end
             if r_s0 >u 40 then
                 goto .L62
             end
-        // @loc jit_a64.hydro:1153
+        // @loc jit_a64.hydro:1160
             addr_stack @t0, frame.l8
             a0 := t0
             a1 := r_s0
@@ -8556,9 +8633,9 @@ jit_compile_a64:
             invoke _emit_cmp
             goto .L63
             .L62:
-        // @loc jit_a64.hydro:1154
+        // @loc jit_a64.hydro:1161
             if r_s0 == 41 then
-        // @loc jit_a64.hydro:1155
+        // @loc jit_a64.hydro:1162
             t0 := r_s2
             t0 = sext32(t0)
             t0 += 1
@@ -8568,14 +8645,14 @@ jit_compile_a64:
             t0 = sext32(t0)
             t0:32 := t0:32
             mem64[stack + frame.l38] = t0
-        // @loc jit_a64.hydro:1156
+        // @loc jit_a64.hydro:1163
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l39] = t0
-        // @loc jit_a64.hydro:1157
+        // @loc jit_a64.hydro:1164
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l39]
@@ -8591,7 +8668,7 @@ jit_compile_a64:
             end
             invoke _add_patch
             else
-        // @loc jit_a64.hydro:1158
+        // @loc jit_a64.hydro:1165
             if r_s0 == 42 then
                 goto .L65
             end
@@ -8599,7 +8676,7 @@ jit_compile_a64:
                 goto .L64
             end
             .L65:
-        // @loc jit_a64.hydro:1159
+        // @loc jit_a64.hydro:1166
             t0 := r_s2
             t0 = sext32(t0)
             t0 += 1
@@ -8609,7 +8686,7 @@ jit_compile_a64:
             t0 = sext32(t0)
             t0:32 := t0:32
             mem64[stack + frame.l40] = t0
-        // @loc jit_a64.hydro:1160
+        // @loc jit_a64.hydro:1167
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
@@ -8619,13 +8696,13 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1162
+        // @loc jit_a64.hydro:1169
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
             a2 = 23
             invoke _cmp_rr
-        // @loc jit_a64.hydro:1163
+        // @loc jit_a64.hydro:1170
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -8633,20 +8710,20 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l41] = t0
-        // @loc jit_a64.hydro:1164
+        // @loc jit_a64.hydro:1171
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 23
             a3 = 1
             invoke _add_imm
-        // @loc jit_a64.hydro:1165
+        // @loc jit_a64.hydro:1172
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
             a2 = 10
             invoke _cmp_rr
-        // @loc jit_a64.hydro:1166
+        // @loc jit_a64.hydro:1173
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -8654,13 +8731,13 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l42] = t0
-        // @loc jit_a64.hydro:1167
+        // @loc jit_a64.hydro:1174
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 9
             a2 = 24
             invoke _cmp_rr
-        // @loc jit_a64.hydro:1168
+        // @loc jit_a64.hydro:1175
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -8668,21 +8745,21 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l43] = t0
-        // @loc jit_a64.hydro:1169
+        // @loc jit_a64.hydro:1176
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 9
             a3 = 22
             invoke _eor_rr
-        // @loc jit_a64.hydro:1170
+        // @loc jit_a64.hydro:1177
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 10
             a3 = 48
             invoke _lsr_imm
-        // @loc jit_a64.hydro:1171
+        // @loc jit_a64.hydro:1178
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
@@ -8691,19 +8768,19 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l44] = t0
-        // @loc jit_a64.hydro:1172
+        // @loc jit_a64.hydro:1179
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 9
             invoke _ubfx48
-        // @loc jit_a64.hydro:1173
+        // @loc jit_a64.hydro:1180
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 10
             a2 = 0
             invoke _cmp_imm
-        // @loc jit_a64.hydro:1174
+        // @loc jit_a64.hydro:1181
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -8711,32 +8788,32 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l45] = t0
-        // @loc jit_a64.hydro:1176
+        // @loc jit_a64.hydro:1183
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l46] = t0
-        // @loc jit_a64.hydro:1179
+        // @loc jit_a64.hydro:1186
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l44]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:1180
+        // @loc jit_a64.hydro:1187
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
             a2 = 19
             invoke _mov_rr
-        // @loc jit_a64.hydro:1181
+        // @loc jit_a64.hydro:1188
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 1
             a2 = 30
             a3 = 0
             invoke _movz
-        // @loc jit_a64.hydro:1182
+        // @loc jit_a64.hydro:1189
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 2
@@ -8746,31 +8823,31 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1183
+        // @loc jit_a64.hydro:1190
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 3
             a2 = 0
             a3 = 0
             invoke _movz
-        // @loc jit_a64.hydro:1184
+        // @loc jit_a64.hydro:1191
             addr_stack @t0, frame.l8
             a0 := t0
             t0 = 32
             t0:32 := t0:32
             a1 := t0
             invoke _call_helper
-        // @loc jit_a64.hydro:1185
+        // @loc jit_a64.hydro:1192
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _emit_check_exc
-        // @loc jit_a64.hydro:1186
+        // @loc jit_a64.hydro:1193
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
             a2 = 23
             invoke _cmp_rr
-        // @loc jit_a64.hydro:1187
+        // @loc jit_a64.hydro:1194
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -8778,31 +8855,31 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l47] = t0
-        // @loc jit_a64.hydro:1189
+        // @loc jit_a64.hydro:1196
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l41]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:1190
+        // @loc jit_a64.hydro:1197
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l43]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:1191
+        // @loc jit_a64.hydro:1198
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l45]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:1192
+        // @loc jit_a64.hydro:1199
             if r_s0 == 42 then
-        // @loc jit_a64.hydro:1193
+        // @loc jit_a64.hydro:1200
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l48] = t0
-        // @loc jit_a64.hydro:1194
+        // @loc jit_a64.hydro:1201
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l48]
@@ -8818,36 +8895,36 @@ jit_compile_a64:
             end
             invoke _add_patch
             else
-        // @loc jit_a64.hydro:1196
+        // @loc jit_a64.hydro:1203
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l49] = t0
-        // @loc jit_a64.hydro:1197
+        // @loc jit_a64.hydro:1204
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l42]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:1198
+        // @loc jit_a64.hydro:1205
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l46]
             invoke _patch_b_here
-        // @loc jit_a64.hydro:1199
+        // @loc jit_a64.hydro:1206
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l47]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:1200
+        // @loc jit_a64.hydro:1207
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l50] = t0
-        // @loc jit_a64.hydro:1201
+        // @loc jit_a64.hydro:1208
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l50]
@@ -8862,25 +8939,25 @@ jit_compile_a64:
                 mov x4, @t0
             end
             invoke _add_patch
-        // @loc jit_a64.hydro:1202
+        // @loc jit_a64.hydro:1209
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l49]
             invoke _patch_b_here
             end
-        // @loc jit_a64.hydro:1204
+        // @loc jit_a64.hydro:1211
             if r_s0 == 42 then
-        // @loc jit_a64.hydro:1205
+        // @loc jit_a64.hydro:1212
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l42]
             invoke _patch_b19_here
-        // @loc jit_a64.hydro:1206
+        // @loc jit_a64.hydro:1213
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l46]
             invoke _patch_b_here
-        // @loc jit_a64.hydro:1207
+        // @loc jit_a64.hydro:1214
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l47]
@@ -8888,15 +8965,15 @@ jit_compile_a64:
             end
             goto .L66
             .L64:
-        // @loc jit_a64.hydro:1209
+        // @loc jit_a64.hydro:1216
             if r_s0 == 44 then
-        // @loc jit_a64.hydro:1210
+        // @loc jit_a64.hydro:1217
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
             a2 = 19
             invoke _mov_rr
-        // @loc jit_a64.hydro:1211
+        // @loc jit_a64.hydro:1218
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 1
@@ -8906,18 +8983,18 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1212
+        // @loc jit_a64.hydro:1219
             addr_stack @t0, frame.l8
             a0 := t0
             t0 = 16
             t0:32 := t0:32
             a1 := t0
             invoke _call_helper
-        // @loc jit_a64.hydro:1213
+        // @loc jit_a64.hydro:1220
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _emit_check_exc
-        // @loc jit_a64.hydro:1214
+        // @loc jit_a64.hydro:1221
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -8928,9 +9005,9 @@ jit_compile_a64:
             a3 := t0
             invoke _str64
             else
-        // @loc jit_a64.hydro:1215
+        // @loc jit_a64.hydro:1222
             if r_s0 == 45 then
-        // @loc jit_a64.hydro:1216
+        // @loc jit_a64.hydro:1223
             t0 := r_s2
             t0 = sext32(t0)
             t0 += 1
@@ -8940,7 +9017,7 @@ jit_compile_a64:
             t0 = sext32(t0)
             t0:32 := t0:32
             mem64[stack + frame.l51] = t0
-        // @loc jit_a64.hydro:1217
+        // @loc jit_a64.hydro:1224
             addr_stack @t0, frame.l8
             a0 := t0
             a1 := r_s2
@@ -8948,9 +9025,9 @@ jit_compile_a64:
             a3 = mem64[stack + frame.l51]
             invoke _emit_for_iter
             else
-        // @loc jit_a64.hydro:1218
+        // @loc jit_a64.hydro:1225
             if r_s0 == 51 then
-        // @loc jit_a64.hydro:1219
+        // @loc jit_a64.hydro:1226
             addr_stack @t0, frame.l8
             a0 := t0
             a1 := r_s1
@@ -8958,9 +9035,9 @@ jit_compile_a64:
             a3 = mem64[stack + frame.l24]
             invoke _emit_get_subscr
             else
-        // @loc jit_a64.hydro:1220
+        // @loc jit_a64.hydro:1227
             if r_s0 == 52 then
-        // @loc jit_a64.hydro:1221
+        // @loc jit_a64.hydro:1228
             addr_stack @t0, frame.l8
             a0 := t0
             a1 := r_s1
@@ -8968,58 +9045,8 @@ jit_compile_a64:
             a3 = mem64[stack + frame.l24]
             invoke _emit_set_subscr
             else
-        // @loc jit_a64.hydro:1222
-            if r_s0 == 54 then
-        // @loc jit_a64.hydro:1223
-            addr_stack @t0, frame.l8
-            a0 := t0
-            a1 = 0
-            a2 = 19
-            invoke _mov_rr
-        // @loc jit_a64.hydro:1224
-            addr_stack @t0, frame.l8
-            a0 := t0
-            a1 = 1
-            a2 = 20
-            t0 := r_s3
-            t0 <<= 3
-            t0:32 := t0:32
-            a3 := t0
-            invoke _ldr64
-        // @loc jit_a64.hydro:1225
-            addr_stack @t0, frame.l8
-            a0 := t0
-            a1 = 2
-            a2 = 20
-            t0 = mem64[stack + frame.l24]
-            t0 <<= 3
-            t0:32 := t0:32
-            a3 := t0
-            invoke _ldr64
-        // @loc jit_a64.hydro:1226
-            addr_stack @t0, frame.l8
-            a0 := t0
-            t0 = 48
-            t0:32 := t0:32
-            a1 := t0
-            invoke _call_helper
-        // @loc jit_a64.hydro:1227
-            addr_stack @t0, frame.l8
-            a0 := t0
-            invoke _emit_check_exc
-        // @loc jit_a64.hydro:1228
-            addr_stack @t0, frame.l8
-            a0 := t0
-            a1 = 0
-            a2 = 20
-            t0 := r_s1
-            t0 <<= 3
-            t0:32 := t0:32
-            a3 := t0
-            invoke _str64
-            else
         // @loc jit_a64.hydro:1229
-            if r_s0 == 55 then
+            if r_s0 == 54 then
         // @loc jit_a64.hydro:1230
             addr_stack @t0, frame.l8
             a0 := t0
@@ -9031,7 +9058,7 @@ jit_compile_a64:
             a0 := t0
             a1 = 1
             a2 = 20
-            t0 := r_s1
+            t0 := r_s3
             t0 <<= 3
             t0:32 := t0:32
             a3 := t0
@@ -9049,6 +9076,56 @@ jit_compile_a64:
         // @loc jit_a64.hydro:1233
             addr_stack @t0, frame.l8
             a0 := t0
+            t0 = 48
+            t0:32 := t0:32
+            a1 := t0
+            invoke _call_helper
+        // @loc jit_a64.hydro:1234
+            addr_stack @t0, frame.l8
+            a0 := t0
+            invoke _emit_check_exc
+        // @loc jit_a64.hydro:1235
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 0
+            a2 = 20
+            t0 := r_s1
+            t0 <<= 3
+            t0:32 := t0:32
+            a3 := t0
+            invoke _str64
+            else
+        // @loc jit_a64.hydro:1236
+            if r_s0 == 55 then
+        // @loc jit_a64.hydro:1237
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 0
+            a2 = 19
+            invoke _mov_rr
+        // @loc jit_a64.hydro:1238
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 1
+            a2 = 20
+            t0 := r_s1
+            t0 <<= 3
+            t0:32 := t0:32
+            a3 := t0
+            invoke _ldr64
+        // @loc jit_a64.hydro:1239
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 2
+            a2 = 20
+            t0 = mem64[stack + frame.l24]
+            t0 <<= 3
+            t0:32 := t0:32
+            a3 := t0
+            invoke _ldr64
+        // @loc jit_a64.hydro:1240
+            addr_stack @t0, frame.l8
+            a0 := t0
             a1 = 3
             a2 = 20
             t0 := r_s3
@@ -9056,14 +9133,14 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1234
+        // @loc jit_a64.hydro:1241
             addr_stack @t0, frame.l8
             a0 := t0
             t0 = 56
             t0:32 := t0:32
             a1 := t0
             invoke _call_helper
-        // @loc jit_a64.hydro:1235
+        // @loc jit_a64.hydro:1242
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -9072,14 +9149,14 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l52] = t0
-        // @loc jit_a64.hydro:1236
+        // @loc jit_a64.hydro:1243
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l53] = t0
-        // @loc jit_a64.hydro:1237
+        // @loc jit_a64.hydro:1244
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l53]
@@ -9094,21 +9171,21 @@ jit_compile_a64:
                 mov x4, @t0
             end
             invoke _add_patch
-        // @loc jit_a64.hydro:1238
+        // @loc jit_a64.hydro:1245
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l52]
             invoke _patch_b19_here
             else
-        // @loc jit_a64.hydro:1239
+        // @loc jit_a64.hydro:1246
             if r_s0 == 49 then
-        // @loc jit_a64.hydro:1240
+        // @loc jit_a64.hydro:1247
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
             a2 = 19
             invoke _mov_rr
-        // @loc jit_a64.hydro:1241
+        // @loc jit_a64.hydro:1248
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 1
@@ -9118,7 +9195,7 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1242
+        // @loc jit_a64.hydro:1249
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 2
@@ -9128,14 +9205,14 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1243
+        // @loc jit_a64.hydro:1250
             addr_stack @t0, frame.l8
             a0 := t0
             t0 = 88
             t0:32 := t0:32
             a1 := t0
             invoke _call_helper
-        // @loc jit_a64.hydro:1244
+        // @loc jit_a64.hydro:1251
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -9144,14 +9221,14 @@ jit_compile_a64:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l54] = t0
-        // @loc jit_a64.hydro:1245
+        // @loc jit_a64.hydro:1252
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l55] = t0
-        // @loc jit_a64.hydro:1246
+        // @loc jit_a64.hydro:1253
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l55]
@@ -9166,25 +9243,98 @@ jit_compile_a64:
                 mov x4, @t0
             end
             invoke _add_patch
-        // @loc jit_a64.hydro:1247
+        // @loc jit_a64.hydro:1254
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = mem64[stack + frame.l54]
             invoke _patch_b19_here
             else
-        // @loc jit_a64.hydro:1248
-            if r_s0 == 58 then
-        // @loc jit_a64.hydro:1249
+        // @loc jit_a64.hydro:1255
+            if r_s0 == 46 then
+                goto .L68
+            end
+            if r_s0 == 47 then
+                goto .L68
+            end
+            if r_s0 ~= 48 then
+                goto .L67
+            end
+            .L68:
+        // @loc jit_a64.hydro:1256
+            t0 = 0
+            mem64[stack + frame.l56] = t0
+        // @loc jit_a64.hydro:1257
+            if r_s0 == 47 then
+            t0 = 1
+            mem64[stack + frame.l56] = t0
+            else
+            if r_s0 == 48 then
+            t0 = 2
+            mem64[stack + frame.l56] = t0
+            end
+            end
+        // @loc jit_a64.hydro:1258
             addr_stack @t0, frame.l8
             a0 := t0
-            a1 := r_s1
-            a2 := r_s3
-            a3 = mem64[stack + frame.l24]
-            invoke _emit_call
-            else
-        // @loc jit_a64.hydro:1250
-            if r_s0 == 59 then
-        // @loc jit_a64.hydro:1251
+            a1 = 0
+            a2 = 19
+            invoke _mov_rr
+        // @loc jit_a64.hydro:1259
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 1
+            a2 = mem64[stack + frame.l56]
+            a3 = 0
+            invoke _movz
+        // @loc jit_a64.hydro:1260
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 2
+            a2 = 20
+            t0 := r_s3
+            t0 <<= 3
+            t0:32 := t0:32
+            a3 := t0
+            invoke _add_imm
+        // @loc jit_a64.hydro:1261
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 3
+            a2 = mem64[stack + frame.l24]
+            a3 = 0
+            invoke _movz
+        // @loc jit_a64.hydro:1262
+            addr_stack @t0, frame.l8
+            a0 := t0
+            t0 = 96
+            t0:32 := t0:32
+            a1 := t0
+            invoke _call_helper
+        // @loc jit_a64.hydro:1263
+            addr_stack @t0, frame.l8
+            a0 := t0
+            invoke _emit_check_exc
+        // @loc jit_a64.hydro:1264
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 0
+            a2 = 20
+            t0 := r_s1
+            t0 <<= 3
+            t0:32 := t0:32
+            a3 := t0
+            invoke _str64
+            goto .L69
+            .L67:
+        // @loc jit_a64.hydro:1265
+            if r_s0 == 53 then
+        // @loc jit_a64.hydro:1266
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 0
+            a2 = 19
+            invoke _mov_rr
+        // @loc jit_a64.hydro:1267
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 1
@@ -9194,24 +9344,276 @@ jit_compile_a64:
             t0:32 := t0:32
             a3 := t0
             invoke _ldr64
-        // @loc jit_a64.hydro:1252
+        // @loc jit_a64.hydro:1268
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 2
+            a2 = 20
+            t0 := r_s3
+            t0 <<= 3
+            t0:32 := t0:32
+            a3 := t0
+            invoke _ldr64
+        // @loc jit_a64.hydro:1269
+            addr_stack @t0, frame.l8
+            a0 := t0
+            t0 = 104
+            t0:32 := t0:32
+            a1 := t0
+            invoke _call_helper
+        // @loc jit_a64.hydro:1270
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 0
+            a2 = 0
+            invoke _cbz_placeholder
+            t0 := r0
+            t0:32 := t0:32
+            mem64[stack + frame.l57] = t0
+        // @loc jit_a64.hydro:1271
+            addr_stack @t0, frame.l8
+            a0 := t0
+            invoke _b_placeholder
+            t0 := r0
+            t0:32 := t0:32
+            mem64[stack + frame.l58] = t0
+        // @loc jit_a64.hydro:1272
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = mem64[stack + frame.l58]
+            movi @a2, 4294967294
+            a3 = 1
+            t0 = 0
+            if_abi win64_x64
+                mov [rsp + 32], @t0
+            elseif_arch x86_64
+                mov r8, @t0
+            elseif_arch aarch64
+                mov x4, @t0
+            end
+            invoke _add_patch
+        // @loc jit_a64.hydro:1273
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = mem64[stack + frame.l57]
+            invoke _patch_b19_here
+            else
+        // @loc jit_a64.hydro:1274
+            if r_s0 == 12 then
+                goto .L71
+            end
+            if r_s0 ~= 13 then
+                goto .L70
+            end
+            .L71:
+        // @loc jit_a64.hydro:1276
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 9
+            a2 = 19
+            t0 = 184
+            t0:32 := t0:32
+            a3 := t0
+            invoke _ldr32
+        // @loc jit_a64.hydro:1277
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 9
+            a2 = 9
+            a3 = 1
+            invoke _sub_imm
+        // @loc jit_a64.hydro:1278
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 10
+            t0 = 80
+            t0:32 := t0:32
+            a2 := t0
+            a3 = 0
+            invoke _movz
+        // @loc jit_a64.hydro:1279
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 9
+            a2 = 9
+            a3 = 10
+            invoke _mul_rr
+        // @loc jit_a64.hydro:1280
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 10
+            a2 = 19
+            t0 = 176
+            t0:32 := t0:32
+            a3 := t0
+            invoke _ldr64
+        // @loc jit_a64.hydro:1281
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 9
+            a2 = 10
+            a3 = 9
+            invoke _add_rr
+        // @loc jit_a64.hydro:1282
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 9
+            a2 = 9
+            t0 = 32
+            t0:32 := t0:32
+            a3 := t0
+            invoke _ldr64
+        // @loc jit_a64.hydro:1283
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 9
+            a2 = 9
+            t0 := r_s3
+            t0 <<= 3
+            t0:32 := t0:32
+            a3 := t0
+            invoke _ldr64
+        // @loc jit_a64.hydro:1284
+            if r_s0 == 12 then
+        // @loc jit_a64.hydro:1285
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 10
+            a2 = 9
+            t0 = 16
+            t0:32 := t0:32
+            a3 := t0
+            invoke _ldr64
+        // @loc jit_a64.hydro:1286
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 11
+            a2 = 24
+            a3 = 5
+            invoke _add_imm
+        // @loc jit_a64.hydro:1287
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 10
+            a2 = 11
+            invoke _cmp_rr
+        // @loc jit_a64.hydro:1288
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 1
+            invoke _bcond_placeholder
+            t0 := r0
+            t0:32 := t0:32
+            mem64[stack + frame.l59] = t0
+        // @loc jit_a64.hydro:1289
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 0
+            t0 := r_s2
+            t0 += 1
+            t0:32 := t0:32
+            a2 := t0
+            invoke _mov_imm64
+        // @loc jit_a64.hydro:1290
+            addr_stack @t0, frame.l8
+            a0 := t0
+            invoke _b_placeholder
+            t0 := r0
+            t0:32 := t0:32
+            mem64[stack + frame.l60] = t0
+        // @loc jit_a64.hydro:1291
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = mem64[stack + frame.l60]
+            movi @a2, 4294967293
+            a3 = 1
+            t0 = 0
+            if_abi win64_x64
+                mov [rsp + 32], @t0
+            elseif_arch x86_64
+                mov r8, @t0
+            elseif_arch aarch64
+                mov x4, @t0
+            end
+            invoke _add_patch
+        // @loc jit_a64.hydro:1292
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = mem64[stack + frame.l59]
+            invoke _patch_b19_here
+        // @loc jit_a64.hydro:1293
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 10
+            a2 = 20
+            t0 := r_s1
+            t0 <<= 3
+            t0:32 := t0:32
+            a3 := t0
+            invoke _str64
+            else
+        // @loc jit_a64.hydro:1295
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 10
+            a2 = 20
+            t0 := r_s1
+            t0 <<= 3
+            t0:32 := t0:32
+            a3 := t0
+            invoke _ldr64
+        // @loc jit_a64.hydro:1296
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 10
+            a2 = 9
+            t0 = 16
+            t0:32 := t0:32
+            a3 := t0
+            invoke _str64
+            end
+            goto .L72
+            .L70:
+        // @loc jit_a64.hydro:1298
+            if r_s0 == 58 then
+        // @loc jit_a64.hydro:1299
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 := r_s1
+            a2 := r_s3
+            a3 = mem64[stack + frame.l24]
+            invoke _emit_call
+            else
+        // @loc jit_a64.hydro:1300
+            if r_s0 == 59 then
+        // @loc jit_a64.hydro:1301
+            addr_stack @t0, frame.l8
+            a0 := t0
+            a1 = 1
+            a2 = 20
+            t0 := r_s1
+            t0 <<= 3
+            t0:32 := t0:32
+            a3 := t0
+            invoke _ldr64
+        // @loc jit_a64.hydro:1302
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
             a2 = 0
             a3 = 0
             invoke _movz
-        // @loc jit_a64.hydro:1253
+        // @loc jit_a64.hydro:1303
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
-            mem64[stack + frame.l56] = t0
-        // @loc jit_a64.hydro:1254
+            mem64[stack + frame.l61] = t0
+        // @loc jit_a64.hydro:1304
             addr_stack @t0, frame.l8
             a0 := t0
-            a1 = mem64[stack + frame.l56]
+            a1 = mem64[stack + frame.l61]
             movi @a2, 4294967293
             a3 = 1
             t0 = 0
@@ -9224,7 +9626,7 @@ jit_compile_a64:
             end
             invoke _add_patch
             else
-        // @loc jit_a64.hydro:1257
+        // @loc jit_a64.hydro:1307
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
@@ -9233,17 +9635,17 @@ jit_compile_a64:
             t0:32 := t0:32
             a2 := t0
             invoke _mov_imm64
-        // @loc jit_a64.hydro:1258
+        // @loc jit_a64.hydro:1308
             addr_stack @t0, frame.l8
             a0 := t0
             invoke _b_placeholder
             t0 := r0
             t0:32 := t0:32
-            mem64[stack + frame.l57] = t0
-        // @loc jit_a64.hydro:1259
+            mem64[stack + frame.l62] = t0
+        // @loc jit_a64.hydro:1309
             addr_stack @t0, frame.l8
             a0 := t0
-            a1 = mem64[stack + frame.l57]
+            a1 = mem64[stack + frame.l62]
             movi @a2, 4294967293
             a3 = 1
             t0 = 0
@@ -9257,6 +9659,9 @@ jit_compile_a64:
             invoke _add_patch
             end
             end
+            .L72:
+            end
+            .L69:
             end
             end
             end
@@ -9281,12 +9686,12 @@ jit_compile_a64:
             end
             end
             end
-        // @loc jit_a64.hydro:1262
+        // @loc jit_a64.hydro:1312
             r_s2 += 1
             r_s2:32 := r_s2:32
             goto .L53
             .L54:
-        // @loc jit_a64.hydro:1264
+        // @loc jit_a64.hydro:1314
             addr_stack @t0, frame.l8
             t0 = mem64[t0 + 32]
             mem64[stack + frame.e0] = t0
@@ -9300,80 +9705,80 @@ jit_compile_a64:
             t0 = mem32[t0 + 24]
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-        // @loc jit_a64.hydro:1266
+        // @loc jit_a64.hydro:1316
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 0
             a2 = 0
             a3 = 0
             invoke _movz
-        // @loc jit_a64.hydro:1267
+        // @loc jit_a64.hydro:1317
             addr_stack @t0, frame.l8
             a0 := t0
             a1 = 1
             a2 = 24
             invoke _mov_rr
-        // @loc jit_a64.hydro:1268
+        // @loc jit_a64.hydro:1318
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 2831252477
             invoke _emit
-        // @loc jit_a64.hydro:1269
+        // @loc jit_a64.hydro:1319
             addr_stack @t0, frame.l8
             a0 := t0
             movi @a1, 3596551104
             invoke _emit
-        // @loc jit_a64.hydro:1272
+        // @loc jit_a64.hydro:1322
             t0 = 0
-            mem64[stack + frame.l58] = t0
-        // @loc jit_a64.hydro:1273
-            .L67:
-            t0 = mem64[stack + frame.l58]
+            mem64[stack + frame.l63] = t0
+        // @loc jit_a64.hydro:1323
+            .L73:
+            t0 = mem64[stack + frame.l63]
             mem64[stack + frame.e0] = t0
             addr_stack @t0, frame.l8
             t0 = mem32[t0 + 48]
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 >=u t1 then
-                goto .L68
+                goto .L74
             end
-        // @loc jit_a64.hydro:1274
+        // @loc jit_a64.hydro:1324
             addr_stack @t0, frame.l8
             t0 = mem64[t0 + 40]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l58]
+            t0 = mem64[stack + frame.l63]
             t1 = 16
             t0 *= t1
             t1 = mem64[stack + frame.e0]
             t0 += t1
             r_s4 := t0
-        // @loc jit_a64.hydro:1275
+        // @loc jit_a64.hydro:1325
             t0 = 0
-            mem64[stack + frame.l60] = t0
-        // @loc jit_a64.hydro:1276
+            mem64[stack + frame.l65] = t0
+        // @loc jit_a64.hydro:1326
             t0 = mem32[r_s4 + 4]
             movi @t1, 4294967295
             if t0 == t1 then
             addr_stack @t0, frame.l8
             t0 = mem32[t0 + 56]
-            mem64[stack + frame.l60] = t0
+            mem64[stack + frame.l65] = t0
             else
-        // @loc jit_a64.hydro:1277
+        // @loc jit_a64.hydro:1327
             t0 = mem32[r_s4 + 4]
             movi @t1, 4294967294
             if t0 == t1 then
             addr_stack @t0, frame.l8
             t0 = mem32[t0 + 60]
-            mem64[stack + frame.l60] = t0
+            mem64[stack + frame.l65] = t0
             else
-        // @loc jit_a64.hydro:1278
+        // @loc jit_a64.hydro:1328
             t0 = mem32[r_s4 + 4]
             movi @t1, 4294967293
             if t0 == t1 then
             t0 = mem64[stack + frame.l11]
-            mem64[stack + frame.l60] = t0
+            mem64[stack + frame.l65] = t0
             else
-        // @loc jit_a64.hydro:1279
+        // @loc jit_a64.hydro:1329
             addr_stack @t0, frame.l8
             t0 = mem64[t0 + 32]
             mem64[stack + frame.e0] = t0
@@ -9382,12 +9787,12 @@ jit_compile_a64:
             t1 = mem64[stack + frame.e0]
             t0 += t1
             t0 = mem32[t0]
-            mem64[stack + frame.l60] = t0
+            mem64[stack + frame.l65] = t0
             end
             end
             end
-        // @loc jit_a64.hydro:1280
-            t0 = mem64[stack + frame.l60]
+        // @loc jit_a64.hydro:1330
+            t0 = mem64[stack + frame.l65]
             t0 = sext32(t0)
             mem64[stack + frame.e0] = t0
             t0 = mem32[r_s4]
@@ -9396,12 +9801,12 @@ jit_compile_a64:
             t0 = mem64[stack + frame.e0]
             t0 -= t1
             t0 = sext32(t0)
-            mem64[stack + frame.l61] = t0
-        // @loc jit_a64.hydro:1281
+            mem64[stack + frame.l66] = t0
+        // @loc jit_a64.hydro:1331
             t0 = mem32[r_s4 + 8]
             if t0 == 1 then
-        // @loc jit_a64.hydro:1282
-            t0 = mem64[stack + frame.l61]
+        // @loc jit_a64.hydro:1332
+            t0 = mem64[stack + frame.l66]
             mem64[stack + frame.e0] = t0
             movi @t0, 33554432
             t0 = -t0
@@ -9409,23 +9814,23 @@ jit_compile_a64:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 <s t1 then
-                goto .L70
+                goto .L76
             end
-            t0 = mem64[stack + frame.l61]
+            t0 = mem64[stack + frame.l66]
             movi @t1, 33554431
             if t0 <=s t1 then
-                goto .L69
+                goto .L75
             end
-            .L70:
+            .L76:
             addr_stack @t0, frame.l8
             t0 += 76
             mem64[stack + frame.e0] = t0
             t0 = 1
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            goto .L68
-            .L69:
-        // @loc jit_a64.hydro:1283
+            goto .L74
+            .L75:
+        // @loc jit_a64.hydro:1333
             addr_stack @t0, frame.l8
             t0 = mem64[t0 + 16]
             mem64[stack + frame.e0] = t0
@@ -9436,7 +9841,7 @@ jit_compile_a64:
             mem64[stack + frame.e0] = t0
             movi @t0, 335544320
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l61]
+            t0 = mem64[stack + frame.l66]
             t0:32 := t0:32
             movi @t1, 67108863
             t0 &= t1
@@ -9446,11 +9851,11 @@ jit_compile_a64:
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             else
-        // @loc jit_a64.hydro:1284
+        // @loc jit_a64.hydro:1334
             t0 = mem32[r_s4 + 8]
             if t0 == 2 then
-        // @loc jit_a64.hydro:1285
-            t0 = mem64[stack + frame.l61]
+        // @loc jit_a64.hydro:1335
+            t0 = mem64[stack + frame.l66]
             mem64[stack + frame.e0] = t0
             movi @t0, 262144
             t0 = -t0
@@ -9458,23 +9863,23 @@ jit_compile_a64:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 <s t1 then
-                goto .L72
+                goto .L78
             end
-            t0 = mem64[stack + frame.l61]
+            t0 = mem64[stack + frame.l66]
             movi @t1, 262143
             if t0 <=s t1 then
-                goto .L71
+                goto .L77
             end
-            .L72:
+            .L78:
             addr_stack @t0, frame.l8
             t0 += 76
             mem64[stack + frame.e0] = t0
             t0 = 1
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            goto .L68
-            .L71:
-        // @loc jit_a64.hydro:1286
+            goto .L74
+            .L77:
+        // @loc jit_a64.hydro:1336
             addr_stack @t0, frame.l8
             t0 = mem64[t0 + 16]
             mem64[stack + frame.e0] = t0
@@ -9485,7 +9890,7 @@ jit_compile_a64:
             mem64[stack + frame.e0] = t0
             movi @t0, 1409286144
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l61]
+            t0 = mem64[stack + frame.l66]
             t0:32 := t0:32
             movi @t1, 524287
             t0 &= t1
@@ -9505,91 +9910,91 @@ jit_compile_a64:
             mem32[t1] = t0
             end
             end
-        // @loc jit_a64.hydro:1288
-            t0 = mem64[stack + frame.l58]
+        // @loc jit_a64.hydro:1338
+            t0 = mem64[stack + frame.l63]
             t0 += 1
             t0:32 := t0:32
-            mem64[stack + frame.l58] = t0
-            goto .L67
-            .L68:
-        // @loc jit_a64.hydro:1291
+            mem64[stack + frame.l63] = t0
+            goto .L73
+            .L74:
+        // @loc jit_a64.hydro:1341
             t0 = 0
-            mem64[stack + frame.l62] = t0
-        // @loc jit_a64.hydro:1292
+            mem64[stack + frame.l67] = t0
+        // @loc jit_a64.hydro:1342
             addr_stack @t0, frame.l8
             t0 = mem32[t0 + 76]
             if t0 ~= 0 then
-                goto .L73
+                goto .L79
             end
             addr_stack @t0, frame.l8
             t0 = mem32[t0 + 24]
             if t0 <=u 0 then
-                goto .L73
+                goto .L79
             end
-        // @loc jit_a64.hydro:1293
+        // @loc jit_a64.hydro:1343
             addr_stack @t0, frame.l8
             t0 = mem32[t0 + 24]
             t0 <<= 2
-            mem64[stack + frame.l63] = t0
-        // @loc jit_a64.hydro:1294
+            mem64[stack + frame.l68] = t0
+        // @loc jit_a64.hydro:1344
             a0 = mem64[stack + frame.l0]
-            a1 = mem64[stack + frame.l63]
+            a1 = mem64[stack + frame.l68]
             invoke _alloc_slab_block
             t0 := r0
-            mem64[stack + frame.l64] = t0
-        // @loc jit_a64.hydro:1295
-            t0 = mem64[stack + frame.l64]
+            mem64[stack + frame.l69] = t0
+        // @loc jit_a64.hydro:1345
+            t0 = mem64[stack + frame.l69]
             if t0 ~= 0 then
-        // @loc jit_a64.hydro:1296
-            t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 520]
-            a0 := t0
-            t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 544]
-            a1 := t0
-            t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 552]
-            a2 := t0
-            invoke jrt.jit_host_write_begin
-            t0 := r0
-            if t0 == 0 then
-        // @loc jit_a64.hydro:1297
-            a0 = mem64[stack + frame.l64]
-            addr_stack @t0, frame.l8
-            t0 = mem64[t0 + 16]
-            a1 := t0
-            t0 = mem64[stack + frame.l63]
-            a2 := t0
-            invoke mem.copy
-            t0 := r0
-        // @loc jit_a64.hydro:1298
+        // @loc jit_a64.hydro:1346
             t0 = mem64[stack + frame.l0]
             t0 = mem64[t0 + 528]
             a0 := t0
             t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0 + 544]
+            t0 = mem64[t0 + 552]
             a1 := t0
             t0 = mem64[stack + frame.l0]
+            t0 = mem64[t0 + 560]
+            a2 := t0
+            invoke jrt.jit_host_write_begin
+            t0 := r0
+            if t0 == 0 then
+        // @loc jit_a64.hydro:1347
+            a0 = mem64[stack + frame.l69]
+            addr_stack @t0, frame.l8
+            t0 = mem64[t0 + 16]
+            a1 := t0
+            t0 = mem64[stack + frame.l68]
+            a2 := t0
+            invoke mem.copy
+            t0 := r0
+        // @loc jit_a64.hydro:1348
+            t0 = mem64[stack + frame.l0]
+            t0 = mem64[t0 + 536]
+            a0 := t0
+            t0 = mem64[stack + frame.l0]
             t0 = mem64[t0 + 552]
+            a1 := t0
+            t0 = mem64[stack + frame.l0]
+            t0 = mem64[t0 + 560]
             a2 := t0
             invoke jrt.jit_host_seal
             t0 := r0
             if t0 == 0 then
-        // @loc jit_a64.hydro:1299
-            t0 = mem64[stack + frame.l64]
-            mem64[stack + frame.l62] = t0
-        // @loc jit_a64.hydro:1300
+        // @loc jit_a64.hydro:1349
+            t0 = mem64[stack + frame.l69]
+            mem64[stack + frame.l67] = t0
+        // @loc jit_a64.hydro:1350
             t0 = mem64[stack + frame.l1]
             t0 += 96
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l62]
+            t0 = mem64[stack + frame.l67]
             t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             end
             end
             end
-            .L73:
-        // @loc jit_a64.hydro:1306
+            .L79:
+        // @loc jit_a64.hydro:1356
             addr_stack @t0, frame.l8
             t0 = mem64[t0 + 16]
             if t0 ~= 0 then
@@ -9599,7 +10004,7 @@ jit_compile_a64:
             a1 := t0
             invoke core.raw_free
             end
-        // @loc jit_a64.hydro:1307
+        // @loc jit_a64.hydro:1357
             addr_stack @t0, frame.l8
             t0 = mem64[t0 + 32]
             if t0 ~= 0 then
@@ -9609,7 +10014,7 @@ jit_compile_a64:
             a1 := t0
             invoke core.raw_free
             end
-        // @loc jit_a64.hydro:1308
+        // @loc jit_a64.hydro:1358
             addr_stack @t0, frame.l8
             t0 = mem64[t0 + 40]
             if t0 ~= 0 then
@@ -9619,8 +10024,8 @@ jit_compile_a64:
             a1 := t0
             invoke core.raw_free
             end
-        // @loc jit_a64.hydro:1309
-            t0 = mem64[stack + frame.l62]
+        // @loc jit_a64.hydro:1359
+            t0 = mem64[stack + frame.l67]
             if t0 == 0 then
             t0 = mem64[stack + frame.l1]
             t0 += 96
@@ -9629,8 +10034,8 @@ jit_compile_a64:
             t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             end
-        // @loc jit_a64.hydro:1310
-            t0 = mem64[stack + frame.l62]
+        // @loc jit_a64.hydro:1360
+            t0 = mem64[stack + frame.l67]
             r0 := t0
         .ret:
         end
@@ -9641,14 +10046,14 @@ end
 
 // @hydro-provenance v1
 // @hydro-tool ver=0.1.0 commit=dev blake3=74b412183fdfada3c570c3de3672a273fac74001113b2a1a480b571053891d40 target=portable
-// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=61b1d3ac4d83664310fca699f929042ce940b5f69c16076b6cf8b3e732a3d501
-// @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=c7fdcbc38116206b4fb69d12d679afd2d74999f5d6a533277506d1e30efe4b3c
-// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=5ac9454fad08da63dc13090048bf35eacb90b3918b3e8fbe7b6afd0ca027abfc
+// @hydro-input kind=asm path=chai/bigint.asm ver=1.0.0 blake3=afb0ea165f86cf4d53b23a8d35ac9977f7e69d2427226c122c9d9fa1c38659d8
+// @hydro-input kind=asm path=chai/comp.asm ver=1.0.0 blake3=0c12e5ce884989a8fcbee9b9157ef039510abf3bca970f356c8fee7ecbb91a02
+// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=d0de1b5bf68492a6a1cc872093564683fb9a4109773838bf652a8112f300fe4e
 // @hydro-input kind=asm path=chai/jit_rt.asm ver=1.0.0 blake3=68610e392a3af1a3b6667de327412f181a51de25dcf76c785a2ad7f53500c1a7
-// @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=ac32ab71fa48c2fc13805920d69a709d61fef2153be42d39ea80f8ac896c5c5f
-// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=0bc626c7b0812695c4215558c3d47272aa5b2c2c4b127b9dbc4b21fca0884a1a
+// @hydro-input kind=asm path=chai/lexer.asm ver=1.0.0 blake3=772d8a70c06324144887f6be1c5bfcacab1c9079dbedb0e2cc9e55168b33e880
+// @hydro-input kind=asm path=chai/parser.asm ver=1.0.0 blake3=8790b6e50eab6c574863a5f2550e8f5779b64ee866e45013990db312361fb0ea
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
-// @hydro-input kind=hydro path=jit_a64.hydro ver=1.0.0 blake3=c5f49afb7eec5982cf109c60cc376a7037057f8d7b5806a1a45474c687a94b0e
+// @hydro-input kind=hydro path=jit_a64.hydro ver=1.0.0 blake3=88b67a80fba00e8bb91f5891889d6f38360697a3878d8e4ed06546ad865a0e48
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43
 // @hydro-input kind=asm path=std/math_f64.asm ver=1.0.0 blake3=7ba7e1bf3485eec78f467e8b45172b84264f8a0948fe7a03bac9b788eac79ace
 // @hydro-input kind=asm path=std/mem.asm ver=1.0.0 blake3=fd1f6813a4ebc53f61a3d3b344443c6f9a4699fafd712cd1757ffbb641b735e3

@@ -491,6 +491,8 @@ export struct JitHelpers
 	set_subscr:   u64
 	call_gen:     u64
 	list_append:  u64
+	build_seq:    u64
+	del_subscr:   u64
 end
 
 export struct ShapeDesc
@@ -587,6 +589,8 @@ export struct VmState
 	trans_len:       u32
 	type_epoch:      u32
 	eq_depth:        u32
+	jit_rec_depth:   u32
+	pad_jit:         u32
 	type_object:     *PyType
 	type_type:       *PyType
 	custom_hash_fn:  u64
@@ -3952,7 +3956,9 @@ export function core_set_jit_helper(vm: *VmState, slot: u32, fn_ptr: u64)
 	elseif slot == 8 then h.get_subscr = fn_ptr
 	elseif slot == 9 then h.set_subscr = fn_ptr
 	elseif slot == 10 then h.call_gen = fn_ptr
-	elseif slot == 11 then h.list_append = fn_ptr end
+	elseif slot == 11 then h.list_append = fn_ptr
+	elseif slot == 12 then h.build_seq = fn_ptr
+	elseif slot == 13 then h.del_subscr = fn_ptr end
 end
 
 export function core_jit_invalidate_all(vm: *VmState)
