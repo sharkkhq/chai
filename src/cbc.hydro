@@ -339,7 +339,7 @@ export function cbc_verify_code(co: *core.PyCode, dep: u32): bool
 		local bx = (ins >> 16) & 0xFFFF
 		local sbx = (ins as i32) >> 16
 		local sj = (ins as i32) >> 8
-		if op > comp.OP_IMPORT_STAR then return false end
+		if op > comp.OP_AWITH_ENTER then return false end
 		if op == comp.OP_NOP or op == comp.OP_POP_EXCEPT then
 			// No operands
 		elseif op == comp.OP_JMP then
@@ -376,6 +376,10 @@ export function cbc_verify_code(co: *core.PyCode, dep: u32): bool
 			if a >= nregs or (c > 0 and b + c * 2 - 1 >= nregs) then return false end
 		elseif op == comp.OP_UNPACK_SEQ then
 			if b >= nregs or (c > 0 and a + c - 1 >= nregs) then return false end
+		elseif op == comp.OP_UNPACK_EX then
+			if a + 1 + b + c >= nregs then return false end
+		elseif op == comp.OP_LIST_TO_TUPLE or op == comp.OP_SET_UPDATE or op == comp.OP_DICT_UPDATE or op == comp.OP_GET_AITER or op == comp.OP_GET_ANEXT then
+			if a >= nregs or b >= nregs then return false end
 		elseif op == comp.OP_WITH_EXIT then
 			if a >= nregs or b + 1 >= nregs or (c ~= 255 and c >= nregs) then return false end
 		elseif op == comp.OP_MOVE or op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_NOT or op == comp.OP_UNARY_INV or op == comp.OP_GET_ITER or op == comp.OP_LIST_APPEND or op == comp.OP_LIST_EXTEND or op == comp.OP_SET_ADD or op == comp.OP_DICT_MERGE or op == comp.OP_SET_KWDEFS or op == comp.OP_YIELD_VAL or op == comp.OP_GET_AWAITABLE or op == comp.OP_MATCH_SEQ or op == comp.OP_MATCH_MAP or op == comp.OP_MATCH_POS_ATTR or op == comp.OP_IMPORT_NAME or op == comp.OP_RAISE_FROM then

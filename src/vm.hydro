@@ -93,6 +93,8 @@ const NAT_OBJ_NEW:       u32 = 330
 const NAT_TYPE_NEW:      u32 = 331
 const NAT_DICT_FROMKEYS: u32 = 332
 const NAT_BYTES_FROMHEX: u32 = 333
+const NAT_COMPLEX:       u32 = 334
+const NAT_COMPLEX_CONJ:  u32 = 335
 
 // Builtin Exception Types (100 + EXC_*)
 const NAT_EXC_BASE:   u32 = 100
@@ -494,6 +496,32 @@ function _fmt_val_into(sb: *StrBuf, v: u64, is_repr: bool, depth: u32)
 				_sb_cstr(sb, "<weakref; dead>" as *const u8)
 			else
 				_sb_cstr(sb, "<weakref; alive>" as *const u8)
+			end
+		elseif h.kind == core.GC_COMPLEX then
+			local z = h as *core.PyComplex
+			local r_zero = rt.f64_cmp_eq(z.real, 0) and ((z.real & 0x8000000000000000) == 0)
+			if not r_zero then
+				_sb_push(sb, 40) // '('
+				if rt.f64_cmp_eq(rt.f64_trunc(z.real), z.real) and rt.f64_cmp_lt(z.real & 0x7FFFFFFFFFFFFFFF, 0x4330000000000000) then
+					_sb_i64(sb, rt.f64_to_i64(z.real))
+				else
+					_fmt_val_into(sb, z.real, false, depth + 1)
+				end
+				if (z.imag & 0x8000000000000000) == 0 then _sb_push(sb, 43) end // '+'
+				if rt.f64_cmp_eq(rt.f64_trunc(z.imag), z.imag) and rt.f64_cmp_lt(z.imag & 0x7FFFFFFFFFFFFFFF, 0x4330000000000000) then
+					_sb_i64(sb, rt.f64_to_i64(z.imag))
+				else
+					_fmt_val_into(sb, z.imag, false, depth + 1)
+				end
+				_sb_push(sb, 106) // 'j'
+				_sb_push(sb, 41)  // ')'
+			else
+				if rt.f64_cmp_eq(rt.f64_trunc(z.imag), z.imag) and rt.f64_cmp_lt(z.imag & 0x7FFFFFFFFFFFFFFF, 0x4330000000000000) then
+					_sb_i64(sb, rt.f64_to_i64(z.imag))
+				else
+					_fmt_val_into(sb, z.imag, false, depth + 1)
+				end
+				_sb_push(sb, 106) // 'j'
 			end
 		elseif h.kind == core.GC_INSTANCE then
 			local inst = h as *core.PyInstance
@@ -2240,6 +2268,48 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 		end
 	end
 
+	// Complex arithmetic: complex op (complex | float | int | bool)
+	if core.val_obj_kind(a) == core.GC_COMPLEX or core.val_obj_kind(b) == core.GC_COMPLEX then
+		local ar: u64 = 0; local ai: u64 = 0; local br: u64 = 0; local bi_v: u64 = 0
+		local ok_c = true
+		if core.val_obj_kind(a) == core.GC_COMPLEX then
+			local za = core.val_as_gc(a) as *core.PyComplex; ar = za.real; ai = za.imag
+		elseif core.val_is_float(a) or core.val_is_int_or_bool(a) then
+			local fa, _ = core.val_to_f64_bits(a); ar = fa; ai = 0
+		else ok_c = false end
+		if ok_c then
+			if core.val_obj_kind(b) == core.GC_COMPLEX then
+				local zb = core.val_as_gc(b) as *core.PyComplex; br = zb.real; bi_v = zb.imag
+			elseif core.val_is_float(b) or core.val_is_int_or_bool(b) then
+				local fb, _ = core.val_to_f64_bits(b); br = fb; bi_v = 0
+			else ok_c = false end
+		end
+		if ok_c then
+			if op == comp.OP_ADD then
+				local z = core.complex_new(vm, rt.f64_add(ar, br), rt.f64_add(ai, bi_v))
+				if (z as u64) == 0 then return core.VAL_EXC end
+				return core.val_from_obj(z as *core.GcHdr)
+			elseif op == comp.OP_SUB then
+				local z = core.complex_new(vm, rt.f64_sub(ar, br), rt.f64_sub(ai, bi_v))
+				if (z as u64) == 0 then return core.VAL_EXC end
+				return core.val_from_obj(z as *core.GcHdr)
+			elseif op == comp.OP_MUL then
+				local rr = rt.f64_sub(rt.f64_mul(ar, br), rt.f64_mul(ai, bi_v))
+				local ri = rt.f64_add(rt.f64_mul(ar, bi_v), rt.f64_mul(ai, br))
+				local z = core.complex_new(vm, rr, ri)
+				if (z as u64) == 0 then return core.VAL_EXC end
+				return core.val_from_obj(z as *core.GcHdr)
+			elseif op == comp.OP_TRUEDIV then
+				local denom = rt.f64_add(rt.f64_mul(br, br), rt.f64_mul(bi_v, bi_v))
+				if rt.f64_cmp_eq(denom, 0) then return core.vm_raise(vm, core.EXC_ZERO_DIV, "complex division by zero" as *const u8, line) end
+				local rr = rt.f64_div(rt.f64_add(rt.f64_mul(ar, br), rt.f64_mul(ai, bi_v)), denom)
+				local ri = rt.f64_div(rt.f64_sub(rt.f64_mul(ai, br), rt.f64_mul(ar, bi_v)), denom)
+				local z = core.complex_new(vm, rr, ri)
+				if (z as u64) == 0 then return core.VAL_EXC end
+				return core.val_from_obj(z as *core.GcHdr)
+			end
+		end
+	end
 	// Subclass of builtin type fallback: unwrap inst.base_val if no custom dunder handled the op!
 	if core.val_obj_kind(a) == core.GC_INSTANCE or core.val_obj_kind(b) == core.GC_INSTANCE then
 		local ua = a; local ub = b; local unwrapped = false
@@ -3026,6 +3096,7 @@ function _val_type(vm: *core.VmState, v: u64): *core.PyType
 		elseif k == core.GC_GENERATOR then
 			if ((h as *core.PyGenerator).code.imm.flags & core.CODE_FLAG_COROUTINE) ~= 0 then return bt.tp_coro end
 			return bt.tp_gen
+		elseif k == core.GC_COMPLEX then return bt.tp_complex
 		end
 	end
 	return vm.type_object
@@ -3046,6 +3117,7 @@ export function vm_init_builtins(vm: *core.VmState)
 	bt.tp_int = _reg_builtin_type(vm, "int" as *const u8, vm.type_object, NAT_INT, true)
 	bt.tp_bool = _reg_builtin_type(vm, "bool" as *const u8, bt.tp_int, NAT_BOOL, true)
 	bt.tp_float = _reg_builtin_type(vm, "float" as *const u8, vm.type_object, NAT_FLOAT, true)
+	bt.tp_complex = _reg_builtin_type(vm, "complex" as *const u8, vm.type_object, NAT_COMPLEX, true)
 	bt.tp_str = _reg_builtin_type(vm, "str" as *const u8, vm.type_object, NAT_STR, true)
 	bt.tp_list = _reg_builtin_type(vm, "list" as *const u8, vm.type_object, NAT_LIST, true)
 	bt.tp_tuple = _reg_builtin_type(vm, "tuple" as *const u8, vm.type_object, NAT_TUPLE, true)
@@ -3138,6 +3210,9 @@ export function vm_init_builtins(vm: *core.VmState)
 	_reg_exc_type(vm, "RecursionError" as *const u8, rt_err, core.EXC_RECURSION)
 	_reg_exc_type(vm, "NotImplementedError" as *const u8, rt_err, core.EXC_NOT_IMPL)
 	_reg_exc_type(vm, "StopIteration" as *const u8, exc_base, core.EXC_STOP_ITERATION)
+	_reg_exc_type(vm, "StopAsyncIteration" as *const u8, exc_base, core.EXC_STOP_ASYNC)
+	local beg = _reg_exc_type(vm, "BaseExceptionGroup" as *const u8, base_exc, core.EXC_GROUP)
+	_reg_exc_type(vm, "ExceptionGroup" as *const u8, beg, core.EXC_GROUP)
 	_reg_exc_type(vm, "MemoryError" as *const u8, exc_base, core.EXC_MEMORY)
 	local imp_err = _reg_exc_type(vm, "ImportError" as *const u8, exc_base, core.EXC_IMPORT)
 	_reg_exc_type(vm, "ModuleNotFoundError" as *const u8, imp_err, core.EXC_MODULE_NOT_FOUND)
@@ -3443,6 +3518,12 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			local mv, mf = core.dict_get_str(vm, md.dict, attr)
 			if mf then return mv end
 			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) then return core.val_from_str(md.name) end
+			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
+		elseif h.kind == core.GC_COMPLEX then
+			local z = h as *core.PyComplex
+			if core.str_eq_bytes(attr, "real" as *const u8, 4) then return z.real end
+			if core.str_eq_bytes(attr, "imag" as *const u8, 4) then return z.imag end
+			if core.str_eq_bytes(attr, "conjugate" as *const u8, 9) then return _make_native(vm, attr, NAT_COMPLEX_CONJ, obj) end
 			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_FUNC then
 			local fn = h as *core.PyFunc
@@ -4036,6 +4117,10 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 	elseif id == NAT_ABS then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "abs() takes exactly one argument" as *const u8, line) end
 		local v = args[0]
+		if core.val_obj_kind(v) == core.GC_COMPLEX then
+			local z = core.val_as_gc(v) as *core.PyComplex
+			return core.val_from_f64_bits(rt.f64_hypot(z.real, z.imag))
+		end
 		if core.val_is_bigint(v) then
 			local b = core.val_as_bigint(v)
 			if b.sign > 0 then return v end
@@ -5678,6 +5763,36 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		core.raw_free(vm, buf)
 		if (bs as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_obj(bs as *core.GcHdr)
+	elseif id == NAT_COMPLEX then
+		if argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "complex() takes at most 2 arguments" as *const u8, line) end
+		local rr: u64 = 0
+		local ri: u64 = 0
+		if argc >= 1 then
+			if core.val_obj_kind(args[0]) == core.GC_COMPLEX then
+				local z0 = core.val_as_gc(args[0]) as *core.PyComplex
+				rr = z0.real; ri = z0.imag
+			elseif core.val_is_float(args[0]) or core.val_is_int_or_bool(args[0]) then
+				local f0, _ = core.val_to_f64_bits(args[0]); rr = f0
+			else return core.vm_raise(vm, core.EXC_TYPE, "complex() argument must be a number" as *const u8, line) end
+		end
+		if argc == 2 then
+			if core.val_obj_kind(args[1]) == core.GC_COMPLEX then
+				local z1 = core.val_as_gc(args[1]) as *core.PyComplex
+				rr = rt.f64_sub(rr, z1.imag)
+				ri = rt.f64_add(ri, z1.real)
+			elseif core.val_is_float(args[1]) or core.val_is_int_or_bool(args[1]) then
+				local f1, _ = core.val_to_f64_bits(args[1])
+				ri = rt.f64_add(ri, f1)
+			else return core.vm_raise(vm, core.EXC_TYPE, "complex() second argument must be a number" as *const u8, line) end
+		end
+		local z = core.complex_new(vm, rr, ri)
+		if (z as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(z as *core.GcHdr)
+	elseif id == NAT_COMPLEX_CONJ then
+		local z = core.val_as_gc(nat.self_val) as *core.PyComplex
+		local nz = core.complex_new(vm, z.real, z.imag ^ 0x8000000000000000)
+		if (nz as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(nz as *core.GcHdr)
 	elseif id == NAT_GEN_SEND then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "send() takes exactly 1 argument" as *const u8, line) end
 		return _gen_resume(vm, core.val_as_gc(nat.self_val) as *core.PyGenerator, args[0], 0, line)
@@ -6507,7 +6622,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 		local kname = core.val_as_str(cs.kw_names[kwi as u64])
 		local kval = cs.kw_vals[kwi as u64]
 		local matched: i32 = -1
-		local pi: u32 = 0
+		local pi: u32 = imm.posonly_cnt as u32
 		while pi < total_named and pi < co.varname_len do
 			if core.str_eq(co.varnames[pi as u64], kname) then matched = pi as i32; break end
 			pi += 1
@@ -7830,6 +7945,32 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			if av == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = av end
 		elseif op == comp.OP_IMPORT_STAR then
 			if not _do_import_star(vm, fr, vm.stack[(base + a) as u64], line) then exc_hit = true end
+		elseif op == comp.OP_UNPACK_EX then
+			if not _do_unpack_ex(vm, base, a, b, c, line) then exc_hit = true end
+		elseif op == comp.OP_LIST_TO_TUPLE then
+			local lst = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyList
+			local tup = core.tuple_new(vm, lst.len)
+			if (tup as u64) == 0 then exc_hit = true
+			else
+				if lst.len > 0 then mem.copy(core.tuple_items(tup) as *u8, lst.items as *const u8, ((lst.len as u64) * 8) as usize) end
+				vm.stack[(base + a) as u64] = core.val_from_obj(tup as *core.GcHdr)
+			end
+		elseif op == comp.OP_SET_UPDATE then
+			if not _do_set_update(vm, vm.stack[(base + a) as u64], vm.stack[(base + b) as u64], line) then exc_hit = true end
+		elseif op == comp.OP_DICT_UPDATE then
+			if not _do_dict_update(vm, vm.stack[(base + a) as u64], vm.stack[(base + b) as u64], line) then exc_hit = true end
+		elseif op == comp.OP_MATMUL or op == comp.OP_INPLACE_MATMUL then
+			local mr = _do_matmul(vm, op == comp.OP_INPLACE_MATMUL, vm.stack[(base + b) as u64], vm.stack[(base + c) as u64], line)
+			if mr == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = mr end
+		elseif op == comp.OP_GET_AITER then
+			local ai = _do_async_op(vm, 0, vm.stack[(base + b) as u64], line)
+			if ai == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = ai end
+		elseif op == comp.OP_GET_ANEXT then
+			local an = _do_async_op(vm, 1, vm.stack[(base + b) as u64], line)
+			if an == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = an end
+		elseif op == comp.OP_AWITH_ENTER then
+			local ae, ax = _do_awith_enter(vm, vm.stack[(base + b) as u64], line)
+			if ae == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = ae; vm.stack[(base + c) as u64] = ax end
 		end
 
 		if exc_hit or vm.status ~= core.STATUS_OK then
@@ -8287,6 +8428,162 @@ export function vm_run_module(vm: *core.VmState, mod_ptr: *const u8, mod_len: u6
 	local mv = _import_single(vm, mname, 0)
 	if mv == core.VAL_EXC then return vm.status end
 	return core.STATUS_OK
+end
+
+function _do_unpack_ex(vm: *core.VmState, base: u32, a: u32, before: u32, after: u32, line: u32): bool
+	local src = vm.stack[(base + a) as u64]
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push(vm, src)
+	local all = core.list_new(vm, before + after + 4)
+	if (all as u64) == 0 then core.gc_root_restore(vm, rm); return false end
+	core.gc_root_push_obj(vm, all as *core.GcHdr)
+	local it = _make_iter(vm, src, line)
+	if it == core.VAL_EXC then core.gc_root_restore(vm, rm); return false end
+	core.gc_root_push(vm, it)
+	while true do
+		local item = _iter_next(vm, it, line)
+		if item == core.VAL_STOP_ITER then break end
+		if item == core.VAL_EXC then core.gc_root_restore(vm, rm); return false end
+		if not core.list_push(vm, all, item) then core.gc_root_restore(vm, rm); return false end
+	end
+	if all.len < before + after then
+		core.gc_root_restore(vm, rm)
+		core.vm_raise(vm, core.EXC_VALUE, "not enough values to unpack" as *const u8, line)
+		return false
+	end
+	local mid_len = all.len - before - after
+	local mid = core.list_new(vm, mid_len)
+	if (mid as u64) == 0 then core.gc_root_restore(vm, rm); return false end
+	local i: u32 = 0
+	while i < before do
+		vm.stack[(base + a + 1 + i) as u64] = all.items[i as u64]
+		i += 1
+	end
+	i = 0
+	while i < mid_len do
+		mid.items[i as u64] = all.items[(before + i) as u64]
+		i += 1
+	end
+	mid.len = mid_len
+	vm.stack[(base + a + 1 + before) as u64] = core.val_from_obj(mid as *core.GcHdr)
+	i = 0
+	while i < after do
+		vm.stack[(base + a + 2 + before + i) as u64] = all.items[(before + mid_len + i) as u64]
+		i += 1
+	end
+	core.gc_root_restore(vm, rm)
+	return true
+end
+
+function _do_set_update(vm: *core.VmState, dst_v: u64, src_v: u64, line: u32): bool
+	local st = core.val_as_gc(dst_v) as *core.PySet
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push(vm, dst_v); core.gc_root_push(vm, src_v)
+	local it = _make_iter(vm, src_v, line)
+	if it == core.VAL_EXC then core.gc_root_restore(vm, rm); return false end
+	core.gc_root_push(vm, it)
+	while true do
+		local item = _iter_next(vm, it, line)
+		if item == core.VAL_STOP_ITER then break end
+		if item == core.VAL_EXC then core.gc_root_restore(vm, rm); return false end
+		local ok_a, hok = core.set_add(vm, st, item)
+		if not hok then core.gc_root_restore(vm, rm); core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line); return false end
+		if not ok_a then core.gc_root_restore(vm, rm); return false end
+	end
+	core.gc_root_restore(vm, rm)
+	return true
+end
+
+function _do_dict_update(vm: *core.VmState, dst_v: u64, src_v: u64, line: u32): bool
+	local dst = core.val_as_gc(dst_v) as *core.PyDict
+	if core.val_obj_kind(src_v) ~= core.GC_DICT then
+		if core.val_obj_kind(src_v) == core.GC_INSTANCE and (core.val_as_gc(src_v) as *core.PyInstance).base_val ~= core.VAL_UNBOUND then
+			src_v = (core.val_as_gc(src_v) as *core.PyInstance).base_val
+		end
+	end
+	if core.val_obj_kind(src_v) ~= core.GC_DICT then
+		core.vm_raise(vm, core.EXC_TYPE, "argument after ** must be a mapping" as *const u8, line)
+		return false
+	end
+	local src = core.val_as_gc(src_v) as *core.PyDict
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push(vm, dst_v); core.gc_root_push(vm, src_v)
+	local i: u32 = 0
+	while i < src.ent_len do
+		local ent = &src.entries[i as u64]
+		if ent.key ~= core.VAL_UNBOUND then
+			if not core.dict_set_hashed(vm, dst, ent.key, ent.val, ent.hash) then core.gc_root_restore(vm, rm); return false end
+		end
+		i += 1
+	end
+	core.gc_root_restore(vm, rm)
+	return true
+end
+
+function _do_matmul(vm: *core.VmState, is_inplace: bool, lhs: u64, rhs: u64, line: u32): u64
+	if core.val_obj_kind(lhs) == core.GC_INSTANCE then
+		local inst = core.val_as_gc(lhs) as *core.PyInstance
+		if is_inplace then
+			local im, ok = _lookup_dunder(vm, inst.cls, "__imatmul__" as *const u8, 11)
+			if ok then
+				local r = _vm_call_sync_2(vm, im, lhs, rhs, line)
+				if r ~= core.VAL_NOT_IMPL then return r end
+			end
+		end
+		local fm, ok = _lookup_dunder(vm, inst.cls, "__matmul__" as *const u8, 10)
+		if ok then
+			local r = _vm_call_sync_2(vm, fm, lhs, rhs, line)
+			if r ~= core.VAL_NOT_IMPL then return r end
+		end
+	end
+	if core.val_obj_kind(rhs) == core.GC_INSTANCE then
+		local inst = core.val_as_gc(rhs) as *core.PyInstance
+		local rfm, ok = _lookup_dunder(vm, inst.cls, "__rmatmul__" as *const u8, 11)
+		if ok then
+			local r = _vm_call_sync_2(vm, rfm, rhs, lhs, line)
+			if r ~= core.VAL_NOT_IMPL then return r end
+		end
+	end
+	return core.vm_raise(vm, core.EXC_TYPE, "unsupported operand type(s) for @" as *const u8, line)
+end
+
+function _do_async_op(vm: *core.VmState, kind: u32, obj: u64, line: u32): u64
+	if core.val_obj_kind(obj) ~= core.GC_INSTANCE then
+		return core.vm_raise(vm, core.EXC_TYPE, "object does not support async iteration" as *const u8, line)
+	end
+	local inst = core.val_as_gc(obj) as *core.PyInstance
+	local nm = "__aiter__" as *const u8
+	if kind == 1 then nm = "__anext__" as *const u8 end
+	local fn_d, ok = _lookup_dunder(vm, inst.cls, nm, 9)
+	if not ok then
+		return core.vm_raise(vm, core.EXC_TYPE, "object does not support async iteration" as *const u8, line)
+	end
+	return _vm_call_sync_1(vm, fn_d, obj, line)
+end
+
+function _do_awith_enter(vm: *core.VmState, ctx: u64, line: u32): (u64, u64)
+	if core.val_obj_kind(ctx) ~= core.GC_INSTANCE then
+		core.vm_raise(vm, core.EXC_TYPE, "object does not support async context manager protocol" as *const u8, line)
+		return core.VAL_EXC, core.VAL_NONE
+	end
+	local inst = core.val_as_gc(ctx) as *core.PyInstance
+	local enter_d, has_en = _lookup_dunder(vm, inst.cls, "__aenter__" as *const u8, 10)
+	local exit_d, has_ex = _lookup_dunder(vm, inst.cls, "__aexit__" as *const u8, 9)
+	if not has_en or not has_ex then
+		core.vm_raise(vm, core.EXC_TYPE, "object does not support async context manager protocol" as *const u8, line)
+		return core.VAL_EXC, core.VAL_NONE
+	end
+	local bound_exit = _bind_descr_get(vm, exit_d, ctx, inst.cls, line)
+	if bound_exit == core.VAL_EXC then return core.VAL_EXC, core.VAL_NONE end
+	local bound_enter = _bind_descr_get(vm, enter_d, ctx, inst.cls, line)
+	if bound_enter == core.VAL_EXC then return core.VAL_EXC, core.VAL_NONE end
+	local cs0: CallSpec
+	cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
+	cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
+	cs0.ret_reg = 0; cs0.line = line
+	local aw = _vm_call_sync(vm, bound_enter, &cs0)
+	if aw == core.VAL_EXC then return core.VAL_EXC, core.VAL_NONE end
+	return aw, bound_exit
 end
 
 // ---- Tier-1 JIT Helper Callbacks & Entry/OSR Trigger ----

@@ -21,6 +21,7 @@ export const TOK_FLOAT:     u32 = 6
 export const TOK_STR:       u32 = 7
 export const TOK_BIGINT:    u32 = 8
 export const TOK_BYTES:     u32 = 9
+export const TOK_IMAG:      u32 = 1001 // imaginary literal e.g. 2j, 3.5j
 export const TOK_FSTR:      u32 = 1000 // f-string raw body (str_val=body, int_val=is_raw)
 
 // Keywords (10..45)
@@ -110,6 +111,7 @@ export const TOK_PIPEEQ:    u32 = 98
 export const TOK_CARETEQ:   u32 = 99
 export const TOK_LSHIFTEQ:  u32 = 100
 export const TOK_RSHIFTEQ:  u32 = 101
+export const TOK_ATEQ:      u32 = 102
 
 export const TOK_ERROR:     u32 = 255
 
@@ -810,14 +812,19 @@ function _lex_number(lex: *Lexer, tok: *Token): bool
 
 	local span_ptr = ((lex.src as u64) + start) as *const u8
 	local span_len = lex.pos - start
-	if is_float then
+	local is_imag = false
+	if lex.pos < lex.len and (lex.src[lex.pos] == 106 or lex.src[lex.pos] == 74) then
+		is_imag = true
+		lex.pos += 1
+	end
+	if is_float or is_imag then
 		local fb, ok = parse_f64_span(span_ptr, span_len)
 		if not ok then
 			core.vm_raise(lex.vm, core.EXC_SYNTAX, "invalid float literal" as *const u8, line)
 			tok.kind = TOK_ERROR
 			return false
 		end
-		tok.kind = TOK_FLOAT
+		if is_imag then tok.kind = TOK_IMAG else tok.kind = TOK_FLOAT end
 		tok.line = line
 		tok.f64_val = fb
 		return true
@@ -1108,7 +1115,10 @@ export function lexer_next(lex: *Lexer, tok: *Token): bool
 			lex.pos += 1; tok.kind = TOK_DOT; return true
 		end
 		if c == 126 then lex.pos += 1; tok.kind = TOK_TILDE; return true end
-		if c == 64 then lex.pos += 1; tok.kind = TOK_AT; return true end
+		if c == 64 then
+			if lex.pos + 1 < lex.len and lex.src[lex.pos + 1] == 61 then lex.pos += 2; tok.kind = TOK_ATEQ; return true end
+			lex.pos += 1; tok.kind = TOK_AT; return true
+		end
 
 		if c == 58 then // ':' or ':='
 			if n1 == 61 then lex.pos += 2; tok.kind = TOK_WALRUS; return true end

@@ -90,11 +90,13 @@ export const AST_IMPORT:      u32 = 81
 export const AST_IMPORT_FROM: u32 = 82
 export const AST_IMPORT_ALIAS: u32 = 83
 export const AST_ANN_ASSIGN:  u32 = 84
+export const AST_IMAG_LIT:    u32 = 85
 
-export const PARAM_NORMAL:    u32 = 0
-export const PARAM_STAR:      u32 = 1
-export const PARAM_DSTAR:     u32 = 2
-export const PARAM_STAR_SEP:  u32 = 3
+export const PARAM_NORMAL:      u32 = 0
+export const PARAM_STAR:        u32 = 1
+export const PARAM_DSTAR:       u32 = 2
+export const PARAM_STAR_SEP:    u32 = 3
+export const PARAM_POSONLY_SEP: u32 = 4
 
 // ---- Unary Ops ----
 export const UN_POS: u32 = 1
@@ -115,6 +117,7 @@ export const BIN_RSHIFT:   u32 = 9
 export const BIN_BITAND:   u32 = 10
 export const BIN_BITXOR:   u32 = 11
 export const BIN_BITOR:    u32 = 12
+export const BIN_MATMUL:   u32 = 13
 
 // ---- Bool Ops ----
 export const BOOL_AND: u32 = 1
@@ -320,6 +323,7 @@ function _aug_op_of(kind: u32): u32
 	if kind == lex.TOK_CARETEQ then return BIN_BITXOR end
 	if kind == lex.TOK_LSHIFTEQ then return BIN_LSHIFT end
 	if kind == lex.TOK_RSHIFTEQ then return BIN_RSHIFT end
+	if kind == lex.TOK_ATEQ then return BIN_MATMUL end
 	return 0
 end
 
@@ -606,6 +610,7 @@ function _parse_mul(p: *Parser): u32
 		local k = p.cur.kind
 		local op: u32 = 0
 		if k == lex.TOK_STAR then op = BIN_MUL
+		elseif k == lex.TOK_AT then op = BIN_MATMUL
 		elseif k == lex.TOK_SLASH then op = BIN_TRUEDIV
 		elseif k == lex.TOK_DSLASH then op = BIN_FLOORDIV
 		elseif k == lex.TOK_PERCENT then op = BIN_MOD
@@ -1137,6 +1142,12 @@ function _parse_atom(p: *Parser): u32
 		local id = _ast_new(p.arena, AST_FLOAT_LIT, line)
 		if id ~= 0 then p.arena.nodes[id as u64].num_val = fb end
 		return id
+	elseif k == lex.TOK_IMAG then
+		local fb = p.cur.f64_val
+		_advance(p)
+		local id = _ast_new(p.arena, AST_IMAG_LIT, line)
+		if id ~= 0 then p.arena.nodes[id as u64].num_val = fb end
+		return id
 	elseif k == lex.TOK_STR or k == lex.TOK_FSTR then
 		// Handle plain strings, f-strings, and adjacent string/f-string concatenation
 		if k == lex.TOK_STR and _peek_kind(p) ~= lex.TOK_FSTR then
@@ -1243,7 +1254,7 @@ function _parse_atom(p: *Parser): u32
 			_advance(p)
 			return _ast_new(p.arena, AST_TUPLE, line)
 		end
-		local first = _parse_expr(p)
+		local first = _parse_star_expr(p)
 		if p.err == 0 and p.cur.kind == lex.TOK_FOR then
 			local cst, ccnt = _parse_comp_clauses(p)
 			_expect(p, lex.TOK_RPAREN, "expected ')' after generator expression" as *const u8)
@@ -1261,7 +1272,7 @@ function _parse_atom(p: *Parser): u32
 			while p.cur.kind == lex.TOK_COMMA do
 				_advance(p)
 				if p.cur.kind == lex.TOK_RPAREN then break end
-				_scr_push(p.arena, _parse_expr(p))
+				_scr_push(p.arena, _parse_star_expr(p))
 			end
 			_expect(p, lex.TOK_RPAREN, "expected ')'" as *const u8)
 			local st, cnt = _commit_items(p.arena, mark)
@@ -1277,7 +1288,7 @@ function _parse_atom(p: *Parser): u32
 			_advance(p)
 			return _ast_new(p.arena, AST_LIST, line)
 		end
-		local first = _parse_expr(p)
+		local first = _parse_star_expr(p)
 		// List comprehension: [expr for target in iter (if cond)* ...]
 		if p.cur.kind == lex.TOK_FOR then
 			local cst, ccnt = _parse_comp_clauses(p)
@@ -1295,7 +1306,7 @@ function _parse_atom(p: *Parser): u32
 		while p.cur.kind == lex.TOK_COMMA do
 			_advance(p)
 			if p.cur.kind == lex.TOK_RBRACK then break end
-			_scr_push(p.arena, _parse_expr(p))
+			_scr_push(p.arena, _parse_star_expr(p))
 		end
 		_expect(p, lex.TOK_RBRACK, "expected ']'" as *const u8)
 		local st, cnt = _commit_items(p.arena, mark)
@@ -1308,7 +1319,37 @@ function _parse_atom(p: *Parser): u32
 			_advance(p)
 			return _ast_new(p.arena, AST_DICT, line)
 		end
-		local first = _parse_expr(p)
+		if p.cur.kind == lex.TOK_DSTAR then
+			// Dict literal starting with **d unpack (key=0 sentinel signals **expr!)
+			local mark = p.arena.scr_len
+			local pairs: u32 = 0
+			while p.err == 0 do
+				if p.cur.kind == lex.TOK_DSTAR then
+					_advance(p)
+					_scr_push(p.arena, 0)
+					_scr_push(p.arena, _parse_expr(p))
+				else
+					local key = _parse_expr(p)
+					_expect(p, lex.TOK_COLON, "expected ':' in dict literal" as *const u8)
+					local val = _parse_expr(p)
+					_scr_push(p.arena, key)
+					_scr_push(p.arena, val)
+				end
+				pairs += 1
+				if p.cur.kind == lex.TOK_COMMA then
+					_advance(p)
+					if p.cur.kind == lex.TOK_RBRACE then break end
+				else
+					break
+				end
+			end
+			_expect(p, lex.TOK_RBRACE, "expected '}'" as *const u8)
+			local st, _ = _commit_items(p.arena, mark)
+			local id = _ast_new(p.arena, AST_DICT, line)
+			if id ~= 0 then p.arena.nodes[id as u64].a = st; p.arena.nodes[id as u64].b = pairs end
+			return id
+		end
+		local first = _parse_star_expr(p)
 		if p.cur.kind == lex.TOK_COLON then
 			// Dict literal or dict comprehension `{k: v for ...}`
 			_advance(p)
@@ -1332,11 +1373,17 @@ function _parse_atom(p: *Parser): u32
 			while p.cur.kind == lex.TOK_COMMA do
 				_advance(p)
 				if p.cur.kind == lex.TOK_RBRACE then break end
-				local key = _parse_expr(p)
-				_expect(p, lex.TOK_COLON, "expected ':' in dict literal" as *const u8)
-				local val = _parse_expr(p)
-				_scr_push(p.arena, key)
-				_scr_push(p.arena, val)
+				if p.cur.kind == lex.TOK_DSTAR then
+					_advance(p)
+					_scr_push(p.arena, 0)
+					_scr_push(p.arena, _parse_expr(p))
+				else
+					local key = _parse_expr(p)
+					_expect(p, lex.TOK_COLON, "expected ':' in dict literal" as *const u8)
+					local val = _parse_expr(p)
+					_scr_push(p.arena, key)
+					_scr_push(p.arena, val)
+				end
 				pairs += 1
 			end
 			_expect(p, lex.TOK_RBRACE, "expected '}'" as *const u8)
@@ -1356,13 +1403,13 @@ function _parse_atom(p: *Parser): u32
 			end
 			return id
 		else
-			// Set literal `{a, b, c}`
+			// Set literal `{a, b, *c}`
 			local mark = p.arena.scr_len
 			_scr_push(p.arena, first)
 			while p.cur.kind == lex.TOK_COMMA do
 				_advance(p)
 				if p.cur.kind == lex.TOK_RBRACE then break end
-				_scr_push(p.arena, _parse_expr(p))
+				_scr_push(p.arena, _parse_star_expr(p))
 			end
 			_expect(p, lex.TOK_RBRACE, "expected '}'" as *const u8)
 			local st, cnt = _commit_items(p.arena, mark)
@@ -1375,10 +1422,22 @@ function _parse_atom(p: *Parser): u32
 	return 0
 end
 
-// Parse comma-separated expression list (creates AST_TUPLE if comma present)
+function _parse_star_expr(p: *Parser): u32
+	if p.cur.kind == lex.TOK_STAR then
+		local line = p.cur.line
+		_advance(p)
+		local sub = _parse_expr(p)
+		local sid = _ast_new(p.arena, AST_STAR_ARG, line)
+		if sid ~= 0 then p.arena.nodes[sid as u64].a = sub; p.arena.nodes[sid as u64].flags = 1 end
+		return sid
+	end
+	return _parse_expr(p)
+end
+
+// Parse comma-separated expression list (creates AST_TUPLE if comma present, supports starred targets)
 function _parse_expr_list(p: *Parser): u32
 	local line = p.cur.line
-	local first = _parse_expr(p)
+	local first = _parse_star_expr(p)
 	if p.cur.kind ~= lex.TOK_COMMA then
 		return first
 	end
@@ -1390,7 +1449,7 @@ function _parse_expr_list(p: *Parser): u32
 		if k == lex.TOK_NEWLINE or k == lex.TOK_SEMI or k == lex.TOK_EOF or k == lex.TOK_ASSIGN or k == lex.TOK_COLON or k == lex.TOK_IN then
 			break
 		end
-		_scr_push(p.arena, _parse_expr(p))
+		_scr_push(p.arena, _parse_star_expr(p))
 	end
 	local st, cnt = _commit_items(p.arena, mark)
 	local id = _ast_new(p.arena, AST_TUPLE, line)
@@ -1685,6 +1744,31 @@ function _parse_small_stmt(p: *Parser): u32
 			p.arena.nodes[id as u64].b = cnt
 		end
 		return id
+	elseif k == lex.TOK_IDENT and core.str_eq_bytes(p.cur.str_val, "type" as *const u8, 4) and _peek_kind(p) == lex.TOK_IDENT then
+		// PEP 695 soft keyword: `type Alias[T] = expr`
+		_advance(p) // 'type'
+		local tname = p.cur.str_val
+		local tline = p.cur.line
+		_advance(p) // Alias
+		if p.cur.kind == lex.TOK_LBRACK then
+			// Skip optional generic type params `[T, U]`
+			local depth: u32 = 1
+			_advance(p)
+			while p.err == 0 and depth > 0 and p.cur.kind ~= lex.TOK_EOF do
+				if p.cur.kind == lex.TOK_LBRACK then depth += 1 elseif p.cur.kind == lex.TOK_RBRACK then depth -= 1 end
+				_advance(p)
+			end
+		end
+		_expect(p, lex.TOK_ASSIGN, "expected '=' in type alias statement" as *const u8)
+		local rhs = _parse_expr(p)
+		local nid = _ast_new(p.arena, AST_NAME, tline)
+		if nid ~= 0 then p.arena.nodes[nid as u64].str_val = tname end
+		local mark = p.arena.scr_len
+		_scr_push(p.arena, nid)
+		local st, cnt = _commit_items(p.arena, mark)
+		local id = _ast_new(p.arena, AST_ASSIGN, line)
+		if id ~= 0 then p.arena.nodes[id as u64].a = st; p.arena.nodes[id as u64].b = cnt; p.arena.nodes[id as u64].c = rhs end
+		return id
 	end
 
 	// Expression, Annotated Assignment (x: T = v), Assignment (a = b = c), or Augmented Assignment (a += b)
@@ -1830,7 +1914,18 @@ function _parse_def(p: *Parser): u32
 		while p.err == 0 do
 			local pflag: u32 = PARAM_NORMAL
 			local pline = p.cur.line
-			if p.cur.kind == lex.TOK_DSTAR then
+			if p.cur.kind == lex.TOK_SLASH then
+				_advance(p)
+				local sid = _ast_new(p.arena, AST_PARAM, pline)
+				if sid ~= 0 then p.arena.nodes[sid as u64].flags = PARAM_POSONLY_SEP end
+				_scr_push(p.arena, sid)
+				if p.cur.kind == lex.TOK_COMMA then
+					_advance(p)
+					if p.cur.kind == lex.TOK_RPAREN then break end
+					continue
+				end
+				break
+			elseif p.cur.kind == lex.TOK_DSTAR then
 				pflag = PARAM_DSTAR
 				_advance(p)
 			elseif p.cur.kind == lex.TOK_STAR then
@@ -1908,6 +2003,8 @@ function _parse_try(p: *Parser): u32
 	while p.err == 0 and p.cur.kind == lex.TOK_EXCEPT do
 		local eline = p.cur.line
 		_advance(p)
+		local is_star: u32 = 0
+		if p.cur.kind == lex.TOK_STAR then is_star = 1; _advance(p) end
 		local exc_type: u32 = 0
 		local alias_name = 0 as *core.PyStr
 		if p.cur.kind ~= lex.TOK_COLON then
@@ -1929,6 +2026,7 @@ function _parse_try(p: *Parser): u32
 			p.arena.nodes[hid as u64].a = exc_type
 			p.arena.nodes[hid as u64].b = hbody
 			p.arena.nodes[hid as u64].str_val = alias_name
+			p.arena.nodes[hid as u64].flags = is_star
 		end
 		_scr_push(p.arena, hid)
 	end
@@ -2426,8 +2524,16 @@ function _parse_stmt_into(p: *Parser, _mark: u32)
 			local id = _parse_def(p)
 			if id ~= 0 then p.arena.nodes[id as u64].op = 1 end
 			_scr_push(p.arena, id)
+		elseif p.cur.kind == lex.TOK_FOR then
+			local id = _parse_for(p)
+			if id ~= 0 then p.arena.nodes[id as u64].flags = 1 end
+			_scr_push(p.arena, id)
+		elseif p.cur.kind == lex.TOK_WITH then
+			local id = _parse_with(p)
+			if id ~= 0 then p.arena.nodes[id as u64].flags = 1 end
+			_scr_push(p.arena, id)
 		else
-			_syntax_err(p, "expected 'def' after 'async'" as *const u8)
+			_syntax_err(p, "expected 'def', 'for', or 'with' after 'async'" as *const u8)
 		end
 	elseif k == lex.TOK_CLASS then
 		_scr_push(p.arena, _parse_class(p, 0, 0))

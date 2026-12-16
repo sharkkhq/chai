@@ -1670,6 +1670,78 @@ class Box:
         return (cls.__name__, item.__name__)
 print("getitem:", Box[int], list[int] is not None, dict[str, int] is not None)
 """),
+
+    ("m6_syntax_unpack_complex_async", r"""
+import asyncio
+
+# 1. Positional-only parameters `/` (PEP 570)
+def f_pos(a, b, /, c, *, d=10):
+    return a + b + c + d
+print("posonly:", f_pos(1, 2, 3), f_pos(1, 2, c=3, d=20))
+try:
+    f_pos(a=1, b=2, c=3)
+    print("BAD")
+except TypeError:
+    print("posonly_err_ok")
+
+# 2. Starred unpacking in list/tuple/set/dict literals & starred assignment targets
+xs = [2, 3]
+print("star_lit:", [1, *xs, 4], (0, *xs, 5), sorted({1, *xs, 3, 4}))
+d1 = {"a": 1, "b": 2}
+d2 = {"b": 20, "c": 3}
+print("dstar_dict:", {**d1, **d2, "d": 4}, {"x": 0, **d1})
+first, *mid, last = [10, 20, 30, 40, 50]
+*head, tail = (1, 2, 3)
+print("star_assign:", first, mid, last, head, tail)
+
+# 3. Matrix multiply `@` and `@=`
+class Mat:
+    def __init__(self, v): self.v = v
+    def __matmul__(self, o): return Mat(self.v * o.v)
+    def __imatmul__(self, o): self.v *= o.v + 1; return self
+m = Mat(3) @ Mat(4)
+m @= Mat(2)
+print("matmul:", m.v)
+
+# 4. Complex numbers (literals, arithmetic, abs, real/imag/conjugate)
+z1 = 1 + 2j
+z2 = 3 + 4j
+print("complex:", z1 + z2, z1 * z2, z2 - z1, abs(z2), z1.real, z1.imag, z1.conjugate(), complex(5, 0) == 5)
+
+# 5. async for & async with
+class AsyncRange:
+    def __init__(self, n): self.i = 0; self.n = n
+    def __aiter__(self): return self
+    async def __anext__(self):
+        if self.i >= self.n: raise StopAsyncIteration
+        v = self.i; self.i += 1
+        await asyncio.sleep(0)
+        return v
+
+alog = []
+class AsyncCM:
+    async def __aenter__(self):
+        await asyncio.sleep(0)
+        alog.append("aenter")
+        return "res"
+    async def __aexit__(self, et, ev, tb):
+        await asyncio.sleep(0)
+        alog.append("aexit")
+        return False
+
+async def run_async():
+    out = []
+    async with AsyncCM() as v:
+        out.append(v)
+        async for x in AsyncRange(4):
+            out.append(x)
+    return out
+print("async_for_with:", asyncio.run(run_async()), alog)
+
+# 6. PEP 695 soft keyword `type Alias = ...`
+type Point = tuple[int, int]
+print("pep695:", Point is not None)
+"""),
 ]
 
 
