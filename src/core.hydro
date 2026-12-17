@@ -653,17 +653,35 @@ export struct CallFrame
 	active_exc: u64
 end
 
+export struct MroCacheEntry
+	cls:   *PyType
+	key:   *PyStr
+	epoch: u64
+	val:   u64
+end
+
+export struct ShapeCacheEntry
+	shape_id: u32
+	gen:      u32
+	key:      *PyStr
+	slot:     i32
+	pad0:     u32
+end
+
 export struct GcGenState
 	old_objects:  *GcHdr
 	rem_buf:      **GcHdr
 	rem_len:      u32
 	rem_cap:      u32
 	rem_overflow: u32
-	pad0:         u32
+	shape_gen:    u32
 	young_bytes:  u64
 	young_thresh: u64
 	major_thresh: u64
 	minor_count:  u64
+	mro_gen:      u64
+	mro_cache:    *MroCacheEntry
+	shape_cache:  *ShapeCacheEntry
 end
 
 export struct VmState
@@ -2134,6 +2152,7 @@ export function gc_collect_minor(vm: *VmState)
 
 	gg.young_bytes = 0
 	gg.minor_count += 1
+	gg.mro_gen += 1
 	vm.in_gc = 0
 end
 
@@ -2369,7 +2388,12 @@ export function gc_collect(vm: *VmState)
 		next_thresh = min_thresh
 	end
 	vm.gc_threshold = next_thresh
-	if (gg as u64) ~= 0 then gg.major_thresh = next_thresh end
+	if (gg as u64) ~= 0 then
+		gg.major_thresh = next_thresh
+		gg.mro_gen += 1
+		gg.shape_gen += 1
+		if gg.shape_gen == 0 then gg.shape_gen = 1 end
+	end
 	vm.in_gc = 0
 end
 
@@ -2539,18 +2563,32 @@ export function str_eq(a: *PyStr, b: *PyStr): bool
 	if a == b then
 		return true
 	end
-	if a.byte_len ~= b.byte_len or a.hdr.aux ~= b.hdr.aux then
+	if (a.hdr.flags & b.hdr.flags & STR_FLAG_INTERNED) ~= 0 then
 		return false
 	end
-	if (a.hdr.flags & STR_FLAG_HASHED) ~= 0 and (b.hdr.flags & STR_FLAG_HASHED) ~= 0 then
+	local blen = a.byte_len
+	if blen ~= b.byte_len or a.hdr.aux ~= b.hdr.aux then
+		return false
+	end
+	if (a.hdr.flags & b.hdr.flags & STR_FLAG_HASHED) ~= 0 then
 		if a.hash ~= b.hash then
 			return false
 		end
 	end
-	if a.byte_len == 0 then
+	if blen == 0 then
 		return true
 	end
-	return mem.eq(a.data as *const u8, b.data as *const u8, a.byte_len as usize)
+	if blen <= 8 then
+		local pa = a.data
+		local pb = b.data
+		local i: u32 = 0
+		while i < blen do
+			if pa[i as u64] ~= pb[i as u64] then return false end
+			i += 1
+		end
+		return true
+	end
+	return mem.eq(a.data as *const u8, b.data as *const u8, blen as usize)
 end
 
 export function str_cmp(a: *PyStr, b: *PyStr): i32
@@ -3410,6 +3448,7 @@ export function dict_get_hashed(vm: *VmState, d: *PyDict, key: u64, h: i64): (u6
 	local mask = d.idx_cap - 1
 	local slot = (h as u32) & mask
 	local perturb = h as u64
+	local key_is_str = val_is_str(key)
 	while true do
 		local idx = d.indices[slot as u64]
 		if idx == DICT_EMPTY then
@@ -3417,8 +3456,14 @@ export function dict_get_hashed(vm: *VmState, d: *PyDict, key: u64, h: i64): (u6
 		end
 		if idx >= 0 then
 			local ent = &d.entries[idx as u64]
-			if ent.hash == h and (ent.key == key or val_eq(vm, ent.key, key)) then
-				return ent.val, true
+			if ent.hash == h then
+				local ek = ent.key
+				if ek == key then return ent.val, true end
+				if key_is_str then
+					if val_is_str(ek) and str_eq(val_as_str(ek), val_as_str(key)) then return ent.val, true end
+				elseif val_eq(vm, ek, key) then
+					return ent.val, true
+				end
 			end
 		end
 		perturb >>= 5
@@ -3440,7 +3485,7 @@ export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h:
 	if d.idx_cap == 0 then
 		local rm = gc_root_mark(vm)
 		gc_root_push_obj(vm, d as *GcHdr); gc_root_push(vm, key); gc_root_push(vm, val)
-		local ok = _dict_resize(vm, d, 24)
+		local ok = _dict_resize(vm, d, 8)
 		gc_root_restore(vm, rm)
 		if not ok then return false end
 	end
@@ -3448,6 +3493,7 @@ export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h:
 	local slot = (h as u32) & mask
 	local perturb = h as u64
 	local first_dummy: i64 = -1
+	local key_is_str = val_is_str(key)
 	while true do
 		local idx = d.indices[slot as u64]
 		if idx == DICT_EMPTY then
@@ -3457,7 +3503,7 @@ export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h:
 			end
 			if d.ent_len >= d.ent_cap then
 				local target_cap = d.count * 3
-				if target_cap < 24 then target_cap = 24 end
+				if target_cap < 8 then target_cap = 8 end
 				local rm = gc_root_mark(vm)
 				gc_root_push_obj(vm, d as *GcHdr); gc_root_push(vm, key); gc_root_push(vm, val)
 				local ok = _dict_resize(vm, d, target_cap)
@@ -3491,11 +3537,22 @@ export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h:
 			end
 		else
 			local ent = &d.entries[idx as u64]
-			if ent.hash == h and (ent.key == key or val_eq(vm, ent.key, key)) then
-				ent.val = val
-				gc_barrier(vm, &d.hdr, val)
-				if (d.hdr.flags & DICT_FLAG_TYPE) ~= 0 then _bump_type_epoch(vm) end
-				return true
+			if ent.hash == h then
+				local ek = ent.key
+				local eq = (ek == key)
+				if not eq then
+					if key_is_str then
+						eq = (val_is_str(ek) and str_eq(val_as_str(ek), val_as_str(key)))
+					else
+						eq = val_eq(vm, ek, key)
+					end
+				end
+				if eq then
+					ent.val = val
+					gc_barrier(vm, &d.hdr, val)
+					if (d.hdr.flags & DICT_FLAG_TYPE) ~= 0 then _bump_type_epoch(vm) end
+					return true
+				end
 			end
 		end
 		perturb >>= 5
@@ -3518,9 +3575,28 @@ export function dict_set_str(vm: *VmState, d: *PyDict, key: *PyStr, val: u64): b
 end
 
 export function dict_get_str(vm: *VmState, d: *PyDict, key: *PyStr): (u64, bool)
+	if d.count == 0 or d.idx_cap == 0 then return VAL_NONE, false end
 	local h = str_hash(vm, key)
-	local v, found = dict_get_hashed(vm, d, val_from_str(key), h)
-	return v, found
+	local kv = val_from_str(key)
+	local mask = d.idx_cap - 1
+	local slot = (h as u32) & mask
+	local perturb = h as u64
+	while true do
+		local idx = d.indices[slot as u64]
+		if idx == DICT_EMPTY then return VAL_NONE, false end
+		if idx >= 0 then
+			local ent = &d.entries[idx as u64]
+			if ent.hash == h then
+				local ek = ent.key
+				if ek == kv or (val_is_str(ek) and str_eq(val_as_str(ek), key)) then
+					return ent.val, true
+				end
+			end
+		end
+		perturb >>= 5
+		slot = ((slot * 5) + 1 + (perturb as u32)) & mask
+	end
+	return VAL_NONE, false
 end
 
 export function dict_del(vm: *VmState, d: *PyDict, key: u64): bool
@@ -3658,7 +3734,7 @@ export function set_add_hashed(vm: *VmState, st: *PySet, key: u64, h: i64): bool
 	if st.idx_cap == 0 then
 		local rm = gc_root_mark(vm)
 		gc_root_push_obj(vm, st as *GcHdr); gc_root_push(vm, key)
-		local ok = _set_resize(vm, st, 24)
+		local ok = _set_resize(vm, st, 8)
 		gc_root_restore(vm, rm)
 		if not ok then return false end
 	end
@@ -3673,7 +3749,7 @@ export function set_add_hashed(vm: *VmState, st: *PySet, key: u64, h: i64): bool
 			if first_dummy >= 0 then ins_slot = first_dummy as u32 end
 			if st.ent_len >= st.ent_cap then
 				local target_cap = st.count * 3
-				if target_cap < 24 then target_cap = 24 end
+				if target_cap < 8 then target_cap = 8 end
 				local rm = gc_root_mark(vm)
 				gc_root_push_obj(vm, st as *GcHdr); gc_root_push(vm, key)
 				local ok = _set_resize(vm, st, target_cap)
@@ -3817,16 +3893,47 @@ export function shape_new_root(vm: *VmState): u32
 end
 
 export function shape_lookup_slot(vm: *const VmState, shape_id: u32, key: *PyStr): i32
+	if shape_id == 0 or shape_id >= vm.shape_len then return -1 end
+	local gg = vm.gc_gen
+	local is_interned = (key.hdr.flags & STR_FLAG_INTERNED) ~= 0
+	local cslot: u64 = 0
+	if is_interned and (gg as u64) ~= 0 then
+		if (gg.shape_cache as u64) == 0 and (vm.alloc_pages_fn ~= 0 or vm.bytes_total >= 524288) then
+			local mvm = vm as *VmState
+			local saved_in = mvm.in_gc
+			local saved_st = mvm.status
+			mvm.in_gc = 1
+			gg.shape_cache = raw_alloc_zero(mvm, 2048 * (sizeof(ShapeCacheEntry) as u64)) as *ShapeCacheEntry
+			mvm.in_gc = saved_in
+			mvm.status = saved_st
+		end
+		if (gg.shape_cache as u64) ~= 0 then
+			cslot = ((((shape_id as u64) * 2654435761) ^ ((key as u64) >> 4)) & 2047)
+			local ce = &gg.shape_cache[cslot]
+			if ce.shape_id == shape_id and ce.key == key and ce.gen == gg.shape_gen then
+				return ce.slot
+			end
+		end
+	end
 	local cur = shape_id
+	local found_slot: i32 = -1
 	while cur > 0 and cur < vm.shape_len do
 		local d = &vm.shape_descs[cur as u64]
 		if (d.key as u64) == 0 then break end
 		if d.key == key or str_eq(d.key, key) then
-			return d.slot as i32
+			found_slot = d.slot as i32
+			break
 		end
 		cur = d.parent
 	end
-	return -1
+	if is_interned and (gg as u64) ~= 0 and (gg.shape_cache as u64) ~= 0 then
+		local ce = &gg.shape_cache[cslot]
+		ce.shape_id = shape_id
+		ce.gen = gg.shape_gen
+		ce.key = key
+		ce.slot = found_slot
+	end
+	return found_slot
 end
 
 function _shape_trans_grow(vm: *VmState): bool
@@ -4350,6 +4457,29 @@ end
 export function type_lookup_mro(vm: *VmState, cls: *PyType, key: *PyStr): (u64, bool)
 	local m = cls.mro
 	if (m as u64) == 0 then return VAL_NONE, false end
+	local gg = vm.gc_gen
+	local is_interned = (key.hdr.flags & STR_FLAG_INTERNED) ~= 0
+	local mslot: u64 = 0
+	local cur_epoch: u64 = 0
+	if is_interned and (gg as u64) ~= 0 then
+		if (gg.mro_cache as u64) == 0 and (vm.alloc_pages_fn ~= 0 or vm.bytes_total >= 524288) then
+			local saved_in = vm.in_gc
+			local saved_st = vm.status
+			vm.in_gc = 1
+			gg.mro_cache = raw_alloc_zero(vm, 2048 * (sizeof(MroCacheEntry) as u64)) as *MroCacheEntry
+			vm.in_gc = saved_in
+			vm.status = saved_st
+		end
+		if (gg.mro_cache as u64) ~= 0 then
+			cur_epoch = (gg.mro_gen << 32) | (vm.type_epoch as u64)
+			mslot = ((((cls as u64) >> 4) * 2654435761) ^ ((key as u64) >> 4)) & 2047
+			local me = &gg.mro_cache[mslot]
+			if me.epoch == cur_epoch and me.cls == cls and me.key == key then
+				if me.val == VAL_UNBOUND then return VAL_NONE, false end
+				return me.val, true
+			end
+		end
+	end
 	local h = str_hash(vm, key)
 	local kv = val_from_str(key)
 	local items = tuple_items(m)
@@ -4358,9 +4488,19 @@ export function type_lookup_mro(vm: *VmState, cls: *PyType, key: *PyStr): (u64, 
 		local t = val_as_gc(items[i as u64]) as *PyType
 		if (t.dict as u64) ~= 0 and t.dict.count > 0 then
 			local v, found = dict_get_hashed(vm, t.dict, kv, h)
-			if found then return v, true end
+			if found then
+				if is_interned and (gg as u64) ~= 0 and (gg.mro_cache as u64) ~= 0 then
+					local me = &gg.mro_cache[mslot]
+					me.cls = cls; me.key = key; me.epoch = cur_epoch; me.val = v
+				end
+				return v, true
+			end
 		end
 		i += 1
+	end
+	if is_interned and (gg as u64) ~= 0 and (gg.mro_cache as u64) ~= 0 then
+		local me = &gg.mro_cache[mslot]
+		me.cls = cls; me.key = key; me.epoch = cur_epoch; me.val = VAL_UNBOUND
 	end
 	return VAL_NONE, false
 end
@@ -4635,6 +4775,8 @@ export function core_init(vm: *VmState, heap_ptr: *u8, heap_bytes: u64): i32
 	if (vm.gc_gen as u64) == 0 then return STATUS_OOM end
 	vm.gc_gen.young_thresh = 2097152  // 2 MiB L2/L3-resident nursery
 	vm.gc_gen.major_thresh = 16777216 // 16 MiB initial major threshold
+	vm.gc_gen.shape_gen = 1
+	vm.gc_gen.mro_gen = 1
 	vm.max_call_depth = 1000
 	vm.cur_exc = VAL_NONE
 	vm.status = STATUS_OK
