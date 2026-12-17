@@ -33,14 +33,16 @@ const OP_PROGRESS:   u8 = 12  // a = loop slot (0..63); fails if sp == prog_sp[a
 const OP_MARK:       u8 = 13  // a = cut slot (0..63); saves bt_top into cut_stack[a]
 const OP_CUT:        u8 = 14  // a = cut slot (0..63); restores bt_top = cut_stack[a]
 
-// Program header layout (24 bytes):
+// Program header layout (40 bytes, 8-byte aligned):
 // [0..3]   u32 n_ins
 // [4..7]   u32 n_groups
 // [8..11]  u32 flags
 // [12..15] u32 cls_len (bytes)
-// [16..19] u32 first_byte (0..255 or 0xFFFFFFFF)
-// [20..23] u32 anchored (0 or 1)
-const HDR_SIZE: u64 = 24
+// [16..19] u32 first_byte (0..127 single exact ASCII literal byte, or 0xFFFFFFFF)
+// [20..23] u32 meta (bit 0: anchored; bit 1: has_mask; bit 2: ml_bol; bits 8..15: nprog; bits 16..23: ncut)
+// [24..31] u64 first_mask_lo (ASCII 0..63 reachable leading bytes)
+// [32..39] u64 first_mask_hi (ASCII 64..127 reachable leading bytes)
+const HDR_SIZE: u64 = 40
 const MAX_GROUPS: u32 = 128
 const MAX_SLOTS:  u32 = 256  // 2 * MAX_GROUPS
 const MAX_AUX:    u32 = 64
@@ -85,6 +87,8 @@ struct ReExecCtx
 	slen:         u32
 	end_sp:       u32
 	nslots:       u32
+	nprog:        u32
+	ncut:         u32
 	is_ascii:     bool
 	require_full: bool
 end
@@ -847,6 +851,99 @@ function _parse_seq(c: *ReCompiler)
 end
 
 // Compile regex pattern (str or bytes) -> (prog: PyBytes, groupindex: PyDict)
+// Compute 128-bit ASCII leading-byte mask via bounded DFS over compiled regex bytecode.
+// Returns (has_mask, mask_lo, mask_hi). has_mask == true guarantees every match consumes >= 1 char
+// and any ASCII first byte b0 < 128 MUST have its bit set in (mask_lo, mask_hi).
+function _compute_first_mask(ins: *const u64, n_ins: u32, cls: *const u8, out_m0: *u64, out_m1: *u64): bool
+	if n_ins == 0 or n_ins > 512 then return false end
+	local vis: [8]u64
+	local i: u64 = 0
+	while i < 8 do vis[i] = 0; i += 1 end
+	local stk: [512]u32
+	local sp: u32 = 1
+	stk[0] = 0
+	vis[0] = 1
+	local m0: u64 = 0
+	local m1: u64 = 0
+	while sp > 0 do
+		sp -= 1
+		local pc = stk[sp as u64]
+		if pc >= n_ins then return false end
+		local w = ins[pc as u64]
+		local op = (w & 0xFF) as u8
+		local fl = ((w >> 8) & 0xFF) as u8
+		local a = ((w >> 16) & 0xFFFF) as u16
+		local b = (w >> 32) as u32
+		if op == OP_SAVE or op == OP_MARK or op == OP_CUT or op == OP_PROGRESS or op == OP_ANCHOR then
+			local nx = pc + 1
+			if nx < n_ins and (vis[(nx >> 6) as u64] & ((1 as u64) << ((nx & 63) as u64))) == 0 then
+				vis[(nx >> 6) as u64] = vis[(nx >> 6) as u64] | ((1 as u64) << ((nx & 63) as u64))
+				stk[sp as u64] = nx; sp += 1
+			end
+		elseif op == OP_ASSERT then
+			if b < n_ins and (vis[(b >> 6) as u64] & ((1 as u64) << ((b & 63) as u64))) == 0 then
+				vis[(b >> 6) as u64] = vis[(b >> 6) as u64] | ((1 as u64) << ((b & 63) as u64))
+				stk[sp as u64] = b; sp += 1
+			end
+		elseif op == OP_LOOKBEHIND then
+			local after_pc = b & 0xFFFF
+			if after_pc < n_ins and (vis[(after_pc >> 6) as u64] & ((1 as u64) << ((after_pc & 63) as u64))) == 0 then
+				vis[(after_pc >> 6) as u64] = vis[(after_pc >> 6) as u64] | ((1 as u64) << ((after_pc & 63) as u64))
+				stk[sp as u64] = after_pc; sp += 1
+			end
+		elseif op == OP_JMP then
+			if b < n_ins and (vis[(b >> 6) as u64] & ((1 as u64) << ((b & 63) as u64))) == 0 then
+				vis[(b >> 6) as u64] = vis[(b >> 6) as u64] | ((1 as u64) << ((b & 63) as u64))
+				stk[sp as u64] = b; sp += 1
+			end
+		elseif op == OP_SPLIT then
+			local nx = pc + 1
+			if nx < n_ins and (vis[(nx >> 6) as u64] & ((1 as u64) << ((nx & 63) as u64))) == 0 then
+				vis[(nx >> 6) as u64] = vis[(nx >> 6) as u64] | ((1 as u64) << ((nx & 63) as u64))
+				stk[sp as u64] = nx; sp += 1
+			end
+			if b < n_ins and (vis[(b >> 6) as u64] & ((1 as u64) << ((b & 63) as u64))) == 0 then
+				vis[(b >> 6) as u64] = vis[(b >> 6) as u64] | ((1 as u64) << ((b & 63) as u64))
+				stk[sp as u64] = b; sp += 1
+			end
+		elseif op == OP_LIT then
+			if b < 128 then
+				if b < 64 then m0 = m0 | ((1 as u64) << (b as u64)) else m1 = m1 | ((1 as u64) << ((b - 64) as u64)) end
+				if (fl & (RE_IGNORECASE as u8)) ~= 0 then
+					if b >= 65 and b <= 90 then m1 = m1 | ((1 as u64) << ((b + 32 - 64) as u64))
+					elseif b >= 97 and b <= 122 then m1 = m1 | ((1 as u64) << ((b - 32 - 64) as u64)) end
+				end
+			end
+		elseif op == OP_CLS then
+			local p = ((cls as u64) + (b as u64)) as *const u64
+			m0 = m0 | p[0]
+			m1 = m1 | p[1]
+		elseif op == OP_SHORT then
+			local d0: u64 = 0x03FF000000000000
+			local w0: u64 = 0x03FF000000000000
+			local w1: u64 = 0x07FFFFFE87FFFFFE
+			local s0: u64 = 0x0000000100003E00
+			if a == 0 then m0 = m0 | d0
+			elseif a == 1 then m0 = m0 | (d0 ^ 0xFFFFFFFFFFFFFFFF); m1 = 0xFFFFFFFFFFFFFFFF
+			elseif a == 2 then m0 = m0 | w0; m1 = m1 | w1
+			elseif a == 3 then m0 = m0 | (w0 ^ 0xFFFFFFFFFFFFFFFF); m1 = m1 | (w1 ^ 0xFFFFFFFFFFFFFFFF)
+			elseif a == 4 then m0 = m0 | s0
+			else m0 = m0 | (s0 ^ 0xFFFFFFFFFFFFFFFF); m1 = 0xFFFFFFFFFFFFFFFF end
+		elseif op == OP_ANY then
+			if (fl & (RE_DOTALL as u8)) ~= 0 then
+				m0 = 0xFFFFFFFFFFFFFFFF; m1 = 0xFFFFFFFFFFFFFFFF
+			else
+				m0 = m0 | (0xFFFFFFFFFFFFFFFF ^ ((1 as u64) << 10)); m1 = 0xFFFFFFFFFFFFFFFF
+			end
+		else
+			return false
+		end
+	end
+	out_m0[0] = m0
+	out_m1[0] = m1
+	return true
+end
+
 export function re_compile(vm: *core.VmState, pat_val: u64, flags: u32, line: u32): (u64, u64)
 	local pv_raw = pat_val
 	if core.val_obj_kind(pv_raw) == core.GC_INSTANCE then
@@ -910,9 +1007,10 @@ export function re_compile(vm: *core.VmState, pat_val: u64, flags: u32, line: u3
 		return core.vm_raise(vm, core.EXC_VALUE, msg, line), core.VAL_NONE
 	end
 
-	// Analyze first_byte & anchored fast-skip hints (skip leading OP_SAVE)
+	// Analyze leading-byte, anchor, and 128-bit ASCII first-byte mask hints
 	local first_byte: u32 = 0xFFFFFFFF
 	local anchored: u32 = 0
+	local ml_bol: u32 = 0
 	local fi: u32 = 0
 	while fi < c.ins_len and ((c.ins[fi as u64] & 0xFF) as u8) == OP_SAVE do fi += 1 end
 	if fi < c.ins_len then
@@ -921,12 +1019,19 @@ export function re_compile(vm: *core.VmState, pat_val: u64, flags: u32, line: u3
 		local fl = ((w >> 8) & 0xFF) as u8
 		local a = ((w >> 16) & 0xFFFF) as u16
 		local b = (w >> 32) as u32
-		if op == OP_ANCHOR and (a == 2 or (a == 0 and (fl & (RE_MULTILINE as u8)) == 0)) then
-			anchored = 1
+		if op == OP_ANCHOR then
+			if a == 2 or (a == 0 and (fl & (RE_MULTILINE as u8)) == 0) then
+				anchored = 1
+			elseif a == 0 then
+				ml_bol = 1
+			end
 		elseif op == OP_LIT and b < 128 and (fl & (RE_IGNORECASE as u8)) == 0 then
 			first_byte = b
 		end
 	end
+	local mask_lo: u64 = 0
+	local mask_hi: u64 = 0
+	local has_mask = _compute_first_mask(c.ins as *const u64, c.ins_len, c.cls as *const u8, &mask_lo, &mask_hi)
 
 	// Pack into a single PyBytes program blob!
 	local total_sz = HDR_SIZE + (c.ins_len as u64) * 8 + (c.cls_len as u64)
@@ -937,12 +1042,22 @@ export function re_compile(vm: *core.VmState, pat_val: u64, flags: u32, line: u3
 		core.gc_root_restore(vm, rm)
 		return core.VAL_EXC, core.VAL_NONE
 	end
+	local np_clamped = c.nprog
+	if np_clamped > MAX_AUX then np_clamped = MAX_AUX end
+	local nc_clamped = c.ncut
+	if nc_clamped > MAX_AUX then nc_clamped = MAX_AUX end
+	local meta = anchored | (np_clamped << 8) | (nc_clamped << 16)
+	if has_mask then meta = meta | 2 end
+	if ml_bol ~= 0 then meta = meta | 4 end
 	_wr_u32(blob.data, 0, c.ins_len)
 	_wr_u32(blob.data, 4, c.ngroups)
 	_wr_u32(blob.data, 8, c.flags)
 	_wr_u32(blob.data, 12, c.cls_len)
 	_wr_u32(blob.data, 16, first_byte)
-	_wr_u32(blob.data, 20, anchored)
+	_wr_u32(blob.data, 20, meta)
+	local mp = ((blob.data as u64) + 24) as *u64
+	mp[0] = mask_lo
+	mp[1] = mask_hi
 	if c.ins_len > 0 then mem.copy(((blob.data as u64) + HDR_SIZE) as *u8, c.ins as *const u8, ((c.ins_len as u64) * 8) as usize) end
 	if c.cls_len > 0 then mem.copy(((blob.data as u64) + HDR_SIZE + (c.ins_len as u64) * 8) as *u8, c.cls as *const u8, c.cls_len as usize) end
 
@@ -1005,8 +1120,10 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 
 	local prog_sp: [64]u32
 	local cut_sp:  [64]u32
-	local pi: u64 = 0
-	while pi < 64 do prog_sp[pi] = 0xFFFFFFFF; cut_sp[pi] = 0; pi += 1 end
+	local pi: u32 = 0
+	while pi < ctx.nprog do prog_sp[pi as u64] = 0xFFFFFFFF; pi += 1 end
+	local qi: u32 = 0
+	while qi < ctx.ncut do cut_sp[qi as u64] = 0; qi += 1 end
 
 	local pc = start_pc
 	local sp = start_sp
@@ -1266,6 +1383,12 @@ function _byte_to_cp(s: *const u8, byte_off: u32, is_ascii: bool): u32
 	return cp
 end
 
+function _mask_byte_ok(mask_lo: u64, mask_hi: u64, b0: u8): bool
+	if b0 < 64 then return (mask_lo & ((1 as u64) << (b0 as u64))) ~= 0 end
+	if b0 < 128 then return (mask_hi & ((1 as u64) << ((b0 - 64) as u64))) ~= 0 end
+	return true // non-ASCII UTF-8 lead byte: let _vm_exec_at decode Unicode
+end
+
 // Execute compiled regex program on str/bytes.
 // mode_line: low 8 bits = mode (0=match, 1=fullmatch, 2=search), upper bits = source line
 // Returns VAL_NONE on no match, or PyTuple of (g0_s, g0_e, g1_s, g1_e, ...) in codepoint/byte indices (-1 if unset).
@@ -1279,7 +1402,17 @@ export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u
 	local n_ins = _rd_u32(blob.data as *const u8, 0)
 	local ngroups = _rd_u32(blob.data as *const u8, 4)
 	local first_byte = _rd_u32(blob.data as *const u8, 16)
-	local anchored = _rd_u32(blob.data as *const u8, 20)
+	local meta = _rd_u32(blob.data as *const u8, 20)
+	local anchored = meta & 1
+	local has_mask = (meta & 2) ~= 0
+	local ml_bol = (meta & 4) ~= 0
+	local nprog = (meta >> 8) & 0xFF
+	local ncut = (meta >> 16) & 0xFF
+	if nprog > MAX_AUX then nprog = MAX_AUX end
+	if ncut > MAX_AUX then ncut = MAX_AUX end
+	local mp = ((blob.data as u64) + 24) as *const u64
+	local mask_lo = mp[0]
+	local mask_hi = mp[1]
 	local ins = ((blob.data as u64) + HDR_SIZE) as *const u64
 	local cls_base = ((blob.data as u64) + HDR_SIZE + (n_ins as u64) * 8) as *const u8
 
@@ -1307,7 +1440,8 @@ export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u
 	if p0 < 0 then p0 = 0 end
 	if p0 > (s_clen as i64) then return core.VAL_NONE end
 	local p1 = endpos_cp
-	if p1 < 0 or p1 > (s_clen as i64) then p1 = s_clen as i64 end
+	if p1 < 0 then p1 = 0 end
+	if p1 > (s_clen as i64) then p1 = s_clen as i64 end
 	if p1 < p0 then return core.VAL_NONE end
 
 	local start_b: u32 = p0 as u32
@@ -1315,6 +1449,18 @@ export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u
 	if not is_ascii then
 		start_b = core.utf8_cp_offset(s_ptr, s_blen, p0 as u32)
 		end_b = core.utf8_cp_offset(s_ptr, s_blen, p1 as u32)
+	end
+
+	// O(1) early reject for match/fullmatch BEFORE initializing caps or entering _vm_exec_at!
+	if mode == 0 or mode == 1 then
+		if anchored ~= 0 and start_b > 0 then return core.VAL_NONE end
+		if ml_bol and start_b > 0 and s_ptr[(start_b - 1) as u64] ~= 10 then return core.VAL_NONE end
+		if has_mask then
+			if start_b >= end_b then return core.VAL_NONE end
+			if not _mask_byte_ok(mask_lo, mask_hi, s_ptr[start_b as u64]) then
+				return core.VAL_NONE
+			end
+		end
 	end
 
 	local nslots = (ngroups + 1) * 2
@@ -1326,6 +1472,7 @@ export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u
 	local ctx: ReExecCtx
 	ctx.vm = vm; ctx.ins = ins; ctx.cls_base = cls_base; ctx.s = s_ptr
 	ctx.n_ins = n_ins; ctx.slen = s_blen; ctx.end_sp = end_b; ctx.nslots = nslots
+	ctx.nprog = nprog; ctx.ncut = ncut
 	ctx.is_ascii = is_ascii; ctx.require_full = (mode == 1)
 
 	local hit = false
@@ -1335,13 +1482,18 @@ export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u
 		// search mode
 		if anchored ~= 0 then
 			if start_b == 0 then
-				hit = _vm_exec_at(&ctx, 0, 0, &caps[0])
+				if not has_mask or (end_b > 0 and _mask_byte_ok(mask_lo, mask_hi, s_ptr[0])) then
+					hit = _vm_exec_at(&ctx, 0, 0, &caps[0])
+				end
 			end
 		else
 			local cur = start_b
 			while cur <= end_b do
-				if first_byte < 256 then
+				if first_byte < 128 then
 					while cur < end_b and (s_ptr[cur as u64] as u32) ~= first_byte do cur += 1 end
+					if cur == end_b then break end
+				elseif has_mask then
+					while cur < end_b and not _mask_byte_ok(mask_lo, mask_hi, s_ptr[cur as u64]) do cur += 1 end
 					if cur == end_b then break end
 				end
 				ci = 0; while ci < nslots do caps[ci as u64] = 0xFFFFFFFF; ci += 1 end
