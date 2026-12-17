@@ -892,6 +892,13 @@ function _vm_call_jit_direct(vm: *core.VmState, fn: *core.PyFunc, self_val: u64,
 		end
 		di += missing
 	end
+	while di + 4 <= nregs do
+		dst[di as u64] = core.VAL_NONE
+		dst[(di + 1) as u64] = core.VAL_NONE
+		dst[(di + 2) as u64] = core.VAL_NONE
+		dst[(di + 3) as u64] = core.VAL_NONE
+		di += 4
+	end
 	while di < nregs do dst[di as u64] = core.VAL_NONE; di += 1 end
 
 	vm.stack_top = new_base + nregs
@@ -1439,12 +1446,23 @@ export function vm_val_lt(vm: *core.VmState, a: u64, b: u64, line: u32): (bool, 
 		local ta = core.val_as_gc(a) as *core.PyTuple
 		local tb = core.val_as_gc(b) as *core.PyTuple
 		if ta.len > 0 and tb.len > 0 then
-			local ia0 = core.tuple_items(ta)[0]
-			local ib0 = core.tuple_items(tb)[0]
+			local ita = core.tuple_items(ta)
+			local itb = core.tuple_items(tb)
+			local ia0 = ita[0]
+			local ib0 = itb[0]
 			if core.val_is_int(ia0) and core.val_is_int(ib0) then
 				local xa = core.val_as_i64(ia0)
 				local xb = core.val_as_i64(ib0)
 				if xa ~= xb then return xa < xb, true end
+				if ta.len > 1 and tb.len > 1 then
+					local ia1 = ita[1]
+					local ib1 = itb[1]
+					if core.val_is_int(ia1) and core.val_is_int(ib1) then
+						local ya = core.val_as_i64(ia1)
+						local yb = core.val_as_i64(ib1)
+						if ya ~= yb then return ya < yb, true end
+					end
+				end
 			elseif core.val_is_float(ia0) and core.val_is_float(ib0) then
 				if rt.f64_cmp_lt(ia0, ib0) then return true, true end
 				if rt.f64_cmp_gt(ia0, ib0) then return false, true end
@@ -9783,13 +9801,21 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	end
 
 	// Initialize all named param slots to VAL_UNBOUND to detect missing & duplicate bindings
+	local fdst = &vm.stack[new_base as u64]
 	local ri: u32 = 0
 	while ri < total_named do
-		vm.stack[(new_base + ri) as u64] = core.VAL_UNBOUND
+		fdst[ri as u64] = core.VAL_UNBOUND
 		ri += 1
 	end
+	while ri + 4 <= nregs do
+		fdst[ri as u64] = core.VAL_NONE
+		fdst[(ri + 1) as u64] = core.VAL_NONE
+		fdst[(ri + 2) as u64] = core.VAL_NONE
+		fdst[(ri + 3) as u64] = core.VAL_NONE
+		ri += 4
+	end
 	while ri < nregs do
-		vm.stack[(new_base + ri) as u64] = core.VAL_NONE
+		fdst[ri as u64] = core.VAL_NONE
 		ri += 1
 	end
 
@@ -9843,7 +9869,8 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 		local matched: i32 = -1
 		local pi: u32 = imm.posonly_cnt as u32
 		while pi < total_named and pi < co.varname_len do
-			if core.str_eq(co.varnames[pi as u64], kname) then matched = pi as i32; break end
+			local vn = co.varnames[pi as u64]
+			if vn == kname or core.str_eq(vn, kname) then matched = pi as i32; break end
 			pi += 1
 		end
 		if matched >= 0 then
@@ -12855,6 +12882,9 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 	local c = (ins >> 24) & 0xFF
 	// Hottest slow ops first: OP_STR_JOIN, OP_SET_ADD, OP_DICT_SET!
 	match op
+	when comp.OP_CHECK_LOCAL then
+		core.vm_raise(vm, core.EXC_UNBOUND_LOCAL, "local variable referenced before assignment" as *const u8, line)
+		return 1
 	when comp.OP_STR_JOIN then
 		local res = _do_str_join(vm, base, b, c)
 		if (res as u64) == 0 then return 1 end

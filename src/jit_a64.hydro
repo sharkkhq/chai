@@ -1004,50 +1004,122 @@ function _emit_get_subscr(e: *A64Emit, a: u32, b: u32, c: u32)
 end
 
 function _emit_set_subscr(e: *A64Emit, a: u32, b: u32, c: u32)
-	// Inline GC_LIST[i48] = val fast path; fallback to vm_jit_set_subscr!
-	_ldr64(e, 9, 20, a * 8)
-	_ldr64(e, 10, 20, b * 8)
+	// Inline GC_LIST[i48] = val and GC_DICT[i48 / hashed TAG_STR] = val (update-in-place) fast paths!
+	_ldr64(e, 9, 20, a * 8)  // x9 = obj
+	_ldr64(e, 15, 20, b * 8) // x15 = original tagged key
+	// Guard obj is TAG_OBJ (0xFFFD)
 	_lsr_imm(e, 11, 9, 48)
 	_movz(e, 12, 0xFFFD, 0)
 	_cmp_rr(e, 11, 12)
 	local js1 = _bcond_placeholder(e, CC_NE)
-	_eor_rr(e, 11, 10, 22)
-	_lsr_imm(e, 11, 11, 48)
-	local js2 = _cbz_placeholder(e, 11, true)
-	_ubfx48(e, 9, 9) // *PyList
+	_ubfx48(e, 9, 9) // x9 = *GcHdr
 	_ldrb(e, 11, 9, offsetof(core.GcHdr, kind) as u32)
+
+	// Check key is i48: ((x15 ^ x22) >> 48) == 0
+	_eor_rr(e, 12, 15, 22)
+	_lsr_imm(e, 12, 12, 48)
+	local j_not_i48 = _cbz_placeholder(e, 12, true)
+	_sbfx48(e, 10, 15) // x10 = signed i64 index/key
+
+	// GC_LIST[i48] = val
 	_cmp_imm32(e, 11, core.GC_LIST as u32)
-	local js3 = _bcond_placeholder(e, CC_NE)
+	local j_not_lst = _bcond_placeholder(e, CC_NE)
 	// Generational write barrier: if OLD and !REM (flags>>14 == 1), take slow path!
 	_ldrb(e, 11, 9, ((offsetof(core.GcHdr, flags) as u32) + 1))
 	_lsr_imm(e, 11, 11, 6)
 	_cmp_imm(e, 11, 1)
 	local js_wb = _bcond_placeholder(e, CC_EQ)
-	_sbfx48(e, 10, 10)
 	_ldr32(e, 11, 9, offsetof(core.PyList, len) as u32)
 	_cmp_imm(e, 10, 0)
 	local jpos = _bcond_placeholder(e, CC_GE)
 	_add_rr(e, 10, 10, 11)
 	_patch_b19_here(e, jpos)
 	_cmp_rr(e, 10, 11)
-	local js4 = _bcond_placeholder(e, CC_HS)
+	local js_loob = _bcond_placeholder(e, CC_HS)
 	_ldr64(e, 12, 9, offsetof(core.PyList, items) as u32)
 	_ldr64(e, 13, 20, c * 8)
 	_str64_idx(e, 13, 12, 10)
-	local jdone = _b_placeholder(e)
+	local jd1 = _b_placeholder(e)
+
+	// GC_DICT[i48] = val: hash_i64(n) = (n == -1) ? -2 : n
+	_patch_b19_here(e, j_not_lst)
+	_cmp_imm32(e, 11, core.GC_DICT as u32)
+	local js_not_dict1 = _bcond_placeholder(e, CC_NE)
+	_add_imm(e, 14, 10, 1)
+	local j_h_ok = _cbz_placeholder(e, 14, true)
+	_sub_imm(e, 10, 10, 1)
+	_patch_b19_here(e, j_h_ok)
+	local j_to_dprobe = _b_placeholder(e)
+
+	// Non-i48 key: check GC_DICT[hashed TAG_STR] = val
+	_patch_b19_here(e, j_not_i48)
+	_cmp_imm32(e, 11, core.GC_DICT as u32)
+	local js_not_dict2 = _bcond_placeholder(e, CC_NE)
+	_lsr_imm(e, 11, 15, 48)
+	_movz(e, 12, 0xFFFB, 0)
+	_cmp_rr(e, 11, 12)
+	local js_not_kstr = _bcond_placeholder(e, CC_NE)
+	_ubfx48(e, 10, 15) // *PyStr
+	_ldrh(e, 11, 10, offsetof(core.GcHdr, flags) as u32)
+	_movz(e, 12, core.STR_FLAG_HASHED as u32, 0)
+	_and_rr(e, 11, 11, 12)
+	local js_unhashed = _cbz_placeholder(e, 11, false)
+	_ldr64(e, 10, 10, offsetof(core.PyStr, hash) as u32)
+
+	// Shared 1-probe GC_DICT update-in-place: x9=*PyDict, x10=hash, x15=tagged key
+	_patch_b_here(e, j_to_dprobe)
+	// Soundness guards on d.hdr.flags:
+	// 1. Generational write barrier: if OLD and !REM (flags>>14 == 1), take slow path!
+	// 2. Class dict type_epoch guard: if (flags & DICT_FLAG_TYPE) != 0, take slow path!
+	_ldrh(e, 11, 9, offsetof(core.GcHdr, flags) as u32)
+	_lsr_imm(e, 12, 11, 14)
+	_cmp_imm(e, 12, 1)
+	local js_dwb = _bcond_placeholder(e, CC_EQ)
+	_movz(e, 12, core.DICT_FLAG_TYPE as u32, 0)
+	_and_rr(e, 11, 11, 12)
+	local js_dtype = _cbz_placeholder(e, 11, true)
+	_ldr32(e, 11, 9, offsetof(core.PyDict, idx_cap) as u32)
+	local js_dempty = _cbz_placeholder(e, 11, false)
+	_sub_imm(e, 11, 11, 1)
+	_and_rr(e, 10, 10, 11) // slot = hash & mask
+	_ldr64(e, 12, 9, offsetof(core.PyDict, indices) as u32)
+	_lsl_imm(e, 10, 10, 2)
+	_add_rr(e, 12, 12, 10)
+	_ldr32(e, 13, 12, 0) // idx (i32 zero-extended)
+	_lsr_imm(e, 14, 13, 31)
+	local js_dneg = _cbz_placeholder(e, 14, true)
+	_lsl_imm(e, 14, 13, 1)
+	_add_rr(e, 13, 13, 14)
+	_lsl_imm(e, 13, 13, 3) // idx * 24 (sizeof(PyDictEntry))
+	_ldr64(e, 12, 9, offsetof(core.PyDict, entries) as u32)
+	_add_rr(e, 13, 12, 13)
+	_ldr64(e, 14, 13, offsetof(core.PyDictEntry, key) as u32)
+	_cmp_rr(e, 14, 15)
+	local js_dkmiss = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 14, 20, c * 8)
+	_str64(e, 14, 13, offsetof(core.PyDictEntry, val) as u32)
+	local jd2 = _b_placeholder(e)
 
 	_patch_b19_here(e, js1)
-	_patch_b19_here(e, js2)
-	_patch_b19_here(e, js3)
 	_patch_b19_here(e, js_wb)
-	_patch_b19_here(e, js4)
+	_patch_b19_here(e, js_loob)
+	_patch_b19_here(e, js_not_dict1)
+	_patch_b19_here(e, js_not_dict2)
+	_patch_b19_here(e, js_not_kstr)
+	_patch_b19_here(e, js_unhashed)
+	_patch_b19_here(e, js_dwb)
+	_patch_b19_here(e, js_dtype)
+	_patch_b19_here(e, js_dempty)
+	_patch_b19_here(e, js_dneg)
+	_patch_b19_here(e, js_dkmiss)
 	_mov_rr(e, 0, 19)
 	_ldr64(e, 1, 20, a * 8)
 	_ldr64(e, 2, 20, b * 8)
 	_ldr64(e, 3, 20, c * 8)
 	_call_helper(e, offsetof(core.JitHelpers, set_subscr) as u32)
 	_emit_check_nz_exc(e)
-	_patch_b_here(e, jdone)
+	_patch_b_here(e, jd1)
+	_patch_b_here(e, jd2)
 end
 
 function _emit_get_attr_ic(e: *A64Emit, pc: u32, a: u32, b: u32, c: u32)
@@ -1729,7 +1801,6 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	local all_supported = true
 	local any_osr = false
 	local has_attr = false
-	local has_check_local = false
 	local pc: u32 = 0
 	while pc < imm.code_len do
 		local ins = imm.code[pc as u64]
@@ -1738,7 +1809,6 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 		if op == comp.OP_JMP and ((ins as i32) >> 8) < 0 then any_osr = true end
 		if op == comp.OP_YIELD_VAL or op == comp.OP_YIELD_FROM then any_osr = true end
 		if op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_MATCH_POS_ATTR or op == comp.OP_LOAD_METHOD then has_attr = true end
-		if op == comp.OP_CHECK_LOCAL then has_check_local = true end
 		pc += 1
 	end
 	if has_attr and (co.attr_ic as u64) == 0 then
@@ -1909,14 +1979,17 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			_add_imm(&e, 9, 24, 4)
 			_str64(&e, 9, 20, a * 8)
 		elseif op == comp.OP_CHECK_LOCAL then
-			// Fast inline check: R[a] == VAL_UNBOUND (x24 + 5) -> deopt to raise UnboundLocalError!
+			// Fast inline check: R[a] == VAL_UNBOUND (x24 + 5) -> slow_op raises UnboundLocalError!
 			_ldr64(&e, 9, 20, a * 8)
 			_add_imm(&e, 10, 24, 5)
 			_cmp_rr(&e, 9, 10)
 			local jok = _bcond_placeholder(&e, CC_NE)
-			_mov_imm64(&e, 0, (pc + 1) as u64)
-			local jd = _b_placeholder(&e)
-			_add_patch(&e, jd, 0xFFFFFFFD, PK_B, 0)
+			_mov_rr(&e, 0, 19)
+			_mov_rr(&e, 1, 20)
+			_mov_imm64(&e, 2, co as u64)
+			_movz(&e, 3, pc, 0)
+			_call_helper(&e, offsetof(core.JitHelpers, slow_op) as u32)
+			_emit_check_nz_exc(&e)
 			_patch_b19_here(&e, jok)
 		elseif op == comp.OP_LOAD_GLOBAL then
 			_emit_load_global(&e, a, bx)
@@ -2251,7 +2324,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 				if jrt.jit_host_seal(vm.jit_seal_fn, p_ptr, p_len) == 0 then
 					code_ptr = dst as u64
 					co.jit_code = code_ptr
-					if e.can_self_rec ~= 0 and not has_check_local then
+					if e.can_self_rec ~= 0 then
 						co.jit_fast_code = code_ptr + (e.self_fast_w as u64) * 4
 					end
 				end

@@ -991,42 +991,108 @@ function _emit_get_subscr(e: *X64Emit, a: u32, b: u32, c: u32)
 end
 
 function _emit_set_subscr(e: *X64Emit, a: u32, b: u32, c: u32)
-	_ldr64(e, X_R8, X_R12, (a * 8) as i32)
-	_ldr64(e, X_R9, X_R12, (b * 8) as i32)
+	// Inline GC_LIST[i48] = val and GC_DICT[i48 / hashed TAG_STR] = val (update-in-place) fast paths!
+	_ldr64(e, X_R8, X_R12, (a * 8) as i32)  // X_R8 = obj
+	_ldr64(e, X_RCX, X_R12, (b * 8) as i32) // X_RCX = original tagged key
+	// Guard obj is TAG_OBJ (0xFFFD)
 	_mov_rr(e, X_RAX, X_R8); _shr_imm(e, X_RAX, 48); _cmp_imm(e, X_RAX, 0xFFFD)
 	local js1 = _jcc_ph(e, CC_NE)
-	_mov_rr(e, X_RAX, X_R9); _xor_rr(e, X_RAX, X_R14); _shr_imm(e, X_RAX, 48); _test_rr(e, X_RAX, X_RAX)
-	local js2 = _jcc_ph(e, CC_NE)
-	_shl_imm(e, X_R8, 16); _shr_imm(e, X_R8, 16)
-	_ldrbz(e, X_RAX, X_R8, offsetof(core.GcHdr, kind) as i32)
-	_cmp_imm(e, X_RAX, core.GC_LIST as i32)
-	local js3 = _jcc_ph(e, CC_NE)
+	_shl_imm(e, X_R8, 16); _shr_imm(e, X_R8, 16) // X_R8 = *GcHdr
+	_ldrbz(e, X_RDX, X_R8, offsetof(core.GcHdr, kind) as i32) // X_RDX = kind
+
+	// Check key is i48
+	_mov_rr(e, X_RAX, X_RCX); _xor_rr(e, X_RAX, X_R14); _shr_imm(e, X_RAX, 48); _test_rr(e, X_RAX, X_RAX)
+	local j_not_i48 = _jcc_ph(e, CC_NE)
+	_mov_rr(e, X_R9, X_RCX); _shl_imm(e, X_R9, 16); _sar_imm(e, X_R9, 16) // X_R9 = signed i64 index/key
+
+	// GC_LIST[i48] = val
+	_cmp_imm(e, X_RDX, core.GC_LIST as i32)
+	local j_not_lst = _jcc_ph(e, CC_NE)
 	// Generational write barrier: if OLD and !REM (flags>>14 == 1), take slow path!
 	_ldrbz(e, X_RAX, X_R8, ((offsetof(core.GcHdr, flags) as i32) + 1))
 	_shr_imm(e, X_RAX, 6)
 	_cmp_imm(e, X_RAX, 1)
 	local js_wb = _jcc_ph(e, CC_E)
-	_shl_imm(e, X_R9, 16); _sar_imm(e, X_R9, 16)
 	_ldr32z(e, X_R10, X_R8, offsetof(core.PyList, len) as i32)
 	_cmp_imm(e, X_R9, 0)
 	local jpos = _jcc_ph(e, CC_GE)
 	_add_rr(e, X_R9, X_R10)
 	_patch_rel32_here(e, jpos)
 	_cmp_rr(e, X_R9, X_R10)
-	local js4 = _jcc_ph(e, CC_AE)
+	local js_loob = _jcc_ph(e, CC_AE)
 	_ldr64(e, X_R11, X_R8, offsetof(core.PyList, items) as i32)
 	_ldr64(e, X_RAX, X_R12, (c * 8) as i32)
 	_str64_idx8(e, X_RAX, X_R11, X_R9)
-	local jd = _jmp_ph(e)
+	local jd1 = _jmp_ph(e)
 
-	_patch_rel32_here(e, js1); _patch_rel32_here(e, js2); _patch_rel32_here(e, js3); _patch_rel32_here(e, js_wb); _patch_rel32_here(e, js4)
+	// GC_DICT[i48] = val: hash_i64(n) = (n == -1) ? -2 : n
+	_patch_rel32_here(e, j_not_lst)
+	_cmp_imm(e, X_RDX, core.GC_DICT as i32)
+	local js_not_dict1 = _jcc_ph(e, CC_NE)
+	_cmp_imm(e, X_R9, -1)
+	local j_h_ok = _jcc_ph(e, CC_NE)
+	_sub_imm(e, X_R9, 1)
+	_patch_rel32_here(e, j_h_ok)
+	local j_to_dprobe = _jmp_ph(e)
+
+	// Non-i48 key: check GC_DICT[hashed TAG_STR] = val
+	_patch_rel32_here(e, j_not_i48)
+	_cmp_imm(e, X_RDX, core.GC_DICT as i32)
+	local js_not_dict2 = _jcc_ph(e, CC_NE)
+	_mov_rr(e, X_RAX, X_RCX); _shr_imm(e, X_RAX, 48)
+	_cmp_imm(e, X_RAX, 0xFFFB)
+	local js_not_kstr = _jcc_ph(e, CC_NE)
+	_mov_rr(e, X_R9, X_RCX); _shl_imm(e, X_R9, 16); _shr_imm(e, X_R9, 16) // *PyStr
+	_ldr16z(e, X_RAX, X_R9, offsetof(core.GcHdr, flags) as i32)
+	_mov_imm32(e, X_R10, core.STR_FLAG_HASHED as u32)
+	_test_rr(e, X_RAX, X_R10)
+	local js_unhashed = _jcc_ph(e, CC_E)
+	_ldr64(e, X_R9, X_R9, offsetof(core.PyStr, hash) as i32)
+
+	// Shared 1-probe GC_DICT update-in-place: X_R8=*PyDict, X_R9=hash, X_RCX=tagged key
+	_patch_rel32_here(e, j_to_dprobe)
+	// Soundness guards on d.hdr.flags:
+	// 1. Generational write barrier: if OLD and !REM (flags>>14 == 1), take slow path!
+	// 2. Class dict type_epoch guard: if (flags & DICT_FLAG_TYPE) != 0, take slow path!
+	_ldr16z(e, X_RAX, X_R8, offsetof(core.GcHdr, flags) as i32)
+	_mov_rr(e, X_R10, X_RAX); _shr_imm(e, X_R10, 14); _cmp_imm(e, X_R10, 1)
+	local js_dwb = _jcc_ph(e, CC_E)
+	_mov_imm32(e, X_R10, core.DICT_FLAG_TYPE as u32)
+	_test_rr(e, X_RAX, X_R10)
+	local js_dtype = _jcc_ph(e, CC_NE)
+	_ldr32z(e, X_R10, X_R8, offsetof(core.PyDict, idx_cap) as i32)
+	_test_rr(e, X_R10, X_R10)
+	local js_dempty = _jcc_ph(e, CC_E)
+	_sub_imm(e, X_R10, 1)
+	_and_rr(e, X_R9, X_R10) // slot = hash & mask
+	_ldr64(e, X_R11, X_R8, offsetof(core.PyDict, indices) as i32)
+	_shl_imm(e, X_R9, 2)
+	_add_rr(e, X_R11, X_R9)
+	_ldr32z(e, X_R10, X_R11, 0) // idx (i32 zero-extended)
+	_mov_rr(e, X_RAX, X_R10); _shr_imm(e, X_RAX, 31); _test_rr(e, X_RAX, X_RAX)
+	local js_dneg = _jcc_ph(e, CC_NE)
+	_mov_rr(e, X_RAX, X_R10); _shl_imm(e, X_RAX, 1); _add_rr(e, X_R10, X_RAX); _shl_imm(e, X_R10, 3) // idx * 24
+	_ldr64(e, X_R11, X_R8, offsetof(core.PyDict, entries) as i32)
+	_add_rr(e, X_R11, X_R10)
+	_ldr64(e, X_RAX, X_R11, offsetof(core.PyDictEntry, key) as i32)
+	_cmp_rr(e, X_RAX, X_RCX)
+	local js_dkmiss = _jcc_ph(e, CC_NE)
+	_ldr64(e, X_RAX, X_R12, (c * 8) as i32)
+	_str64(e, X_RAX, X_R11, offsetof(core.PyDictEntry, val) as i32)
+	local jd2 = _jmp_ph(e)
+
+	_patch_rel32_here(e, js1); _patch_rel32_here(e, js_wb); _patch_rel32_here(e, js_loob)
+	_patch_rel32_here(e, js_not_dict1); _patch_rel32_here(e, js_not_dict2); _patch_rel32_here(e, js_not_kstr)
+	_patch_rel32_here(e, js_unhashed); _patch_rel32_here(e, js_dwb); _patch_rel32_here(e, js_dtype)
+	_patch_rel32_here(e, js_dempty); _patch_rel32_here(e, js_dneg); _patch_rel32_here(e, js_dkmiss)
 	_mov_rr(e, X_RDI, X_RBX)
 	_ldr64(e, X_RSI, X_R12, (a * 8) as i32)
 	_ldr64(e, X_RDX, X_R12, (b * 8) as i32)
 	_ldr64(e, X_RCX, X_R12, (c * 8) as i32)
 	_call_helper(e, offsetof(core.JitHelpers, set_subscr) as i32)
 	_emit_check_nz_exc(e)
-	_patch_rel32_here(e, jd)
+	_patch_rel32_here(e, jd1)
+	_patch_rel32_here(e, jd2)
 end
 
 function _emit_get_attr_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
@@ -1701,7 +1767,6 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 	local all_supported = true
 	local any_osr = false
 	local has_attr = false
-	local has_check_local = false
 	local pc: u32 = 0
 	while pc < imm.code_len do
 		local ins = imm.code[pc as u64]
@@ -1710,7 +1775,6 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 		if op == comp.OP_JMP and ((ins as i32) >> 8) < 0 then any_osr = true end
 		if op == comp.OP_YIELD_VAL or op == comp.OP_YIELD_FROM then any_osr = true end
 		if op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_MATCH_POS_ATTR or op == comp.OP_LOAD_METHOD then has_attr = true end
-		if op == comp.OP_CHECK_LOCAL then has_check_local = true end
 		pc += 1
 	end
 	if has_attr and (co.attr_ic as u64) == 0 then
@@ -1886,9 +1950,12 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 			_lea_disp(&e, X_RCX, X_R15, 5) // VAL_UNBOUND
 			_cmp_rr(&e, X_RAX, X_RCX)
 			local jok = _jcc_ph(&e, CC_NE)
-			_mov_imm32(&e, X_RAX, pc + 1)
-			local jd = _jmp_ph(&e)
-			_add_patch(&e, jd, 0xFFFFFFFD)
+			_mov_rr(&e, X_RDI, X_RBX)
+			_mov_rr(&e, X_RSI, X_R12)
+			_mov_imm64(&e, X_RDX, co as u64)
+			_mov_imm32(&e, X_RCX, pc)
+			_call_helper(&e, offsetof(core.JitHelpers, slow_op) as i32)
+			_emit_check_nz_exc(&e)
 			_patch_rel32_here(&e, jok)
 		elseif op == comp.OP_LOAD_GLOBAL then
 			_emit_load_global(&e, a, bx)
@@ -2161,7 +2228,7 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 				if jrt.jit_host_seal(vm.jit_seal_fn, p_ptr, p_len) == 0 then
 					code_ptr = dst as u64
 					co.jit_code = code_ptr
-					if e.can_self_rec ~= 0 and not has_check_local then
+					if e.can_self_rec ~= 0 then
 						co.jit_fast_code = code_ptr + (e.self_fast as u64)
 					end
 				end
