@@ -301,8 +301,10 @@ function _cr_val(r: *CbcReader, dep: u32, allow_code: bool): u64
 		local items = core.tuple_items(tup)
 		local i: u32 = 0
 		while i < n do
-			items[i as u64] = _cr_val(r, dep + 1, false)
+			local ev = _cr_val(r, dep + 1, false)
 			if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return core.VAL_NONE end
+			items[i as u64] = ev
+			core.gc_barrier(r.vm, &tup.hdr, ev)
 			i += 1
 		end
 		core.gc_root_restore(r.vm, rm)
@@ -567,39 +569,48 @@ function _cr_code(r: *CbcReader, dep: u32): *core.PyCode
 			i += 1
 		end
 	end
-	co.const_len = _cr_u32(r)
-	if r.err ~= 0 or (co.const_len as u64) > r.len - r.pos then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
-	if co.const_len > 0 then
-		co.consts = core.raw_alloc_zero(r.vm, (co.const_len as u64) * 8) as *u64
+	local c_len = _cr_u32(r)
+	if r.err ~= 0 or (c_len as u64) > r.len - r.pos then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+	if c_len > 0 then
+		co.consts = core.raw_alloc_zero(r.vm, (c_len as u64) * 8) as *u64
 		if (co.consts as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+		co.const_len = c_len
 		local i: u32 = 0
-		while i < co.const_len do
-			co.consts[i as u64] = _cr_val(r, dep, true)
+		while i < c_len do
+			local cv = _cr_val(r, dep, true)
 			if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+			co.consts[i as u64] = cv
+			core.gc_barrier(r.vm, &co.hdr, cv)
 			i += 1
 		end
 	end
-	co.name_len = _cr_u32(r)
-	if r.err ~= 0 or (co.name_len as u64) * 4 > r.len - r.pos then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
-	if co.name_len > 0 then
-		co.names = core.raw_alloc_zero(r.vm, (co.name_len as u64) * 8) as **core.PyStr
+	local n_len = _cr_u32(r)
+	if r.err ~= 0 or (n_len as u64) * 4 > r.len - r.pos then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+	if n_len > 0 then
+		co.names = core.raw_alloc_zero(r.vm, (n_len as u64) * 8) as **core.PyStr
 		if (co.names as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+		co.name_len = n_len
 		local i: u32 = 0
-		while i < co.name_len do
-			co.names[i as u64] = _cr_str(r, 1, false)
+		while i < n_len do
+			local ns = _cr_str(r, 1, false)
 			if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+			co.names[i as u64] = ns
+			core.gc_barrier_old(r.vm, &co.hdr)
 			i += 1
 		end
 	end
-	co.varname_len = _cr_u32(r)
-	if r.err ~= 0 or (co.varname_len as u64) * 4 > r.len - r.pos then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
-	if co.varname_len > 0 then
-		co.varnames = core.raw_alloc_zero(r.vm, (co.varname_len as u64) * 8) as **core.PyStr
+	local vn_len = _cr_u32(r)
+	if r.err ~= 0 or (vn_len as u64) * 4 > r.len - r.pos then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+	if vn_len > 0 then
+		co.varnames = core.raw_alloc_zero(r.vm, (vn_len as u64) * 8) as **core.PyStr
 		if (co.varnames as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+		co.varname_len = vn_len
 		local i: u32 = 0
-		while i < co.varname_len do
-			co.varnames[i as u64] = _cr_str(r, 1, true)
+		while i < vn_len do
+			local vs = _cr_str(r, 1, true)
 			if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
+			co.varnames[i as u64] = vs
+			core.gc_barrier_old(r.vm, &co.hdr)
 			i += 1
 		end
 	end

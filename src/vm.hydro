@@ -3154,7 +3154,7 @@ function _do_build_class(vm: *core.VmState, body_fn: *core.PyFunc, cname: *core.
 		if tp_val == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 	end
 	core.gc_root_push(vm, tp_val)
-	if (cls_cell as u64) ~= 0 then cls_cell.val = tp_val end
+	if (cls_cell as u64) ~= 0 then cls_cell.val = tp_val; core.gc_barrier(vm, &cls_cell.hdr, tp_val) end
 
 	// Post-creation hooks on PyType: __set_name__ (PEP 487) and __init_subclass__ (PEP 487)!
 	if core.val_obj_kind(tp_val) == core.GC_TYPE then
@@ -4409,7 +4409,7 @@ function _do_get_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 				return core.val_from_obj(ex.cls as *core.GcHdr)
 			end
 			if core.str_eq_bytes(attr, "__dict__" as *const u8, 8) then
-				if (ex.dict as u64) == 0 then ex.dict = core.dict_new(vm) end
+				if (ex.dict as u64) == 0 then ex.dict = core.dict_new(vm); if (ex.dict as u64) ~= 0 then core.gc_barrier_old(vm, &ex.hdr) end end
 				if (ex.dict as u64) == 0 then return core.VAL_EXC end
 				return core.val_from_obj(ex.dict as *core.GcHdr)
 			end
@@ -4625,7 +4625,7 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 				return core.val_from_obj(ct as *core.GcHdr)
 			end
 			if core.str_eq_bytes(attr, "__dict__" as *const u8, 8) then
-				if (fn.dict as u64) == 0 then fn.dict = core.dict_new(vm) end
+				if (fn.dict as u64) == 0 then fn.dict = core.dict_new(vm); if (fn.dict as u64) ~= 0 then core.gc_barrier_old(vm, &fn.hdr) end end
 				if (fn.dict as u64) == 0 then return core.VAL_EXC end
 				return core.val_from_obj(fn.dict as *core.GcHdr)
 			end
@@ -4643,7 +4643,7 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 				return core.val_from_str(core.str_intern(vm, "__main__" as *const u8, 8))
 			end
 			if core.str_eq_bytes(attr, "__annotations__" as *const u8, 15) then
-				if (fn.dict as u64) == 0 then fn.dict = core.dict_new(vm) end
+				if (fn.dict as u64) == 0 then fn.dict = core.dict_new(vm); if (fn.dict as u64) ~= 0 then core.gc_barrier_old(vm, &fn.hdr) end end
 				local ad = core.dict_new(vm)
 				if (ad as u64) == 0 then return core.VAL_EXC end
 				core.dict_set_str(vm, fn.dict, attr, core.val_from_obj(ad as *core.GcHdr))
@@ -4855,6 +4855,7 @@ function _do_set_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, va
 					inst.ext_cap = 0
 				end
 				inst.dict = core.val_as_gc(val) as *core.PyDict
+				core.gc_barrier_old(vm, &inst.hdr)
 				inst.shape_id = inst.cls.dict_shape
 				return true
 			end
@@ -4889,6 +4890,7 @@ function _do_set_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, va
 				local rm = core.gc_root_mark(vm)
 				core.gc_root_push(vm, obj); core.gc_root_push(vm, val); core.gc_root_push_obj(vm, attr as *core.GcHdr)
 				ex.dict = core.dict_new(vm)
+				if (ex.dict as u64) ~= 0 then core.gc_barrier_old(vm, &ex.hdr) end
 				core.gc_root_restore(vm, rm)
 				if (ex.dict as u64) == 0 then return false end
 			end
@@ -4905,6 +4907,7 @@ function _do_set_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, va
 			local cell = h as *core.PyCell
 			if core.str_eq_bytes(attr, "cell_contents" as *const u8, 13) then
 				cell.val = val
+				core.gc_barrier(vm, &cell.hdr, val)
 				return true
 			end
 			core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
@@ -4912,23 +4915,24 @@ function _do_set_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, va
 		elseif h.kind == core.GC_FUNC then
 			local fn = h as *core.PyFunc
 			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) and core.val_is_str(val) then
-				fn.name = core.val_as_str(val); return true
+				fn.name = core.val_as_str(val); core.gc_barrier_old(vm, &fn.hdr); return true
 			end
 			if core.str_eq_bytes(attr, "__defaults__" as *const u8, 12) then
 				if val == core.VAL_NONE then fn.defaults = 0 as *core.PyTuple; return true end
-				if core.val_obj_kind(val) == core.GC_TUPLE then fn.defaults = core.val_as_gc(val) as *core.PyTuple; return true end
+				if core.val_obj_kind(val) == core.GC_TUPLE then fn.defaults = core.val_as_gc(val) as *core.PyTuple; core.gc_barrier_old(vm, &fn.hdr); return true end
 			end
 			if core.str_eq_bytes(attr, "__kwdefaults__" as *const u8, 14) then
 				if val == core.VAL_NONE then fn.kwdefaults = 0 as *core.PyDict; return true end
-				if core.val_obj_kind(val) == core.GC_DICT then fn.kwdefaults = core.val_as_gc(val) as *core.PyDict; return true end
+				if core.val_obj_kind(val) == core.GC_DICT then fn.kwdefaults = core.val_as_gc(val) as *core.PyDict; core.gc_barrier_old(vm, &fn.hdr); return true end
 			end
 			if core.str_eq_bytes(attr, "__code__" as *const u8, 8) and (val & core.TAG_MASK) == core.TAG_INTERNAL and core.val_as_gc(val).kind == core.GC_CODE then
-				fn.code = core.val_as_gc(val) as *core.PyCode; return true
+				fn.code = core.val_as_gc(val) as *core.PyCode; core.gc_barrier_old(vm, &fn.hdr); return true
 			end
 			if (fn.dict as u64) == 0 then
 				local rm = core.gc_root_mark(vm)
 				core.gc_root_push(vm, obj); core.gc_root_push(vm, val); core.gc_root_push_obj(vm, attr as *core.GcHdr)
 				fn.dict = core.dict_new(vm)
+				if (fn.dict as u64) ~= 0 then core.gc_barrier_old(vm, &fn.hdr) end
 				core.gc_root_restore(vm, rm)
 				if (fn.dict as u64) == 0 then return false end
 			end
@@ -6190,6 +6194,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			j -= 1
 		end
 		lst.items[idx as u64] = args[1]
+		core.gc_barrier(vm, &lst.hdr, args[1])
 		return core.VAL_NONE
 	when NAT_LST_CLEAR then
 		(core.val_as_gc(nat.self_val) as *core.PyList).len = 0
@@ -9264,9 +9269,10 @@ function _unwind_exception(vm: *core.VmState, stop_depth: u32): bool
 			if (ex.tb as u64) == 0 then
 				if (fr.code.filename as u64) ~= 0 then
 					ex.tb = fr.code.filename
+					core.gc_barrier_old(vm, &ex.hdr)
 				elseif (fr.globals as u64) ~= 0 then
 					local fv, hf = core.dict_get_str(vm, fr.globals, core.str_intern(vm, "__file__" as *const u8, 8))
-					if hf and core.val_is_str(fv) then ex.tb = core.val_as_str(fv) end
+					if hf and core.val_is_str(fv) then ex.tb = core.val_as_str(fv); core.gc_barrier_old(vm, &ex.hdr) end
 				end
 				if err_pc < imm.code_len and (imm.lines as u64) ~= 0 and imm.lines[err_pc as u64] ~= 0 then
 					ex.line = imm.lines[err_pc as u64]
@@ -9320,7 +9326,9 @@ function _unwind_exception(vm: *core.VmState, stop_depth: u32): bool
 				core.gc_root_push(vm, old_si)
 				core.vm_raise(vm, core.EXC_RUNTIME, "generator raised StopIteration" as *const u8, 0)
 				if core.val_obj_kind(vm.cur_exc) == core.GC_EXC then
-					(core.val_as_gc(vm.cur_exc) as *core.PyExc).context = old_si
+					local cex = core.val_as_gc(vm.cur_exc) as *core.PyExc
+					cex.context = old_si
+					core.gc_barrier_old(vm, &cex.hdr)
 				end
 				core.gc_root_restore(vm, rm_p)
 			end
@@ -9370,6 +9378,7 @@ end
 
 function _gen_suspend(vm: *core.VmState, fr: *core.CallFrame, yield_reg: u32)
 	local gn = fr.gen
+	core.gc_barrier_old(vm, &gn.hdr)
 	local nregs = gn.nregs
 	if (gn.saved_regs as u64) ~= 0 and nregs > 0 then
 		if nregs <= 12 then
@@ -10167,7 +10176,10 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				vm.stack[(base + a) as u64] = cell.val
 			end
 		when comp.OP_STORE_DEREF then
-			fr.cells[b as u64].val = vm.stack[(base + a) as u64]
+			local cell = fr.cells[b as u64]
+			local v = vm.stack[(base + a) as u64]
+			cell.val = v
+			core.gc_barrier(vm, &cell.hdr, v)
 		when comp.OP_DEL_DEREF then
 			fr.cells[b as u64].val = core.VAL_UNBOUND
 		when comp.OP_ADD, comp.OP_SUB, comp.OP_MUL, comp.OP_TRUEDIV, comp.OP_FLOORDIV, comp.OP_MOD, comp.OP_POW, comp.OP_LSHIFT, comp.OP_RSHIFT, comp.OP_BITAND, comp.OP_BITXOR, comp.OP_BITOR then
@@ -10855,6 +10867,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 		when comp.OP_SET_KWDEFS then
 			local fn_o = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyFunc
 			fn_o.kwdefaults = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyDict
+			core.gc_barrier_old(vm, &fn_o.hdr)
 		when comp.OP_YIELD_VAL then
 			if (fr.gen as u64) == 0 then
 				core.vm_raise(vm, core.EXC_RUNTIME, "yield outside generator" as *const u8, line)
@@ -11023,7 +11036,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				if core.val_obj_kind(ev) == core.GC_EXC then
 					local ex = core.val_as_gc(ev) as *core.PyExc
 					local cur_ctx = core.core_exc_top(vm)
-					if cur_ctx ~= core.VAL_NONE and ex.context == core.VAL_NONE then ex.context = cur_ctx end
+					if cur_ctx ~= core.VAL_NONE and ex.context == core.VAL_NONE then ex.context = cur_ctx; core.gc_barrier_old(vm, &ex.hdr) end
 					if op == comp.OP_RAISE_FROM then
 						local cv = vm.stack[(base + b) as u64]
 						if cv ~= core.VAL_NONE and core.val_obj_kind(cv) ~= core.GC_EXC then
@@ -11038,7 +11051,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 								exc_hit = true
 							end
 						end
-						if not exc_hit then ex.cause = cv end
+						if not exc_hit then ex.cause = cv; core.gc_barrier_old(vm, &ex.hdr) end
 					end
 					if not exc_hit then
 						vm.cur_exc = ev
@@ -12444,6 +12457,7 @@ function _do_set_subscr(vm: *core.VmState, obj: u64, idx: u64, val: u64, line: u
 				local ri: u32 = 0
 				while ri < rhs.len do lst.items[((sp.start as u32) + ri) as u64] = rhs.items[ri as u64]; ri += 1 end
 				lst.len = new_n
+				core.gc_barrier_old(vm, &lst.hdr)
 				core.gc_root_restore(vm, rm)
 				return true
 			else
@@ -12459,6 +12473,7 @@ function _do_set_subscr(vm: *core.VmState, obj: u64, idx: u64, val: u64, line: u
 					cur += sp.step
 					ri += 1
 				end
+				core.gc_barrier_old(vm, &lst.hdr)
 				core.gc_root_restore(vm, rm)
 				return true
 			end
@@ -12472,6 +12487,7 @@ function _do_set_subscr(vm: *core.VmState, obj: u64, idx: u64, val: u64, line: u
 			core.vm_raise(vm, core.EXC_INDEX, "list assignment index out of range" as *const u8, line); return false
 		end
 		lst.items[ii as u64] = val
+		core.gc_barrier(vm, &lst.hdr, val)
 		return true
 	elseif core.val_obj_kind(obj) == core.GC_BYTEARRAY then
 		local ba = core.val_as_gc(obj) as *core.PyBytes
@@ -13128,6 +13144,7 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 								ic.next_shape = inst.shape_id
 								ic.type_epoch = vm.type_epoch
 								ic.key_val = kv
+								core.gc_barrier_old(vm, &co.hdr)
 							end
 						end
 					end
@@ -13309,7 +13326,7 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 			core.gc_root_push(vm, ev)
 			local ex = core.val_as_gc(ev) as *core.PyExc
 			local cur_ctx = core.core_exc_top(vm)
-			if cur_ctx ~= core.VAL_NONE and ex.context == core.VAL_NONE then ex.context = cur_ctx end
+			if cur_ctx ~= core.VAL_NONE and ex.context == core.VAL_NONE then ex.context = cur_ctx; core.gc_barrier_old(vm, &ex.hdr) end
 			if op == comp.OP_RAISE_FROM then
 				local cv = vm.stack[(base + b) as u64]
 				if cv ~= core.VAL_NONE and core.val_obj_kind(cv) ~= core.GC_EXC then
@@ -13327,6 +13344,7 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 				end
 				if cv == core.VAL_EXC then core.gc_root_restore(vm, rm); return 1 end
 				ex.cause = cv
+				core.gc_barrier_old(vm, &ex.hdr)
 			end
 			core.gc_root_restore(vm, rm)
 			vm.cur_exc = ev
@@ -13408,9 +13426,14 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 		local fr = &vm.frames[(vm.frame_top - 1) as u64]
 		fr.cells[b as u64].val = core.VAL_UNBOUND
 		return 0
+	elseif op == comp.OP_STORE_DEREF then
+		local fr = &vm.frames[(vm.frame_top - 1) as u64]
+		core.gc_barrier_old(vm, &fr.cells[b as u64].hdr)
+		return 0
 	elseif op == comp.OP_SET_KWDEFS then
 		local fn_o = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyFunc
 		fn_o.kwdefaults = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyDict
+		core.gc_barrier_old(vm, &fn_o.hdr)
 		return 0
 	elseif op == comp.OP_IMPORT_NAME then
 		local mname = core.val_as_str(vm.stack[(base + b) as u64])

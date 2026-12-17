@@ -168,6 +168,7 @@ export function cpy_wrap(ctx: *CpyState, v: u64): *CpyObj
 	o.next_free = -1
 	if (ctx.pin_list as u64) ~= 0 and (slot as u32) < ctx.pin_list.len then
 		ctx.pin_list.items[slot as u64] = v
+		core.gc_barrier(ctx.vm, &ctx.pin_list.hdr, v)
 	end
 	return o
 end
@@ -412,7 +413,9 @@ export function cpy_list_set_item(ctx: *CpyState, o: *CpyObj, idx: i64, item: *C
 	if (o as u64) == 0 or core.val_obj_kind(o.val) ~= core.GC_LIST then return -1 end
 	local l = core.val_as_gc(o.val) as *core.PyList
 	if idx < 0 or idx >= (l.len as i64) then return -1 end
-	l.items[idx as u64] = cpy_unwrap(item)
+	local v = cpy_unwrap(item)
+	l.items[idx as u64] = v
+	core.gc_barrier(ctx.vm, &l.hdr, v)
 	cpy_dec_ref(ctx, item) // PyList_SetItem steals reference!
 	return 0
 end

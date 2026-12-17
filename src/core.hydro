@@ -138,6 +138,8 @@ export const TP_FLAG_NONDATA_DESC:  u16 = 128
 export const TP_FLAG_HAS_DEL:       u16 = 256
 export const GC_FLAG_FINALIZED:     u16 = 512
 export const TP_FLAG_BUILTIN_TYPE:  u16 = 1024
+export const GC_FLAG_OLD:           u16 = 16384 // 0x4000 (bit 6 of flags high byte)
+export const GC_FLAG_REM:           u16 = 32768 // 0x8000 (bit 7 of flags high byte)
 
 // ---- GC Mark States ----
 export const GC_WHITE: u8 = 0
@@ -651,6 +653,19 @@ export struct CallFrame
 	active_exc: u64
 end
 
+export struct GcGenState
+	old_objects:  *GcHdr
+	rem_buf:      **GcHdr
+	rem_len:      u32
+	rem_cap:      u32
+	rem_overflow: u32
+	pad0:         u32
+	young_bytes:  u64
+	young_thresh: u64
+	major_thresh: u64
+	minor_count:  u64
+end
+
 export struct VmState
 	// Segregated free-list allocator (bins stored externally in initial segment to keep VmState <= 768B)
 	bins:            *u64
@@ -765,6 +780,7 @@ export struct VmState
 	types_head:       *PyType
 	small_free:       [12]u64
 	host_dispatch_fn: u64
+	gc_gen:           *GcGenState
 end
 
 const assert(sizeof(BlockHeader) == 16)
@@ -1381,7 +1397,15 @@ export function raw_alloc(vm: *VmState, bytes: u64): *u8
 		block_sz = BLK_MIN_SIZE
 	end
 	if vm.max_memory ~= 0 and vm.bytes_used + block_sz > vm.max_memory and vm.in_gc == 0 then
-		gc_collect(vm)
+		if (vm.gc_gen as u64) ~= 0 and vm.gc_gen.young_bytes > 0 then
+			gc_collect_minor(vm)
+		end
+		if vm.bytes_used + block_sz > vm.max_memory then
+			gc_collect(vm)
+		end
+	end
+	if vm.in_gc == 0 and (vm.gc_gen as u64) ~= 0 then
+		vm.gc_gen.young_bytes += block_sz
 	end
 	// Fast path 0: O(1) singly-linked small-object freelist (32..208B blocks: PyInstance=144B, PyList(16)=144B, PyDict(8)=176B!)
 	if block_sz <= 208 then
@@ -1511,8 +1535,54 @@ export function gc_root_push_obj(vm: *VmState, h: *GcHdr): bool
 	return gc_root_push(vm, val_from_internal(h))
 end
 
+function _gc_rem_push(vm: *VmState, h: *GcHdr)
+	local gg = vm.gc_gen
+	if (gg as u64) == 0 then return end
+	if (h.flags & GC_FLAG_REM) ~= 0 then return end
+	h.flags = h.flags | GC_FLAG_REM
+	if gg.rem_len >= gg.rem_cap then
+		local ncap = gg.rem_cap * 2
+		if ncap < 256 then ncap = 256 end
+		local saved_in = vm.in_gc
+		local saved_st = vm.status
+		vm.in_gc = 1
+		local nbuf = raw_alloc(vm, (ncap as u64) * 8) as **GcHdr
+		vm.in_gc = saved_in
+		vm.status = saved_st
+		if (nbuf as u64) == 0 then
+			gg.rem_overflow = 1
+			return
+		end
+		if gg.rem_len > 0 then
+			mem.copy(nbuf as *u8, gg.rem_buf as *const u8, ((gg.rem_len as u64) * 8) as usize)
+		end
+		if (gg.rem_buf as u64) ~= 0 then
+			raw_free(vm, gg.rem_buf as *u8)
+		end
+		gg.rem_buf = nbuf
+		gg.rem_cap = ncap
+	end
+	gg.rem_buf[gg.rem_len as u64] = h
+	gg.rem_len += 1
+end
+
+export function gc_barrier_old(vm: *VmState, container: *GcHdr)
+	if (container.flags & (GC_FLAG_OLD | GC_FLAG_REM)) == GC_FLAG_OLD then
+		_gc_rem_push(vm, container)
+	end
+end
+
+export function gc_barrier(vm: *VmState, container: *GcHdr, val: u64)
+	if (container.flags & (GC_FLAG_OLD | GC_FLAG_REM)) == GC_FLAG_OLD and val_is_gc(val) and (val_as_gc(val).flags & GC_FLAG_OLD) == 0 then
+		_gc_rem_push(vm, container)
+	end
+end
+
 function _gc_mark_obj(vm: *VmState, h: *GcHdr)
 	if (h as u64) == 0 then
+		return
+	end
+	if vm.in_gc == 2 and (h.flags & GC_FLAG_OLD) ~= 0 then
 		return
 	end
 	if h.mark ~= GC_WHITE then
@@ -1612,19 +1682,25 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 		_gc_mark_obj(vm, co.name as *GcHdr)
 		_gc_mark_obj(vm, co.filename as *GcHdr)
 		local i: u32 = 0
-		while i < co.const_len do
-			_gc_mark_val(vm, co.consts[i as u64])
-			i += 1
+		if (co.consts as u64) ~= 0 then
+			while i < co.const_len do
+				_gc_mark_val(vm, co.consts[i as u64])
+				i += 1
+			end
 		end
 		i = 0
-		while i < co.name_len do
-			_gc_mark_obj(vm, co.names[i as u64] as *GcHdr)
-			i += 1
+		if (co.names as u64) ~= 0 then
+			while i < co.name_len do
+				_gc_mark_obj(vm, co.names[i as u64] as *GcHdr)
+				i += 1
+			end
 		end
 		i = 0
-		while i < co.varname_len do
-			_gc_mark_obj(vm, co.varnames[i as u64] as *GcHdr)
-			i += 1
+		if (co.varnames as u64) ~= 0 then
+			while i < co.varname_len do
+				_gc_mark_obj(vm, co.varnames[i as u64] as *GcHdr)
+				i += 1
+			end
 		end
 		if (co.attr_ic as u64) ~= 0 and (co.imm as u64) ~= 0 then
 			i = 0
@@ -1760,6 +1836,15 @@ function _gc_drain_gray(vm: *VmState)
 				_gc_trace_obj(vm, cur)
 			end
 			cur = cur.next
+		end
+		if vm.in_gc == 1 and (vm.gc_gen as u64) ~= 0 then
+			cur = vm.gc_gen.old_objects
+			while (cur as u64) ~= 0 do
+				if cur.mark == GC_GRAY then
+					_gc_trace_obj(vm, cur)
+				end
+				cur = cur.next
+			end
 		end
 	end
 end
@@ -1923,6 +2008,135 @@ export function weakref_new(vm: *VmState, target: u64, callback: u64): *PyWeakRe
 	return wr
 end
 
+export function gc_collect_minor(vm: *VmState)
+	if vm.in_gc ~= 0 then return end
+	local gg = vm.gc_gen
+	if (gg as u64) == 0 or (vm.gc_objects as u64) == 0 then
+		if (gg as u64) ~= 0 then gg.young_bytes = 0 end
+		return
+	end
+	if gg.rem_overflow ~= 0 then
+		gc_collect(vm)
+		return
+	end
+	vm.in_gc = 2
+	vm.gray_len = 0
+	vm.gray_overflow = 0
+
+	// Mark young roots directly reachable from VmState & execution stack
+	_gc_mark_obj(vm, vm.builtins as *GcHdr)
+	_gc_mark_obj(vm, vm.globals as *GcHdr)
+	_gc_mark_obj(vm, vm.modules as *GcHdr)
+	_gc_mark_obj(vm, vm.sys_path as *GcHdr)
+	_gc_mark_obj(vm, vm.sys_argv as *GcHdr)
+	_gc_mark_obj(vm, vm.sys_exe as *GcHdr)
+	_gc_mark_obj(vm, vm.os_environ as *GcHdr)
+	_gc_mark_obj(vm, vm.empty_str as *GcHdr)
+	_gc_mark_obj(vm, vm.empty_tuple as *GcHdr)
+	_gc_mark_obj(vm, vm.type_object as *GcHdr)
+	_gc_mark_obj(vm, vm.type_type as *GcHdr)
+	_gc_mark_val(vm, vm.cur_exc)
+
+	local i: u32 = 0
+	while i < vm.root_len do _gc_mark_val(vm, vm.roots[i as u64]); i += 1 end
+	i = 0
+	while i < vm.exc_len do _gc_mark_val(vm, vm.exc_stack[i as u64]); i += 1 end
+	i = 0
+	while i < vm.stack_top do _gc_mark_val(vm, vm.stack[i as u64]); i += 1 end
+	i = 0
+	while i < vm.frame_top do
+		local fr = &vm.frames[i as u64]
+		_gc_mark_obj(vm, fr.func as *GcHdr)
+		_gc_mark_obj(vm, fr.code as *GcHdr)
+		_gc_mark_obj(vm, fr.globals as *GcHdr)
+		_gc_mark_obj(vm, fr.locals as *GcHdr)
+		_gc_mark_obj(vm, fr.gen as *GcHdr)
+		_gc_mark_val(vm, fr.active_exc)
+		local ci: u32 = 0
+		while ci < fr.ncells do
+			_gc_mark_obj(vm, fr.cells[ci as u64] as *GcHdr)
+			ci += 1
+		end
+		i += 1
+	end
+	i = 0
+	while i < vm.fin_len do _gc_mark_val(vm, vm.fin_queue[i as u64]); i += 1 end
+
+	// Trace ONLY remembered OLD containers -> marks young children without touching old gen!
+	i = 0
+	while i < gg.rem_len do
+		local ro = gg.rem_buf[i as u64]
+		_gc_trace_obj(vm, ro)
+		ro.mark = GC_WHITE
+		ro.flags = ro.flags & (~GC_FLAG_REM)
+		i += 1
+	end
+	gg.rem_len = 0
+
+	_gc_drain_gray(vm)
+
+	// PEP 442 finalizer rescue on YOUNG list only
+	if vm.has_del_types ~= 0 then
+		local rescued = false
+		local fcur = vm.gc_objects
+		while (fcur as u64) ~= 0 do
+			if fcur.mark == GC_WHITE and fcur.kind == GC_INSTANCE and (fcur.flags & GC_FLAG_FINALIZED) == 0 then
+				local inst = fcur as *PyInstance
+				if (inst.cls as u64) ~= 0 and (inst.cls.hdr.flags & TP_FLAG_HAS_DEL) ~= 0 then
+					fcur.flags = fcur.flags | GC_FLAG_FINALIZED
+					_fin_push(vm, val_from_obj(fcur))
+					_gc_mark_obj(vm, fcur)
+					rescued = true
+				end
+			end
+			fcur = fcur.next
+		end
+		if rescued then _gc_drain_gray(vm) end
+	end
+
+	// Weakref clearing for dead young targets / dead young weakrefs
+	local wprev = 0 as *PyWeakRef
+	local wcur = vm.weak_list
+	while (wcur as u64) ~= 0 do
+		local wnxt = wcur.next_weak
+		if (wcur.hdr.flags & GC_FLAG_OLD) == 0 and wcur.hdr.mark == GC_WHITE then
+			if (wprev as u64) == 0 then vm.weak_list = wnxt else wprev.next_weak = wnxt end
+		else
+			if val_is_obj(wcur.target) then
+				local tg = val_as_gc(wcur.target)
+				if (tg.flags & GC_FLAG_OLD) == 0 and tg.mark == GC_WHITE then
+					wcur.target = VAL_NONE
+					if wcur.callback ~= VAL_NONE then
+						_fin_push(vm, val_from_obj(wcur as *GcHdr))
+					end
+				end
+			end
+			wprev = wcur
+		end
+		wcur = wnxt
+	end
+
+	// Sweep YOUNG list ONLY: free dead young objects, promote survivors to old_objects!
+	local cur = vm.gc_objects
+	vm.gc_objects = 0 as *GcHdr
+	while (cur as u64) ~= 0 do
+		local nxt = cur.next
+		if cur.mark == GC_WHITE then
+			_gc_free_obj(vm, cur)
+		else
+			cur.mark = GC_WHITE
+			cur.flags = cur.flags | GC_FLAG_OLD
+			cur.next = gg.old_objects
+			gg.old_objects = cur
+		end
+		cur = nxt
+	end
+
+	gg.young_bytes = 0
+	gg.minor_count += 1
+	vm.in_gc = 0
+end
+
 export function gc_collect(vm: *VmState)
 	if vm.in_gc ~= 0 then
 		return
@@ -1930,6 +2144,25 @@ export function gc_collect(vm: *VmState)
 	vm.in_gc = 1
 	vm.gray_len = 0
 	vm.gray_overflow = 0
+	local gg = vm.gc_gen
+	if (gg as u64) ~= 0 then
+		local ri: u32 = 0
+		while ri < gg.rem_len do
+			local ro = gg.rem_buf[ri as u64]
+			ro.flags = ro.flags & (~GC_FLAG_REM)
+			ri += 1
+		end
+		gg.rem_len = 0
+		gg.rem_overflow = 0
+		gg.young_bytes = 0
+		// Move all young objects onto old_objects so Major GC sweeps the unified heap in one pass
+		while (vm.gc_objects as u64) ~= 0 do
+			local yc = vm.gc_objects
+			vm.gc_objects = yc.next
+			yc.next = gg.old_objects
+			gg.old_objects = yc
+		end
+	end
 
 	// Mark VM roots
 	_gc_mark_obj(vm, vm.builtins as *GcHdr)
@@ -2045,6 +2278,7 @@ export function gc_collect(vm: *VmState)
 	if vm.has_del_types ~= 0 then
 		local rescued = false
 		local fcur = vm.gc_objects
+		if (gg as u64) ~= 0 then fcur = gg.old_objects end
 		while (fcur as u64) ~= 0 do
 			if fcur.mark == GC_WHITE and fcur.kind == GC_INSTANCE and (fcur.flags & GC_FLAG_FINALIZED) == 0 then
 				local inst = fcur as *PyInstance
@@ -2097,27 +2331,29 @@ export function gc_collect(vm: *VmState)
 		tcur = tnxt
 	end
 
-	// Sweep unreachable objects
+	// Sweep unreachable objects (all objects are in gg.old_objects when gg != 0)
 	local prev = 0 as *GcHdr
 	local cur = vm.gc_objects
+	if (gg as u64) ~= 0 then cur = gg.old_objects end
 	while (cur as u64) ~= 0 do
 		local nxt = cur.next
 		if cur.mark == GC_WHITE then
 			if (prev as u64) == 0 then
-				vm.gc_objects = nxt
+				if (gg as u64) ~= 0 then gg.old_objects = nxt else vm.gc_objects = nxt end
 			else
 				prev.next = nxt
 			end
 			_gc_free_obj(vm, cur)
 		else
 			cur.mark = GC_WHITE
+			if (gg as u64) ~= 0 then cur.flags = cur.flags | GC_FLAG_OLD end
 			prev = cur
 		end
 		cur = nxt
 	end
 
 	vm.gc_collections += 1
-	local min_thresh: u64 = 4194304
+	local min_thresh: u64 = 16777216
 	if vm.max_memory > 0 and (vm.max_memory >> 1) < min_thresh then
 		min_thresh = vm.max_memory >> 1
 		if min_thresh < 65536 then min_thresh = 65536 end
@@ -2133,13 +2369,28 @@ export function gc_collect(vm: *VmState)
 		next_thresh = min_thresh
 	end
 	vm.gc_threshold = next_thresh
+	if (gg as u64) ~= 0 then gg.major_thresh = next_thresh end
 	vm.in_gc = 0
 end
 
-export function gc_alloc(vm: *VmState, bytes: u64, kind: u8): *GcHdr
-	if vm.in_gc == 0 and vm.bytes_used >= vm.gc_threshold then
+function _gc_maybe_collect(vm: *VmState)
+	if vm.in_gc ~= 0 then return end
+	local gg = vm.gc_gen
+	if (gg as u64) ~= 0 then
+		if gg.young_bytes >= gg.young_thresh then
+			if vm.bytes_used >= gg.major_thresh or gg.rem_overflow ~= 0 then
+				gc_collect(vm)
+			else
+				gc_collect_minor(vm)
+			end
+		end
+	elseif vm.bytes_used >= vm.gc_threshold then
 		gc_collect(vm)
 	end
+end
+
+export function gc_alloc(vm: *VmState, bytes: u64, kind: u8): *GcHdr
+	_gc_maybe_collect(vm)
 	local h = raw_alloc_zero(vm, bytes) as *GcHdr
 	if (h as u64) == 0 then
 		return 0 as *GcHdr
@@ -2154,9 +2405,7 @@ export function gc_alloc(vm: *VmState, bytes: u64, kind: u8): *GcHdr
 end
 
 export function gc_alloc_uninit(vm: *VmState, bytes: u64, kind: u8): *GcHdr
-	if vm.in_gc == 0 and vm.bytes_used >= vm.gc_threshold then
-		gc_collect(vm)
-	end
+	_gc_maybe_collect(vm)
 	local h = raw_alloc(vm, bytes) as *GcHdr
 	if (h as u64) == 0 then
 		return 0 as *GcHdr
@@ -2167,6 +2416,27 @@ export function gc_alloc_uninit(vm: *VmState, bytes: u64, kind: u8): *GcHdr
 	h.aux = 0
 	h.next = vm.gc_objects
 	vm.gc_objects = h
+	return h
+end
+
+function _gc_alloc_old(vm: *VmState, bytes: u64, kind: u8, zero: bool): *GcHdr
+	_gc_maybe_collect(vm)
+	local h = 0 as *GcHdr
+	if zero then h = raw_alloc_zero(vm, bytes) as *GcHdr else h = raw_alloc(vm, bytes) as *GcHdr end
+	if (h as u64) == 0 then return 0 as *GcHdr end
+	h.kind = kind
+	h.mark = GC_WHITE
+	h.aux = 0
+	local gg = vm.gc_gen
+	if (gg as u64) ~= 0 then
+		h.flags = GC_FLAG_OLD
+		h.next = gg.old_objects
+		gg.old_objects = h
+	else
+		h.flags = 0
+		h.next = vm.gc_objects
+		vm.gc_objects = h
+	end
 	return h
 end
 
@@ -2305,10 +2575,19 @@ export function str_ascii_char(vm: *VmState, ch: u8): *PyStr
 	if ch < 128 and (vm.btypes as u64) ~= 0 then
 		local cached = vm.btypes.ascii_chars[ch as u64]
 		if (cached as u64) ~= 0 then return cached end
-		local b: [1]u8
-		b[0] = ch
-		local s = str_new_bytes(vm, &b[0] as *const u8, 1)
-		if (s as u64) ~= 0 then vm.btypes.ascii_chars[ch as u64] = s end
+		local h = _gc_alloc_old(vm, (sizeof(PyStr) as u64) + 2, GC_STR, false)
+		if (h as u64) == 0 then return 0 as *PyStr end
+		local s = h as *PyStr
+		s.hdr.aux = STR_KIND_ASCII
+		s.hdr.flags = s.hdr.flags | STR_FLAG_INLINE
+		s.len = 1
+		s.byte_len = 1
+		s.hash = 0
+		local dst = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
+		s.data = dst
+		dst[0] = ch
+		dst[1] = 0
+		vm.btypes.ascii_chars[ch as u64] = s
 		return s
 	end
 	local b2: [1]u8
@@ -2434,12 +2713,29 @@ export function str_intern(vm: *VmState, ptr: *const u8, byte_len: u32): *PyStr
 			slot = (slot + 1) & mask
 		end
 	end
-	local s = str_new_bytes(vm, ptr, byte_len)
-	if (s as u64) == 0 then
+	// Allocate interned strings directly into OLD gen so Minor GC never scans intern_buckets!
+	local kind = STR_KIND_ASCII
+	local ki: u32 = 0
+	while ki < byte_len do
+		if ptr[ki as u64] >= 128 then kind = STR_KIND_LATIN1; break end
+		ki += 1
+	end
+	local cp_len = byte_len
+	if kind ~= STR_KIND_ASCII then cp_len = utf8_cp_len(ptr, byte_len) end
+	local sh = _gc_alloc_old(vm, (sizeof(PyStr) as u64) + (byte_len as u64) + 1, GC_STR, false)
+	if (sh as u64) == 0 then
 		return 0 as *PyStr
 	end
+	local s = sh as *PyStr
+	s.hdr.aux = kind
+	s.hdr.flags = s.hdr.flags | STR_FLAG_INLINE | STR_FLAG_HASHED
+	s.len = cp_len
+	s.byte_len = byte_len
 	s.hash = h
-	s.hdr.flags = s.hdr.flags | STR_FLAG_HASHED
+	local sdst = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
+	s.data = sdst
+	if byte_len > 0 then mem.copy(sdst, ptr, byte_len as usize) end
+	sdst[byte_len as u64] = 0
 	local rm = gc_root_mark(vm)
 	gc_root_push_obj(vm, s as *GcHdr)
 	if (vm.intern_len + 1) * 4 >= vm.intern_cap * 3 then
@@ -2542,6 +2838,7 @@ export function list_push(vm: *VmState, lst: *PyList, v: u64): bool
 	end
 	lst.items[lst.len as u64] = v
 	lst.len += 1
+	gc_barrier(vm, &lst.hdr, v)
 	return true
 end
 
@@ -3183,6 +3480,8 @@ export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h:
 			d.ent_len += 1
 			d.count += 1
 			if d.hdr.aux < 0xFFFFFFFF then d.hdr.aux += 1 end
+			gc_barrier(vm, &d.hdr, key)
+			gc_barrier(vm, &d.hdr, val)
 			if (d.hdr.flags & DICT_FLAG_TYPE) ~= 0 then _bump_type_epoch(vm) end
 			return true
 		end
@@ -3194,6 +3493,7 @@ export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h:
 			local ent = &d.entries[idx as u64]
 			if ent.hash == h and (ent.key == key or val_eq(vm, ent.key, key)) then
 				ent.val = val
+				gc_barrier(vm, &d.hdr, val)
 				if (d.hdr.flags & DICT_FLAG_TYPE) ~= 0 then _bump_type_epoch(vm) end
 				return true
 			end
@@ -3393,6 +3693,7 @@ export function set_add_hashed(vm: *VmState, st: *PySet, key: u64, h: i64): bool
 			st.indices[ins_slot as u64] = ei as i32
 			st.ent_len += 1
 			st.count += 1
+			gc_barrier(vm, &st.hdr, key)
 			return true
 		end
 		if idx == DICT_DUMMY then
@@ -3571,9 +3872,13 @@ export function shape_transition(vm: *VmState, parent: u32, key: *PyStr): (u32, 
 			slot = (slot + 1) & mask
 		end
 	end
-	// Create new child shape
+	// Create new child shape (ensure key is interned / OLD so shape_descs never holds young pointers!)
 	local rm = gc_root_mark(vm)
 	gc_root_push_obj(vm, key as *GcHdr)
+	if (key.hdr.flags & GC_FLAG_OLD) == 0 then
+		local ik = str_intern(vm, key.data as *const u8, key.byte_len)
+		if (ik as u64) ~= 0 then key = ik end
+	end
 	local cid = shape_new_root(vm)
 	if cid == 0 then gc_root_restore(vm, rm); return 0, 0 end
 	local new_slot = vm.shape_descs[parent as u64].count
@@ -3683,6 +3988,7 @@ export function inst_spill_to_dict(vm: *VmState, inst: *PyInstance): *PyDict
 	end
 	inst.dict = d
 	inst.shape_id = inst.cls.dict_shape
+	gc_barrier_old(vm, &inst.hdr)
 	gc_root_restore(vm, rm)
 	return d
 end
@@ -3714,11 +4020,13 @@ export function inst_set_attr_local(vm: *VmState, inst: *PyInstance, key: *PyStr
 		local slu = sl as u32
 		if slu < INLINE_SLOTS then
 			inst_slots(inst)[slu as u64] = val
+			gc_barrier(vm, &inst.hdr, val)
 			return true
 		end
 		local ei = slu - INLINE_SLOTS
 		if (inst.ext_slots as u64) ~= 0 and ei < inst.ext_cap then
 			inst.ext_slots[ei as u64] = val
+			gc_barrier(vm, &inst.hdr, val)
 			return true
 		end
 	end
@@ -3732,6 +4040,7 @@ export function inst_set_attr_local(vm: *VmState, inst: *PyInstance, key: *PyStr
 		if new_slot < INLINE_SLOTS then
 			inst_slots(inst)[new_slot as u64] = val
 			inst.shape_id = child
+			gc_barrier(vm, &inst.hdr, val)
 			gc_root_restore(vm, rm)
 			return true
 		end
@@ -3757,6 +4066,7 @@ export function inst_set_attr_local(vm: *VmState, inst: *PyInstance, key: *PyStr
 		// Mutate slot BEFORE advancing inst.shape_id (strict GC & IC soundness!)
 		inst.ext_slots[ei as u64] = val
 		inst.shape_id = child
+		gc_barrier(vm, &inst.hdr, val)
 		gc_root_restore(vm, rm)
 		return true
 	end
@@ -3920,7 +4230,7 @@ function _dict_has_bytes(vm: *VmState, d: *PyDict, ptr: *const u8, len: u32): bo
 end
 
 function _type_refresh_one(vm: *VmState, cls: *PyType)
-	local flags: u16 = cls.hdr.flags & (TP_FLAG_IS_EXC | TP_FLAG_BUILTIN_EXC | TP_FLAG_BUILTIN_TYPE)
+	local flags: u16 = cls.hdr.flags & (TP_FLAG_IS_EXC | TP_FLAG_BUILTIN_EXC | TP_FLAG_BUILTIN_TYPE | GC_FLAG_OLD | GC_FLAG_REM)
 	local m = cls.mro
 	if (m as u64) == 0 then cls.hdr.flags = flags; return end
 	local items = tuple_items(m)
@@ -3976,6 +4286,7 @@ function _type_refresh_one(vm: *VmState, cls: *PyType)
 			j += 1
 		end
 		cls.cache_epoch = vm.type_epoch
+		gc_barrier_old(vm, &cls.hdr)
 	else
 		cls.cache_epoch = 0
 	end
@@ -4008,7 +4319,7 @@ export function type_new(vm: *VmState, name: *PyStr, bases: *PyTuple, ns: *PyDic
 	gc_root_push_obj(vm, name as *GcHdr)
 	gc_root_push_obj(vm, bases as *GcHdr)
 	gc_root_push_obj(vm, ns as *GcHdr)
-	local h = gc_alloc(vm, sizeof(PyType) as u64, GC_TYPE)
+	local h = _gc_alloc_old(vm, sizeof(PyType) as u64, GC_TYPE, true)
 	if (h as u64) == 0 then gc_root_restore(vm, rm); return 0 as *PyType end
 	gc_root_push_obj(vm, h)
 	local tp = h as *PyType
@@ -4031,6 +4342,7 @@ export function type_new(vm: *VmState, name: *PyStr, bases: *PyTuple, ns: *PyDic
 	vm.types_head = tp
 	_bump_type_epoch(vm)
 	_type_refresh_one(vm, tp)
+	gc_barrier_old(vm, &tp.hdr)
 	gc_root_restore(vm, rm)
 	return tp
 end
@@ -4318,7 +4630,11 @@ export function core_init(vm: *VmState, heap_ptr: *u8, heap_bytes: u64): i32
 	vm.hash_k0 = 0x0706050403020100
 	vm.hash_k1 = 0x0F0E0D0C0B0A0908
 
-	vm.gc_threshold = 4194304
+	vm.gc_threshold = 16777216
+	vm.gc_gen = raw_alloc_zero(vm, sizeof(GcGenState) as u64) as *GcGenState
+	if (vm.gc_gen as u64) == 0 then return STATUS_OOM end
+	vm.gc_gen.young_thresh = 2097152  // 2 MiB L2/L3-resident nursery
+	vm.gc_gen.major_thresh = 16777216 // 16 MiB initial major threshold
 	vm.max_call_depth = 1000
 	vm.cur_exc = VAL_NONE
 	vm.status = STATUS_OK
@@ -4438,6 +4754,12 @@ export function core_set_max_memory(vm: *VmState, max_bytes: u64)
 		local half = max_bytes >> 1
 		if half < 65536 then half = 65536 end
 		if vm.gc_threshold > half then vm.gc_threshold = half end
+		if (vm.gc_gen as u64) ~= 0 then
+			local qtr = max_bytes >> 2
+			if qtr < 32768 then qtr = 32768 end
+			if vm.gc_gen.young_thresh > qtr then vm.gc_gen.young_thresh = qtr end
+			if vm.gc_gen.major_thresh > half then vm.gc_gen.major_thresh = half end
+		end
 	end
 end
 
@@ -4664,28 +4986,44 @@ export function core_has_frame_introspect(co: *PyCode): bool
 end
 
 export function core_jit_invalidate_all(vm: *VmState)
-	local cur = vm.gc_objects
-	while (cur as u64) ~= 0 do
-		if cur.kind == GC_CODE then
-			local co = cur as *PyCode
-			if co.jit_code > 1 then co.jit_code = 0; co.jit_fast_code = 0 end
+	local pass: u32 = 0
+	while pass < 2 do
+		local cur = vm.gc_objects
+		if pass == 1 then
+			if (vm.gc_gen as u64) == 0 then break end
+			cur = vm.gc_gen.old_objects
 		end
-		cur = cur.next
+		while (cur as u64) ~= 0 do
+			if cur.kind == GC_CODE then
+				local co = cur as *PyCode
+				if co.jit_code > 1 then co.jit_code = 0; co.jit_fast_code = 0 end
+			end
+			cur = cur.next
+		end
+		pass += 1
 	end
 end
 
 export function core_set_hash_seed(vm: *VmState, k0: u64, k1: u64)
 	vm.hash_k0 = k0
 	vm.hash_k1 = k1
-	// Invalidate cached string hashes on all live PyStr objects
-	local cur = vm.gc_objects
-	while (cur as u64) ~= 0 do
-		if cur.kind == GC_STR or cur.kind == GC_BYTES or cur.kind == GC_FROZENSET then
-			cur.flags = cur.flags & (~STR_FLAG_HASHED)
-		elseif cur.kind == GC_TUPLE then
-			(cur as *PyTuple).hash_cached = 0
+	// Invalidate cached string hashes on all live PyStr objects (young + old)
+	local pass: u32 = 0
+	while pass < 2 do
+		local cur = vm.gc_objects
+		if pass == 1 then
+			if (vm.gc_gen as u64) == 0 then break end
+			cur = vm.gc_gen.old_objects
 		end
-		cur = cur.next
+		while (cur as u64) ~= 0 do
+			if cur.kind == GC_STR or cur.kind == GC_BYTES or cur.kind == GC_FROZENSET then
+				cur.flags = cur.flags & (~STR_FLAG_HASHED)
+			elseif cur.kind == GC_TUPLE then
+				(cur as *PyTuple).hash_cached = 0
+			end
+			cur = cur.next
+		end
+		pass += 1
 	end
 	// Rebuild weak intern table under new key
 	if (vm.intern_buckets as u64) ~= 0 and vm.intern_cap > 0 then
@@ -4710,39 +5048,47 @@ export function core_set_hash_seed(vm: *VmState, k0: u64, k1: u64)
 			vm.intern_buckets = nb
 		end
 	end
-	// Rehash all live PyDicts and PySets under new key
-	cur = vm.gc_objects
-	while (cur as u64) ~= 0 do
-		if cur.kind == GC_DICT then
-			local d = cur as *PyDict
-			if d.count > 0 and d.idx_cap > 0 then
-				local i: u32 = 0
-				while i < d.ent_len do
-					local ent = &d.entries[i as u64]
-					if ent.key ~= VAL_UNBOUND then
-						local nh, _ = val_hash(vm, ent.key)
-						ent.hash = nh
-					end
-					i += 1
-				end
-				_dict_resize(vm, d, d.idx_cap)
-			end
-		elseif cur.kind == GC_SET or cur.kind == GC_FROZENSET then
-			local st = cur as *PySet
-			if st.count > 0 and st.idx_cap > 0 then
-				local i: u32 = 0
-				while i < st.ent_len do
-					local ent = &st.entries[i as u64]
-					if ent.key ~= VAL_UNBOUND then
-						local nh, _ = val_hash(vm, ent.key)
-						ent.hash = nh
-					end
-					i += 1
-				end
-				_set_resize(vm, st, st.idx_cap)
-			end
+	// Rehash all live PyDicts and PySets under new key (young + old)
+	pass = 0
+	while pass < 2 do
+		local cur = vm.gc_objects
+		if pass == 1 then
+			if (vm.gc_gen as u64) == 0 then break end
+			cur = vm.gc_gen.old_objects
 		end
-		cur = cur.next
+		while (cur as u64) ~= 0 do
+			if cur.kind == GC_DICT then
+				local d = cur as *PyDict
+				if d.count > 0 and d.idx_cap > 0 then
+					local i: u32 = 0
+					while i < d.ent_len do
+						local ent = &d.entries[i as u64]
+						if ent.key ~= VAL_UNBOUND then
+							local nh, _ = val_hash(vm, ent.key)
+							ent.hash = nh
+						end
+						i += 1
+					end
+					_dict_resize(vm, d, d.idx_cap)
+				end
+			elseif cur.kind == GC_SET or cur.kind == GC_FROZENSET then
+				local st = cur as *PySet
+				if st.count > 0 and st.idx_cap > 0 then
+					local i: u32 = 0
+					while i < st.ent_len do
+						local ent = &st.entries[i as u64]
+						if ent.key ~= VAL_UNBOUND then
+							local nh, _ = val_hash(vm, ent.key)
+							ent.hash = nh
+						end
+						i += 1
+					end
+					_set_resize(vm, st, st.idx_cap)
+				end
+			end
+			cur = cur.next
+		end
+		pass += 1
 	end
 	// Also rebuild shape transition table under new SipHash key
 	if (vm.shape_trans as u64) ~= 0 and vm.trans_cap > 0 then

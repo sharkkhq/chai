@@ -1937,21 +1937,22 @@ _cr_str:
 // @hydro-local _cr_val tup *core.PyTuple cbc.hydro 298 0 0 72 8 2
 // @hydro-local _cr_val items *u64 cbc.hydro 301 0 0 80 8 2
 // @hydro-local _cr_val i u32 cbc.hydro 302 1 1 0 4 6
-// @hydro-local _cr_val co *core.PyCode cbc.hydro 312 0 0 88 8 2
-// @hydro-local _cr_val sign i32 cbc.hydro 316 0 0 96 4 2
-// @hydro-local _cr_val n u32 cbc.hydro 317 0 0 104 4 2
-// @hydro-local _cr_val rm u32 cbc.hydro 320 0 0 112 4 2
-// @hydro-local _cr_val b *core.PyBigInt cbc.hydro 321 1 4 0 8 6
-// @hydro-local _cr_val i u32 cbc.hydro 327 1 2 0 4 6
-// @hydro-local _cr_val res u64 cbc.hydro 330 0 0 120 8 2
-// @hydro-local _cr_val rr u64 cbc.hydro 334 0 0 128 8 2
-// @hydro-local _cr_val ri u64 cbc.hydro 335 0 0 136 8 2
-// @hydro-local _cr_val z *core.PyComplex cbc.hydro 337 0 0 144 8 2
-// @hydro-local _cr_val rm u32 cbc.hydro 341 0 0 152 4 2
-// @hydro-local _cr_val v0 u64 cbc.hydro 342 0 0 160 8 2
-// @hydro-local _cr_val v1 u64 cbc.hydro 345 0 0 168 8 2
-// @hydro-local _cr_val v2 u64 cbc.hydro 348 0 0 176 8 2
-// @hydro-local _cr_val sl *core.PySlice cbc.hydro 351 0 0 184 8 2
+// @hydro-local _cr_val ev u64 cbc.hydro 304 0 0 88 8 2
+// @hydro-local _cr_val co *core.PyCode cbc.hydro 314 0 0 96 8 2
+// @hydro-local _cr_val sign i32 cbc.hydro 318 0 0 104 4 2
+// @hydro-local _cr_val n u32 cbc.hydro 319 0 0 112 4 2
+// @hydro-local _cr_val rm u32 cbc.hydro 322 0 0 120 4 2
+// @hydro-local _cr_val b *core.PyBigInt cbc.hydro 323 1 4 0 8 6
+// @hydro-local _cr_val i u32 cbc.hydro 329 1 2 0 4 6
+// @hydro-local _cr_val res u64 cbc.hydro 332 0 0 128 8 2
+// @hydro-local _cr_val rr u64 cbc.hydro 336 0 0 136 8 2
+// @hydro-local _cr_val ri u64 cbc.hydro 337 0 0 144 8 2
+// @hydro-local _cr_val z *core.PyComplex cbc.hydro 339 0 0 152 8 2
+// @hydro-local _cr_val rm u32 cbc.hydro 343 0 0 160 4 2
+// @hydro-local _cr_val v0 u64 cbc.hydro 344 0 0 168 8 2
+// @hydro-local _cr_val v1 u64 cbc.hydro 347 0 0 176 8 2
+// @hydro-local _cr_val v2 u64 cbc.hydro 350 0 0 184 8 2
+// @hydro-local _cr_val sl *core.PySlice cbc.hydro 353 0 0 192 8 2
 // @loc cbc.hydro:268
 align 4
 _cr_val:
@@ -1960,7 +1961,7 @@ _cr_val:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, l4: u64, l5: u64, l6: u64, l7: u64, l8: u64, l9: u64, l10: u64, l11: u64, l12: u64, l14: u64, l15: u64, l16: u64, l17: u64, l20: u64, l21: u64, l22: u64, l23: u64, l24: u64, l25: u64, l26: u64, l27: u64, l28: u64, e0: u64, e1: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, l4: u64, l5: u64, l6: u64, l7: u64, l8: u64, l9: u64, l10: u64, l11: u64, l12: u64, l14: u64, l15: u64, l16: u64, l17: u64, l18: u64, l21: u64, l22: u64, l23: u64, l24: u64, l25: u64, l26: u64, l27: u64, l28: u64, l29: u64, e0: u64, e1: u64), align 16
             r_s0 := a0
             t0 := a1
             t0:32 := t0:32
@@ -2255,13 +2256,6 @@ _cr_val:
                 goto .L73
             end
         // @loc cbc.hydro:304
-            t0 = mem64[stack + frame.l12]
-            mem64[stack + frame.e0] = t0
-            t0 := r_s1
-            t0 <<= 3
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
             a0 := r_s0
             t0 = mem64[stack + frame.l1]
             t0 += 1
@@ -2270,8 +2264,7 @@ _cr_val:
             a2 = 0
             invoke _cr_val
             t0 := r0
-            t1 = mem64[stack + frame.e0]
-            mem64[t1] = t0
+            mem64[stack + frame.l14] = t0
         // @loc cbc.hydro:305
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
@@ -2284,16 +2277,34 @@ _cr_val:
             goto .L63
             end
         // @loc cbc.hydro:306
+            t0 = mem64[stack + frame.l12]
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 <<= 3
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l14]
+            t1 = mem64[stack + frame.e0]
+            mem64[t1] = t0
+        // @loc cbc.hydro:307
+            t0 = mem64[r_s0]
+            a0 := t0
+            t0 = mem64[stack + frame.l11]
+            a1 := t0
+            a2 = mem64[stack + frame.l14]
+            invoke core.gc_barrier
+        // @loc cbc.hydro:308
             r_s1 += 1
             r_s1:32 := r_s1:32
             goto .L72
             .L73:
-        // @loc cbc.hydro:308
+        // @loc cbc.hydro:310
             t0 = mem64[r_s0]
             a0 := t0
             a1 = mem64[stack + frame.l10]
             invoke core.gc_root_restore
-        // @loc cbc.hydro:309
+        // @loc cbc.hydro:311
             t0 = mem64[stack + frame.l11]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.e0]
@@ -2304,9 +2315,9 @@ _cr_val:
             r0 := t0
             goto .L63
             else
-        // @loc cbc.hydro:310
+        // @loc cbc.hydro:312
             if r_s3 == 9 then
-        // @loc cbc.hydro:311
+        // @loc cbc.hydro:313
             t0 = mem64[stack + frame.l2]
             if t0 ~= 0 then
                 goto .L74
@@ -2317,7 +2328,7 @@ _cr_val:
             r0 := t0
             goto .L63
             .L74:
-        // @loc cbc.hydro:312
+        // @loc cbc.hydro:314
             a0 := r_s0
             t0 = mem64[stack + frame.l1]
             t0 += 1
@@ -2325,9 +2336,9 @@ _cr_val:
             a1 := t0
             invoke _cr_code
             t0 := r0
-            mem64[stack + frame.l14] = t0
-        // @loc cbc.hydro:313
-            t0 = mem64[stack + frame.l14]
+            mem64[stack + frame.l15] = t0
+        // @loc cbc.hydro:315
+            t0 = mem64[stack + frame.l15]
             if t0 == 0 then
             t0 = 1
             mem32[r_s0 + 32] = t0
@@ -2335,8 +2346,8 @@ _cr_val:
             r0 := t0
             goto .L63
             end
-        // @loc cbc.hydro:314
-            t0 = mem64[stack + frame.l14]
+        // @loc cbc.hydro:316
+            t0 = mem64[stack + frame.l15]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
@@ -2346,31 +2357,31 @@ _cr_val:
             r0 := t0
             goto .L63
             else
-        // @loc cbc.hydro:315
+        // @loc cbc.hydro:317
             if r_s3 == 10 then
-        // @loc cbc.hydro:316
+        // @loc cbc.hydro:318
             a0 := r_s0
             invoke _cr_u32
             t0 := r0
             t0:32 := t0:32
             t0 = sext32(t0)
-            mem64[stack + frame.l15] = t0
-        // @loc cbc.hydro:317
+            mem64[stack + frame.l16] = t0
+        // @loc cbc.hydro:319
             a0 := r_s0
             invoke _cr_u32
             t0 := r0
             t0:32 := t0:32
-            mem64[stack + frame.l16] = t0
-        // @loc cbc.hydro:318
+            mem64[stack + frame.l17] = t0
+        // @loc cbc.hydro:320
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
                 goto .L76
             end
-            t0 = mem64[stack + frame.l16]
+            t0 = mem64[stack + frame.l17]
             if t0 <u 2 then
                 goto .L76
             end
-            t0 = mem64[stack + frame.l16]
+            t0 = mem64[stack + frame.l17]
             t0 <<= 2
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s0 + 16]
@@ -2391,8 +2402,8 @@ _cr_val:
             r0 := t0
             goto .L63
             .L75:
-        // @loc cbc.hydro:319
-            t0 = mem64[stack + frame.l15]
+        // @loc cbc.hydro:321
+            t0 = mem64[stack + frame.l16]
             mem64[stack + frame.e0] = t0
             t0 = 1
             t0 = -t0
@@ -2402,7 +2413,7 @@ _cr_val:
             if t0 == t1 then
                 goto .L77
             end
-            t0 = mem64[stack + frame.l15]
+            t0 = mem64[stack + frame.l16]
             if t0 == 1 then
                 goto .L77
             end
@@ -2412,13 +2423,13 @@ _cr_val:
             r0 := t0
             goto .L63
             .L77:
-        // @loc cbc.hydro:320
+        // @loc cbc.hydro:322
             t0 = mem64[r_s0]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.e0]
             t0 = mem32[t0 + 96]
-            mem64[stack + frame.l17] = t0
-        // @loc cbc.hydro:321
+            mem64[stack + frame.l18] = t0
+        // @loc cbc.hydro:323
             t0 = mem64[r_s0]
             a0 := t0
             t0 = 32
@@ -2427,58 +2438,58 @@ _cr_val:
             invoke core.gc_alloc
             t0 := r0
             r_s4 := t0
-        // @loc cbc.hydro:322
+        // @loc cbc.hydro:324
             t0 := r_s4
             if t0 == 0 then
             t0 = 1
             mem32[r_s0 + 32] = t0
             t0 = mem64[r_s0]
             a0 := t0
-            a1 = mem64[stack + frame.l17]
+            a1 = mem64[stack + frame.l18]
             invoke core.gc_root_restore
             movi @t0, 18444773748872577024
             r0 := t0
             goto .L63
             end
-        // @loc cbc.hydro:323
+        // @loc cbc.hydro:325
             t0 = mem64[r_s0]
             a0 := t0
             t0 := r_s4
             a1 := t0
             invoke core.gc_root_push_obj
             t0 := r0
-        // @loc cbc.hydro:324
-            t0 = mem64[stack + frame.l15]
-            mem32[r_s4 + 20] = t0
+        // @loc cbc.hydro:326
             t0 = mem64[stack + frame.l16]
+            mem32[r_s4 + 20] = t0
+            t0 = mem64[stack + frame.l17]
             mem32[r_s4 + 16] = t0
-        // @loc cbc.hydro:325
+        // @loc cbc.hydro:327
             t0 = mem64[r_s0]
             a0 := t0
-            t0 = mem64[stack + frame.l16]
+            t0 = mem64[stack + frame.l17]
             t0 <<= 2
             a1 := t0
             invoke core.raw_alloc
             t0 := r0
             mem64[r_s4 + 24] = t0
-        // @loc cbc.hydro:326
+        // @loc cbc.hydro:328
             t0 = mem64[r_s4 + 24]
             if t0 == 0 then
             t0 = 1
             mem32[r_s0 + 32] = t0
             t0 = mem64[r_s0]
             a0 := t0
-            a1 = mem64[stack + frame.l17]
+            a1 = mem64[stack + frame.l18]
             invoke core.gc_root_restore
             movi @t0, 18444773748872577024
             r0 := t0
             goto .L63
             end
-        // @loc cbc.hydro:327
+        // @loc cbc.hydro:329
             r_s2 = 0
-        // @loc cbc.hydro:328
+        // @loc cbc.hydro:330
             .L78:
-            t0 = mem64[stack + frame.l16]
+            t0 = mem64[stack + frame.l17]
             if r_s2 >=u t0 then
                 goto .L79
             end
@@ -2499,10 +2510,10 @@ _cr_val:
             r_s2:32 := r_s2:32
             goto .L78
             .L79:
-        // @loc cbc.hydro:329
+        // @loc cbc.hydro:331
             t0 = mem64[r_s4 + 24]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l16]
+            t0 = mem64[stack + frame.l17]
             t0 -= 1
             t0:32 := t0:32
             t0 <<= 2
@@ -2514,56 +2525,56 @@ _cr_val:
             mem32[r_s0 + 32] = t0
             t0 = mem64[r_s0]
             a0 := t0
-            a1 = mem64[stack + frame.l17]
+            a1 = mem64[stack + frame.l18]
             invoke core.gc_root_restore
             movi @t0, 18444773748872577024
             r0 := t0
             goto .L63
             end
-        // @loc cbc.hydro:330
+        // @loc cbc.hydro:332
             a0 := r_s4
             invoke bi.bi_to_val
             t0 := r0
-            mem64[stack + frame.l20] = t0
-        // @loc cbc.hydro:331
+            mem64[stack + frame.l21] = t0
+        // @loc cbc.hydro:333
             t0 = mem64[r_s0]
             a0 := t0
-            a1 = mem64[stack + frame.l17]
+            a1 = mem64[stack + frame.l18]
             invoke core.gc_root_restore
-        // @loc cbc.hydro:332
-            t0 = mem64[stack + frame.l20]
+        // @loc cbc.hydro:334
+            t0 = mem64[stack + frame.l21]
             r0 := t0
             goto .L63
             else
-        // @loc cbc.hydro:333
-            if r_s3 == 11 then
-        // @loc cbc.hydro:334
-            a0 := r_s0
-            invoke _cr_u64
-            t0 := r0
-            mem64[stack + frame.l21] = t0
         // @loc cbc.hydro:335
+            if r_s3 == 11 then
+        // @loc cbc.hydro:336
             a0 := r_s0
             invoke _cr_u64
             t0 := r0
             mem64[stack + frame.l22] = t0
-        // @loc cbc.hydro:336
+        // @loc cbc.hydro:337
+            a0 := r_s0
+            invoke _cr_u64
+            t0 := r0
+            mem64[stack + frame.l23] = t0
+        // @loc cbc.hydro:338
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
             movi @t0, 18444773748872577024
             r0 := t0
             goto .L63
             end
-        // @loc cbc.hydro:337
+        // @loc cbc.hydro:339
             t0 = mem64[r_s0]
             a0 := t0
-            a1 = mem64[stack + frame.l21]
-            a2 = mem64[stack + frame.l22]
+            a1 = mem64[stack + frame.l22]
+            a2 = mem64[stack + frame.l23]
             invoke core.complex_new
             t0 := r0
-            mem64[stack + frame.l23] = t0
-        // @loc cbc.hydro:338
-            t0 = mem64[stack + frame.l23]
+            mem64[stack + frame.l24] = t0
+        // @loc cbc.hydro:340
+            t0 = mem64[stack + frame.l24]
             if t0 == 0 then
             t0 = 1
             mem32[r_s0 + 32] = t0
@@ -2571,8 +2582,8 @@ _cr_val:
             r0 := t0
             goto .L63
             end
-        // @loc cbc.hydro:339
-            t0 = mem64[stack + frame.l23]
+        // @loc cbc.hydro:341
+            t0 = mem64[stack + frame.l24]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
@@ -2582,42 +2593,15 @@ _cr_val:
             r0 := t0
             goto .L63
             else
-        // @loc cbc.hydro:340
+        // @loc cbc.hydro:342
             if r_s3 == 12 then
-        // @loc cbc.hydro:341
+        // @loc cbc.hydro:343
             t0 = mem64[r_s0]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.e0]
             t0 = mem32[t0 + 96]
-            mem64[stack + frame.l24] = t0
-        // @loc cbc.hydro:342
-            a0 := r_s0
-            t0 = mem64[stack + frame.l1]
-            t0 += 1
-            t0:32 := t0:32
-            a1 := t0
-            a2 = 0
-            invoke _cr_val
-            t0 := r0
             mem64[stack + frame.l25] = t0
-        // @loc cbc.hydro:343
-            t0 = mem32[r_s0 + 32]
-            if t0 ~= 0 then
-            t0 = mem64[r_s0]
-            a0 := t0
-            a1 = mem64[stack + frame.l24]
-            invoke core.gc_root_restore
-            movi @t0, 18444773748872577024
-            r0 := t0
-            goto .L63
-            end
         // @loc cbc.hydro:344
-            t0 = mem64[r_s0]
-            a0 := t0
-            a1 = mem64[stack + frame.l25]
-            invoke core.gc_root_push
-            t0 := r0
-        // @loc cbc.hydro:345
             a0 := r_s0
             t0 = mem64[stack + frame.l1]
             t0 += 1
@@ -2627,24 +2611,24 @@ _cr_val:
             invoke _cr_val
             t0 := r0
             mem64[stack + frame.l26] = t0
-        // @loc cbc.hydro:346
+        // @loc cbc.hydro:345
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
             t0 = mem64[r_s0]
             a0 := t0
-            a1 = mem64[stack + frame.l24]
+            a1 = mem64[stack + frame.l25]
             invoke core.gc_root_restore
             movi @t0, 18444773748872577024
             r0 := t0
             goto .L63
             end
-        // @loc cbc.hydro:347
+        // @loc cbc.hydro:346
             t0 = mem64[r_s0]
             a0 := t0
             a1 = mem64[stack + frame.l26]
             invoke core.gc_root_push
             t0 := r0
-        // @loc cbc.hydro:348
+        // @loc cbc.hydro:347
             a0 := r_s0
             t0 = mem64[stack + frame.l1]
             t0 += 1
@@ -2654,39 +2638,66 @@ _cr_val:
             invoke _cr_val
             t0 := r0
             mem64[stack + frame.l27] = t0
-        // @loc cbc.hydro:349
+        // @loc cbc.hydro:348
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
             t0 = mem64[r_s0]
             a0 := t0
-            a1 = mem64[stack + frame.l24]
+            a1 = mem64[stack + frame.l25]
             invoke core.gc_root_restore
             movi @t0, 18444773748872577024
             r0 := t0
             goto .L63
             end
-        // @loc cbc.hydro:350
+        // @loc cbc.hydro:349
             t0 = mem64[r_s0]
             a0 := t0
             a1 = mem64[stack + frame.l27]
             invoke core.gc_root_push
             t0 := r0
+        // @loc cbc.hydro:350
+            a0 := r_s0
+            t0 = mem64[stack + frame.l1]
+            t0 += 1
+            t0:32 := t0:32
+            a1 := t0
+            a2 = 0
+            invoke _cr_val
+            t0 := r0
+            mem64[stack + frame.l28] = t0
         // @loc cbc.hydro:351
+            t0 = mem32[r_s0 + 32]
+            if t0 ~= 0 then
             t0 = mem64[r_s0]
             a0 := t0
             a1 = mem64[stack + frame.l25]
-            a2 = mem64[stack + frame.l26]
-            a3 = mem64[stack + frame.l27]
-            invoke core.slice_new
-            t0 := r0
-            mem64[stack + frame.l28] = t0
+            invoke core.gc_root_restore
+            movi @t0, 18444773748872577024
+            r0 := t0
+            goto .L63
+            end
         // @loc cbc.hydro:352
             t0 = mem64[r_s0]
             a0 := t0
-            a1 = mem64[stack + frame.l24]
-            invoke core.gc_root_restore
+            a1 = mem64[stack + frame.l28]
+            invoke core.gc_root_push
+            t0 := r0
         // @loc cbc.hydro:353
-            t0 = mem64[stack + frame.l28]
+            t0 = mem64[r_s0]
+            a0 := t0
+            a1 = mem64[stack + frame.l26]
+            a2 = mem64[stack + frame.l27]
+            a3 = mem64[stack + frame.l28]
+            invoke core.slice_new
+            t0 := r0
+            mem64[stack + frame.l29] = t0
+        // @loc cbc.hydro:354
+            t0 = mem64[r_s0]
+            a0 := t0
+            a1 = mem64[stack + frame.l25]
+            invoke core.gc_root_restore
+        // @loc cbc.hydro:355
+            t0 = mem64[stack + frame.l29]
             if t0 == 0 then
             t0 = 1
             mem32[r_s0 + 32] = t0
@@ -2694,8 +2705,8 @@ _cr_val:
             r0 := t0
             goto .L63
             end
-        // @loc cbc.hydro:354
-            t0 = mem64[stack + frame.l28]
+        // @loc cbc.hydro:356
+            t0 = mem64[stack + frame.l29]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
@@ -2717,10 +2728,10 @@ _cr_val:
             end
             end
             end
-        // @loc cbc.hydro:356
+        // @loc cbc.hydro:358
             t0 = 1
             mem32[r_s0 + 32] = t0
-        // @loc cbc.hydro:357
+        // @loc cbc.hydro:359
             movi @t0, 18444773748872577024
             r0 := t0
         .L63:
@@ -2728,14 +2739,14 @@ _cr_val:
         ret
     end
 
-// @hydro-local _verify_no_code_in_val v u64 cbc.hydro 360 1 3 0 8 7
-// @hydro-local _verify_no_code_in_val dep u32 cbc.hydro 360 1 1 0 4 7
-// @hydro-local _verify_no_code_in_val k u8 cbc.hydro 363 0 0 0 1 2
-// @hydro-local _verify_no_code_in_val tup *core.PyTuple cbc.hydro 365 1 2 0 8 6
-// @hydro-local _verify_no_code_in_val items *u64 cbc.hydro 366 1 4 0 8 6
-// @hydro-local _verify_no_code_in_val i u32 cbc.hydro 367 1 0 0 4 6
-// @hydro-local _verify_no_code_in_val sl *core.PySlice cbc.hydro 373 0 0 8 8 2
-// @loc cbc.hydro:360
+// @hydro-local _verify_no_code_in_val v u64 cbc.hydro 362 1 3 0 8 7
+// @hydro-local _verify_no_code_in_val dep u32 cbc.hydro 362 1 1 0 4 7
+// @hydro-local _verify_no_code_in_val k u8 cbc.hydro 365 0 0 0 1 2
+// @hydro-local _verify_no_code_in_val tup *core.PyTuple cbc.hydro 367 1 2 0 8 6
+// @hydro-local _verify_no_code_in_val items *u64 cbc.hydro 368 1 4 0 8 6
+// @hydro-local _verify_no_code_in_val i u32 cbc.hydro 369 1 0 0 4 6
+// @hydro-local _verify_no_code_in_val sl *core.PySlice cbc.hydro 375 0 0 8 8 2
+// @loc cbc.hydro:362
 align 4
 _verify_no_code_in_val:
     do
@@ -2747,13 +2758,13 @@ _verify_no_code_in_val:
             r_s3 := a0
             r_s1 := a1
             r_s1:32 := r_s1:32
-        // @loc cbc.hydro:361
+        // @loc cbc.hydro:363
             if r_s1 >=u 64 then
             t0 = 0
             r0 := t0
             goto .L80
             end
-        // @loc cbc.hydro:362
+        // @loc cbc.hydro:364
             t0 := r_s3
             movi @t1, 18446462598732840960
             t0 &= t1
@@ -2763,21 +2774,21 @@ _verify_no_code_in_val:
             r0 := t0
             goto .L80
             end
-        // @loc cbc.hydro:363
+        // @loc cbc.hydro:365
             a0 := r_s3
             invoke core.val_obj_kind
             t0 := r0
             t0 = zext8(t0)
             mem64[stack + frame.l2] = t0
-        // @loc cbc.hydro:364
+        // @loc cbc.hydro:366
             t0 = mem64[stack + frame.l2]
             if t0 == 4 then
-        // @loc cbc.hydro:365
+        // @loc cbc.hydro:367
             t0 := r_s3
             movi @t1, 281474976710655
             t0 &= t1
             r_s2 := t0
-        // @loc cbc.hydro:366
+        // @loc cbc.hydro:368
             t0 := r_s2
             mem64[stack + frame.e0] = t0
             t0 = 32
@@ -2785,15 +2796,15 @@ _verify_no_code_in_val:
             t0 = mem64[stack + frame.e0]
             t0 += t1
             r_s4 := t0
-        // @loc cbc.hydro:367
+        // @loc cbc.hydro:369
             r_s0 = 0
-        // @loc cbc.hydro:368
+        // @loc cbc.hydro:370
             .L81:
             t0 = mem32[r_s2 + 24]
             if r_s0 >=u t0 then
                 goto .L82
             end
-        // @loc cbc.hydro:369
+        // @loc cbc.hydro:371
             t0 := r_s0
             t0 = mem64[r_s4 + t0 * 8]
             a0 := t0
@@ -2810,21 +2821,21 @@ _verify_no_code_in_val:
             r0 := t0
             goto .L80
             .L83:
-        // @loc cbc.hydro:370
+        // @loc cbc.hydro:372
             r_s0 += 1
             r_s0:32 := r_s0:32
             goto .L81
             .L82:
             else
-        // @loc cbc.hydro:372
+        // @loc cbc.hydro:374
             t0 = mem64[stack + frame.l2]
             if t0 == 7 then
-        // @loc cbc.hydro:373
+        // @loc cbc.hydro:375
             t0 := r_s3
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.l6] = t0
-        // @loc cbc.hydro:374
+        // @loc cbc.hydro:376
             t0 = mem64[stack + frame.l6]
             t0 = mem64[t0 + 16]
             a0 := t0
@@ -2841,7 +2852,7 @@ _verify_no_code_in_val:
             r0 := t0
             goto .L80
             .L84:
-        // @loc cbc.hydro:375
+        // @loc cbc.hydro:377
             t0 = mem64[stack + frame.l6]
             t0 = mem64[t0 + 24]
             a0 := t0
@@ -2858,7 +2869,7 @@ _verify_no_code_in_val:
             r0 := t0
             goto .L80
             .L85:
-        // @loc cbc.hydro:376
+        // @loc cbc.hydro:378
             t0 = mem64[stack + frame.l6]
             t0 = mem64[t0 + 32]
             a0 := t0
@@ -2877,7 +2888,7 @@ _verify_no_code_in_val:
             .L86:
             end
             end
-        // @loc cbc.hydro:378
+        // @loc cbc.hydro:380
             t0 = 1
             r0 := t0
         .L80:
@@ -2885,34 +2896,34 @@ _verify_no_code_in_val:
         ret
     end
 
-// @hydro-local _verify_code_rec co *core.PyCode cbc.hydro 381 1 4 0 8 7
-// @hydro-local _verify_code_rec dep u32 cbc.hydro 381 0 0 0 4 3
-// @hydro-local _verify_code_rec parent_cells u32 cbc.hydro 381 0 0 8 4 3
-// @hydro-local _verify_code_rec imm *core.PyCodeImm cbc.hydro 384 0 0 16 8 2
-// @hydro-local _verify_code_rec nregs u32 cbc.hydro 385 1 1 0 4 6
-// @hydro-local _verify_code_rec param_slots u32 cbc.hydro 396 0 0 24 4 2
-// @hydro-local _verify_code_rec total_cells u32 cbc.hydro 401 0 0 32 4 2
-// @hydro-local _verify_code_rec cmi u32 cbc.hydro 405 0 0 40 4 2
-// @hydro-local _verify_code_rec cs u16 cbc.hydro 407 0 0 48 2 2
-// @hydro-local _verify_code_rec cs u16 cbc.hydro 412 0 0 56 2 2
-// @hydro-local _verify_code_rec ni u32 cbc.hydro 419 0 0 64 4 2
-// @hydro-local _verify_code_rec pi u32 cbc.hydro 424 0 0 72 4 2
-// @hydro-local _verify_code_rec hi u32 cbc.hydro 430 0 0 80 4 2
-// @hydro-local _verify_code_rec h *core.ExcHandler cbc.hydro 432 0 0 88 8 2
-// @hydro-local _verify_code_rec pc u32 cbc.hydro 438 0 0 96 4 2
-// @hydro-local _verify_code_rec ins u32 cbc.hydro 440 0 0 104 4 2
-// @hydro-local _verify_code_rec op u32 cbc.hydro 441 1 0 0 4 6
-// @hydro-local _verify_code_rec a u32 cbc.hydro 442 1 2 0 4 6
-// @hydro-local _verify_code_rec b u32 cbc.hydro 443 1 3 0 4 6
-// @hydro-local _verify_code_rec c u32 cbc.hydro 444 0 0 112 4 2
-// @hydro-local _verify_code_rec bx u32 cbc.hydro 445 0 0 120 4 2
-// @hydro-local _verify_code_rec sbx i64 cbc.hydro 446 0 0 128 8 2
-// @hydro-local _verify_code_rec sj i64 cbc.hydro 447 0 0 136 8 2
-// @hydro-local _verify_code_rec tgt i64 cbc.hydro 452 0 0 144 8 2
-// @hydro-local _verify_code_rec tgt i64 cbc.hydro 458 0 0 152 8 2
-// @hydro-local _verify_code_rec ci u32 cbc.hydro 507 0 0 160 4 2
-// @hydro-local _verify_code_rec cv u64 cbc.hydro 509 0 0 168 8 2
-// @loc cbc.hydro:381
+// @hydro-local _verify_code_rec co *core.PyCode cbc.hydro 383 1 4 0 8 7
+// @hydro-local _verify_code_rec dep u32 cbc.hydro 383 0 0 0 4 3
+// @hydro-local _verify_code_rec parent_cells u32 cbc.hydro 383 0 0 8 4 3
+// @hydro-local _verify_code_rec imm *core.PyCodeImm cbc.hydro 386 0 0 16 8 2
+// @hydro-local _verify_code_rec nregs u32 cbc.hydro 387 1 1 0 4 6
+// @hydro-local _verify_code_rec param_slots u32 cbc.hydro 398 0 0 24 4 2
+// @hydro-local _verify_code_rec total_cells u32 cbc.hydro 403 0 0 32 4 2
+// @hydro-local _verify_code_rec cmi u32 cbc.hydro 407 0 0 40 4 2
+// @hydro-local _verify_code_rec cs u16 cbc.hydro 409 0 0 48 2 2
+// @hydro-local _verify_code_rec cs u16 cbc.hydro 414 0 0 56 2 2
+// @hydro-local _verify_code_rec ni u32 cbc.hydro 421 0 0 64 4 2
+// @hydro-local _verify_code_rec pi u32 cbc.hydro 426 0 0 72 4 2
+// @hydro-local _verify_code_rec hi u32 cbc.hydro 432 0 0 80 4 2
+// @hydro-local _verify_code_rec h *core.ExcHandler cbc.hydro 434 0 0 88 8 2
+// @hydro-local _verify_code_rec pc u32 cbc.hydro 440 0 0 96 4 2
+// @hydro-local _verify_code_rec ins u32 cbc.hydro 442 0 0 104 4 2
+// @hydro-local _verify_code_rec op u32 cbc.hydro 443 1 0 0 4 6
+// @hydro-local _verify_code_rec a u32 cbc.hydro 444 1 2 0 4 6
+// @hydro-local _verify_code_rec b u32 cbc.hydro 445 1 3 0 4 6
+// @hydro-local _verify_code_rec c u32 cbc.hydro 446 0 0 112 4 2
+// @hydro-local _verify_code_rec bx u32 cbc.hydro 447 0 0 120 4 2
+// @hydro-local _verify_code_rec sbx i64 cbc.hydro 448 0 0 128 8 2
+// @hydro-local _verify_code_rec sj i64 cbc.hydro 449 0 0 136 8 2
+// @hydro-local _verify_code_rec tgt i64 cbc.hydro 454 0 0 144 8 2
+// @hydro-local _verify_code_rec tgt i64 cbc.hydro 460 0 0 152 8 2
+// @hydro-local _verify_code_rec ci u32 cbc.hydro 509 0 0 160 4 2
+// @hydro-local _verify_code_rec cv u64 cbc.hydro 511 0 0 168 8 2
+// @loc cbc.hydro:383
 align 4
 _verify_code_rec:
     do
@@ -2928,7 +2939,7 @@ _verify_code_rec:
             t0 := a2
             t0:32 := t0:32
             mem64[stack + frame.l2] = t0
-        // @loc cbc.hydro:382
+        // @loc cbc.hydro:384
             t0 := r_s4
             if t0 == 0 then
                 goto .L89
@@ -2946,7 +2957,7 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L88:
-        // @loc cbc.hydro:383
+        // @loc cbc.hydro:385
             t0 = mem64[r_s4 + 24]
             if t0 == 0 then
                 goto .L91
@@ -2960,15 +2971,15 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L90:
-        // @loc cbc.hydro:384
+        // @loc cbc.hydro:386
             t0 = mem64[r_s4 + 16]
             mem64[stack + frame.l3] = t0
-        // @loc cbc.hydro:385
+        // @loc cbc.hydro:387
             t0 = mem64[stack + frame.l3]
             t0 = mem16[t0 + 38]
             t0:32 := t0:32
             r_s1 := t0
-        // @loc cbc.hydro:386
+        // @loc cbc.hydro:388
             if r_s1 == 0 then
                 goto .L93
             end
@@ -2980,7 +2991,7 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L92:
-        // @loc cbc.hydro:387
+        // @loc cbc.hydro:389
             t0 = mem64[stack + frame.l3]
             t0 = mem32[t0 + 24]
             if t0 == 0 then
@@ -2997,7 +3008,7 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L94:
-        // @loc cbc.hydro:388
+        // @loc cbc.hydro:390
             t0 = mem64[stack + frame.l3]
             t0 = mem64[t0]
             if t0 == 0 then
@@ -3013,7 +3024,7 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L96:
-        // @loc cbc.hydro:389
+        // @loc cbc.hydro:391
             t0 = mem64[stack + frame.l3]
             t0 = mem32[t0 + 44]
             t1 = 2
@@ -3023,7 +3034,7 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             end
-        // @loc cbc.hydro:390
+        // @loc cbc.hydro:392
             t0 = mem64[stack + frame.l3]
             t0 = mem32[t0 + 28]
             if t0 <=u 0 then
@@ -3038,7 +3049,7 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L98:
-        // @loc cbc.hydro:391
+        // @loc cbc.hydro:393
             t0 = mem32[r_s4 + 72]
             if t0 <=u 0 then
                 goto .L99
@@ -3051,7 +3062,7 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L99:
-        // @loc cbc.hydro:392
+        // @loc cbc.hydro:394
             t0 = mem32[r_s4 + 76]
             if t0 <=u 0 then
                 goto .L100
@@ -3064,14 +3075,14 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L100:
-        // @loc cbc.hydro:393
+        // @loc cbc.hydro:395
             t0 = mem32[r_s4 + 80]
             if t0 >u r_s1 then
             t0 = 0
             r0 := t0
             goto .L87
             end
-        // @loc cbc.hydro:394
+        // @loc cbc.hydro:396
             t0 = mem32[r_s4 + 80]
             if t0 <=u 0 then
                 goto .L101
@@ -3084,7 +3095,7 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L101:
-        // @loc cbc.hydro:395
+        // @loc cbc.hydro:397
             t0 = mem64[stack + frame.l3]
             t0 = mem16[t0 + 34]
             mem64[stack + frame.e0] = t0
@@ -3097,7 +3108,7 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             end
-        // @loc cbc.hydro:396
+        // @loc cbc.hydro:398
             t0 = mem64[stack + frame.l3]
             t0 = mem16[t0 + 32]
             t0:32 := t0:32
@@ -3110,7 +3121,7 @@ _verify_code_rec:
             t0 += t1
             t0:32 := t0:32
             mem64[stack + frame.l5] = t0
-        // @loc cbc.hydro:397
+        // @loc cbc.hydro:399
             t0 = mem64[stack + frame.l3]
             t0 = mem32[t0 + 44]
             t1 = 4
@@ -3121,7 +3132,7 @@ _verify_code_rec:
             t0:32 := t0:32
             mem64[stack + frame.l5] = t0
             end
-        // @loc cbc.hydro:398
+        // @loc cbc.hydro:400
             t0 = mem64[stack + frame.l3]
             t0 = mem32[t0 + 44]
             t1 = 8
@@ -3132,14 +3143,14 @@ _verify_code_rec:
             t0:32 := t0:32
             mem64[stack + frame.l5] = t0
             end
-        // @loc cbc.hydro:399
+        // @loc cbc.hydro:401
             t0 = mem64[stack + frame.l5]
             if t0 >u r_s1 then
             t0 = 0
             r0 := t0
             goto .L87
             end
-        // @loc cbc.hydro:400
+        // @loc cbc.hydro:402
             t0 = mem64[stack + frame.l1]
             if t0 ~= 0 then
                 goto .L102
@@ -3153,7 +3164,7 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L102:
-        // @loc cbc.hydro:401
+        // @loc cbc.hydro:403
             t0 = mem64[stack + frame.l3]
             t0 = mem16[t0 + 40]
             t0:32 := t0:32
@@ -3166,7 +3177,7 @@ _verify_code_rec:
             t0 += t1
             t0:32 := t0:32
             mem64[stack + frame.l6] = t0
-        // @loc cbc.hydro:402
+        // @loc cbc.hydro:404
             t0 = mem64[stack + frame.l3]
             t0 = mem32[t0 + 48]
             t1 = 65535
@@ -3189,10 +3200,10 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L103:
-        // @loc cbc.hydro:403
+        // @loc cbc.hydro:405
             t0 = mem64[stack + frame.l6]
             if t0 >u 0 then
-        // @loc cbc.hydro:404
+        // @loc cbc.hydro:406
             t0 = mem32[r_s4 + 84]
             t1 = mem64[stack + frame.l6]
             if t0 ~= t1 then
@@ -3207,10 +3218,10 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L104:
-        // @loc cbc.hydro:405
+        // @loc cbc.hydro:407
             t0 = 0
             mem64[stack + frame.l7] = t0
-        // @loc cbc.hydro:406
+        // @loc cbc.hydro:408
             .L106:
             t0 = mem64[stack + frame.l7]
             mem64[stack + frame.e0] = t0
@@ -3222,7 +3233,7 @@ _verify_code_rec:
             if t0 >=u t1 then
                 goto .L107
             end
-        // @loc cbc.hydro:407
+        // @loc cbc.hydro:409
             t0 = mem64[r_s4 + 64]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l7]
@@ -3231,7 +3242,7 @@ _verify_code_rec:
             t0 += t1
             t0 = mem16[t0]
             mem64[stack + frame.l8] = t0
-        // @loc cbc.hydro:408
+        // @loc cbc.hydro:410
             t0 = mem64[stack + frame.l8]
             t1 = 65535
             if t0 == t1 then
@@ -3246,21 +3257,21 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L108:
-        // @loc cbc.hydro:409
+        // @loc cbc.hydro:411
             t0 = mem64[stack + frame.l7]
             t0 += 1
             t0:32 := t0:32
             mem64[stack + frame.l7] = t0
             goto .L106
             .L107:
-        // @loc cbc.hydro:411
+        // @loc cbc.hydro:413
             .L109:
             t0 = mem64[stack + frame.l7]
             t1 = mem64[stack + frame.l6]
             if t0 >=u t1 then
                 goto .L110
             end
-        // @loc cbc.hydro:412
+        // @loc cbc.hydro:414
             t0 = mem64[r_s4 + 64]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l7]
@@ -3269,7 +3280,7 @@ _verify_code_rec:
             t0 += t1
             t0 = mem16[t0]
             mem64[stack + frame.l9] = t0
-        // @loc cbc.hydro:413
+        // @loc cbc.hydro:415
             t0 = mem64[stack + frame.l9]
             t1 = 65535
             if t0 == t1 then
@@ -3286,7 +3297,7 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L111:
-        // @loc cbc.hydro:414
+        // @loc cbc.hydro:416
             t0 = mem64[stack + frame.l7]
             t0 += 1
             t0:32 := t0:32
@@ -3294,19 +3305,19 @@ _verify_code_rec:
             goto .L109
             .L110:
             else
-        // @loc cbc.hydro:416
+        // @loc cbc.hydro:418
             t0 = mem32[r_s4 + 84]
             if t0 ~= 0 then
-        // @loc cbc.hydro:417
+        // @loc cbc.hydro:419
             t0 = 0
             r0 := t0
             goto .L87
             end
             end
-        // @loc cbc.hydro:419
+        // @loc cbc.hydro:421
             t0 = 0
             mem64[stack + frame.l10] = t0
-        // @loc cbc.hydro:420
+        // @loc cbc.hydro:422
             .L113:
             t0 = mem64[stack + frame.l10]
             mem64[stack + frame.e0] = t0
@@ -3316,7 +3327,7 @@ _verify_code_rec:
             if t0 >=u t1 then
                 goto .L114
             end
-        // @loc cbc.hydro:421
+        // @loc cbc.hydro:423
             t0 = mem64[r_s4 + 48]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l10]
@@ -3329,17 +3340,17 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             end
-        // @loc cbc.hydro:422
+        // @loc cbc.hydro:424
             t0 = mem64[stack + frame.l10]
             t0 += 1
             t0:32 := t0:32
             mem64[stack + frame.l10] = t0
             goto .L113
             .L114:
-        // @loc cbc.hydro:424
+        // @loc cbc.hydro:426
             t0 = 0
             mem64[stack + frame.l11] = t0
-        // @loc cbc.hydro:425
+        // @loc cbc.hydro:427
             .L115:
             t0 = mem64[stack + frame.l11]
             t1 = mem64[stack + frame.l5]
@@ -3354,7 +3365,7 @@ _verify_code_rec:
             if t0 >=u t1 then
                 goto .L116
             end
-        // @loc cbc.hydro:426
+        // @loc cbc.hydro:428
             t0 = mem64[r_s4 + 56]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l11]
@@ -3367,17 +3378,17 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             end
-        // @loc cbc.hydro:427
+        // @loc cbc.hydro:429
             t0 = mem64[stack + frame.l11]
             t0 += 1
             t0:32 := t0:32
             mem64[stack + frame.l11] = t0
             goto .L115
             .L116:
-        // @loc cbc.hydro:430
+        // @loc cbc.hydro:432
             t0 = 0
             mem64[stack + frame.l12] = t0
-        // @loc cbc.hydro:431
+        // @loc cbc.hydro:433
             .L117:
             t0 = mem64[stack + frame.l12]
             mem64[stack + frame.e0] = t0
@@ -3388,7 +3399,7 @@ _verify_code_rec:
             if t0 >=u t1 then
                 goto .L118
             end
-        // @loc cbc.hydro:432
+        // @loc cbc.hydro:434
             t0 = mem64[stack + frame.l3]
             t0 = mem64[t0 + 16]
             mem64[stack + frame.e0] = t0
@@ -3398,7 +3409,7 @@ _verify_code_rec:
             t1 = mem64[stack + frame.e0]
             t0 += t1
             mem64[stack + frame.l13] = t0
-        // @loc cbc.hydro:433
+        // @loc cbc.hydro:435
             t0 = mem64[stack + frame.l13]
             t0 = mem32[t0]
             mem64[stack + frame.e0] = t0
@@ -3434,7 +3445,7 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L119:
-        // @loc cbc.hydro:434
+        // @loc cbc.hydro:436
             t0 = mem64[stack + frame.l13]
             t0 = mem32[t0 + 12]
             t1 = 65535
@@ -3444,17 +3455,17 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             end
-        // @loc cbc.hydro:435
+        // @loc cbc.hydro:437
             t0 = mem64[stack + frame.l12]
             t0 += 1
             t0:32 := t0:32
             mem64[stack + frame.l12] = t0
             goto .L117
             .L118:
-        // @loc cbc.hydro:438
+        // @loc cbc.hydro:440
             t0 = 0
             mem64[stack + frame.l14] = t0
-        // @loc cbc.hydro:439
+        // @loc cbc.hydro:441
             .L121:
             t0 = mem64[stack + frame.l14]
             mem64[stack + frame.e0] = t0
@@ -3465,7 +3476,7 @@ _verify_code_rec:
             if t0 >=u t1 then
                 goto .L122
             end
-        // @loc cbc.hydro:440
+        // @loc cbc.hydro:442
             t0 = mem64[stack + frame.l3]
             t0 = mem64[t0]
             mem64[stack + frame.e0] = t0
@@ -3475,46 +3486,46 @@ _verify_code_rec:
             t0 += t1
             t0 = mem32[t0]
             mem64[stack + frame.l15] = t0
-        // @loc cbc.hydro:441
+        // @loc cbc.hydro:443
             t0 = mem64[stack + frame.l15]
             t1 = 255
             t0 &= t1
             r_s0 := t0
-        // @loc cbc.hydro:442
+        // @loc cbc.hydro:444
             t0 = mem64[stack + frame.l15]
             t0 >>= 8
             t1 = 255
             t0 &= t1
             r_s2 := t0
-        // @loc cbc.hydro:443
+        // @loc cbc.hydro:445
             t0 = mem64[stack + frame.l15]
             t0 >>= 16
             t1 = 255
             t0 &= t1
             r_s3 := t0
-        // @loc cbc.hydro:444
+        // @loc cbc.hydro:446
             t0 = mem64[stack + frame.l15]
             t0 >>= 24
             t1 = 255
             t0 &= t1
             mem64[stack + frame.l19] = t0
-        // @loc cbc.hydro:445
+        // @loc cbc.hydro:447
             t0 = mem64[stack + frame.l15]
             t0 >>= 16
             t1 = 65535
             t0 &= t1
             mem64[stack + frame.l20] = t0
-        // @loc cbc.hydro:446
+        // @loc cbc.hydro:448
             t0 = mem64[stack + frame.l15]
             t0 = sext32(t0)
             t0 >>>= 16
             mem64[stack + frame.l21] = t0
-        // @loc cbc.hydro:447
+        // @loc cbc.hydro:449
             t0 = mem64[stack + frame.l15]
             t0 = sext32(t0)
             t0 >>>= 8
             mem64[stack + frame.l22] = t0
-        // @loc cbc.hydro:448
+        // @loc cbc.hydro:450
             if r_s0 == 1 then
                 goto .L124
             end
@@ -3526,7 +3537,7 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L123:
-        // @loc cbc.hydro:449
+        // @loc cbc.hydro:451
             if r_s0 == 0 then
                 goto .L126
             end
@@ -3536,15 +3547,15 @@ _verify_code_rec:
             .L126:
             goto .L127
             .L125:
-        // @loc cbc.hydro:451
+        // @loc cbc.hydro:453
             if r_s0 == 41 then
-        // @loc cbc.hydro:452
+        // @loc cbc.hydro:454
             t0 = mem64[stack + frame.l14]
             t0 += 1
             t1 = mem64[stack + frame.l22]
             t0 += t1
             mem64[stack + frame.l23] = t0
-        // @loc cbc.hydro:453
+        // @loc cbc.hydro:455
             t0 = mem64[stack + frame.l23]
             if t0 <s 0 then
                 goto .L129
@@ -3564,7 +3575,7 @@ _verify_code_rec:
             goto .L87
             .L128:
             else
-        // @loc cbc.hydro:454
+        // @loc cbc.hydro:456
             if r_s0 == 42 then
                 goto .L131
             end
@@ -3578,13 +3589,13 @@ _verify_code_rec:
                 goto .L130
             end
             .L131:
-        // @loc cbc.hydro:455
+        // @loc cbc.hydro:457
             if r_s2 >=u r_s1 then
             t0 = 0
             r0 := t0
             goto .L87
             end
-        // @loc cbc.hydro:456
+        // @loc cbc.hydro:458
             if r_s0 ~= 45 then
                 goto .L132
             end
@@ -3598,7 +3609,7 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L132:
-        // @loc cbc.hydro:457
+        // @loc cbc.hydro:459
             if r_s0 ~= 116 then
                 goto .L133
             end
@@ -3612,13 +3623,13 @@ _verify_code_rec:
             r0 := t0
             goto .L87
             .L133:
-        // @loc cbc.hydro:458
+        // @loc cbc.hydro:460
             t0 = mem64[stack + frame.l14]
             t0 += 1
             t1 = mem64[stack + frame.l21]
             t0 += t1
             mem64[stack + frame.l24] = t0
-        // @loc cbc.hydro:459
+        // @loc cbc.hydro:461
             t0 = mem64[stack + frame.l24]
             if t0 <s 0 then
                 goto .L135
@@ -3639,9 +3650,9 @@ _verify_code_rec:
             .L134:
             goto .L136
             .L130:
-        // @loc cbc.hydro:460
+        // @loc cbc.hydro:462
             if r_s0 == 3 then
-        // @loc cbc.hydro:461
+        // @loc cbc.hydro:463
             if r_s2 >=u r_s1 then
                 goto .L138
             end
@@ -3659,7 +3670,7 @@ _verify_code_rec:
             goto .L87
             .L137:
             else
-        // @loc cbc.hydro:462
+        // @loc cbc.hydro:464
             if r_s0 == 9 then
                 goto .L140
             end
@@ -3673,7 +3684,7 @@ _verify_code_rec:
                 goto .L139
             end
             .L140:
-        // @loc cbc.hydro:463
+        // @loc cbc.hydro:465
             if r_s2 >=u r_s1 then
                 goto .L142
             end
@@ -3692,9 +3703,9 @@ _verify_code_rec:
             .L141:
             goto .L143
             .L139:
-        // @loc cbc.hydro:464
+        // @loc cbc.hydro:466
             if r_s0 == 11 then
-        // @loc cbc.hydro:465
+        // @loc cbc.hydro:467
             if r_s2 >u 1 then
                 goto .L145
             end
@@ -3712,9 +3723,9 @@ _verify_code_rec:
             goto .L87
             .L144:
             else
-        // @loc cbc.hydro:466
+        // @loc cbc.hydro:468
             if r_s0 == 77 then
-        // @loc cbc.hydro:467
+        // @loc cbc.hydro:469
             t0 = mem64[stack + frame.l20]
             mem64[stack + frame.e0] = t0
             t0 = mem32[r_s4 + 76]
@@ -3726,7 +3737,7 @@ _verify_code_rec:
             goto .L87
             end
             else
-        // @loc cbc.hydro:468
+        // @loc cbc.hydro:470
             if r_s0 == 12 then
                 goto .L147
             end
@@ -3734,7 +3745,7 @@ _verify_code_rec:
                 goto .L146
             end
             .L147:
-        // @loc cbc.hydro:469
+        // @loc cbc.hydro:471
             if r_s2 >=u r_s1 then
                 goto .L149
             end
@@ -3749,9 +3760,9 @@ _verify_code_rec:
             .L148:
             goto .L150
             .L146:
-        // @loc cbc.hydro:470
+        // @loc cbc.hydro:472
             if r_s0 == 14 then
-        // @loc cbc.hydro:471
+        // @loc cbc.hydro:473
             t0 = mem64[stack + frame.l6]
             if r_s3 >=u t0 then
             t0 = 0
@@ -3759,7 +3770,7 @@ _verify_code_rec:
             goto .L87
             end
             else
-        // @loc cbc.hydro:472
+        // @loc cbc.hydro:474
             if r_s0 == 6 then
                 goto .L152
             end
@@ -3785,7 +3796,7 @@ _verify_code_rec:
                 goto .L151
             end
             .L152:
-        // @loc cbc.hydro:473
+        // @loc cbc.hydro:475
             if r_s2 >=u r_s1 then
             t0 = 0
             r0 := t0
@@ -3793,9 +3804,9 @@ _verify_code_rec:
             end
             goto .L153
             .L151:
-        // @loc cbc.hydro:474
+        // @loc cbc.hydro:476
             if r_s0 == 60 then
-        // @loc cbc.hydro:475
+        // @loc cbc.hydro:477
             if r_s3 == 1 then
                 goto .L154
             end
@@ -3807,9 +3818,9 @@ _verify_code_rec:
             goto .L87
             .L154:
             else
-        // @loc cbc.hydro:476
+        // @loc cbc.hydro:478
             if r_s0 == 61 then
-        // @loc cbc.hydro:477
+        // @loc cbc.hydro:479
             if r_s2 >=u r_s1 then
                 goto .L156
             end
@@ -3826,9 +3837,9 @@ _verify_code_rec:
             goto .L87
             .L155:
             else
-        // @loc cbc.hydro:478
+        // @loc cbc.hydro:480
             if r_s0 == 58 then
-        // @loc cbc.hydro:479
+        // @loc cbc.hydro:481
             if r_s2 >=u r_s1 then
                 goto .L158
             end
@@ -3845,7 +3856,7 @@ _verify_code_rec:
             goto .L87
             .L157:
             else
-        // @loc cbc.hydro:480
+        // @loc cbc.hydro:482
             if r_s0 == 69 then
                 goto .L160
             end
@@ -3853,7 +3864,7 @@ _verify_code_rec:
                 goto .L159
             end
             .L160:
-        // @loc cbc.hydro:481
+        // @loc cbc.hydro:483
             if r_s2 >=u r_s1 then
                 goto .L162
             end
@@ -3873,9 +3884,9 @@ _verify_code_rec:
             .L161:
             goto .L163
             .L159:
-        // @loc cbc.hydro:482
+        // @loc cbc.hydro:484
             if r_s0 == 117 then
-        // @loc cbc.hydro:483
+        // @loc cbc.hydro:485
             t0 := r_s2
             t0 += 1
             t0:32 := t0:32
@@ -3895,7 +3906,7 @@ _verify_code_rec:
             goto .L87
             .L164:
             else
-        // @loc cbc.hydro:484
+        // @loc cbc.hydro:486
             if r_s0 == 70 then
                 goto .L167
             end
@@ -3903,7 +3914,7 @@ _verify_code_rec:
                 goto .L166
             end
             .L167:
-        // @loc cbc.hydro:485
+        // @loc cbc.hydro:487
             if r_s2 >=u r_s1 then
                 goto .L169
             end
@@ -3920,9 +3931,9 @@ _verify_code_rec:
             .L168:
             goto .L170
             .L166:
-        // @loc cbc.hydro:486
+        // @loc cbc.hydro:488
             if r_s0 == 78 then
-        // @loc cbc.hydro:487
+        // @loc cbc.hydro:489
             if r_s2 >=u r_s1 then
                 goto .L172
             end
@@ -3938,7 +3949,7 @@ _verify_code_rec:
             goto .L87
             .L171:
             else
-        // @loc cbc.hydro:488
+        // @loc cbc.hydro:490
             if r_s0 == 46 then
                 goto .L174
             end
@@ -3952,7 +3963,7 @@ _verify_code_rec:
                 goto .L173
             end
             .L174:
-        // @loc cbc.hydro:489
+        // @loc cbc.hydro:491
             if r_s2 >=u r_s1 then
                 goto .L176
             end
@@ -3976,9 +3987,9 @@ _verify_code_rec:
             .L175:
             goto .L177
             .L173:
-        // @loc cbc.hydro:490
+        // @loc cbc.hydro:492
             if r_s0 == 48 then
-        // @loc cbc.hydro:491
+        // @loc cbc.hydro:493
             if r_s2 >=u r_s1 then
                 goto .L179
             end
@@ -4006,9 +4017,9 @@ _verify_code_rec:
             goto .L87
             .L178:
             else
-        // @loc cbc.hydro:492
+        // @loc cbc.hydro:494
             if r_s0 == 56 then
-        // @loc cbc.hydro:493
+        // @loc cbc.hydro:495
             if r_s3 >=u r_s1 then
                 goto .L181
             end
@@ -4031,9 +4042,9 @@ _verify_code_rec:
             goto .L87
             .L180:
             else
-        // @loc cbc.hydro:494
+        // @loc cbc.hydro:496
             if r_s0 == 107 then
-        // @loc cbc.hydro:495
+        // @loc cbc.hydro:497
             t0 := r_s2
             t0 += 1
             t0:32 := t0:32
@@ -4048,9 +4059,9 @@ _verify_code_rec:
             goto .L87
             end
             else
-        // @loc cbc.hydro:496
+        // @loc cbc.hydro:498
             if r_s0 == 80 then
-        // @loc cbc.hydro:497
+        // @loc cbc.hydro:499
             if r_s2 >=u r_s1 then
                 goto .L183
             end
@@ -4074,7 +4085,7 @@ _verify_code_rec:
             goto .L87
             .L182:
             else
-        // @loc cbc.hydro:498
+        // @loc cbc.hydro:500
             if r_s0 == 2 then
                 goto .L185
             end
@@ -4151,7 +4162,7 @@ _verify_code_rec:
                 goto .L184
             end
             .L185:
-        // @loc cbc.hydro:499
+        // @loc cbc.hydro:501
             if r_s2 >=u r_s1 then
                 goto .L187
             end
@@ -4165,7 +4176,7 @@ _verify_code_rec:
             .L186:
             goto .L188
             .L184:
-        // @loc cbc.hydro:502
+        // @loc cbc.hydro:504
             if r_s2 >=u r_s1 then
                 goto .L190
             end
@@ -4204,17 +4215,17 @@ _verify_code_rec:
             .L136:
             end
             .L127:
-        // @loc cbc.hydro:504
+        // @loc cbc.hydro:506
             t0 = mem64[stack + frame.l14]
             t0 += 1
             t0:32 := t0:32
             mem64[stack + frame.l14] = t0
             goto .L121
             .L122:
-        // @loc cbc.hydro:507
+        // @loc cbc.hydro:509
             t0 = 0
             mem64[stack + frame.l25] = t0
-        // @loc cbc.hydro:508
+        // @loc cbc.hydro:510
             .L191:
             t0 = mem64[stack + frame.l25]
             mem64[stack + frame.e0] = t0
@@ -4224,7 +4235,7 @@ _verify_code_rec:
             if t0 >=u t1 then
                 goto .L192
             end
-        // @loc cbc.hydro:509
+        // @loc cbc.hydro:511
             t0 = mem64[r_s4 + 40]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l25]
@@ -4233,7 +4244,7 @@ _verify_code_rec:
             t0 += t1
             t0 = mem64[t0]
             mem64[stack + frame.l26] = t0
-        // @loc cbc.hydro:510
+        // @loc cbc.hydro:512
             t0 = mem64[stack + frame.l26]
             movi @t1, 18446462598732840960
             t0 &= t1
@@ -4248,7 +4259,7 @@ _verify_code_rec:
             if t0 ~= 10 then
                 goto .L193
             end
-        // @loc cbc.hydro:511
+        // @loc cbc.hydro:513
             t0 = mem64[stack + frame.l26]
             movi @t1, 281474976710655
             t0 &= t1
@@ -4272,7 +4283,7 @@ _verify_code_rec:
             .L194:
             goto .L195
             .L193:
-        // @loc cbc.hydro:512
+        // @loc cbc.hydro:514
             a0 = mem64[stack + frame.l26]
             a1 = 0
             invoke _verify_no_code_in_val
@@ -4280,20 +4291,20 @@ _verify_code_rec:
             if t0 ~= 0 then
                 goto .L196
             end
-        // @loc cbc.hydro:513
+        // @loc cbc.hydro:515
             t0 = 0
             r0 := t0
             goto .L87
             .L196:
             .L195:
-        // @loc cbc.hydro:515
+        // @loc cbc.hydro:517
             t0 = mem64[stack + frame.l25]
             t0 += 1
             t0:32 := t0:32
             mem64[stack + frame.l25] = t0
             goto .L191
             .L192:
-        // @loc cbc.hydro:517
+        // @loc cbc.hydro:519
             t0 = 1
             r0 := t0
         .L87:
@@ -4301,9 +4312,9 @@ _verify_code_rec:
         ret
     end
 
-// @hydro-local cbc_verify_code co *core.PyCode cbc.hydro 520 1 0 0 8 7
-// @hydro-local cbc_verify_code dep u32 cbc.hydro 520 1 1 0 4 7
-// @loc cbc.hydro:520
+// @hydro-local cbc_verify_code co *core.PyCode cbc.hydro 522 1 0 0 8 7
+// @hydro-local cbc_verify_code dep u32 cbc.hydro 522 1 1 0 4 7
+// @loc cbc.hydro:522
 align 4
 cbc_verify_code:
     do
@@ -4315,7 +4326,7 @@ cbc_verify_code:
             r_s0 := a0
             r_s1 := a1
             r_s1:32 := r_s1:32
-        // @loc cbc.hydro:521
+        // @loc cbc.hydro:523
             a0 := r_s0
             a1 := r_s1
             a2 = 0
@@ -4325,18 +4336,24 @@ cbc_verify_code:
         ret
     end
 
-// @hydro-local _cr_code r *CbcReader cbc.hydro 524 1 0 0 8 7
-// @hydro-local _cr_code dep u32 cbc.hydro 524 0 0 0 4 3
-// @hydro-local _cr_code rm u32 cbc.hydro 526 1 3 0 4 6
-// @hydro-local _cr_code co *core.PyCode cbc.hydro 527 1 1 0 8 6
-// @hydro-local _cr_code imm *core.PyCodeImm cbc.hydro 530 1 2 0 8 6
-// @hydro-local _cr_code cbytes u64 cbc.hydro 547 0 0 8 8 2
-// @hydro-local _cr_code i u32 cbc.hydro 561 1 4 0 4 6
-// @hydro-local _cr_code i u32 cbc.hydro 575 0 0 16 4 2
-// @hydro-local _cr_code i u32 cbc.hydro 587 0 0 24 4 2
-// @hydro-local _cr_code i u32 cbc.hydro 599 0 0 32 4 2
-// @hydro-local _cr_code i u32 cbc.hydro 611 0 0 40 4 2
-// @loc cbc.hydro:524
+// @hydro-local _cr_code r *CbcReader cbc.hydro 526 1 0 0 8 7
+// @hydro-local _cr_code dep u32 cbc.hydro 526 0 0 0 4 3
+// @hydro-local _cr_code rm u32 cbc.hydro 528 1 3 0 4 6
+// @hydro-local _cr_code co *core.PyCode cbc.hydro 529 1 1 0 8 6
+// @hydro-local _cr_code imm *core.PyCodeImm cbc.hydro 532 1 2 0 8 6
+// @hydro-local _cr_code cbytes u64 cbc.hydro 549 0 0 8 8 2
+// @hydro-local _cr_code i u32 cbc.hydro 563 1 4 0 4 6
+// @hydro-local _cr_code c_len u32 cbc.hydro 572 0 0 16 4 2
+// @hydro-local _cr_code i u32 cbc.hydro 578 0 0 24 4 2
+// @hydro-local _cr_code cv u64 cbc.hydro 580 0 0 32 8 2
+// @hydro-local _cr_code n_len u32 cbc.hydro 587 0 0 40 4 2
+// @hydro-local _cr_code i u32 cbc.hydro 593 0 0 48 4 2
+// @hydro-local _cr_code ns *core.PyStr cbc.hydro 595 0 0 56 8 2
+// @hydro-local _cr_code vn_len u32 cbc.hydro 602 0 0 64 4 2
+// @hydro-local _cr_code i u32 cbc.hydro 608 0 0 72 4 2
+// @hydro-local _cr_code vs *core.PyStr cbc.hydro 610 0 0 80 8 2
+// @hydro-local _cr_code i u32 cbc.hydro 622 0 0 88 4 2
+// @loc cbc.hydro:526
 align 4
 _cr_code:
     do
@@ -4344,12 +4361,12 @@ _cr_code:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l5: u64, l7: u64, l8: u64, l9: u64, l10: u64, e0: u64, e1: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l5: u64, l7: u64, l8: u64, l9: u64, l10: u64, l11: u64, l12: u64, l13: u64, l14: u64, l15: u64, l16: u64, e0: u64, e1: u64), align 16
             r_s0 := a0
             t0 := a1
             t0:32 := t0:32
             mem64[stack + frame.l1] = t0
-        // @loc cbc.hydro:525
+        // @loc cbc.hydro:527
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
                 goto .L200
@@ -4365,13 +4382,13 @@ _cr_code:
             r0 := t0
             goto .L198
             .L199:
-        // @loc cbc.hydro:526
+        // @loc cbc.hydro:528
             t0 = mem64[r_s0]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.e0]
             t0 = mem32[t0 + 96]
             r_s3 := t0
-        // @loc cbc.hydro:527
+        // @loc cbc.hydro:529
             t0 = mem64[r_s0]
             a0 := t0
             t0 = 120
@@ -4380,7 +4397,7 @@ _cr_code:
             invoke core.gc_alloc
             t0 := r0
             r_s1 := t0
-        // @loc cbc.hydro:528
+        // @loc cbc.hydro:530
             t0 := r_s1
             if t0 == 0 then
             t0 = 1
@@ -4393,14 +4410,14 @@ _cr_code:
             r0 := t0
             goto .L198
             end
-        // @loc cbc.hydro:529
+        // @loc cbc.hydro:531
             t0 = mem64[r_s0]
             a0 := t0
             t0 := r_s1
             a1 := t0
             invoke core.gc_root_push_obj
             t0 := r0
-        // @loc cbc.hydro:530
+        // @loc cbc.hydro:532
             t0 = mem64[r_s0]
             a0 := t0
             t0 = 56
@@ -4408,7 +4425,7 @@ _cr_code:
             invoke core.raw_alloc_zero
             t0 := r0
             r_s2 := t0
-        // @loc cbc.hydro:531
+        // @loc cbc.hydro:533
             t0 := r_s2
             if t0 == 0 then
             t0 = 1
@@ -4421,24 +4438,24 @@ _cr_code:
             r0 := t0
             goto .L198
             end
-        // @loc cbc.hydro:532
+        // @loc cbc.hydro:534
             t0 := r_s2
             mem64[r_s1 + 16] = t0
-        // @loc cbc.hydro:533
+        // @loc cbc.hydro:535
             a0 := r_s0
             a1 = 1
             a2 = 0
             invoke _cr_str
             t0 := r0
             mem64[r_s1 + 24] = t0
-        // @loc cbc.hydro:534
+        // @loc cbc.hydro:536
             a0 := r_s0
             a1 = 1
             a2 = 0
             invoke _cr_str
             t0 := r0
             mem64[r_s1 + 32] = t0
-        // @loc cbc.hydro:535
+        // @loc cbc.hydro:537
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
             t0 = mem64[r_s0]
@@ -4449,61 +4466,61 @@ _cr_code:
             r0 := t0
             goto .L198
             end
-        // @loc cbc.hydro:536
-            a0 := r_s0
-            invoke _cr_u16
-            t0 := r0
-            t0 = zext16(t0)
-            mem16[r_s2 + 32] = t0
-        // @loc cbc.hydro:537
-            a0 := r_s0
-            invoke _cr_u16
-            t0 := r0
-            t0 = zext16(t0)
-            mem16[r_s2 + 34] = t0
         // @loc cbc.hydro:538
             a0 := r_s0
             invoke _cr_u16
             t0 := r0
             t0 = zext16(t0)
-            mem16[r_s2 + 36] = t0
+            mem16[r_s2 + 32] = t0
         // @loc cbc.hydro:539
             a0 := r_s0
             invoke _cr_u16
             t0 := r0
             t0 = zext16(t0)
-            mem16[r_s2 + 38] = t0
+            mem16[r_s2 + 34] = t0
         // @loc cbc.hydro:540
             a0 := r_s0
             invoke _cr_u16
             t0 := r0
             t0 = zext16(t0)
-            mem16[r_s2 + 40] = t0
+            mem16[r_s2 + 36] = t0
         // @loc cbc.hydro:541
             a0 := r_s0
             invoke _cr_u16
             t0 := r0
             t0 = zext16(t0)
-            mem16[r_s2 + 42] = t0
+            mem16[r_s2 + 38] = t0
         // @loc cbc.hydro:542
             a0 := r_s0
-            invoke _cr_u32
+            invoke _cr_u16
             t0 := r0
-            t0:32 := t0:32
-            mem32[r_s2 + 44] = t0
+            t0 = zext16(t0)
+            mem16[r_s2 + 40] = t0
         // @loc cbc.hydro:543
             a0 := r_s0
-            invoke _cr_u32
+            invoke _cr_u16
             t0 := r0
-            t0:32 := t0:32
-            mem32[r_s2 + 48] = t0
+            t0 = zext16(t0)
+            mem16[r_s2 + 42] = t0
         // @loc cbc.hydro:544
             a0 := r_s0
             invoke _cr_u32
             t0 := r0
             t0:32 := t0:32
-            mem32[r_s2 + 24] = t0
+            mem32[r_s2 + 44] = t0
         // @loc cbc.hydro:545
+            a0 := r_s0
+            invoke _cr_u32
+            t0 := r0
+            t0:32 := t0:32
+            mem32[r_s2 + 48] = t0
+        // @loc cbc.hydro:546
+            a0 := r_s0
+            invoke _cr_u32
+            t0 := r0
+            t0:32 := t0:32
+            mem32[r_s2 + 24] = t0
+        // @loc cbc.hydro:547
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
                 goto .L202
@@ -4533,28 +4550,28 @@ _cr_code:
             r0 := t0
             goto .L198
             .L201:
-        // @loc cbc.hydro:546
+        // @loc cbc.hydro:548
             t0 = mem32[r_s2 + 24]
             if t0 >u 0 then
-        // @loc cbc.hydro:547
+        // @loc cbc.hydro:549
             t0 = mem32[r_s2 + 24]
             t0 <<= 2
             mem64[stack + frame.l5] = t0
-        // @loc cbc.hydro:548
+        // @loc cbc.hydro:550
             t0 = mem64[r_s0]
             a0 := t0
             a1 = mem64[stack + frame.l5]
             invoke core.raw_alloc
             t0 := r0
             mem64[r_s2] = t0
-        // @loc cbc.hydro:549
+        // @loc cbc.hydro:551
             t0 = mem64[r_s0]
             a0 := t0
             a1 = mem64[stack + frame.l5]
             invoke core.raw_alloc
             t0 := r0
             mem64[r_s2 + 8] = t0
-        // @loc cbc.hydro:550
+        // @loc cbc.hydro:552
             t0 = mem64[r_s2]
             if t0 == 0 then
                 goto .L204
@@ -4574,27 +4591,8 @@ _cr_code:
             r0 := t0
             goto .L198
             .L203:
-        // @loc cbc.hydro:551
-            t0 = mem64[r_s2]
-            a0 := t0
-            t0 = mem64[r_s0 + 8]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[r_s0 + 24]
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            t0 += t1
-            a1 := t0
-            t0 = mem64[stack + frame.l5]
-            a2 := t0
-            invoke mem.copy
-            t0 := r0
-        // @loc cbc.hydro:552
-            t0 = mem64[r_s0 + 24]
-            t1 = mem64[stack + frame.l5]
-            t0 += t1
-            mem64[r_s0 + 24] = t0
         // @loc cbc.hydro:553
-            t0 = mem64[r_s2 + 8]
+            t0 = mem64[r_s2]
             a0 := t0
             t0 = mem64[r_s0 + 8]
             mem64[stack + frame.e0] = t0
@@ -4612,14 +4610,33 @@ _cr_code:
             t1 = mem64[stack + frame.l5]
             t0 += t1
             mem64[r_s0 + 24] = t0
-            end
+        // @loc cbc.hydro:555
+            t0 = mem64[r_s2 + 8]
+            a0 := t0
+            t0 = mem64[r_s0 + 8]
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[r_s0 + 24]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            a1 := t0
+            t0 = mem64[stack + frame.l5]
+            a2 := t0
+            invoke mem.copy
+            t0 := r0
         // @loc cbc.hydro:556
+            t0 = mem64[r_s0 + 24]
+            t1 = mem64[stack + frame.l5]
+            t0 += t1
+            mem64[r_s0 + 24] = t0
+            end
+        // @loc cbc.hydro:558
             a0 := r_s0
             invoke _cr_u32
             t0 := r0
             t0:32 := t0:32
             mem32[r_s2 + 28] = t0
-        // @loc cbc.hydro:557
+        // @loc cbc.hydro:559
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
                 goto .L206
@@ -4649,10 +4666,10 @@ _cr_code:
             r0 := t0
             goto .L198
             .L205:
-        // @loc cbc.hydro:558
+        // @loc cbc.hydro:560
             t0 = mem32[r_s2 + 28]
             if t0 >u 0 then
-        // @loc cbc.hydro:559
+        // @loc cbc.hydro:561
             t0 = mem64[r_s0]
             a0 := t0
             t0 = mem32[r_s2 + 28]
@@ -4665,7 +4682,7 @@ _cr_code:
             invoke core.raw_alloc
             t0 := r0
             mem64[r_s2 + 16] = t0
-        // @loc cbc.hydro:560
+        // @loc cbc.hydro:562
             t0 = mem64[r_s2 + 16]
             if t0 == 0 then
             t0 = 1
@@ -4678,45 +4695,14 @@ _cr_code:
             r0 := t0
             goto .L198
             end
-        // @loc cbc.hydro:561
+        // @loc cbc.hydro:563
             r_s4 = 0
-        // @loc cbc.hydro:562
+        // @loc cbc.hydro:564
             .L207:
             t0 = mem32[r_s2 + 28]
             if r_s4 >=u t0 then
                 goto .L208
             end
-        // @loc cbc.hydro:563
-            t0 = mem64[r_s2 + 16]
-            mem64[stack + frame.e0] = t0
-            t0 := r_s4
-            t1 = 16
-            t0 *= t1
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
-            a0 := r_s0
-            invoke _cr_u32
-            t0 := r0
-            t0:32 := t0:32
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-        // @loc cbc.hydro:564
-            t0 = mem64[r_s2 + 16]
-            mem64[stack + frame.e0] = t0
-            t0 := r_s4
-            t1 = 16
-            t0 *= t1
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            t0 += 4
-            mem64[stack + frame.e0] = t0
-            a0 := r_s0
-            invoke _cr_u32
-            t0 := r0
-            t0:32 := t0:32
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
         // @loc cbc.hydro:565
             t0 = mem64[r_s2 + 16]
             mem64[stack + frame.e0] = t0
@@ -4725,7 +4711,6 @@ _cr_code:
             t0 *= t1
             t1 = mem64[stack + frame.e0]
             t0 += t1
-            t0 += 8
             mem64[stack + frame.e0] = t0
             a0 := r_s0
             invoke _cr_u32
@@ -4741,7 +4726,7 @@ _cr_code:
             t0 *= t1
             t1 = mem64[stack + frame.e0]
             t0 += t1
-            t0 += 12
+            t0 += 4
             mem64[stack + frame.e0] = t0
             a0 := r_s0
             invoke _cr_u32
@@ -4750,23 +4735,55 @@ _cr_code:
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
         // @loc cbc.hydro:567
+            t0 = mem64[r_s2 + 16]
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t1 = 16
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 8
+            mem64[stack + frame.e0] = t0
+            a0 := r_s0
+            invoke _cr_u32
+            t0 := r0
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+        // @loc cbc.hydro:568
+            t0 = mem64[r_s2 + 16]
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t1 = 16
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            a0 := r_s0
+            invoke _cr_u32
+            t0 := r0
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+        // @loc cbc.hydro:569
             r_s4 += 1
             r_s4:32 := r_s4:32
             goto .L207
             .L208:
             end
-        // @loc cbc.hydro:570
+        // @loc cbc.hydro:572
             a0 := r_s0
             invoke _cr_u32
             t0 := r0
             t0:32 := t0:32
-            mem32[r_s1 + 72] = t0
-        // @loc cbc.hydro:571
+            mem64[stack + frame.l7] = t0
+        // @loc cbc.hydro:573
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
                 goto .L210
             end
-            t0 = mem32[r_s1 + 72]
+            t0 = mem64[stack + frame.l7]
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e1] = t0
@@ -4790,19 +4807,19 @@ _cr_code:
             r0 := t0
             goto .L198
             .L209:
-        // @loc cbc.hydro:572
-            t0 = mem32[r_s1 + 72]
+        // @loc cbc.hydro:574
+            t0 = mem64[stack + frame.l7]
             if t0 >u 0 then
-        // @loc cbc.hydro:573
+        // @loc cbc.hydro:575
             t0 = mem64[r_s0]
             a0 := t0
-            t0 = mem32[r_s1 + 72]
+            t0 = mem64[stack + frame.l7]
             t0 <<= 3
             a1 := t0
             invoke core.raw_alloc_zero
             t0 := r0
             mem64[r_s1 + 40] = t0
-        // @loc cbc.hydro:574
+        // @loc cbc.hydro:576
             t0 = mem64[r_s1 + 40]
             if t0 == 0 then
             t0 = 1
@@ -4815,35 +4832,27 @@ _cr_code:
             r0 := t0
             goto .L198
             end
-        // @loc cbc.hydro:575
-            t0 = 0
-            mem64[stack + frame.l7] = t0
-        // @loc cbc.hydro:576
-            .L211:
+        // @loc cbc.hydro:577
             t0 = mem64[stack + frame.l7]
-            mem64[stack + frame.e0] = t0
-            t0 = mem32[r_s1 + 72]
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
+            mem32[r_s1 + 72] = t0
+        // @loc cbc.hydro:578
+            t0 = 0
+            mem64[stack + frame.l8] = t0
+        // @loc cbc.hydro:579
+            .L211:
+            t0 = mem64[stack + frame.l8]
+            t1 = mem64[stack + frame.l7]
             if t0 >=u t1 then
                 goto .L212
             end
-        // @loc cbc.hydro:577
-            t0 = mem64[r_s1 + 40]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l7]
-            t0 <<= 3
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
+        // @loc cbc.hydro:580
             a0 := r_s0
             a1 = mem64[stack + frame.l1]
             a2 = 1
             invoke _cr_val
             t0 := r0
-            t1 = mem64[stack + frame.e0]
-            mem64[t1] = t0
-        // @loc cbc.hydro:578
+            mem64[stack + frame.l9] = t0
+        // @loc cbc.hydro:581
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
             t0 = mem64[r_s0]
@@ -4854,26 +4863,44 @@ _cr_code:
             r0 := t0
             goto .L198
             end
-        // @loc cbc.hydro:579
-            t0 = mem64[stack + frame.l7]
+        // @loc cbc.hydro:582
+            t0 = mem64[r_s1 + 40]
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l8]
+            t0 <<= 3
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l9]
+            t1 = mem64[stack + frame.e0]
+            mem64[t1] = t0
+        // @loc cbc.hydro:583
+            t0 = mem64[r_s0]
+            a0 := t0
+            t0 := r_s1
+            a1 := t0
+            a2 = mem64[stack + frame.l9]
+            invoke core.gc_barrier
+        // @loc cbc.hydro:584
+            t0 = mem64[stack + frame.l8]
             t0 += 1
             t0:32 := t0:32
-            mem64[stack + frame.l7] = t0
+            mem64[stack + frame.l8] = t0
             goto .L211
             .L212:
             end
-        // @loc cbc.hydro:582
+        // @loc cbc.hydro:587
             a0 := r_s0
             invoke _cr_u32
             t0 := r0
             t0:32 := t0:32
-            mem32[r_s1 + 76] = t0
-        // @loc cbc.hydro:583
+            mem64[stack + frame.l10] = t0
+        // @loc cbc.hydro:588
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
                 goto .L214
             end
-            t0 = mem32[r_s1 + 76]
+            t0 = mem64[stack + frame.l10]
             t0 <<= 2
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s0 + 16]
@@ -4898,19 +4925,19 @@ _cr_code:
             r0 := t0
             goto .L198
             .L213:
-        // @loc cbc.hydro:584
-            t0 = mem32[r_s1 + 76]
+        // @loc cbc.hydro:589
+            t0 = mem64[stack + frame.l10]
             if t0 >u 0 then
-        // @loc cbc.hydro:585
+        // @loc cbc.hydro:590
             t0 = mem64[r_s0]
             a0 := t0
-            t0 = mem32[r_s1 + 76]
+            t0 = mem64[stack + frame.l10]
             t0 <<= 3
             a1 := t0
             invoke core.raw_alloc_zero
             t0 := r0
             mem64[r_s1 + 48] = t0
-        // @loc cbc.hydro:586
+        // @loc cbc.hydro:591
             t0 = mem64[r_s1 + 48]
             if t0 == 0 then
             t0 = 1
@@ -4923,35 +4950,27 @@ _cr_code:
             r0 := t0
             goto .L198
             end
-        // @loc cbc.hydro:587
+        // @loc cbc.hydro:592
+            t0 = mem64[stack + frame.l10]
+            mem32[r_s1 + 76] = t0
+        // @loc cbc.hydro:593
             t0 = 0
-            mem64[stack + frame.l8] = t0
-        // @loc cbc.hydro:588
+            mem64[stack + frame.l11] = t0
+        // @loc cbc.hydro:594
             .L215:
-            t0 = mem64[stack + frame.l8]
-            mem64[stack + frame.e0] = t0
-            t0 = mem32[r_s1 + 76]
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
+            t0 = mem64[stack + frame.l11]
+            t1 = mem64[stack + frame.l10]
             if t0 >=u t1 then
                 goto .L216
             end
-        // @loc cbc.hydro:589
-            t0 = mem64[r_s1 + 48]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l8]
-            t0 <<= 3
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
+        // @loc cbc.hydro:595
             a0 := r_s0
             a1 = 1
             a2 = 0
             invoke _cr_str
             t0 := r0
-            t1 = mem64[stack + frame.e0]
-            mem64[t1] = t0
-        // @loc cbc.hydro:590
+            mem64[stack + frame.l12] = t0
+        // @loc cbc.hydro:596
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
             t0 = mem64[r_s0]
@@ -4962,26 +4981,43 @@ _cr_code:
             r0 := t0
             goto .L198
             end
-        // @loc cbc.hydro:591
-            t0 = mem64[stack + frame.l8]
+        // @loc cbc.hydro:597
+            t0 = mem64[r_s1 + 48]
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l11]
+            t0 <<= 3
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l12]
+            t1 = mem64[stack + frame.e0]
+            mem64[t1] = t0
+        // @loc cbc.hydro:598
+            t0 = mem64[r_s0]
+            a0 := t0
+            t0 := r_s1
+            a1 := t0
+            invoke core.gc_barrier_old
+        // @loc cbc.hydro:599
+            t0 = mem64[stack + frame.l11]
             t0 += 1
             t0:32 := t0:32
-            mem64[stack + frame.l8] = t0
+            mem64[stack + frame.l11] = t0
             goto .L215
             .L216:
             end
-        // @loc cbc.hydro:594
+        // @loc cbc.hydro:602
             a0 := r_s0
             invoke _cr_u32
             t0 := r0
             t0:32 := t0:32
-            mem32[r_s1 + 80] = t0
-        // @loc cbc.hydro:595
+            mem64[stack + frame.l13] = t0
+        // @loc cbc.hydro:603
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
                 goto .L218
             end
-            t0 = mem32[r_s1 + 80]
+            t0 = mem64[stack + frame.l13]
             t0 <<= 2
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s0 + 16]
@@ -5006,19 +5042,19 @@ _cr_code:
             r0 := t0
             goto .L198
             .L217:
-        // @loc cbc.hydro:596
-            t0 = mem32[r_s1 + 80]
+        // @loc cbc.hydro:604
+            t0 = mem64[stack + frame.l13]
             if t0 >u 0 then
-        // @loc cbc.hydro:597
+        // @loc cbc.hydro:605
             t0 = mem64[r_s0]
             a0 := t0
-            t0 = mem32[r_s1 + 80]
+            t0 = mem64[stack + frame.l13]
             t0 <<= 3
             a1 := t0
             invoke core.raw_alloc_zero
             t0 := r0
             mem64[r_s1 + 56] = t0
-        // @loc cbc.hydro:598
+        // @loc cbc.hydro:606
             t0 = mem64[r_s1 + 56]
             if t0 == 0 then
             t0 = 1
@@ -5031,35 +5067,27 @@ _cr_code:
             r0 := t0
             goto .L198
             end
-        // @loc cbc.hydro:599
+        // @loc cbc.hydro:607
+            t0 = mem64[stack + frame.l13]
+            mem32[r_s1 + 80] = t0
+        // @loc cbc.hydro:608
             t0 = 0
-            mem64[stack + frame.l9] = t0
-        // @loc cbc.hydro:600
+            mem64[stack + frame.l14] = t0
+        // @loc cbc.hydro:609
             .L219:
-            t0 = mem64[stack + frame.l9]
-            mem64[stack + frame.e0] = t0
-            t0 = mem32[r_s1 + 80]
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
+            t0 = mem64[stack + frame.l14]
+            t1 = mem64[stack + frame.l13]
             if t0 >=u t1 then
                 goto .L220
             end
-        // @loc cbc.hydro:601
-            t0 = mem64[r_s1 + 56]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l9]
-            t0 <<= 3
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
+        // @loc cbc.hydro:610
             a0 := r_s0
             a1 = 1
             a2 = 1
             invoke _cr_str
             t0 := r0
-            t1 = mem64[stack + frame.e0]
-            mem64[t1] = t0
-        // @loc cbc.hydro:602
+            mem64[stack + frame.l15] = t0
+        // @loc cbc.hydro:611
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
             t0 = mem64[r_s0]
@@ -5070,21 +5098,38 @@ _cr_code:
             r0 := t0
             goto .L198
             end
-        // @loc cbc.hydro:603
-            t0 = mem64[stack + frame.l9]
+        // @loc cbc.hydro:612
+            t0 = mem64[r_s1 + 56]
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l14]
+            t0 <<= 3
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l15]
+            t1 = mem64[stack + frame.e0]
+            mem64[t1] = t0
+        // @loc cbc.hydro:613
+            t0 = mem64[r_s0]
+            a0 := t0
+            t0 := r_s1
+            a1 := t0
+            invoke core.gc_barrier_old
+        // @loc cbc.hydro:614
+            t0 = mem64[stack + frame.l14]
             t0 += 1
             t0:32 := t0:32
-            mem64[stack + frame.l9] = t0
+            mem64[stack + frame.l14] = t0
             goto .L219
             .L220:
             end
-        // @loc cbc.hydro:606
+        // @loc cbc.hydro:617
             a0 := r_s0
             invoke _cr_u32
             t0 := r0
             t0:32 := t0:32
             mem32[r_s1 + 84] = t0
-        // @loc cbc.hydro:607
+        // @loc cbc.hydro:618
             t0 = mem32[r_s0 + 32]
             if t0 ~= 0 then
                 goto .L222
@@ -5114,10 +5159,10 @@ _cr_code:
             r0 := t0
             goto .L198
             .L221:
-        // @loc cbc.hydro:608
+        // @loc cbc.hydro:619
             t0 = mem32[r_s1 + 84]
             if t0 >u 0 then
-        // @loc cbc.hydro:609
+        // @loc cbc.hydro:620
             t0 = mem64[r_s0]
             a0 := t0
             t0 = mem32[r_s1 + 84]
@@ -5126,7 +5171,7 @@ _cr_code:
             invoke core.raw_alloc_zero
             t0 := r0
             mem64[r_s1 + 64] = t0
-        // @loc cbc.hydro:610
+        // @loc cbc.hydro:621
             t0 = mem64[r_s1 + 64]
             if t0 == 0 then
             t0 = 1
@@ -5139,12 +5184,12 @@ _cr_code:
             r0 := t0
             goto .L198
             end
-        // @loc cbc.hydro:611
+        // @loc cbc.hydro:622
             t0 = 0
-            mem64[stack + frame.l10] = t0
-        // @loc cbc.hydro:612
+            mem64[stack + frame.l16] = t0
+        // @loc cbc.hydro:623
             .L223:
-            t0 = mem64[stack + frame.l10]
+            t0 = mem64[stack + frame.l16]
             mem64[stack + frame.e0] = t0
             t0 = mem32[r_s1 + 84]
             t1 := t0
@@ -5154,7 +5199,7 @@ _cr_code:
             end
             t0 = mem64[r_s1 + 64]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l10]
+            t0 = mem64[stack + frame.l16]
             t0 <<= 1
             t1 = mem64[stack + frame.e0]
             t0 += t1
@@ -5165,19 +5210,19 @@ _cr_code:
             t0 = zext16(t0)
             t1 = mem64[stack + frame.e0]
             mem16[t1] = t0
-            t0 = mem64[stack + frame.l10]
+            t0 = mem64[stack + frame.l16]
             t0 += 1
             t0:32 := t0:32
-            mem64[stack + frame.l10] = t0
+            mem64[stack + frame.l16] = t0
             goto .L223
             .L224:
             end
-        // @loc cbc.hydro:614
+        // @loc cbc.hydro:625
             t0 = mem64[r_s0]
             a0 := t0
             a1 := r_s3
             invoke core.gc_root_restore
-        // @loc cbc.hydro:615
+        // @loc cbc.hydro:626
             t0 := r_s1
             r0 := t0
         .L198:
@@ -5185,14 +5230,14 @@ _cr_code:
         ret
     end
 
-// @hydro-local cbc_decode vm *core.VmState cbc.hydro 618 1 2 0 8 7
-// @hydro-local cbc_decode data const*u8 cbc.hydro 618 1 3 0 8 7
-// @hydro-local cbc_decode len u64 cbc.hydro 618 1 1 0 8 7
-// @hydro-local cbc_decode r CbcReader cbc.hydro 619 0 0 0 40 2
-// @hydro-local cbc_decode magic u32 cbc.hydro 621 1 4 0 4 6
-// @hydro-local cbc_decode ver u32 cbc.hydro 622 0 0 40 4 2
-// @hydro-local cbc_decode co *core.PyCode cbc.hydro 626 1 0 0 8 6
-// @loc cbc.hydro:618
+// @hydro-local cbc_decode vm *core.VmState cbc.hydro 629 1 2 0 8 7
+// @hydro-local cbc_decode data const*u8 cbc.hydro 629 1 3 0 8 7
+// @hydro-local cbc_decode len u64 cbc.hydro 629 1 1 0 8 7
+// @hydro-local cbc_decode r CbcReader cbc.hydro 630 0 0 0 40 2
+// @hydro-local cbc_decode magic u32 cbc.hydro 632 1 4 0 4 6
+// @hydro-local cbc_decode ver u32 cbc.hydro 633 0 0 40 4 2
+// @hydro-local cbc_decode co *core.PyCode cbc.hydro 637 1 0 0 8 6
+// @loc cbc.hydro:629
 align 4
 cbc_decode:
     do
@@ -5204,8 +5249,8 @@ cbc_decode:
             r_s2 := a0
             r_s3 := a1
             r_s1 := a2
-        // @loc cbc.hydro:619
-        // @loc cbc.hydro:620
+        // @loc cbc.hydro:630
+        // @loc cbc.hydro:631
             addr_stack @t0, frame.l3
             mem64[stack + frame.e0] = t0
             t0 := r_s2
@@ -5235,21 +5280,21 @@ cbc_decode:
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-        // @loc cbc.hydro:621
+        // @loc cbc.hydro:632
             addr_stack @t0, frame.l3
             a0 := t0
             invoke _cr_u32
             t0 := r0
             t0:32 := t0:32
             r_s4 := t0
-        // @loc cbc.hydro:622
+        // @loc cbc.hydro:633
             addr_stack @t0, frame.l3
             a0 := t0
             invoke _cr_u32
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l5] = t0
-        // @loc cbc.hydro:623
+        // @loc cbc.hydro:634
             addr_stack @t0, frame.l3
             t0 = mem32[t0 + 32]
             if t0 ~= 0 then
@@ -5264,19 +5309,19 @@ cbc_decode:
                 goto .L226
             end
             .L227:
-        // @loc cbc.hydro:624
+        // @loc cbc.hydro:635
             t0 = 0
             r0 := t0
             goto .L225
             .L226:
-        // @loc cbc.hydro:626
+        // @loc cbc.hydro:637
             addr_stack @t0, frame.l3
             a0 := t0
             a1 = 0
             invoke _cr_code
             t0 := r0
             r_s0 := t0
-        // @loc cbc.hydro:627
+        // @loc cbc.hydro:638
             addr_stack @t0, frame.l3
             t0 = mem32[t0 + 32]
             if t0 ~= 0 then
@@ -5292,12 +5337,12 @@ cbc_decode:
                 goto .L228
             end
             .L229:
-        // @loc cbc.hydro:628
+        // @loc cbc.hydro:639
             t0 = 0
             r0 := t0
             goto .L225
             .L228:
-        // @loc cbc.hydro:630
+        // @loc cbc.hydro:641
             a0 := r_s0
             a1 = 0
             invoke cbc_verify_code
@@ -5305,12 +5350,12 @@ cbc_decode:
             if t0 ~= 0 then
                 goto .L230
             end
-        // @loc cbc.hydro:631
+        // @loc cbc.hydro:642
             t0 = 0
             r0 := t0
             goto .L225
             .L230:
-        // @loc cbc.hydro:633
+        // @loc cbc.hydro:644
             t0 := r_s0
             r0 := t0
         .L225:
@@ -5323,10 +5368,10 @@ end
 // @hydro-provenance v1
 // @hydro-tool ver=0.1.0 commit=dev blake3=4d75f1a83baa7f6b8ce42adac2363985e071e6e696e50d52e78f115daf352f7f target=portable
 // @hydro-input kind=hydro path=bigint.hydro ver=1.0.0 blake3=bf1e3f1d0c51012c1b67c55eed0289797444d751bf90b02b4132e0aaff8871d5
-// @hydro-input kind=hydro path=cbc.hydro ver=1.0.0 blake3=1092d3d2ded247b70d396610015f995c70a62b2788786dd84de6a6d21cd94c1c
+// @hydro-input kind=hydro path=cbc.hydro ver=1.0.0 blake3=d020b29e0e1fc5f6e72da410af26232804c2c4806dbc2a82639bc3fbadf47b4b
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=1ce9e9e3350343673897b47f823b47ae8d08fe9931c5c510036a20ea6002a6b1
 // @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=3e71faf104dc29a5497a0c7cbfde9e3fa29d5fb17a85154054253622699c74de
-// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=aa94506ba2e09f249e1f3ee95508352e391c25a06baf9ff3e19cb08fcb98f311
+// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=a1119ef201e3f324fe377984651678e60a897d367e1f11a7dff60cbb06409b57
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=737723091d1626f6b67828db9ca6d0984c6e4ac778531ec3e18d15be1198b827
 // @hydro-input kind=hydro path=parser.hydro ver=1.0.0 blake3=e1fcfc936e495d890634845bf0da710620859f1f7375b78eb74e3afc61343a9b
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43
