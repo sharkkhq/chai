@@ -1209,6 +1209,7 @@ function _instantiate_type(vm: *core.VmState, tp: *core.PyType, cs: *CallSpec): 
 			end
 			if bv == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			inst.base_val = bv
+			core.gc_barrier(vm, &inst.hdr, bv)
 		end
 	end
 	core.gc_root_push(vm, obj_val)
@@ -1731,6 +1732,7 @@ function _iter_next(vm: *core.VmState, it_val: u64, line: u32): u64
 		local n = iters.len
 		if n == 0 then return core.VAL_STOP_ITER end
 		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, it_val)
 		local out = core.tuple_new(vm, n)
 		if (out as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		core.gc_root_push_obj(vm, out as *core.GcHdr)
@@ -1744,6 +1746,7 @@ function _iter_next(vm: *core.VmState, it_val: u64, line: u32): u64
 				return v
 			end
 			dst_items[i as u64] = v
+			core.gc_barrier(vm, &out.hdr, v)
 			i += 1
 		end
 		core.gc_root_restore(vm, rm)
@@ -4209,6 +4212,7 @@ function _sort_list_keyed(vm: *core.VmState, lst: *core.PyList, key_fn: u64, rev
 			local kv = _vm_call_one(vm, key_fn, arg, line)
 			if kv == core.VAL_EXC then core.gc_root_restore(vm, rm); return false end
 			keys.items[ki as u64] = kv
+			core.gc_barrier(vm, &keys.hdr, kv)
 			keys.len = ki + 1
 			ki += 1
 		end
@@ -5763,6 +5767,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			local sub = _make_iter(vm, args[i as u64], line)
 			if sub == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			items[i as u64] = sub
+			core.gc_barrier(vm, &tup.hdr, sub)
 			i += 1
 		end
 		local it = core.gc_alloc(vm, sizeof(core.PyIter) as u64, core.GC_ITER) as *core.PyIter
@@ -6573,6 +6578,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 				local bv = _call_native(vm, &bnat, bargs, argc - 1, line)
 				if bv == core.VAL_EXC then return core.VAL_EXC end
 				inst.base_val = bv
+				core.gc_barrier(vm, &inst.hdr, bv)
 			end
 		end
 		return core.VAL_NONE
@@ -7107,6 +7113,7 @@ function _call_native_str_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			local s2 = core.str_new_bytes(vm, ((s.data as u64) + ((p + sep.byte_len) as u64)) as *const u8, s.byte_len - p - sep.byte_len)
 			if (s2 as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			items[0] = core.val_from_str(s0); items[1] = args[0]; items[2] = core.val_from_str(s2)
+			core.gc_barrier_old(vm, &tup.hdr)
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(tup as *core.GcHdr)
@@ -8610,6 +8617,7 @@ function _call_native_methods_other(vm: *core.VmState, nat: *core.PyNative, args
 			local bv = _call_native(vm, &bnat, bargs, argc - 1, line)
 			if bv == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			inst.base_val = bv
+			core.gc_barrier(vm, &inst.hdr, bv)
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(inst as *core.GcHdr)
@@ -9062,6 +9070,7 @@ function _call_native_kw(vm: *core.VmState, nat: *core.PyNative, cs: *CallSpec):
 				local bv = _call_native_kw(vm, &bnat, &ncs)
 				if bv == core.VAL_EXC then return core.VAL_EXC end
 				inst.base_val = bv
+				core.gc_barrier(vm, &inst.hdr, bv)
 			end
 		end
 		return core.VAL_NONE
@@ -9696,7 +9705,7 @@ function _gen_resume(vm: *core.VmState, gn: *core.PyGenerator, arg_val: u64, mod
 				vm.frame_top = stop_depth
 				core.gc_root_restore(vm, rm)
 				if gfl == 1 then return core.VAL_STOP_ITER end
-				if gfl == 2 then gn.active_exc = jrv; return core.VAL_STOP_ITER end
+				if gfl == 2 then gn.active_exc = jrv; core.gc_barrier(vm, &gn.hdr, jrv); return core.VAL_STOP_ITER end
 				return _raise_stop_iter_val(vm, jrv, line)
 			elseif jst < 0 then
 				cfr.pc = (0 - jst) as u32
@@ -11166,7 +11175,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				vm.stack_top = fr.base
 				vm.frame_top -= 1
 				if gfl == 1 then ret_val = core.VAL_STOP_ITER; break end
-				if gfl == 2 then gn.active_exc = rv; ret_val = core.VAL_STOP_ITER; break end
+				if gfl == 2 then gn.active_exc = rv; core.gc_barrier(vm, &gn.hdr, rv); ret_val = core.VAL_STOP_ITER; break end
 				_raise_stop_iter_val(vm, rv, line)
 				return core.VAL_EXC, vm.status
 			end
@@ -12589,7 +12598,7 @@ end
 export function vm_jit_get_attr(vm: *core.VmState, obj: u64, attr_v: u64, ic_ptr: u64): u64
 	local attr = core.val_as_str(attr_v)
 	local res = _do_get_attr(vm, obj, attr, 0)
-	if res ~= core.VAL_EXC and ic_ptr ~= 0 and core.val_obj_kind(obj) == core.GC_INSTANCE then
+	if res ~= core.VAL_EXC and ic_ptr ~= 0 and (attr.hdr.flags & core.GC_FLAG_OLD) ~= 0 and core.val_obj_kind(obj) == core.GC_INSTANCE then
 		local inst = core.val_as_gc(obj) as *core.PyInstance
 		if inst.shape_id ~= 0 and (inst.dict as u64) == 0 and (inst.cls.hdr.flags & core.TP_FLAG_HAS_GETATTRIB) == 0 then
 			local descr, has_d = core.type_lookup_mro(vm, inst.cls, attr)
@@ -12617,6 +12626,7 @@ end
 export function vm_jit_set_attr(vm: *core.VmState, obj: u64, val: u64, ic_ptr: u64): u64
 	local ic = ic_ptr as *core.AttrIC
 	local attr_v = ic.req_key
+	ic.req_key = core.VAL_NONE
 	local pre_shape: u32 = 0
 	local had_no_dict = false
 	if core.val_obj_kind(obj) == core.GC_INSTANCE then
@@ -12626,7 +12636,7 @@ export function vm_jit_set_attr(vm: *core.VmState, obj: u64, val: u64, ic_ptr: u
 	end
 	local attr = core.val_as_str(attr_v)
 	if _do_set_attr(vm, obj, attr, val, 0) then
-		if pre_shape ~= 0 and had_no_dict and core.val_obj_kind(obj) == core.GC_INSTANCE then
+		if pre_shape ~= 0 and had_no_dict and (attr.hdr.flags & core.GC_FLAG_OLD) ~= 0 and core.val_obj_kind(obj) == core.GC_INSTANCE then
 			local inst = core.val_as_gc(obj) as *core.PyInstance
 			if (inst.dict as u64) == 0 and (inst.cls.hdr.flags & core.TP_FLAG_HAS_SETATTR) == 0 then
 				local descr, has_d = core.type_lookup_mro(vm, inst.cls, attr)
@@ -12764,8 +12774,8 @@ export function vm_jit_load_method(vm: *core.VmState, obj: u64, attr_v: u64, ic_
 				if has_d and core.val_obj_kind(descr) == core.GC_FUNC then
 					local _, has_i = core.inst_get_attr_local(vm, inst, attr)
 					if not has_i then
-						// Populate AttrIC ONLY when shape has NO slot for `attr` (sound under `del inst.attr`!) and inst.dict == 0
-						if ic_ptr ~= 0 and inst.shape_id ~= 0 and (inst.dict as u64) == 0 and core.shape_lookup_slot(vm, inst.shape_id, attr) < 0 then
+						// Populate AttrIC ONLY when shape has NO slot for `attr` (sound under `del inst.attr`!), inst.dict == 0, and attr/descr are OLD (so OLD PyCode never holds unremembered young pointers!)
+						if ic_ptr ~= 0 and inst.shape_id ~= 0 and (inst.dict as u64) == 0 and (attr.hdr.flags & core.GC_FLAG_OLD) ~= 0 and (core.val_as_gc(descr).flags & core.GC_FLAG_OLD) ~= 0 and core.shape_lookup_slot(vm, inst.shape_id, attr) < 0 then
 							local ic = ic_ptr as *core.AttrIC
 							ic.shape_id = inst.shape_id
 							ic.type_epoch = vm.type_epoch

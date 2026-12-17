@@ -1688,6 +1688,7 @@ function _call_host_os(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: 
 		items[0] = core.val_from_i48(opts.exit_code as i64)
 		items[1] = core.val_from_obj(bo as *core.GcHdr)
 		items[2] = core.val_from_obj(be as *core.GcHdr)
+		core.gc_barrier_old(vm, &tup.hdr)
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(tup as *core.GcHdr)
 	end

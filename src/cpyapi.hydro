@@ -382,7 +382,9 @@ export function cpy_tuple_set_item(ctx: *CpyState, o: *CpyObj, idx: i64, item: *
 	if (o as u64) == 0 or core.val_obj_kind(o.val) ~= core.GC_TUPLE then return -1 end
 	local t = core.val_as_gc(o.val) as *core.PyTuple
 	if idx < 0 or idx >= (t.len as i64) then return -1 end
-	core.tuple_items(t)[idx as u64] = cpy_unwrap(item)
+	local v = cpy_unwrap(item)
+	core.tuple_items(t)[idx as u64] = v
+	core.gc_barrier(ctx.vm, &t.hdr, v)
 	cpy_dec_ref(ctx, item) // PyTuple_SetItem steals reference!
 	return 0
 end
@@ -477,6 +479,7 @@ function _register_cfunc(ctx: *CpyState, d: *core.PyDict, mod_v: u64, md: *PyMet
 	else items[0] = bi.bi_to_val(bi.bi_from_u64_signed(vm, md.ml_meth, 1)) end
 	items[1] = core.val_from_i48(md.ml_flags as i64)
 	items[2] = mod_v
+	core.gc_barrier_old(vm, &meta.hdr)
 	local nat = core.gc_alloc(vm, sizeof(core.PyNative) as u64, core.GC_NATIVE) as *core.PyNative
 	core.gc_root_restore(vm, rm)
 	if (nat as u64) == 0 then return end
