@@ -2246,6 +2246,109 @@ class _SetOnlyHost:
 _soh = _SetOnlyHost(4)
 print("SETONLY_MANGLE:", _soh.x, _soh.get_priv(), _soh._SetOnlyHost__priv)
 """),
+
+    ("perf_waves_p1_p6_invariants", r"""
+import gc, re
+
+# 1. Wave P1: vm.types_head weak GC unlinking + dynamic flag propagation
+class P1Base: pass
+class P1Sub(P1Base): pass
+class P1Grand(P1Sub): pass
+for i in range(120):
+    T = type(f"Tmp{i}", (P1Base,), {"v": i})
+    assert T().v == i
+del T
+gc.collect()
+g = P1Grand()
+P1Base.__getattr__ = lambda self, n: f"dyn:{n}"
+r_dyn1 = g.hello
+del P1Base.__getattr__
+try:
+    _ = g.hello
+    r_dyn2 = "BAD"
+except AttributeError:
+    r_dyn2 = "AE"
+print("P1:", r_dyn1, r_dyn2)
+
+# 2. Wave P3: re_vm 128-bit first_mask, negative lookahead/lookbehind, endpos, UTF-8, IGNORECASE, lazy lastindex/lastgroup
+re_cases = [
+    (re.compile("a"), "", 0, None),
+    (re.compile("a"), "a", 0, 0),
+    (re.compile("a"), "a", 0, -1),
+    (re.compile("a*"), "", 0, None),
+    (re.compile("é+"), "ééx", 0, None),
+    (re.compile("[a-z]+", re.I), "ABC", 0, None),
+    (re.compile(r"(?!foo)bar"), "bar", 0, None),
+    (re.compile(r"(?!foo)bar"), "foobar", 0, None),
+    (re.compile(r"(?<=foo)\d+"), "barfoo42", 0, None),
+    (re.compile(r"^abc", re.M), "x\nabc", 2, None),
+    (re.compile(r"(?P<a>\d+)|(?P<b>[a-z]+)"), "xyz", 0, None),
+]
+re_out = []
+for p, s, pos, ep in re_cases:
+    m = p.match(s, pos) if ep is None else p.match(s, pos, ep)
+    re_out.append(None if m is None else (m.span(), m.lastindex, m.lastgroup))
+    ms = p.search(s, pos) if ep is None else p.search(s, pos, ep)
+    re_out.append(None if ms is None else (ms.span(), ms.lastindex, ms.lastgroup))
+print("P3:", re_out)
+
+# 3. Wave P4: JIT with handler_len > 0 (try/except/finally/with, pc==0/pc==1, fast_callee, OSR, call_ex)
+def j_pc0(d, k):
+    try: return d[k]
+    except KeyError: return -1
+def j_pc1(x):
+    y = x
+    try: return 100 // y
+    except ZeroDivisionError: return -99
+def j_fast(x): return 10 // x
+def j_caller(x, catch_it):
+    if catch_it:
+        try: return j_fast(x)
+        except ZeroDivisionError: return -7
+    return j_fast(x)
+class JCtx:
+    def __init__(self, sup=False): self.sup = sup; self.log = []
+    def __enter__(self): self.log.append("en"); return self
+    def __exit__(self, et, ev, tb): self.log.append("ex"); return self.sup
+def j_with(flag, sup):
+    c = JCtx(sup)
+    with c:
+        if flag: raise ValueError("x")
+    return tuple(c.log)
+def j_call_ex(a, kw):
+    def h(*xs, **kws): return (sum(xs), kws["z"])
+    return h(*[1, *a], **{**kw, "z": 9})
+
+j_res = []
+d = {"ok": 5}
+for i in range(30):
+    j_res.append(j_pc0(d, "ok" if i % 2 == 0 else "no"))
+    j_res.append(j_pc1(4 if i % 3 else 0))
+    j_res.append(j_caller(2 if i % 2 == 0 else 0, True))
+    j_res.append(j_with(i % 2 == 1, True))
+    j_res.append(j_call_ex([2, 3], {"k": 1}))
+try:
+    j_caller(0, False)
+    j_esc = "BAD"
+except ZeroDivisionError:
+    j_esc = "ZDE"
+print("P4:", j_res[-5:], j_esc)
+
+# 4. Wave P5: BigInt stack Knuth-D, quotient-free mod, binary odd modinv + >2048-bit fallback + gcd>1
+p256 = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff
+p3072 = (1 << 3072) - 1103717
+q1, r1 = divmod(-p256 - 5, p256)
+q2, r2 = divmod(p3072 * 123456789012345 + 77, p3072)
+inv1 = pow(12345678901234567890123456789, -1, p256)
+inv2 = pow(13, -1, 1 << 128)
+inv3 = pow(9876543210987654321, -1, p3072)
+try:
+    pow(6, -1, 9)
+    inv_err = "BAD"
+except ValueError:
+    inv_err = "VE"
+print("P5:", q1, r1 == p256 - 5, q2, r2, (12345678901234567890123456789 * inv1) % p256, (13 * inv2) % (1 << 128), (9876543210987654321 * inv3) % p3072, inv_err)
+"""),
 ]
 
 
