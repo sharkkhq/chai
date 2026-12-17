@@ -1097,6 +1097,7 @@ function _parse_fstr_parts(p: *Parser, body: *core.PyStr, is_raw: bool, line: u3
 				end
 			end
 
+			while expr_start < expr_end and (data[expr_start] == 32 or data[expr_start] == 9 or data[expr_start] == 10 or data[expr_start] == 13) do expr_start += 1 end
 			local eid, eok = _parse_expr_span(p.vm, p.arena, ((data as u64) + expr_start) as *const u8, expr_end - expr_start, line)
 			if not eok then
 				core.raw_free(p.vm, buf)
