@@ -20,6 +20,7 @@ import "std/crypto/blake2b.asm" as blake2b
 import "std/compress/deflate.asm" as deflate
 import "std/compress/gzip.asm" as gzip_mod
 import "std/compress/bzip2.asm" as bzip2_mod
+import "std/enc/codec.asm" as codec
 import "std/unicode.asm" as unicode
 
 // ---- Native Stdlib Function IDs (>= 1000) ----
@@ -144,6 +145,23 @@ const STD_RE_BIND:       u32 = 1195
 const STD_RE_PAT_MATCH:  u32 = 1196
 const STD_RE_PAT_FULL:   u32 = 1197
 const STD_RE_PAT_SEARCH: u32 = 1198
+const STD_HEAPQ_PUSH:    u32 = 1200
+const STD_HEAPQ_POP:     u32 = 1201
+const STD_HEAPQ_HEAPIFY: u32 = 1202
+const STD_HEAPQ_REPLACE: u32 = 1203
+const STD_HEAPQ_PUSHPOP: u32 = 1204
+const STD_SIO_WRITE:     u32 = 1205
+const STD_SIO_GETVAL:    u32 = 1206
+const STD_BIO_WRITE:     u32 = 1207
+const STD_B64_ENC:       u32 = 1208
+const STD_B64_DEC:       u32 = 1209
+const STD_HEX_ENC:       u32 = 1210
+const STD_HEX_DEC:       u32 = 1211
+const STD_DQ_BIND:       u32 = 1212
+const STD_DQ_APPEND:     u32 = 1213
+const STD_DQ_POPLEFT:    u32 = 1214
+const STD_DQ_APPENDLEFT: u32 = 1215
+const STD_DQ_POP:        u32 = 1216
 const STD_GC_COLLECT:    u32 = 1096
 const STD_GC_ENABLED:    u32 = 1097
 const STD_WEAKREF_NEW:   u32 = 1098
@@ -2076,12 +2094,472 @@ function _call_re_pat(vm: *core.VmState, nat: *core.PyNative, mode: u32, args: *
 	return core.val_from_obj(m as *core.GcHdr)
 end
 
+// ---- Native heapq (1200..1204): C-speed binary heap directly on PyList ----
+
+function _hq_siftdown(vm: *core.VmState, lst: *core.PyList, startpos: u32, pos: u32, line: u32): bool
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, lst as *core.GcHdr)
+	local newitem = lst.items[pos as u64]
+	core.gc_root_push(vm, newitem)
+	while pos > startpos do
+		local parentpos = (pos - 1) >> 1
+		if parentpos >= lst.len or pos >= lst.len then break end
+		local parent = lst.items[parentpos as u64]
+		local is_lt, ok = vm_m.vm_val_lt(vm, newitem, parent, line)
+		if not ok then core.gc_root_restore(vm, rm); return false end
+		if is_lt then
+			if pos < lst.len then lst.items[pos as u64] = parent end
+			pos = parentpos
+			continue
+		end
+		break
+	end
+	if pos < lst.len then lst.items[pos as u64] = newitem end
+	core.gc_root_restore(vm, rm)
+	return true
+end
+
+function _hq_siftup(vm: *core.VmState, lst: *core.PyList, pos: u32, line: u32): bool
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, lst as *core.GcHdr)
+	local endpos = lst.len
+	local startpos = pos
+	local newitem = lst.items[pos as u64]
+	core.gc_root_push(vm, newitem)
+	local childpos = pos * 2 + 1
+	while childpos < endpos do
+		local rightpos = childpos + 1
+		if rightpos < endpos and rightpos < lst.len and childpos < lst.len then
+			local lt_lr, ok = vm_m.vm_val_lt(vm, lst.items[childpos as u64], lst.items[rightpos as u64], line)
+			if not ok then core.gc_root_restore(vm, rm); return false end
+			if not lt_lr then childpos = rightpos end
+		end
+		if pos < lst.len and childpos < lst.len then
+			lst.items[pos as u64] = lst.items[childpos as u64]
+		end
+		pos = childpos
+		childpos = pos * 2 + 1
+	end
+	if pos < lst.len then lst.items[pos as u64] = newitem end
+	core.gc_root_restore(vm, rm)
+	return _hq_siftdown(vm, lst, startpos, pos, line)
+end
+
+function _call_heapq(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if id == STD_HEAPQ_PUSH then
+		if argc ~= 2 or core.val_obj_kind(args[0]) ~= core.GC_LIST then
+			return core.vm_raise(vm, core.EXC_TYPE, "heappush() argument 1 must be list" as *const u8, line)
+		end
+		local lst = core.val_as_gc(args[0]) as *core.PyList
+		if not core.list_push(vm, lst, args[1]) then return core.VAL_EXC end
+		if not _hq_siftdown(vm, lst, 0, lst.len - 1, line) then return core.VAL_EXC end
+		return core.VAL_NONE
+	elseif id == STD_HEAPQ_POP then
+		if argc ~= 1 or core.val_obj_kind(args[0]) ~= core.GC_LIST then
+			return core.vm_raise(vm, core.EXC_TYPE, "heappop() argument must be list" as *const u8, line)
+		end
+		local lst = core.val_as_gc(args[0]) as *core.PyList
+		if lst.len == 0 then return core.vm_raise(vm, core.EXC_INDEX, "index out of range" as *const u8, line) end
+		lst.len -= 1
+		local lastelt = lst.items[lst.len as u64]
+		if lst.len > 0 then
+			local rm = core.gc_root_mark(vm)
+			local retitem = lst.items[0]
+			core.gc_root_push(vm, retitem)
+			lst.items[0] = lastelt
+			local ok = _hq_siftup(vm, lst, 0, line)
+			core.gc_root_restore(vm, rm)
+			if not ok then return core.VAL_EXC end
+			return retitem
+		end
+		return lastelt
+	elseif id == STD_HEAPQ_HEAPIFY then
+		if argc ~= 1 or core.val_obj_kind(args[0]) ~= core.GC_LIST then
+			return core.vm_raise(vm, core.EXC_TYPE, "heapify() argument must be list" as *const u8, line)
+		end
+		local lst = core.val_as_gc(args[0]) as *core.PyList
+		local i = lst.len >> 1
+		while i > 0 do
+			i -= 1
+			if not _hq_siftup(vm, lst, i, line) then return core.VAL_EXC end
+		end
+		return core.VAL_NONE
+	elseif id == STD_HEAPQ_REPLACE then
+		if argc ~= 2 or core.val_obj_kind(args[0]) ~= core.GC_LIST then
+			return core.vm_raise(vm, core.EXC_TYPE, "heapreplace() argument 1 must be list" as *const u8, line)
+		end
+		local lst = core.val_as_gc(args[0]) as *core.PyList
+		if lst.len == 0 then return core.vm_raise(vm, core.EXC_INDEX, "index out of range" as *const u8, line) end
+		local rm = core.gc_root_mark(vm)
+		local retitem = lst.items[0]
+		core.gc_root_push(vm, retitem)
+		lst.items[0] = args[1]
+		local ok = _hq_siftup(vm, lst, 0, line)
+		core.gc_root_restore(vm, rm)
+		if not ok then return core.VAL_EXC end
+		return retitem
+	elseif id == STD_HEAPQ_PUSHPOP then
+		if argc ~= 2 or core.val_obj_kind(args[0]) ~= core.GC_LIST then
+			return core.vm_raise(vm, core.EXC_TYPE, "heappushpop() argument 1 must be list" as *const u8, line)
+		end
+		local lst = core.val_as_gc(args[0]) as *core.PyList
+		local item = args[1]
+		if lst.len > 0 then
+			local rm = core.gc_root_mark(vm)
+			core.gc_root_push_obj(vm, lst as *core.GcHdr)
+			core.gc_root_push(vm, item)
+			local is_lt, ok = vm_m.vm_val_lt(vm, lst.items[0], item, line)
+			if not ok then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			if is_lt then
+				local retitem = lst.items[0]
+				core.gc_root_push(vm, retitem)
+				lst.items[0] = item
+				local ok2 = _hq_siftup(vm, lst, 0, line)
+				core.gc_root_restore(vm, rm)
+				if not ok2 then return core.VAL_EXC end
+				return retitem
+			end
+			core.gc_root_restore(vm, rm)
+		end
+		return item
+	end
+	return core.VAL_NONE
+end
+
+// ---- Native StringIO / BytesIO Buffer Ops (1205..1207): O(1) amortized mem.copy ----
+
+function _bytes_ensure_cap(vm: *core.VmState, ba: *core.PyBytes, need: u32): bool
+	if need <= ba.cap then return true end
+	local nc = ba.cap * 2
+	if nc < 64 then nc = 64 end
+	while nc < need do nc *= 2 end
+	local nb = core.raw_alloc(vm, (nc as u64) + 1)
+	if (nb as u64) == 0 then return false end
+	if ba.len > 0 and (ba.data as u64) ~= 0 then
+		mem.copy(nb, ba.data as *const u8, ba.len as usize)
+	end
+	if (ba.data as u64) ~= 0 then core.raw_free(vm, ba.data) end
+	ba.data = nb
+	ba.cap = nc
+	return true
+end
+
+function _call_io_buf(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if id == STD_SIO_WRITE then
+		if argc ~= 2 or core.val_obj_kind(args[0]) ~= core.GC_BYTEARRAY or not core.val_is_str(args[1]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "StringIO.write() requires a str" as *const u8, line)
+		end
+		local ba = core.val_as_gc(args[0]) as *core.PyBytes
+		local s = core.val_as_str(args[1])
+		if s.byte_len > 0 then
+			local rm = core.gc_root_mark(vm)
+			core.gc_root_push(vm, args[0]); core.gc_root_push(vm, args[1])
+			local ok = _bytes_ensure_cap(vm, ba, ba.len + s.byte_len)
+			core.gc_root_restore(vm, rm)
+			if not ok then return core.VAL_EXC end
+			mem.copy(((ba.data as u64) + (ba.len as u64)) as *u8, s.data as *const u8, s.byte_len as usize)
+			ba.len += s.byte_len
+		end
+		return core.val_from_i48(s.len as i64)
+	elseif id == STD_SIO_GETVAL then
+		if argc ~= 1 or core.val_obj_kind(args[0]) ~= core.GC_BYTEARRAY then
+			return core.vm_raise(vm, core.EXC_TYPE, "invalid StringIO buffer" as *const u8, line)
+		end
+		local ba = core.val_as_gc(args[0]) as *core.PyBytes
+		if ba.len == 0 then return core.val_from_str(vm.empty_str) end
+		local s = core.str_new_bytes(vm, ba.data as *const u8, ba.len)
+		if (s as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_str(s)
+	elseif id == STD_BIO_WRITE then
+		if argc ~= 3 or core.val_obj_kind(args[0]) ~= core.GC_BYTEARRAY or not core.val_is_int_or_bool(args[1]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "BytesIO.write() invalid args" as *const u8, line)
+		end
+		local ba = core.val_as_gc(args[0]) as *core.PyBytes
+		local pos_i = core.val_as_i64(args[1])
+		if pos_i < 0 then pos_i = 0 end
+		local pos = pos_i as u32
+		local src_ptr = 0 as *const u8
+		local src_len: u32 = 0
+		local sk = core.val_obj_kind(args[2])
+		if sk == core.GC_BYTES or sk == core.GC_BYTEARRAY then
+			local sb = core.val_as_gc(args[2]) as *core.PyBytes
+			src_ptr = sb.data as *const u8; src_len = sb.len
+		elseif sk == core.GC_MEMVIEW then
+			local mv = core.val_as_gc(args[2]) as *core.PyMemView
+			local tb = core.val_as_gc(mv.target) as *core.PyBytes
+			src_ptr = ((tb.data as u64) + (mv.offset as u64)) as *const u8; src_len = mv.len
+		else
+			return core.vm_raise(vm, core.EXC_TYPE, "a bytes-like object is required" as *const u8, line)
+		end
+		if src_len > 0 then
+			local end_p = pos + src_len
+			if end_p > ba.cap then
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push(vm, args[0]); core.gc_root_push(vm, args[2])
+				local ok = _bytes_ensure_cap(vm, ba, end_p)
+				core.gc_root_restore(vm, rm)
+				if not ok then return core.VAL_EXC end
+			end
+			if pos > ba.len then
+				mem.zero(((ba.data as u64) + (ba.len as u64)) as *u8, (pos - ba.len) as usize)
+			end
+			mem.copy(((ba.data as u64) + (pos as u64)) as *u8, src_ptr, src_len as usize)
+			if end_p > ba.len then ba.len = end_p end
+		end
+		return core.val_from_i48(src_len as i64)
+	end
+	return core.VAL_NONE
+end
+
+// ---- Native Base64 / Hex via Bare-Metal Sapphire std/enc/codec.asm (1208..1211) ----
+
+function _call_codec(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "codec function takes 1 argument" as *const u8, line) end
+	local src_ptr = 0 as *const u8
+	local src_len: u32 = 0
+	local sk = core.val_obj_kind(args[0])
+	if sk == core.GC_BYTES or sk == core.GC_BYTEARRAY then
+		local sb = core.val_as_gc(args[0]) as *core.PyBytes
+		src_ptr = sb.data as *const u8; src_len = sb.len
+	elseif sk == core.GC_MEMVIEW then
+		local mv = core.val_as_gc(args[0]) as *core.PyMemView
+		local tb = core.val_as_gc(mv.target) as *core.PyBytes
+		src_ptr = ((tb.data as u64) + (mv.offset as u64)) as *const u8; src_len = mv.len
+	elseif (id == STD_B64_DEC or id == STD_HEX_DEC) and core.val_is_str(args[0]) then
+		local ss = core.val_as_str(args[0])
+		src_ptr = ss.data as *const u8; src_len = ss.byte_len
+	else
+		return core.vm_raise(vm, core.EXC_TYPE, "a bytes-like object is required" as *const u8, line)
+	end
+
+	if id == STD_B64_ENC then
+		if src_len == 0 then
+			local eb = core.bytes_new(vm, 0 as *const u8, 0, false)
+			if (eb as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_obj(eb as *core.GcHdr)
+		end
+		local out_cap = ((src_len + 2) / 3) * 4
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, args[0])
+		local ob = core.bytes_new(vm, 0 as *const u8, out_cap, false)
+		core.gc_root_restore(vm, rm)
+		if (ob as u64) == 0 then return core.VAL_EXC end
+		local n_out, ok = codec.base64_encode(src_ptr, src_len as usize, ob.data, out_cap as usize)
+		if not ok then return core.vm_raise(vm, core.EXC_VALUE, "base64 encode failed" as *const u8, line) end
+		ob.len = n_out as u32
+		return core.val_from_obj(ob as *core.GcHdr)
+	elseif id == STD_B64_DEC then
+		// Strip ASCII whitespace only if present (zero extra alloc on clean base64!)
+		local has_ws = false
+		local wi: u32 = 0
+		while wi < src_len do
+			local c = src_ptr[wi as u64]
+			if c == 32 or c == 9 or c == 10 or c == 13 then has_ws = true; break end
+			wi += 1
+		end
+		local clean_ptr = src_ptr
+		local clean_len = src_len
+		local tmp = 0 as *u8
+		if has_ws then
+			tmp = core.raw_alloc(vm, (src_len as u64) + 1)
+			if (tmp as u64) == 0 then return core.VAL_EXC end
+			local oi: u32 = 0
+			wi = 0
+			while wi < src_len do
+				local c = src_ptr[wi as u64]
+				if c ~= 32 and c ~= 9 and c ~= 10 and c ~= 13 then tmp[oi as u64] = c; oi += 1 end
+				wi += 1
+			end
+			clean_ptr = tmp as *const u8
+			clean_len = oi
+		end
+		if clean_len == 0 then
+			if (tmp as u64) ~= 0 then core.raw_free(vm, tmp) end
+			local eb = core.bytes_new(vm, 0 as *const u8, 0, false)
+			if (eb as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_obj(eb as *core.GcHdr)
+		end
+		local out_cap = ((clean_len >> 2) * 3) + 4
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, args[0])
+		local ob = core.bytes_new(vm, 0 as *const u8, out_cap, false)
+		core.gc_root_restore(vm, rm)
+		if (ob as u64) == 0 then
+			if (tmp as u64) ~= 0 then core.raw_free(vm, tmp) end
+			return core.VAL_EXC
+		end
+		local n_out, ok = codec.base64_decode(clean_ptr, clean_len as usize, ob.data, out_cap as usize)
+		if (tmp as u64) ~= 0 then core.raw_free(vm, tmp) end
+		if not ok then return core.vm_raise(vm, core.EXC_VALUE, "Invalid base64-encoded string" as *const u8, line) end
+		ob.len = n_out as u32
+		return core.val_from_obj(ob as *core.GcHdr)
+	elseif id == STD_HEX_ENC then
+		if src_len == 0 then
+			local eb = core.bytes_new(vm, 0 as *const u8, 0, false)
+			if (eb as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_obj(eb as *core.GcHdr)
+		end
+		local out_cap = src_len * 2
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, args[0])
+		local ob = core.bytes_new(vm, 0 as *const u8, out_cap, false)
+		core.gc_root_restore(vm, rm)
+		if (ob as u64) == 0 then return core.VAL_EXC end
+		local n_out, ok = codec.hex_encode(src_ptr, src_len as usize, ob.data, out_cap as usize)
+		if not ok then return core.vm_raise(vm, core.EXC_VALUE, "hex encode failed" as *const u8, line) end
+		ob.len = n_out as u32
+		return core.val_from_obj(ob as *core.GcHdr)
+	elseif id == STD_HEX_DEC then
+		if src_len == 0 then
+			local eb = core.bytes_new(vm, 0 as *const u8, 0, false)
+			if (eb as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_obj(eb as *core.GcHdr)
+		end
+		local out_cap = (src_len >> 1) + 1
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, args[0])
+		local ob = core.bytes_new(vm, 0 as *const u8, out_cap, false)
+		core.gc_root_restore(vm, rm)
+		if (ob as u64) == 0 then return core.VAL_EXC end
+		local n_out, ok = codec.hex_decode(src_ptr, src_len as usize, ob.data, out_cap as usize)
+		if not ok then return core.vm_raise(vm, core.EXC_VALUE, "Non-hexadecimal digit found" as *const u8, line) end
+		ob.len = n_out as u32
+		return core.val_from_obj(ob as *core.GcHdr)
+	end
+	return core.VAL_NONE
+end
+
+// ---- Native O(1) Ring-Buffer collections.deque Methods (1212..1216) ----
+// State stored in self._st = [buf_list, head_i48, len_i48, maxlen_or_none] (all GC-traced via PyList!)
+
+function _dq_grow(vm: *core.VmState, st: *core.PyList, buf: *core.PyList, h: u32, n: u32): *core.PyList
+	local cap = buf.len
+	local ncap = cap * 2
+	if ncap < 16 then ncap = 16 end
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, st as *core.GcHdr)
+	core.gc_root_push_obj(vm, buf as *core.GcHdr)
+	local nb = core.list_new(vm, ncap)
+	core.gc_root_restore(vm, rm)
+	if (nb as u64) == 0 then return 0 as *core.PyList end
+	local mask = cap - 1
+	local i: u32 = 0
+	while i < n do
+		nb.items[i as u64] = buf.items[((h + i) & mask) as u64]
+		i += 1
+	end
+	while i < ncap do nb.items[i as u64] = core.VAL_NONE; i += 1 end
+	nb.len = ncap
+	st.items[0] = core.val_from_obj(nb as *core.GcHdr)
+	st.items[1] = core.val_from_i48(0)
+	return nb
+end
+
+function _call_deque(vm: *core.VmState, nat: *core.PyNative, id: u32, args: *u64, argc: u32, line: u32): u64
+	if id == STD_DQ_BIND then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "_dq_bind(st, kind)" as *const u8, line) end
+		local k = core.val_as_i64(args[1]) as u32
+		local nm = "append" as *const u8
+		local nl: u32 = 6
+		local nid = STD_DQ_APPEND
+		if k == 1 then nm = "popleft" as *const u8; nl = 7; nid = STD_DQ_POPLEFT
+		elseif k == 2 then nm = "appendleft" as *const u8; nl = 10; nid = STD_DQ_APPENDLEFT
+		elseif k == 3 then nm = "pop" as *const u8; nl = 3; nid = STD_DQ_POP end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, args[0])
+		local s = core.str_intern(vm, nm, nl)
+		if (s as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, s as *core.GcHdr)
+		local n = core.gc_alloc(vm, sizeof(core.PyNative) as u64, core.GC_NATIVE) as *core.PyNative
+		core.gc_root_restore(vm, rm)
+		if (n as u64) == 0 then return core.VAL_EXC end
+		n.name = s; n.native_id = nid; n.self_val = args[0]
+		return core.val_from_obj(n as *core.GcHdr)
+	end
+	local st = core.val_as_gc(nat.self_val) as *core.PyList
+	local buf = core.val_as_gc(st.items[0]) as *core.PyList
+	local h = core.val_as_i64(st.items[1]) as u32
+	local n = core.val_as_i64(st.items[2]) as u32
+	local ml_v = st.items[3]
+	if id == STD_DQ_APPEND then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "deque.append() takes 1 argument" as *const u8, line) end
+		if ml_v ~= core.VAL_NONE then
+			local ml = core.val_as_i64(ml_v) as u32
+			if ml == 0 then return core.VAL_NONE end
+			if n == ml then
+				local mask = buf.len - 1
+				if ml < buf.len then buf.items[h as u64] = core.VAL_NONE end
+				buf.items[((h + n) & mask) as u64] = args[0]
+				st.items[1] = core.val_from_i48(((h + 1) & mask) as i64)
+				return core.VAL_NONE
+			end
+		end
+		if n >= buf.len then
+			buf = _dq_grow(vm, st, buf, h, n)
+			if (buf as u64) == 0 then return core.VAL_EXC end
+			h = 0
+		end
+		local mask = buf.len - 1
+		buf.items[((h + n) & mask) as u64] = args[0]
+		st.items[2] = core.val_from_i48((n + 1) as i64)
+		return core.VAL_NONE
+	elseif id == STD_DQ_POPLEFT then
+		if argc ~= 0 then return core.vm_raise(vm, core.EXC_TYPE, "deque.popleft() takes no arguments" as *const u8, line) end
+		if n == 0 then return core.vm_raise(vm, core.EXC_INDEX, "pop from an empty deque" as *const u8, line) end
+		local mask = buf.len - 1
+		local v = buf.items[h as u64]
+		buf.items[h as u64] = core.VAL_NONE
+		st.items[1] = core.val_from_i48(((h + 1) & mask) as i64)
+		st.items[2] = core.val_from_i48((n - 1) as i64)
+		return v
+	elseif id == STD_DQ_APPENDLEFT then
+		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "deque.appendleft() takes 1 argument" as *const u8, line) end
+		if ml_v ~= core.VAL_NONE then
+			local ml = core.val_as_i64(ml_v) as u32
+			if ml == 0 then return core.VAL_NONE end
+			if n == ml then
+				local mask = buf.len - 1
+				if ml < buf.len then buf.items[((h + n - 1) & mask) as u64] = core.VAL_NONE end
+				local nh = (h - 1) & mask
+				buf.items[nh as u64] = args[0]
+				st.items[1] = core.val_from_i48(nh as i64)
+				return core.VAL_NONE
+			end
+		end
+		if n >= buf.len then
+			buf = _dq_grow(vm, st, buf, h, n)
+			if (buf as u64) == 0 then return core.VAL_EXC end
+			h = 0
+		end
+		local mask = buf.len - 1
+		local nh = (h - 1) & mask
+		buf.items[nh as u64] = args[0]
+		st.items[1] = core.val_from_i48(nh as i64)
+		st.items[2] = core.val_from_i48((n + 1) as i64)
+		return core.VAL_NONE
+	elseif id == STD_DQ_POP then
+		if argc ~= 0 then return core.vm_raise(vm, core.EXC_TYPE, "deque.pop() takes no arguments" as *const u8, line) end
+		if n == 0 then return core.vm_raise(vm, core.EXC_INDEX, "pop from an empty deque" as *const u8, line) end
+		local mask = buf.len - 1
+		local ti = (h + n - 1) & mask
+		local v = buf.items[ti as u64]
+		buf.items[ti as u64] = core.VAL_NONE
+		st.items[2] = core.val_from_i48((n - 1) as i64)
+		return v
+	end
+	return core.VAL_NONE
+end
+
 export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: *core.StdCallArgs): u64
 	local id = nat.native_id
 	local args = sca.args
 	local argc = sca.argc
 	local line = sca.line
 	if id >= STD_RE_PAT_MATCH and id <= STD_RE_PAT_SEARCH then return _call_re_pat(vm, nat, id - STD_RE_PAT_MATCH, args, argc, line) end
+	if id >= STD_HEAPQ_PUSH and id <= STD_HEAPQ_PUSHPOP then return _call_heapq(vm, id, args, argc, line) end
+	if id >= STD_SIO_WRITE and id <= STD_BIO_WRITE then return _call_io_buf(vm, id, args, argc, line) end
+	if id >= STD_B64_ENC and id <= STD_HEX_DEC then return _call_codec(vm, id, args, argc, line) end
+	if id >= STD_DQ_BIND and id <= STD_DQ_POP then return _call_deque(vm, nat, id, args, argc, line) end
 	if id >= 1000 and id < 1050 then return _call_math(vm, id, args, argc, line) end
 	if id >= 1050 and id < 1060 then return _call_json(vm, id, args, argc, line) end
 	if id >= 1060 and id < 1070 then return _call_hashlib(vm, id, args, argc, line) end
@@ -2522,11 +3000,37 @@ function _load_frozen_a(vm: *core.VmState, name: *core.PyStr): u64
 	if core.str_eq_bytes(name, "itertools" as *const u8, 9) then
 		return _exec_py_mod(vm, name, "def count(start=0, step=1):\n    n = start\n    while True:\n        yield n\n        n += step\ndef cycle(it):\n    saved = []\n    for x in it:\n        yield x\n        saved.append(x)\n    while saved:\n        for x in saved: yield x\ndef repeat(obj, times=None):\n    if times is None:\n        while True: yield obj\n    else:\n        for _ in range(times): yield obj\nclass chain:\n    def __new__(cls, *iterables):\n        for it in iterables:\n            for x in it: yield x\n    @classmethod\n    def from_iterable(cls, iterables):\n        for it in iterables:\n            for x in it: yield x\ndef islice(it, *args):\n    s = slice(*args)\n    start = 0 if s.start is None else s.start\n    stop = s.stop\n    step = 1 if s.step is None else s.step\n    if start < 0 or (stop is not None and stop < 0) or step <= 0: raise ValueError('Indices for islice() must be None or an integer: 0 <= x <= sys.maxsize.')\n    i = 0\n    nxt = start\n    for x in it:\n        if stop is not None and i >= stop: break\n        if i == nxt:\n            yield x\n            nxt += step\n        i += 1\ndef accumulate(it, func=None, initial=None):\n    it = iter(it)\n    if initial is None:\n        try: total = next(it)\n        except StopIteration: return\n    else:\n        total = initial\n    yield total\n    for x in it:\n        total = (total + x) if func is None else func(total, x)\n        yield total\ndef compress(data, selectors):\n    for d, s in zip(data, selectors):\n        if s: yield d\ndef dropwhile(pred, it):\n    it = iter(it)\n    for x in it:\n        if not pred(x):\n            yield x\n            break\n    for x in it: yield x\ndef takewhile(pred, it):\n    for x in it:\n        if pred(x): yield x\n        else: break\ndef filterfalse(pred, it):\n    if pred is None: pred = bool\n    for x in it:\n        if not pred(x): yield x\ndef starmap(func, it):\n    for args in it: yield func(*args)\ndef zip_longest(*iterables, fillvalue=None):\n    its = [iter(x) for x in iterables]\n    active = len(its)\n    if active == 0: return\n    while True:\n        vals = []\n        alive = 0\n        for i in range(len(its)):\n            if its[i] is None:\n                vals.append(fillvalue)\n            else:\n                try:\n                    vals.append(next(its[i]))\n                    alive += 1\n                except StopIteration:\n                    its[i] = None\n                    vals.append(fillvalue)\n        if alive == 0: break\n        yield tuple(vals)\ndef product(*iterables, repeat=1):\n    pools = [tuple(p) for p in iterables] * repeat\n    res = [[]]\n    for pool in pools:\n        res = [x + [y] for x in res for y in pool]\n    for prod in res: yield tuple(prod)\ndef permutations(it, r=None):\n    pool = tuple(it)\n    n = len(pool)\n    r = n if r is None else r\n    if r > n: return\n    def _rec(chosen, used):\n        if len(chosen) == r:\n            yield tuple(chosen)\n            return\n        for i in range(n):\n            if not used[i]:\n                used[i] = True\n                chosen.append(pool[i])\n                yield from _rec(chosen, used)\n                chosen.pop()\n                used[i] = False\n    yield from _rec([], [False] * n)\ndef combinations(it, r):\n    if r < 0: raise ValueError('r must be non-negative')\n    pool = tuple(it)\n    n = len(pool)\n    if r > n: return\n    def _rec(start, chosen):\n        if len(chosen) == r:\n            yield tuple(chosen)\n            return\n        for i in range(start, n - (r - len(chosen)) + 1):\n            chosen.append(pool[i])\n            yield from _rec(i + 1, chosen)\n            chosen.pop()\n    yield from _rec(0, [])\ndef combinations_with_replacement(it, r):\n    if r < 0: raise ValueError('r must be non-negative')\n    pool = tuple(it)\n    n = len(pool)\n    if not n and r: return\n    def _rec(start, chosen):\n        if len(chosen) == r:\n            yield tuple(chosen)\n            return\n        for i in range(start, n):\n            chosen.append(pool[i])\n            yield from _rec(i, chosen)\n            chosen.pop()\n    yield from _rec(0, [])\ndef pairwise(it):\n    it = iter(it)\n    try: a = next(it)\n    except StopIteration: return\n    for b in it:\n        yield (a, b)\n        a = b\ndef batched(it, n):\n    if n < 1: raise ValueError('n must be at least one')\n    it = iter(it)\n    while True:\n        b = []\n        for _ in range(n):\n            try: b.append(next(it))\n            except StopIteration: break\n        if not b: break\n        yield tuple(b)\ndef groupby(it, key=None):\n    groups = []\n    for x in it:\n        k = x if key is None else key(x)\n        if not groups or groups[-1][0] != k:\n            groups.append([k, [x]])\n        else:\n            groups[-1][1].append(x)\n    for g in groups: yield (g[0], iter(g[1]))\ndef tee(iterable, n=2):\n    data = list(iterable)\n    return tuple(iter(data) for _ in range(n))\n" as *const u8)
 	elseif core.str_eq_bytes(name, "functools" as *const u8, 9) then
-		return _exec_py_mod(vm, name, "_SENTINEL = object()\nWRAPPER_ASSIGNMENTS = ('__module__', '__name__', '__qualname__', '__doc__', '__annotations__')\nWRAPPER_UPDATES = ('__dict__',)\ndef reduce(func, seq, initial=_SENTINEL):\n    it = iter(seq)\n    if initial is _SENTINEL:\n        try: val = next(it)\n        except StopIteration: raise TypeError('reduce() of empty iterable with no initial value')\n    else:\n        val = initial\n    for x in it: val = func(val, x)\n    return val\nclass partial:\n    def __init__(self, func, *args, **kw):\n        self.func = func\n        self.args = args\n        self.keywords = kw\n    def __call__(self, *args, **kw):\n        d = dict(self.keywords)\n        d.update(kw)\n        return self.func(*(self.args + args), **d)\ndef lru_cache(maxsize=128, typed=False):\n    if callable(maxsize):\n        fn = maxsize\n        return lru_cache(128)(fn)\n    def dec(fn):\n        cache = {}\n        order = []\n        def wrapper(*args, **kw):\n            key = args if not kw else (args, tuple(sorted(kw.items())))\n            if key in cache:\n                return cache[key]\n            res = fn(*args, **kw)\n            if maxsize is not None and len(order) >= maxsize and maxsize > 0:\n                old = order.pop(0)\n                if old in cache: del cache[old]\n            if maxsize is None or maxsize > 0:\n                cache[key] = res\n                order.append(key)\n            return res\n        def cache_clear():\n            cache.clear()\n            order.clear()\n        wrapper.cache_clear = cache_clear\n        return wrapper\n    return dec\ndef cache(fn): return lru_cache(maxsize=None)(fn)\ndef wraps(wrapped, assigned=None, updated=None):\n    def dec(fn):\n        try:\n            fn.__wrapped__ = wrapped\n            fn.__name__ = getattr(wrapped, '__name__', fn.__name__)\n            fn.__doc__ = getattr(wrapped, '__doc__', None)\n        except Exception: pass\n        return fn\n    return dec\ndef update_wrapper(wrapper, wrapped, assigned=None, updated=None): return wraps(wrapped)(wrapper)\nclass cached_property:\n    def __init__(self, func): self.func = func; self.attrname = None; self.__doc__ = getattr(func, '__doc__', None)\n    def __set_name__(self, owner, name): self.attrname = name\n    def __get__(self, inst, owner=None):\n        if inst is None: return self\n        val = self.func(inst)\n        if self.attrname: setattr(inst, self.attrname, val)\n        return val\ndef cmp_to_key(mycmp):\n    class K:\n        def __init__(self, obj): self.obj = obj\n        def __lt__(self, other): return mycmp(self.obj, other.obj) < 0\n        def __gt__(self, other): return mycmp(self.obj, other.obj) > 0\n        def __eq__(self, other): return mycmp(self.obj, other.obj) == 0\n        def __le__(self, other): return mycmp(self.obj, other.obj) <= 0\n        def __ge__(self, other): return mycmp(self.obj, other.obj) >= 0\n        def __ne__(self, other): return mycmp(self.obj, other.obj) != 0\n    return K\ndef total_ordering(cls):\n    if not hasattr(cls, '__le__'): cls.__le__ = lambda self, o: self < o or self == o\n    if not hasattr(cls, '__gt__'): cls.__gt__ = lambda self, o: not (self < o or self == o)\n    if not hasattr(cls, '__ge__'): cls.__ge__ = lambda self, o: not (self < o)\n    return cls\n" as *const u8)
+		return _exec_py_mod(vm, name, "_SENTINEL = object()\nWRAPPER_ASSIGNMENTS = ('__module__', '__name__', '__qualname__', '__doc__', '__annotations__')\nWRAPPER_UPDATES = ('__dict__',)\ndef reduce(func, seq, initial=_SENTINEL):\n    it = iter(seq)\n    if initial is _SENTINEL:\n        try: val = next(it)\n        except StopIteration: raise TypeError('reduce() of empty iterable with no initial value')\n    else:\n        val = initial\n    for x in it: val = func(val, x)\n    return val\nclass partial:\n    def __init__(self, func, *args, **kw):\n        self.func = func\n        self.args = args\n        self.keywords = kw\n    def __call__(self, *args, **kw):\n        d = dict(self.keywords)\n        d.update(kw)\n        return self.func(*(self.args + args), **d)\ndef lru_cache(maxsize=128, typed=False):\n    if callable(maxsize):\n        fn = maxsize\n        return lru_cache(128)(fn)\n    def dec(fn):\n        cache = {}\n        def wrapper(*args, **kw):\n            key = args if not kw else (args, tuple(sorted(kw.items())))\n            res = cache.get(key, _SENTINEL)\n            if res is not _SENTINEL:\n                if maxsize is not None: del cache[key]; cache[key] = res\n                return res\n            res = fn(*args, **kw)\n            if maxsize is not None and maxsize > 0 and len(cache) >= maxsize:\n                del cache[next(iter(cache))]\n            if maxsize is None or maxsize > 0:\n                cache[key] = res\n            return res\n        wrapper.cache_clear = cache.clear\n        return wrapper\n    return dec\ndef cache(fn): return lru_cache(maxsize=None)(fn)\ndef wraps(wrapped, assigned=None, updated=None):\n    def dec(fn):\n        try:\n            fn.__wrapped__ = wrapped\n            fn.__name__ = getattr(wrapped, '__name__', fn.__name__)\n            fn.__doc__ = getattr(wrapped, '__doc__', None)\n        except Exception: pass\n        return fn\n    return dec\ndef update_wrapper(wrapper, wrapped, assigned=None, updated=None): return wraps(wrapped)(wrapper)\nclass cached_property:\n    def __init__(self, func): self.func = func; self.attrname = None; self.__doc__ = getattr(func, '__doc__', None)\n    def __set_name__(self, owner, name): self.attrname = name\n    def __get__(self, inst, owner=None):\n        if inst is None: return self\n        val = self.func(inst)\n        if self.attrname: setattr(inst, self.attrname, val)\n        return val\ndef cmp_to_key(mycmp):\n    class K:\n        def __init__(self, obj): self.obj = obj\n        def __lt__(self, other): return mycmp(self.obj, other.obj) < 0\n        def __gt__(self, other): return mycmp(self.obj, other.obj) > 0\n        def __eq__(self, other): return mycmp(self.obj, other.obj) == 0\n        def __le__(self, other): return mycmp(self.obj, other.obj) <= 0\n        def __ge__(self, other): return mycmp(self.obj, other.obj) >= 0\n        def __ne__(self, other): return mycmp(self.obj, other.obj) != 0\n    return K\ndef total_ordering(cls):\n    if not hasattr(cls, '__le__'): cls.__le__ = lambda self, o: self < o or self == o\n    if not hasattr(cls, '__gt__'): cls.__gt__ = lambda self, o: not (self < o or self == o)\n    if not hasattr(cls, '__ge__'): cls.__ge__ = lambda self, o: not (self < o)\n    return cls\n" as *const u8)
 	elseif core.str_eq_bytes(name, "collections" as *const u8, 11) then
-		return _exec_py_mod(vm, name, "class deque:\n    def __init__(self, iterable=(), maxlen=None):\n        self._d = list(iterable)\n        self.maxlen = maxlen\n        if maxlen is not None:\n            if maxlen < 0: raise ValueError('maxlen must be non-negative')\n            if maxlen == 0: self._d = []\n            elif len(self._d) > maxlen: self._d = self._d[-maxlen:]\n    def append(self, x):\n        if self.maxlen == 0: return\n        self._d.append(x)\n        if self.maxlen is not None and len(self._d) > self.maxlen: self._d.pop(0)\n    def appendleft(self, x):\n        if self.maxlen == 0: return\n        self._d.insert(0, x)\n        if self.maxlen is not None and len(self._d) > self.maxlen: self._d.pop()\n    def pop(self):\n        if not self._d: raise IndexError('pop from an empty deque')\n        return self._d.pop()\n    def popleft(self):\n        if not self._d: raise IndexError('pop from an empty deque')\n        return self._d.pop(0)\n    def extend(self, it):\n        for x in it: self.append(x)\n    def extendleft(self, it):\n        for x in it: self.appendleft(x)\n    def rotate(self, n=1):\n        if not self._d: return\n        k = n % len(self._d)\n        if k: self._d = self._d[-k:] + self._d[:-k]\n    def clear(self): self._d.clear()\n    def remove(self, x): self._d.remove(x)\n    def __len__(self): return len(self._d)\n    def __iter__(self): return iter(self._d)\n    def __getitem__(self, i): return self._d[i]\n    def __setitem__(self, i, v): self._d[i] = v\n    def __bool__(self): return bool(self._d)\n    def __eq__(self, o): return isinstance(o, deque) and self._d == o._d\n    def __repr__(self): return 'deque(' + repr(self._d) + ')'\nclass defaultdict:\n    def __init__(self, default_factory=None, *args, **kw):\n        self.default_factory = default_factory\n        self._d = dict(*args, **kw)\n    def __getitem__(self, k):\n        if k in self._d: return self._d[k]\n        if self.default_factory is None: raise KeyError(k)\n        v = self.default_factory()\n        self._d[k] = v\n        return v\n    def __setitem__(self, k, v): self._d[k] = v\n    def __delitem__(self, k): del self._d[k]\n    def __contains__(self, k): return k in self._d\n    def __len__(self): return len(self._d)\n    def __iter__(self): return iter(self._d)\n    def keys(self): return self._d.keys()\n    def values(self): return self._d.values()\n    def items(self): return self._d.items()\n    def get(self, k, d=None): return self._d.get(k, d)\n    def __eq__(self, o): return self._d == (o._d if isinstance(o, defaultdict) else o)\n    def __repr__(self): return repr(self._d)\nclass Counter:\n    def __init__(self, iterable=None, **kw):\n        self._d = {}\n        if iterable is not None: self.update(iterable)\n        if kw: self.update(kw)\n    def update(self, it):\n        if isinstance(it, dict):\n            for k, v in it.items(): self._d[k] = self._d.get(k, 0) + v\n        else:\n            for x in it: self._d[x] = self._d.get(x, 0) + 1\n    def __getitem__(self, k): return self._d.get(k, 0)\n    def __setitem__(self, k, v): self._d[k] = v\n    def __contains__(self, k): return k in self._d\n    def __len__(self): return len(self._d)\n    def __iter__(self): return iter(self._d)\n    def items(self): return self._d.items()\n    def keys(self): return self._d.keys()\n    def values(self): return self._d.values()\n    def get(self, k, d=None): return self._d.get(k, d)\n    def pop(self, *a): return self._d.pop(*a)\n    def clear(self): self._d.clear()\n    def copy(self): return Counter(self._d)\n    def __delitem__(self, k): del self._d[k]\n    def most_common(self, n=None):\n        pairs = sorted(self._d.items(), key=lambda kv: kv[1], reverse=True)\n        return pairs if n is None else pairs[:n]\n    def total(self): return sum(self._d.values())\n    def __add__(self, o):\n        r = Counter()\n        for k in set(self._d.keys()) | set(o._d.keys()):\n            v = self[k] + o[k]\n            if v > 0: r[k] = v\n        return r\n    def __eq__(self, o): return self._d == (o._d if isinstance(o, Counter) else o)\nOrderedDict = dict\ndef namedtuple(typename, field_names, *, rename=False, defaults=None, module=None):\n    fields = field_names.replace(',', ' ').split() if isinstance(field_names, str) else list(field_names)\n    if rename:\n        seen = set()\n        for i, f in enumerate(fields):\n            if not f.isidentifier() or f.startswith('_') or f in seen: fields[i] = f'_{i}'\n            seen.add(fields[i])\n    fields = tuple(fields)\n    nf = len(fields)\n    defs = tuple(defaults) if defaults is not None else ()\n    if len(defs) > nf: raise TypeError('Got more default values than field names')\n    fdefs = {fields[nf - len(defs) + i]: defs[i] for i in range(len(defs))}\n    def _new(cls, *args, **kw):\n        vals = list(args)\n        for i in range(len(args), nf):\n            fn = fields[i]\n            if fn in kw: vals.append(kw.pop(fn))\n            elif fn in fdefs: vals.append(fdefs[fn])\n            else: raise TypeError(f'{typename}.__new__() missing required positional argument: {fn!r}')\n        if kw: raise TypeError(f'unexpected keyword argument')\n        if len(vals) != nf: raise TypeError(f'{typename} expected {nf} arguments, got {len(vals)}')\n        return tuple.__new__(cls, vals)\n    def _make(cls, iterable): return tuple.__new__(cls, tuple(iterable))\n    def _asdict(self): return {fields[i]: self[i] for i in range(nf)}\n    def _replace(self, **kw):\n        d = self._asdict(); d.update(kw)\n        return self.__class__(*(d[f] for f in fields))\n    class _FieldProp:\n        def __init__(self, idx, name): self._i = idx; self.__doc__ = f'Alias for field number {idx}'\n        def __get__(self, inst, owner=None):\n            if inst is None: return self\n            return inst[self._i]\n    ns = {\n        '__new__': _new,\n        '_make': classmethod(_make),\n        '_asdict': _asdict,\n        '_replace': _replace,\n        '_fields': fields,\n        '_field_defaults': fdefs,\n        '__repr__': lambda self: typename + '(' + ', '.join(f'{fields[i]}={self[i]!r}' for i in range(nf)) + ')',\n    }\n    if module is not None: ns['__module__'] = module\n    for i, f in enumerate(fields): ns[f] = _FieldProp(i, f)\n    return type(typename, (tuple,), ns)\nclass ChainMap:\n    def __init__(self, *maps): self.maps = list(maps) if maps else [{}]\n    def __getitem__(self, k):\n        for m in self.maps:\n            if k in m: return m[k]\n        raise KeyError(k)\n    def get(self, k, d=None):\n        for m in self.maps:\n            if k in m: return m[k]\n        return d\n    def __contains__(self, k): return any(k in m for m in self.maps)\n    def __setitem__(self, k, v): self.maps[0][k] = v\n    def __len__(self): return len(set().union(*self.maps))\n    def __iter__(self):\n        seen = set()\n        for m in self.maps:\n            for k in m:\n                if k not in seen: seen.add(k); yield k\n    def new_child(self, m=None): return ChainMap({} if m is None else m, *self.maps)\n    @property\n    def parents(self): return ChainMap(*self.maps[1:])\nclass UserDict:\n    def __init__(self, d=None, /, **kw):\n        self.data = {}\n        if d is not None: self.update(d)\n        if kw: self.update(kw)\n    def __len__(self): return len(self.data)\n    def __getitem__(self, k): return self.data[k]\n    def __setitem__(self, k, v): self.data[k] = v\n    def __delitem__(self, k): del self.data[k]\n    def __iter__(self): return iter(self.data)\n    def __contains__(self, k): return k in self.data\n    def get(self, k, d=None): return self.data.get(k, d)\n    def keys(self): return self.data.keys()\n    def values(self): return self.data.values()\n    def items(self): return self.data.items()\n    def update(self, *a, **kw): self.data.update(*a, **kw)\n    def pop(self, *a): return self.data.pop(*a)\n    def clear(self): self.data.clear()\n    def copy(self): return self.__class__(self.data.copy())\n    def __repr__(self): return repr(self.data)\nclass UserList:\n    def __init__(self, initlist=None): self.data = list(initlist) if initlist is not None else []\n    def __len__(self): return len(self.data)\n    def __getitem__(self, i): return self.data[i]\n    def __setitem__(self, i, v): self.data[i] = v\n    def __delitem__(self, i): del self.data[i]\n    def __iter__(self): return iter(self.data)\n    def append(self, x): self.data.append(x)\n    def extend(self, x): self.data.extend(x)\n    def __repr__(self): return repr(self.data)\nclass UserString:\n    def __init__(self, seq): self.data = str(seq)\n    def __str__(self): return self.data\n    def __repr__(self): return repr(self.data)\n    def __len__(self): return len(self.data)\n    def __getitem__(self, i): return self.__class__(self.data[i])\nfor _c in (deque, defaultdict, Counter, ChainMap, UserDict, UserList, UserString):\n    _c.__class_getitem__ = classmethod(lambda cls, item: cls)\n" as *const u8)
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		core.dict_set_str(vm, vm.modules, name, core.val_from_obj(m as *core.GcHdr))
+		_reg_fn(vm, m.dict, "_dq_bind" as *const u8, STD_DQ_BIND)
+		local py = "class deque:\n    def __init__(self, iterable=(), maxlen=None):\n        if maxlen is not None and maxlen < 0: raise ValueError('maxlen must be non-negative')\n        self.maxlen = maxlen\n        self._st = [[None] * 16, 0, 0, maxlen]\n        self.append = _dq_bind(self._st, 0)\n        self.popleft = _dq_bind(self._st, 1)\n        self.appendleft = _dq_bind(self._st, 2)\n        self.pop = _dq_bind(self._st, 3)\n        for x in iterable: self.append(x)\n    def _as_list(self):\n        buf, h, n, _ = self._st\n        m = len(buf) - 1\n        return [buf[(h + i) & m] for i in range(n)]\n    def extend(self, it):\n        ap = self.append\n        for x in it: ap(x)\n    def extendleft(self, it):\n        al = self.appendleft\n        for x in it: al(x)\n    def rotate(self, n=1):\n        cnt = self._st[2]\n        if cnt <= 1: return\n        k = n % cnt\n        if k:\n            xs = self._as_list()\n            self.clear()\n            self.extend(xs[-k:] + xs[:-k])\n    def clear(self):\n        self._st[0] = [None] * 16; self._st[1] = 0; self._st[2] = 0\n    def remove(self, x):\n        xs = self._as_list(); xs.remove(x); self.clear(); self.extend(xs)\n    def __len__(self): return self._st[2]\n    def __iter__(self):\n        buf, h, n, _ = self._st\n        m = len(buf) - 1\n        for i in range(n): yield buf[(h + i) & m]\n    def __getitem__(self, i):\n        buf, h, n, _ = self._st\n        if i < 0: i += n\n        if i < 0 or i >= n: raise IndexError('deque index out of range')\n        return buf[(h + i) & (len(buf) - 1)]\n    def __setitem__(self, i, v):\n        buf, h, n, _ = self._st\n        if i < 0: i += n\n        if i < 0 or i >= n: raise IndexError('deque index out of range')\n        buf[(h + i) & (len(buf) - 1)] = v\n    def __bool__(self): return self._st[2] != 0\n    def __eq__(self, o): return isinstance(o, deque) and self._as_list() == o._as_list()\n    def __repr__(self): return 'deque(' + repr(self._as_list()) + ')'\nclass defaultdict:\n    def __init__(self, default_factory=None, *args, **kw):\n        self.default_factory = default_factory\n        self._d = dict(*args, **kw)\n    def __getitem__(self, k):\n        if k in self._d: return self._d[k]\n        if self.default_factory is None: raise KeyError(k)\n        v = self.default_factory()\n        self._d[k] = v\n        return v\n    def __setitem__(self, k, v): self._d[k] = v\n    def __delitem__(self, k): del self._d[k]\n    def __contains__(self, k): return k in self._d\n    def __len__(self): return len(self._d)\n    def __iter__(self): return iter(self._d)\n    def keys(self): return self._d.keys()\n    def values(self): return self._d.values()\n    def items(self): return self._d.items()\n    def get(self, k, d=None): return self._d.get(k, d)\n    def __eq__(self, o): return self._d == (o._d if isinstance(o, defaultdict) else o)\n    def __repr__(self): return repr(self._d)\nclass Counter:\n    def __init__(self, iterable=None, **kw):\n        self._d = {}\n        if iterable is not None: self.update(iterable)\n        if kw: self.update(kw)\n    def update(self, it):\n        if isinstance(it, dict):\n            for k, v in it.items(): self._d[k] = self._d.get(k, 0) + v\n        else:\n            for x in it: self._d[x] = self._d.get(x, 0) + 1\n    def __getitem__(self, k): return self._d.get(k, 0)\n    def __setitem__(self, k, v): self._d[k] = v\n    def __contains__(self, k): return k in self._d\n    def __len__(self): return len(self._d)\n    def __iter__(self): return iter(self._d)\n    def items(self): return self._d.items()\n    def keys(self): return self._d.keys()\n    def values(self): return self._d.values()\n    def get(self, k, d=None): return self._d.get(k, d)\n    def pop(self, *a): return self._d.pop(*a)\n    def clear(self): self._d.clear()\n    def copy(self): return Counter(self._d)\n    def __delitem__(self, k): del self._d[k]\n    def most_common(self, n=None):\n        pairs = sorted(self._d.items(), key=lambda kv: kv[1], reverse=True)\n        return pairs if n is None else pairs[:n]\n    def total(self): return sum(self._d.values())\n    def __add__(self, o):\n        r = Counter()\n        for k in set(self._d.keys()) | set(o._d.keys()):\n            v = self[k] + o[k]\n            if v > 0: r[k] = v\n        return r\n    def __eq__(self, o): return self._d == (o._d if isinstance(o, Counter) else o)\nOrderedDict = dict\ndef namedtuple(typename, field_names, *, rename=False, defaults=None, module=None):\n    fields = field_names.replace(',', ' ').split() if isinstance(field_names, str) else list(field_names)\n    if rename:\n        seen = set()\n        for i, f in enumerate(fields):\n            if not f.isidentifier() or f.startswith('_') or f in seen: fields[i] = f'_{i}'\n            seen.add(fields[i])\n    fields = tuple(fields)\n    nf = len(fields)\n    defs = tuple(defaults) if defaults is not None else ()\n    if len(defs) > nf: raise TypeError('Got more default values than field names')\n    fdefs = {fields[nf - len(defs) + i]: defs[i] for i in range(len(defs))}\n    def _new(cls, *args, **kw):\n        vals = list(args)\n        for i in range(len(args), nf):\n            fn = fields[i]\n            if fn in kw: vals.append(kw.pop(fn))\n            elif fn in fdefs: vals.append(fdefs[fn])\n            else: raise TypeError(f'{typename}.__new__() missing required positional argument: {fn!r}')\n        if kw: raise TypeError(f'unexpected keyword argument')\n        if len(vals) != nf: raise TypeError(f'{typename} expected {nf} arguments, got {len(vals)}')\n        return tuple.__new__(cls, vals)\n    def _make(cls, iterable): return tuple.__new__(cls, tuple(iterable))\n    def _asdict(self): return {fields[i]: self[i] for i in range(nf)}\n    def _replace(self, **kw):\n        d = self._asdict(); d.update(kw)\n        return self.__class__(*(d[f] for f in fields))\n    class _FieldProp:\n        def __init__(self, idx, name): self._i = idx; self.__doc__ = f'Alias for field number {idx}'\n        def __get__(self, inst, owner=None):\n            if inst is None: return self\n            return inst[self._i]\n    ns = {\n        '__new__': _new,\n        '_make': classmethod(_make),\n        '_asdict': _asdict,\n        '_replace': _replace,\n        '_fields': fields,\n        '_field_defaults': fdefs,\n        '__repr__': lambda self: typename + '(' + ', '.join(f'{fields[i]}={self[i]!r}' for i in range(nf)) + ')',\n    }\n    if module is not None: ns['__module__'] = module\n    for i, f in enumerate(fields): ns[f] = _FieldProp(i, f)\n    return type(typename, (tuple,), ns)\nclass ChainMap:\n    def __init__(self, *maps): self.maps = list(maps) if maps else [{}]\n    def __getitem__(self, k):\n        for m in self.maps:\n            if k in m: return m[k]\n        raise KeyError(k)\n    def get(self, k, d=None):\n        for m in self.maps:\n            if k in m: return m[k]\n        return d\n    def __contains__(self, k): return any(k in m for m in self.maps)\n    def __setitem__(self, k, v): self.maps[0][k] = v\n    def __len__(self): return len(set().union(*self.maps))\n    def __iter__(self):\n        seen = set()\n        for m in self.maps:\n            for k in m:\n                if k not in seen: seen.add(k); yield k\n    def new_child(self, m=None): return ChainMap({} if m is None else m, *self.maps)\n    @property\n    def parents(self): return ChainMap(*self.maps[1:])\nclass UserDict:\n    def __init__(self, d=None, /, **kw):\n        self.data = {}\n        if d is not None: self.update(d)\n        if kw: self.update(kw)\n    def __len__(self): return len(self.data)\n    def __getitem__(self, k): return self.data[k]\n    def __setitem__(self, k, v): self.data[k] = v\n    def __delitem__(self, k): del self.data[k]\n    def __iter__(self): return iter(self.data)\n    def __contains__(self, k): return k in self.data\n    def get(self, k, d=None): return self.data.get(k, d)\n    def keys(self): return self.data.keys()\n    def values(self): return self.data.values()\n    def items(self): return self.data.items()\n    def update(self, *a, **kw): self.data.update(*a, **kw)\n    def pop(self, *a): return self.data.pop(*a)\n    def clear(self): self.data.clear()\n    def copy(self): return self.__class__(self.data.copy())\n    def __repr__(self): return repr(self.data)\nclass UserList:\n    def __init__(self, initlist=None): self.data = list(initlist) if initlist is not None else []\n    def __len__(self): return len(self.data)\n    def __getitem__(self, i): return self.data[i]\n    def __setitem__(self, i, v): self.data[i] = v\n    def __delitem__(self, i): del self.data[i]\n    def __iter__(self): return iter(self.data)\n    def append(self, x): self.data.append(x)\n    def extend(self, x): self.data.extend(x)\n    def __repr__(self): return repr(self.data)\nclass UserString:\n    def __init__(self, seq): self.data = str(seq)\n    def __str__(self): return self.data\n    def __repr__(self): return repr(self.data)\n    def __len__(self): return len(self.data)\n    def __getitem__(self, i): return self.__class__(self.data[i])\nfor _c in (deque, defaultdict, Counter, ChainMap, UserDict, UserList, UserString):\n    _c.__class_getitem__ = classmethod(lambda cls, item: cls)\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
 	elseif core.str_eq_bytes(name, "heapq" as *const u8, 5) then
-		return _exec_py_mod(vm, name, "def _siftdown(heap, startpos, pos):\n    newitem = heap[pos]\n    while pos > startpos:\n        parentpos = (pos - 1) >> 1\n        parent = heap[parentpos]\n        if newitem < parent:\n            heap[pos] = parent\n            pos = parentpos\n            continue\n        break\n    heap[pos] = newitem\ndef _siftup(heap, pos):\n    endpos = len(heap)\n    startpos = pos\n    newitem = heap[pos]\n    childpos = 2 * pos + 1\n    while childpos < endpos:\n        rightpos = childpos + 1\n        if rightpos < endpos and not heap[childpos] < heap[rightpos]:\n            childpos = rightpos\n        heap[pos] = heap[childpos]\n        pos = childpos\n        childpos = 2 * pos + 1\n    heap[pos] = newitem\n    _siftdown(heap, startpos, pos)\ndef heappush(heap, item):\n    heap.append(item)\n    _siftdown(heap, 0, len(heap) - 1)\ndef heappop(heap):\n    lastelt = heap.pop()\n    if heap:\n        returnitem = heap[0]\n        heap[0] = lastelt\n        _siftup(heap, 0)\n        return returnitem\n    return lastelt\ndef heapify(x):\n    n = len(x)\n    for i in reversed(range(n // 2)): _siftup(x, i)\ndef heappushpop(heap, item):\n    if heap and heap[0] < item:\n        item, heap[0] = heap[0], item\n        _siftup(heap, 0)\n    return item\ndef heapreplace(heap, item):\n    returnitem = heap[0]\n    heap[0] = item\n    _siftup(heap, 0)\n    return returnitem\ndef nsmallest(n, it, key=None): return sorted(it, key=key)[:n]\ndef nlargest(n, it, key=None): return sorted(it, key=key, reverse=True)[:n]\n" as *const u8)
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		core.dict_set_str(vm, vm.modules, name, core.val_from_obj(m as *core.GcHdr))
+		_reg_fn(vm, m.dict, "heappush" as *const u8, STD_HEAPQ_PUSH)
+		_reg_fn(vm, m.dict, "heappop" as *const u8, STD_HEAPQ_POP)
+		_reg_fn(vm, m.dict, "heapify" as *const u8, STD_HEAPQ_HEAPIFY)
+		_reg_fn(vm, m.dict, "heapreplace" as *const u8, STD_HEAPQ_REPLACE)
+		_reg_fn(vm, m.dict, "heappushpop" as *const u8, STD_HEAPQ_PUSHPOP)
+		local py = "def nsmallest(n, it, key=None): return sorted(it, key=key)[:n]\ndef nlargest(n, it, key=None): return sorted(it, key=key, reverse=True)[:n]\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
 	elseif core.str_eq_bytes(name, "bisect" as *const u8, 6) then
 		return _exec_py_mod(vm, name, "def bisect_left(a, x, lo=0, hi=None):\n    if hi is None: hi = len(a)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if a[mid] < x: lo = mid + 1\n        else: hi = mid\n    return lo\ndef bisect_right(a, x, lo=0, hi=None):\n    if hi is None: hi = len(a)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x < a[mid]: hi = mid\n        else: lo = mid + 1\n    return lo\nbisect = bisect_right\ndef insort_left(a, x, lo=0, hi=None): a.insert(bisect_left(a, x, lo, hi), x)\ndef insort_right(a, x, lo=0, hi=None): a.insert(bisect_right(a, x, lo, hi), x)\ninsort = insort_right\n" as *const u8)
 	elseif core.str_eq_bytes(name, "operator" as *const u8, 8) then
@@ -2537,7 +3041,21 @@ end
 
 function _load_frozen_b(vm: *core.VmState, name: *core.PyStr): u64
 	if core.str_eq_bytes(name, "base64" as *const u8, 6) then
-		return _exec_py_mod(vm, name, "_A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'\n_INV = {_A[i]: i for i in range(64)}\ndef b64encode(s):\n    out = []\n    n = len(s)\n    i = 0\n    while i < n:\n        b0 = s[i]\n        b1 = s[i + 1] if i + 1 < n else 0\n        b2 = s[i + 2] if i + 2 < n else 0\n        v = (b0 << 16) | (b1 << 8) | b2\n        out.append(_A[(v >> 18) & 63])\n        out.append(_A[(v >> 12) & 63])\n        out.append(_A[(v >> 6) & 63] if i + 1 < n else '=')\n        out.append(_A[v & 63] if i + 2 < n else '=')\n        i += 3\n    return ''.join(out).encode('ascii')\ndef b64decode(s):\n    if isinstance(s, (bytes, bytearray)): s = s.decode('ascii')\n    s = ''.join(ch for ch in s if ch not in ' \\t\\r\\n')\n    out = bytearray()\n    i = 0\n    n = len(s)\n    while i < n:\n        c0 = _INV[s[i]]; c1 = _INV[s[i + 1]]\n        p2 = s[i + 2] == '='; p3 = s[i + 3] == '='\n        c2 = 0 if p2 else _INV[s[i + 2]]\n        c3 = 0 if p3 else _INV[s[i + 3]]\n        v = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3\n        out.append((v >> 16) & 255)\n        if not p2: out.append((v >> 8) & 255)\n        if not p3: out.append(v & 255)\n        i += 4\n    return bytes(out)\ndef b16encode(s): return s.hex().upper().encode('ascii')\ndef b16decode(s):\n    if isinstance(s, (bytes, bytearray)): s = s.decode('ascii')\n    return bytes.fromhex(s)\ndef urlsafe_b64encode(s): return b64encode(s).decode('ascii').replace('+', '-').replace('/', '_').encode('ascii')\ndef urlsafe_b64decode(s):\n    if isinstance(s, (bytes, bytearray)): s = s.decode('ascii')\n    s = s.replace('-', '+').replace('_', '/')\n    rem = len(s) % 4\n    if rem: s += '=' * (4 - rem)\n    return b64decode(s)\n" as *const u8)
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		core.dict_set_str(vm, vm.modules, name, core.val_from_obj(m as *core.GcHdr))
+		_reg_fn(vm, m.dict, "b64encode" as *const u8, STD_B64_ENC)
+		_reg_fn(vm, m.dict, "b64decode" as *const u8, STD_B64_DEC)
+		_reg_fn(vm, m.dict, "_hex_enc" as *const u8, STD_HEX_ENC)
+		_reg_fn(vm, m.dict, "b16decode" as *const u8, STD_HEX_DEC)
+		local py = "def b16encode(s): return _hex_enc(s).upper()\ndef urlsafe_b64encode(s): return b64encode(s).decode('ascii').replace('+', '-').replace('/', '_').encode('ascii')\ndef urlsafe_b64decode(s):\n    if isinstance(s, (bytes, bytearray)): s = s.decode('ascii')\n    s = s.replace('-', '+').replace('_', '/')\n    rem = len(s) % 4\n    if rem: s += '=' * (4 - rem)\n    return b64decode(s)\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
 	elseif core.str_eq_bytes(name, "copy" as *const u8, 4) then
 		return _exec_py_mod(vm, name, "def copy(x):\n    if hasattr(x, '__copy__'): return x.__copy__()\n    if isinstance(x, list): return list(x)\n    if isinstance(x, dict): return dict(x)\n    if isinstance(x, set): return set(x)\n    if isinstance(x, bytearray): return bytearray(x)\n    if hasattr(x, '__dict__'):\n        c = object.__new__(type(x)); c.__dict__ = x.__dict__.copy(); return c\n    return x\ndef deepcopy(x, memo=None):\n    if memo is None: memo = {}\n    ix = id(x)\n    if ix in memo: return memo[ix]\n    if isinstance(x, list):\n        r = []\n        memo[ix] = r\n        for e in x: r.append(deepcopy(e, memo))\n        return r\n    if isinstance(x, dict):\n        r = {}\n        memo[ix] = r\n        for k, v in x.items(): r[deepcopy(k, memo)] = deepcopy(v, memo)\n        return r\n    if isinstance(x, tuple):\n        return tuple(deepcopy(e, memo) for e in x)\n    if isinstance(x, set):\n        return {deepcopy(e, memo) for e in x}\n    if isinstance(x, bytearray): return bytearray(x)\n    return x\n" as *const u8)
 	elseif core.str_eq_bytes(name, "string" as *const u8, 6) then
@@ -2550,7 +3068,10 @@ function _load_frozen_b(vm: *core.VmState, name: *core.PyStr): u64
 		core.dict_set_str(vm, vm.modules, name, core.val_from_obj(m as *core.GcHdr))
 		_reg_fn(vm, m.dict, "_fs_read" as *const u8, STD_FS_READ)
 		_reg_fn(vm, m.dict, "_fs_write" as *const u8, STD_FS_WRITE)
-		local py = "class StringIO:\n    def __init__(self, initial=''):\n        self._buf = initial\n        self._pos = 0\n    def write(self, s):\n        self._buf = self._buf[:self._pos] + s + self._buf[self._pos + len(s):]\n        self._pos += len(s)\n        return len(s)\n    def read(self, n=-1):\n        if n is None or n < 0:\n            r = self._buf[self._pos:]\n            self._pos = len(self._buf)\n            return r\n        r = self._buf[self._pos:self._pos + n]\n        self._pos += len(r)\n        return r\n    def readline(self):\n        i = self._buf.find('\\n', self._pos)\n        if i < 0: return self.read()\n        r = self._buf[self._pos:i + 1]\n        self._pos = i + 1\n        return r\n    def readlines(self):\n        out = []\n        while True:\n            ln = self.readline()\n            if not ln: break\n            out.append(ln)\n        return out\n    def __iter__(self): return self\n    def __next__(self):\n        ln = self.readline()\n        if not ln: raise StopIteration\n        return ln\n    def getvalue(self): return self._buf\n    def tell(self): return self._pos\n    def seek(self, p, w=0): self._pos = p if w == 0 else (self._pos + p if w == 1 else len(self._buf) + p); return self._pos\n    def truncate(self, sz=None): sz = self._pos if sz is None else sz; self._buf = self._buf[:sz]; return sz\n    def flush(self): pass\n    def isatty(self): return False\n    def readable(self): return True\n    def writable(self): return True\n    def seekable(self): return True\n    encoding = 'utf-8'\n    closed = False\n    def close(self): self.closed = True\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\nclass BytesIO:\n    def __init__(self, initial=b''):\n        self._buf = bytearray(initial)\n        self._pos = 0\n    def write(self, b):\n        end = self._pos + len(b)\n        if end > len(self._buf): self._buf.extend(bytes(end - len(self._buf)))\n        for i in range(len(b)): self._buf[self._pos + i] = b[i]\n        self._pos = end\n        return len(b)\n    def read(self, n=-1):\n        if n is None or n < 0:\n            r = bytes(self._buf[self._pos:])\n            self._pos = len(self._buf)\n            return r\n        r = bytes(self._buf[self._pos:self._pos + n])\n        self._pos += len(r)\n        return r\n    def getvalue(self): return bytes(self._buf)\n    def tell(self): return self._pos\n    def seek(self, p, w=0): self._pos = p if w == 0 else (self._pos + p if w == 1 else len(self._buf) + p); return self._pos\n    def truncate(self, sz=None): sz = self._pos if sz is None else sz; self._buf = self._buf[:sz]; return sz\n    def flush(self): pass\n    def isatty(self): return False\n    def readable(self): return True\n    def writable(self): return True\n    def seekable(self): return True\n    closed = False\n    def close(self): self.closed = True\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\nclass _File:\n    def __init__(self, path, mode='r', encoding='utf-8'):\n        self.name = str(path)\n        self.mode = mode\n        self.encoding = encoding\n        self.closed = False\n        self._bin = 'b' in mode\n        self._write = ('w' in mode) or ('a' in mode) or ('+' in mode)\n        if 'w' in mode:\n            self._s = BytesIO() if self._bin else StringIO()\n        elif 'a' in mode:\n            try: raw = _fs_read(self.name)\n            except FileNotFoundError: raw = b''\n            self._s = BytesIO(raw) if self._bin else StringIO(raw.decode(encoding))\n            self._s.seek(len(raw) if self._bin else len(self._s.getvalue()))\n        else:\n            raw = _fs_read(self.name)\n            self._s = BytesIO(raw) if self._bin else StringIO(raw.decode(encoding))\n    def read(self, n=-1): return self._s.read(n)\n    def readline(self): return self._s.readline()\n    def readlines(self): return self._s.readlines()\n    def write(self, data): return self._s.write(data)\n    def writelines(self, lines):\n        for ln in lines: self.write(ln)\n    def flush(self):\n        if self._write and not self.closed:\n            v = self._s.getvalue()\n            _fs_write(self.name, v if self._bin else v.encode(self.encoding))\n    def close(self):\n        if not self.closed:\n            self.flush()\n            self.closed = True\n    def __iter__(self): return self._s\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\ndef open(path, mode='r', encoding='utf-8'): return _File(path, mode, encoding)\nDEFAULT_BUFFER_SIZE = 8192\nSEEK_SET = 0; SEEK_CUR = 1; SEEK_END = 2\nclass IOBase: pass\nclass RawIOBase(IOBase): pass\nclass BufferedIOBase(IOBase): pass\nclass TextIOBase(IOBase): pass\nclass TextIOWrapper(TextIOBase):\n    def __init__(self, buf, encoding='utf-8', **kw): self.buffer = buf; self.encoding = encoding; self.errors = kw.get('errors', 'strict'); self.closed = False\n    def read(self, n=-1): return self.buffer.read(n).decode(self.encoding)\n    def write(self, s): return self.buffer.write(s.encode(self.encoding))\n    def flush(self): self.buffer.flush() if hasattr(self.buffer, 'flush') else None\n    def isatty(self): return False\n    def close(self): self.closed = True; self.buffer.close() if hasattr(self.buffer, 'close') else None\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\nclass BufferedReader(BufferedIOBase):\n    def __init__(self, raw): self.raw = raw\nclass BufferedWriter(BufferedIOBase):\n    def __init__(self, raw): self.raw = raw\n" as *const u8
+		_reg_fn(vm, m.dict, "_sio_write" as *const u8, STD_SIO_WRITE)
+		_reg_fn(vm, m.dict, "_sio_getval" as *const u8, STD_SIO_GETVAL)
+		_reg_fn(vm, m.dict, "_bio_write" as *const u8, STD_BIO_WRITE)
+		local py = "class StringIO:\n    def __init__(self, initial=''):\n        self._ba = bytearray()\n        self._pos = 0\n        self._len = 0\n        if initial: self._len = _sio_write(self._ba, initial)\n    def write(self, s):\n        if self._pos == self._len:\n            n = _sio_write(self._ba, s)\n            self._pos += n; self._len += n\n            return n\n        buf = _sio_getval(self._ba)\n        nb = buf[:self._pos] + s + buf[self._pos + len(s):]\n        self._ba.clear()\n        self._len = _sio_write(self._ba, nb)\n        self._pos += len(s)\n        return len(s)\n    def read(self, n=-1):\n        buf = _sio_getval(self._ba)\n        if n is None or n < 0:\n            r = buf[self._pos:]\n            self._pos = len(buf)\n            return r\n        r = buf[self._pos:self._pos + n]\n        self._pos += len(r)\n        return r\n    def readline(self):\n        buf = _sio_getval(self._ba)\n        i = buf.find('\\n', self._pos)\n        if i < 0:\n            r = buf[self._pos:]\n            self._pos = len(buf)\n            return r\n        r = buf[self._pos:i + 1]\n        self._pos = i + 1\n        return r\n    def readlines(self):\n        out = []\n        while True:\n            ln = self.readline()\n            if not ln: break\n            out.append(ln)\n        return out\n    def __iter__(self): return self\n    def __next__(self):\n        ln = self.readline()\n        if not ln: raise StopIteration\n        return ln\n    def getvalue(self): return _sio_getval(self._ba)\n    def tell(self): return self._pos\n    def seek(self, p, w=0): self._pos = p if w == 0 else (self._pos + p if w == 1 else self._len + p); return self._pos\n    def truncate(self, sz=None):\n        sz = self._pos if sz is None else sz\n        nb = _sio_getval(self._ba)[:sz]\n        self._ba.clear()\n        self._len = _sio_write(self._ba, nb)\n        return sz\n    def flush(self): pass\n    def isatty(self): return False\n    def readable(self): return True\n    def writable(self): return True\n    def seekable(self): return True\n    encoding = 'utf-8'\n    closed = False\n    def close(self): self.closed = True\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\nclass BytesIO:\n    def __init__(self, initial=b''):\n        self._buf = bytearray(initial)\n        self._pos = 0\n    def write(self, b):\n        n = _bio_write(self._buf, self._pos, b)\n        self._pos += n\n        return n\n    def read(self, n=-1):\n        if n is None or n < 0:\n            r = bytes(self._buf[self._pos:])\n            self._pos = len(self._buf)\n            return r\n        r = bytes(self._buf[self._pos:self._pos + n])\n        self._pos += len(r)\n        return r\n    def getvalue(self): return bytes(self._buf)\n    def tell(self): return self._pos\n    def seek(self, p, w=0): self._pos = p if w == 0 else (self._pos + p if w == 1 else len(self._buf) + p); return self._pos\n    def truncate(self, sz=None): sz = self._pos if sz is None else sz; self._buf = self._buf[:sz]; return sz\n    def flush(self): pass\n    def isatty(self): return False\n    def readable(self): return True\n    def writable(self): return True\n    def seekable(self): return True\n    closed = False\n    def close(self): self.closed = True\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\nclass _File:\n    def __init__(self, path, mode='r', encoding='utf-8'):\n        self.name = str(path)\n        self.mode = mode\n        self.encoding = encoding\n        self.closed = False\n        self._bin = 'b' in mode\n        self._write = ('w' in mode) or ('a' in mode) or ('+' in mode)\n        if 'w' in mode:\n            self._s = BytesIO() if self._bin else StringIO()\n        elif 'a' in mode:\n            try: raw = _fs_read(self.name)\n            except FileNotFoundError: raw = b''\n            self._s = BytesIO(raw) if self._bin else StringIO(raw.decode(encoding))\n            self._s.seek(len(raw) if self._bin else len(self._s.getvalue()))\n        else:\n            raw = _fs_read(self.name)\n            self._s = BytesIO(raw) if self._bin else StringIO(raw.decode(encoding))\n    def read(self, n=-1): return self._s.read(n)\n    def readline(self): return self._s.readline()\n    def readlines(self): return self._s.readlines()\n    def write(self, data): return self._s.write(data)\n    def writelines(self, lines):\n        for ln in lines: self.write(ln)\n    def flush(self):\n        if self._write and not self.closed:\n            v = self._s.getvalue()\n            _fs_write(self.name, v if self._bin else v.encode(self.encoding))\n    def close(self):\n        if not self.closed:\n            self.flush()\n            self.closed = True\n    def __iter__(self): return self._s\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\ndef open(path, mode='r', encoding='utf-8'): return _File(path, mode, encoding)\nDEFAULT_BUFFER_SIZE = 8192\nSEEK_SET = 0; SEEK_CUR = 1; SEEK_END = 2\nclass IOBase: pass\nclass RawIOBase(IOBase): pass\nclass BufferedIOBase(IOBase): pass\nclass TextIOBase(IOBase): pass\nclass TextIOWrapper(TextIOBase):\n    def __init__(self, buf, encoding='utf-8', **kw): self.buffer = buf; self.encoding = encoding; self.errors = kw.get('errors', 'strict'); self.closed = False\n    def read(self, n=-1): return self.buffer.read(n).decode(self.encoding)\n    def write(self, s): return self.buffer.write(s.encode(self.encoding))\n    def flush(self): self.buffer.flush() if hasattr(self.buffer, 'flush') else None\n    def isatty(self): return False\n    def close(self): self.closed = True; self.buffer.close() if hasattr(self.buffer, 'close') else None\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\nclass BufferedReader(BufferedIOBase):\n    def __init__(self, raw): self.raw = raw\nclass BufferedWriter(BufferedIOBase):\n    def __init__(self, raw): self.raw = raw\n" as *const u8
 		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
 		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
 		core.gc_root_restore(vm, rm)
@@ -2748,7 +3269,24 @@ function _load_frozen_d(vm: *core.VmState, name: *core.PyStr): u64
 		core.dict_set_str(vm, vm.modules, name, mv)
 		return mv
 	elseif core.str_eq_bytes(name, "binascii" as *const u8, 8) then
-		return _exec_py_mod(vm, name, "import base64 as _b64\nError = ValueError\nIncomplete = ValueError\ndef hexlify(data):\n    if isinstance(data, memoryview): data = data.tobytes()\n    return data.hex().encode('ascii')\nb2a_hex = hexlify\ndef unhexlify(data):\n    if isinstance(data, (bytes, bytearray)): data = data.decode('ascii')\n    return bytes.fromhex(data)\na2b_hex = unhexlify\ndef b2a_base64(data, newline=True):\n    r = _b64.b64encode(data)\n    return r + b'\\n' if newline else r\ndef a2b_base64(data): return _b64.b64decode(data)\ndef crc32(data, crc=0):\n    if isinstance(data, memoryview): data = data.tobytes()\n    c = (~crc) & 0xFFFFFFFF\n    for b in data:\n        c ^= b\n        for _ in range(8):\n            c = (c >> 1) ^ (0xEDB88320 if (c & 1) else 0)\n    return (~c) & 0xFFFFFFFF\n" as *const u8)
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		core.dict_set_str(vm, vm.modules, name, core.val_from_obj(m as *core.GcHdr))
+		_reg_fn(vm, m.dict, "hexlify" as *const u8, STD_HEX_ENC)
+		_reg_fn(vm, m.dict, "b2a_hex" as *const u8, STD_HEX_ENC)
+		_reg_fn(vm, m.dict, "unhexlify" as *const u8, STD_HEX_DEC)
+		_reg_fn(vm, m.dict, "a2b_hex" as *const u8, STD_HEX_DEC)
+		_reg_fn(vm, m.dict, "_b64_enc" as *const u8, STD_B64_ENC)
+		_reg_fn(vm, m.dict, "a2b_base64" as *const u8, STD_B64_DEC)
+		_reg_fn(vm, m.dict, "crc32" as *const u8, STD_ZLIB_CRC32)
+		local py = "Error = ValueError\nIncomplete = ValueError\ndef b2a_base64(data, newline=True):\n    r = _b64_enc(data)\n    return r + b'\\n' if newline else r\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
 	elseif core.str_eq_bytes(name, "stat" as *const u8, 4) then
 		return _exec_py_mod(vm, name, "S_IFMT = 0o170000\nS_IFDIR = 0o040000\nS_IFCHR = 0o020000\nS_IFBLK = 0o060000\nS_IFREG = 0o100000\nS_IFIFO = 0o010000\nS_IFLNK = 0o120000\nS_IFSOCK = 0o140000\ndef S_IFMT_F(m): return m & 0o170000\ndef S_ISDIR(m): return (m & 0o170000) == S_IFDIR\ndef S_ISCHR(m): return (m & 0o170000) == S_IFCHR\ndef S_ISBLK(m): return (m & 0o170000) == S_IFBLK\ndef S_ISREG(m): return (m & 0o170000) == S_IFREG\ndef S_ISFIFO(m): return (m & 0o170000) == S_IFIFO\ndef S_ISLNK(m): return (m & 0o170000) == S_IFLNK\ndef S_ISSOCK(m): return (m & 0o170000) == S_IFSOCK\n" as *const u8)
 	elseif core.str_eq_bytes(name, "zlib" as *const u8, 4) then

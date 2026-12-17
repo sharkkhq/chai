@@ -1407,6 +1407,33 @@ function _val_cmp_rich(vm: *core.VmState, a: u64, b: u64, op: u32, line: u32): u
 	return core.val_from_bool(res)
 end
 
+// Fast exact Python `<` helper for native heapq/bisect (fast-paths i48 and 2-tuples like Dijkstra (dist, node)!)
+export function vm_val_lt(vm: *core.VmState, a: u64, b: u64, line: u32): (bool, bool)
+	if core.val_is_int(a) and core.val_is_int(b) then
+		return core.val_as_i64(a) < core.val_as_i64(b), true
+	end
+	if core.val_obj_kind(a) == core.GC_TUPLE and core.val_obj_kind(b) == core.GC_TUPLE then
+		local ta = core.val_as_gc(a) as *core.PyTuple
+		local tb = core.val_as_gc(b) as *core.PyTuple
+		if ta.len > 0 and tb.len > 0 then
+			local ia0 = core.tuple_items(ta)[0]
+			local ib0 = core.tuple_items(tb)[0]
+			if core.val_is_int(ia0) and core.val_is_int(ib0) then
+				local xa = core.val_as_i64(ia0)
+				local xb = core.val_as_i64(ib0)
+				if xa ~= xb then return xa < xb, true end
+			elseif core.val_is_float(ia0) and core.val_is_float(ib0) then
+				if rt.f64_cmp_lt(ia0, ib0) then return true, true end
+				if rt.f64_cmp_gt(ia0, ib0) then return false, true end
+			end
+		end
+	end
+	local r = _val_cmp_rich(vm, a, b, comp.OP_CMP_LT, line)
+	if r == core.VAL_EXC then return false, false end
+	local tr, ok = _val_truthy_vm(vm, r, line)
+	return tr, ok
+end
+
 // ============================================================================
 // 2. Iteration, Ordering, Subscripting & Slicing Helpers
 // ============================================================================

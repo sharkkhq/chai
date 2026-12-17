@@ -31,6 +31,7 @@ import "std/crypto/sha256.asm" as sha256
 import "std/crypto/sha512.asm" as sha512
 import "std/crypto/blake2b.asm" as blake2b
 import "std/enc/bitstream.asm" as bitstream
+import "std/enc/codec.asm" as codec
 import "std/hash/crc32.asm" as crc32_mod
 import "std/compress/deflate.asm" as deflate
 import "std/compress/gzip.asm" as gzip_mod
@@ -117,6 +118,7 @@ region rodata
 	emit core.rodata
 	emit rt.rodata
 	emit sha512.rodata
+	emit codec.rodata
 	emit crc32_mod.rodata
 	emit deflate.rodata
 	emit bzip2_mod.rodata
@@ -270,6 +272,7 @@ chai_init:
 	emit sha512.text
 	emit blake2b.text
 	emit bitstream.text
+	emit codec.text
 	emit crc32_mod.text
 	emit deflate.text
 	emit gzip_mod.text
