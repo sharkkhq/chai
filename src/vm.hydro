@@ -5160,6 +5160,14 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		return core.val_from_i48(cp as i64)
 	end
 
+	// Kahlua-style zero-overhead host Sapphire callbacks (id >= 10000) — checked BEFORE stdlib (id >= 1000)!
+	if id >= 10000 then
+		if vm.host_dispatch_fn == 0 then
+			return core.vm_raise(vm, core.EXC_RUNTIME, "host dispatch callback not registered" as *const u8, line)
+		end
+		return rt.call4(vm.host_dispatch_fn, vm as u64, id as u64, args as u64, argc as u64)
+	end
+
 	// Stdlib native functions (id >= 1000) dispatched via vm.stdlib_call_fn hook
 	if id >= 1000 and vm.stdlib_call_fn ~= 0 then
 		local sca: core.StdCallArgs
@@ -12611,6 +12619,9 @@ export function vm_jit_call_method(vm: *core.VmState, base_ptr: *u64, argc: u32)
 	local self_v = base_ptr[1]
 	local args_ptr = ((base_ptr as u64) + 16) as *u64
 	if self_v == core.VAL_UNBOUND then
+		if core.val_obj_kind(meth) == core.GC_NATIVE then
+			return _call_native(vm, core.val_as_gc(meth) as *core.PyNative, args_ptr, argc, 0)
+		end
 		return vm_jit_call_gen(vm, meth, args_ptr, argc)
 	end
 	if core.val_is_int(meth) then

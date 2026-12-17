@@ -56,6 +56,9 @@ CHAI_STATUS_SYNTAX_ERR  = 1
 CHAI_STATUS_RUNTIME_ERR = 2
 CHAI_STATUS_FUEL        = 3
 CHAI_STATUS_OOM         = 4
+CHAI_EXC_TYPE           = 3
+CHAI_EXC_VALUE          = 4
+CHAI_EXC_RUNTIME        = 11
 
 alias chai_eval             = vm.vm_eval
 alias chai_run_module       = vm.vm_run_module
@@ -78,6 +81,14 @@ alias chai_set_executable     = core.core_set_executable
 alias chai_push_argv        = core.core_push_argv
 alias chai_set_env_entry    = core.core_set_env_entry
 alias chai_set_jit_hooks    = core.core_set_jit_hooks
+alias chai_set_host_dispatch = core.core_set_host_dispatch
+alias chai_new_module       = core.core_new_module
+alias chai_register_native  = core.core_register_native
+alias chai_raise            = core.core_raise_bytes
+alias chai_val_from_i48     = core.val_from_i48
+alias chai_val_as_i64       = core.val_as_i64
+alias chai_val_from_f64_bits = core.val_from_f64_bits
+alias chai_str_new_bytes    = core.str_new_bytes
 alias chai_raw_alloc        = core.raw_alloc
 alias chai_gc_collect       = core.gc_collect
 

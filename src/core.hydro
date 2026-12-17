@@ -762,8 +762,9 @@ export struct VmState
 	jit_slab_used:   u64
 	jit_compile_fn:  u64
 	jit_helpers:     *JitHelpers
-	types_head:      *PyType
-	small_free:      [8]u64
+	types_head:       *PyType
+	small_free:       [8]u64
+	host_dispatch_fn: u64
 end
 
 const assert(sizeof(BlockHeader) == 16)
@@ -4560,6 +4561,62 @@ end
 
 export function core_set_jit_compiler(vm: *VmState, compile_fn: u64)
 	vm.jit_compile_fn = compile_fn
+end
+
+// Kahlua-style zero-overhead Sapphire host bridge:
+// Host registers `fn(vm: *VmState, native_id: u64, args: *u64, argc: u64): u64` via core_set_host_dispatch,
+// then binds Python callables (native_id >= 10000) into globals or a newly created module via core_register_native!
+export function core_set_host_dispatch(vm: *VmState, fn_ptr: u64)
+	vm.host_dispatch_fn = fn_ptr
+end
+
+export function core_new_module(vm: *VmState, name: *const u8, len: u32): u64
+	local rm = gc_root_mark(vm)
+	local s = str_intern(vm, name, len)
+	if (s as u64) == 0 then gc_root_restore(vm, rm); return VAL_EXC end
+	gc_root_push_obj(vm, s as *GcHdr)
+	local m = module_new(vm, s)
+	if (m as u64) == 0 then gc_root_restore(vm, rm); return VAL_EXC end
+	gc_root_push_obj(vm, m as *GcHdr)
+	local mv = val_from_obj(m as *GcHdr)
+	if not dict_set_str(vm, vm.modules, s, mv) then gc_root_restore(vm, rm); return VAL_EXC end
+	gc_root_restore(vm, rm)
+	return mv
+end
+
+export function core_register_native(vm: *VmState, mod_or_dict: u64, name: *const u8, len: u32, native_id: u32): bool
+	local target = vm.globals
+	if mod_or_dict ~= 0 and mod_or_dict ~= VAL_NONE then
+		local h = 0 as *GcHdr
+		if val_is_obj(mod_or_dict) then h = val_as_gc(mod_or_dict)
+		elseif (mod_or_dict >> 48) == 0 then h = mod_or_dict as *GcHdr end
+		if (h as u64) == 0 then return false end
+		if h.kind == GC_MODULE then target = (h as *PyModule).dict
+		elseif h.kind == GC_DICT then target = h as *PyDict
+		else return false end
+	end
+	if (target as u64) == 0 then return false end
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, target as *GcHdr)
+	local s = str_intern(vm, name, len)
+	if (s as u64) == 0 then gc_root_restore(vm, rm); return false end
+	gc_root_push_obj(vm, s as *GcHdr)
+	local n = gc_alloc(vm, sizeof(PyNative) as u64, GC_NATIVE) as *PyNative
+	if (n as u64) == 0 then gc_root_restore(vm, rm); return false end
+	gc_root_push_obj(vm, n as *GcHdr)
+	n.name = s
+	n.self_val = VAL_NONE
+	n.native_id = native_id
+	n.flags = 0
+	local ok = dict_set_str(vm, target, s, val_from_obj(n as *GcHdr))
+	gc_root_restore(vm, rm)
+	return ok
+end
+
+export function core_raise_bytes(vm: *VmState, kind: u32, msg: *const u8, len: u32): u64
+	local s = str_new_bytes(vm, msg, len)
+	if (s as u64) == 0 then return VAL_EXC end
+	return vm_raise_str(vm, kind, s, 0)
 end
 
 export function core_set_jit_helper(vm: *VmState, slot: u32, fn_ptr: u64)

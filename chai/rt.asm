@@ -14,6 +14,7 @@ import "std/math_f64.asm" as mf
 // hydro: function call2_ret2(fn_ptr: u64, a: u64, b: u64): (u64, u64)
 // hydro: function call3(fn_ptr: u64, a: u64, b: u64, c: u64): u64
 // hydro: function call3_ret2(fn_ptr: u64, a: u64, b: u64, c: u64): (u64, u64)
+// hydro: function call4(fn_ptr: u64, a: u64, b: u64, c: u64, d: u64): u64
 // hydro: function i48_mul_checked(a: i64, b: i64): (i64, u64)
 // hydro: function f64_add(a: u64, b: u64): u64
 // hydro: function f64_sub(a: u64, b: u64): u64
@@ -84,6 +85,14 @@ contract _cb3_ret2
 	callback
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0, abi.ret1
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+
+contract _cb4
+	callback
+	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+	outputs   abi.ret0
 	clobbers  abi.volatile_gp, flags
 	stack_net 0
 end
@@ -163,6 +172,21 @@ contract call3_ret2
 	outputs   abi.ret0, abi.ret1
 	clobbers  abi.volatile_gp, flags
 	stack_net 0
+end
+if_abi win64_x64
+contract call4
+	inputs    rcx, rdx, r8, r9
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+else
+contract call4
+	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
 end
 
 contract i48_mul_checked
@@ -460,6 +484,43 @@ call3_ret2:
 		end
 		ret
 	end
+
+align 4
+call4:
+if_abi win64_x64
+	test rcx, rcx
+	jnz .w64_ok
+	xor eax, eax
+	ret
+.w64_ok:
+	mov r10, rcx
+	mov r11, [rsp + 40]
+	mov rcx, rdx
+	mov rdx, r8
+	mov r8, r9
+	mov r9, r11
+	sub rsp, 40
+	call r10 // advise:contract _cb4
+	add rsp, 40
+	ret
+else
+	do
+		let fn @ abi.t0, a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, r0 @ abi.ret0
+		if a0 == 0 then
+			r0 = 0
+			ret
+		end
+		frame save abi.lr, align 16
+			fn := a0
+			a0 := a1
+			a1 := a2
+			a2 := a3
+			a3 := a4
+			invoke_ind @fn // advise:contract _cb4
+		end
+		ret
+	end
+end
 
 // ---- Exact Hardware 128-bit Signed Multiply Overflow Check for i48 ----
 // i48_mul_checked(a: i64, b: i64) -> (r0: product i64, r1: 0 if fits in i48 else 1)
