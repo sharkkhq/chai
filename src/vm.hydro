@@ -2386,7 +2386,7 @@ function _do_bigint_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32)
 			core.gc_root_restore(vm, rm)
 			return core.vm_raise(vm, core.EXC_ZERO_DIV, "integer modulo by zero" as *const u8, line)
 		end
-		local _, r = bi.bi_divmod_floor(vm, ba, bb)
+		local r = bi.bi_mod_floor(vm, ba, bb)
 		res = r
 	elseif op == comp.OP_POW then
 		if bb.len > 0 and bb.sign < 0 then

@@ -364,21 +364,29 @@ export function bi_bit_length(a: *core.PyBigInt): u64
 end
 
 // Unsigned magnitude divmod: |a| = q * |b| + r (0 <= r < |b|). Assumes b.len > 0.
-function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt): (*core.PyBigInt, *core.PyBigInt)
+function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, want_q: bool): (*core.PyBigInt, *core.PyBigInt)
 	local c = _cmp_mag(a, b)
 	if c < 0 then
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push_obj(vm, a as *core.GcHdr)
-		local q0 = _bi_alloc(vm, 0, 1)
-		core.gc_root_push_obj(vm, q0 as *core.GcHdr)
+		local q0 = 0 as *core.PyBigInt
+		if want_q then
+			q0 = _bi_alloc(vm, 0, 1)
+			if (q0 as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyBigInt, 0 as *core.PyBigInt end
+			core.gc_root_push_obj(vm, q0 as *core.GcHdr)
+		end
 		local r0 = bi_copy(vm, a, 1)
 		core.gc_root_restore(vm, rm)
 		return q0, r0
 	end
 	if c == 0 then
-		local q1 = bi_from_u64_signed(vm, 1, 1)
 		local rm = core.gc_root_mark(vm)
-		core.gc_root_push_obj(vm, q1 as *core.GcHdr)
+		local q1 = 0 as *core.PyBigInt
+		if want_q then
+			q1 = bi_from_u64_signed(vm, 1, 1)
+			if (q1 as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyBigInt, 0 as *core.PyBigInt end
+			core.gc_root_push_obj(vm, q1 as *core.GcHdr)
+		end
 		local r0 = _bi_alloc(vm, 0, 1)
 		core.gc_root_restore(vm, rm)
 		return q1, r0
@@ -388,44 +396,63 @@ function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt): (
 		local d = b.limbs[0] as u64
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push_obj(vm, a as *core.GcHdr)
-		local q = _bi_alloc(vm, a.len, 1)
-		if (q as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyBigInt, 0 as *core.PyBigInt end
-		core.gc_root_push_obj(vm, q as *core.GcHdr)
+		local q = 0 as *core.PyBigInt
+		if want_q then
+			q = _bi_alloc_uninit(vm, a.len, 1)
+			if (q as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyBigInt, 0 as *core.PyBigInt end
+			core.gc_root_push_obj(vm, q as *core.GcHdr)
+		end
 		local rem: u64 = 0
 		local i = a.len
 		while i > 0 do
 			i -= 1
 			local cur = (rem << 32) | (a.limbs[i as u64] as u64)
 			local qi, ri = divmod_u64(cur, d)
-			q.limbs[i as u64] = qi as u32
+			if want_q then q.limbs[i as u64] = qi as u32 end
 			rem = ri
 		end
-		_bi_trim(q)
+		if want_q then _bi_trim(q) end
 		local r = bi_from_u64_signed(vm, rem, 1)
 		core.gc_root_restore(vm, rm)
 		return q, r
 	end
 
-	// Multi-limb Knuth Algorithm D (base 2^32)
+	// Multi-limb Knuth Algorithm D (base 2^32), zero-alloc stack buffers for <= 2048-bit dividends!
 	local n = b.len
 	local m = a.len - n
-	// Normalize so top bit of b[n-1] is 1
 	local top_b = b.limbs[(n - 1) as u64]
 	local shift = clz32(top_b)
 
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, a as *core.GcHdr)
 	core.gc_root_push_obj(vm, b as *core.GcHdr)
-	local u = core.raw_alloc_zero(vm, ((a.len + 1) as u64) * 4) as *u32
-	local v = core.raw_alloc_zero(vm, (n as u64) * 4) as *u32
-	local q = _bi_alloc(vm, m + 1, 1)
-	if (u as u64) == 0 or (v as u64) == 0 or (q as u64) == 0 then
-		if (u as u64) ~= 0 then core.raw_free(vm, u as *u8) end
-		if (v as u64) ~= 0 then core.raw_free(vm, v as *u8) end
-		core.gc_root_restore(vm, rm)
-		return 0 as *core.PyBigInt, 0 as *core.PyBigInt
+
+	local u_inline: [65]u32
+	local v_inline: [64]u32
+	local u = &u_inline[0]
+	local v = &v_inline[0]
+	local heap_uv = false
+	if a.len >= 64 then
+		u = core.raw_alloc(vm, ((a.len + 1) as u64) * 4) as *u32
+		v = core.raw_alloc(vm, (n as u64) * 4) as *u32
+		heap_uv = true
+		if (u as u64) == 0 or (v as u64) == 0 then
+			if (u as u64) ~= 0 then core.raw_free(vm, u as *u8) end
+			if (v as u64) ~= 0 then core.raw_free(vm, v as *u8) end
+			core.gc_root_restore(vm, rm)
+			return 0 as *core.PyBigInt, 0 as *core.PyBigInt
+		end
 	end
-	core.gc_root_push_obj(vm, q as *core.GcHdr)
+	local q = 0 as *core.PyBigInt
+	if want_q then
+		q = _bi_alloc_uninit(vm, m + 1, 1)
+		if (q as u64) == 0 then
+			if heap_uv then core.raw_free(vm, u as *u8); core.raw_free(vm, v as *u8) end
+			core.gc_root_restore(vm, rm)
+			return 0 as *core.PyBigInt, 0 as *core.PyBigInt
+		end
+		core.gc_root_push_obj(vm, q as *core.GcHdr)
+	end
 
 	// Shift u = a << shift, v = b << shift
 	if shift == 0 then
@@ -469,22 +496,17 @@ function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt): (
 			qhat -= 1
 			rhat += vn1
 		end
-		// Multiply and subtract: u[j..j+n] -= qhat * v[0..n-1]
+		// Branchless multiply-and-subtract: u[j..j+n] -= qhat * v[0..n-1]
+		// Invariant: qhat <= 2^32-1, v[k] <= 2^32-1, borrow <= 2^32-1 => p <= 2^64-2^32 (no overflow!)
 		local borrow: u64 = 0
 		local k: u32 = 0
 		while k < n do
-			local p = qhat * (v[k as u64] as u64)
-			local sub_lo = (p & 0xFFFFFFFF) + borrow
-			local sub_hi = (p >> 32) + (sub_lo >> 32)
-			local lo32 = sub_lo & 0xFFFFFFFF
+			local p = qhat * (v[k as u64] as u64) + borrow
+			local lo32 = p & 0xFFFFFFFF
 			local uk = u[ju + (k as u64)] as u64
-			if uk >= lo32 then
-				u[ju + (k as u64)] = (uk - lo32) as u32
-				borrow = sub_hi
-			else
-				u[ju + (k as u64)] = ((0x100000000 + uk) - lo32) as u32
-				borrow = sub_hi + 1
-			end
+			local diff = uk - lo32
+			u[ju + (k as u64)] = (diff & 0xFFFFFFFF) as u32
+			borrow = (p >> 32) + ((diff >> 63) & 1)
 			k += 1
 		end
 		local un = u[ju + (n as u64)] as u64
@@ -504,12 +526,12 @@ function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt): (
 		else
 			u[ju + (n as u64)] = (un - borrow) as u32
 		end
-		q.limbs[ju] = qhat as u32
+		if want_q then q.limbs[ju] = qhat as u32 end
 		j -= 1
 	end
 
 	// Unnormalize remainder: r = u[0..n-1] >> shift
-	local r = _bi_alloc(vm, n, 1)
+	local r = _bi_alloc_uninit(vm, n, 1)
 	if (r as u64) ~= 0 then
 		if shift == 0 then
 			mem.copy(r.limbs as *u8, u as *const u8, ((n as u64) * 4) as usize)
@@ -527,11 +549,39 @@ function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt): (
 		end
 		_bi_trim(r)
 	end
-	_bi_trim(q)
-	core.raw_free(vm, u as *u8)
-	core.raw_free(vm, v as *u8)
+	if want_q then _bi_trim(q) end
+	if heap_uv then
+		core.raw_free(vm, u as *u8)
+		core.raw_free(vm, v as *u8)
+	end
 	core.gc_root_restore(vm, rm)
 	return q, r
+end
+
+// Exact Python floor remainder: a % b (zero quotient allocation!)
+export function bi_mod_floor(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt): *core.PyBigInt
+	if a.len == 0 then return _bi_alloc(vm, 0, 1) end
+	if a.sign > 0 and b.sign > 0 and _cmp_mag(a, b) < 0 then
+		return a
+	end
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, a as *core.GcHdr)
+	core.gc_root_push_obj(vm, b as *core.GcHdr)
+	local _, r = _divmod_mag(vm, a, b, false)
+	if (r as u64) == 0 then
+		core.gc_root_restore(vm, rm)
+		return 0 as *core.PyBigInt
+	end
+	core.gc_root_push_obj(vm, r as *core.GcHdr)
+	if a.sign ~= b.sign then
+		if r.len > 0 then
+			r = _sub_mag(vm, b, r, b.sign)
+		end
+	else
+		if r.len > 0 then r.sign = b.sign end
+	end
+	core.gc_root_restore(vm, rm)
+	return r
 end
 
 // Exact Python floor divmod: a = q * b + r where r has sign of b (or 0).
@@ -539,7 +589,7 @@ export function bi_divmod_floor(vm: *core.VmState, a: *core.PyBigInt, b: *core.P
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, a as *core.GcHdr)
 	core.gc_root_push_obj(vm, b as *core.GcHdr)
-	local q, r = _divmod_mag(vm, a, b)
+	local q, r = _divmod_mag(vm, a, b, true)
 	if (q as u64) == 0 or (r as u64) == 0 then
 		core.gc_root_restore(vm, rm)
 		return 0 as *core.PyBigInt, 0 as *core.PyBigInt
@@ -1074,7 +1124,7 @@ export function bi_truediv_f64(vm: *core.VmState, a: *core.PyBigInt, b: *core.Py
 		if (den as u64) == 0 then core.gc_root_restore(vm, rm); return 0, false end
 		core.gc_root_push_obj(vm, den as *core.GcHdr)
 	end
-	local q, r = _divmod_mag(vm, num, den)
+	local q, r = _divmod_mag(vm, num, den, true)
 	core.gc_root_restore(vm, rm)
 	if (q as u64) == 0 or (r as u64) == 0 then return 0, false end
 
@@ -1263,6 +1313,155 @@ function _mont_mul64(ctx: *const MontCtx64, dst: *u64, a: *const u64, b: *const 
 	end
 end
 
+// Zero-alloc 64-bit Binary Modular Inverse for odd modulus M (1..32 u64 words = up to 2048 bits) and 0 < A < M.
+function _u64_is_zero(a: *const u64, nw: u64): bool
+	local i: u64 = 0
+	while i < nw do if a[i] ~= 0 then return false end; i += 1 end
+	return true
+end
+
+function _u64_is_one(a: *const u64, nw: u64): bool
+	if a[0] ~= 1 then return false end
+	local i: u64 = 1
+	while i < nw do if a[i] ~= 0 then return false end; i += 1 end
+	return true
+end
+
+function _u64_ge(a: *const u64, b: *const u64, nw: u64): bool
+	local i = nw
+	while i > 0 do
+		i -= 1
+		if a[i] ~= b[i] then return a[i] > b[i] end
+	end
+	return true
+end
+
+function _u64_shr1(a: *u64, nw: u64, hi_bit: u64)
+	local i: u64 = 0
+	while i + 1 < nw do
+		a[i] = (a[i] >> 1) | (a[i + 1] << 63)
+		i += 1
+	end
+	a[nw - 1] = (a[nw - 1] >> 1) | (hi_bit << 63)
+end
+
+function _u64_add_inplace(dst: *u64, src: *const u64, nw: u64): u64
+	local carry: u64 = 0
+	local i: u64 = 0
+	while i < nw do
+		local a = dst[i]
+		local b = src[i]
+		local s1 = a + b
+		local c1: u64 = 0
+		if s1 < a then c1 = 1 end
+		local s2 = s1 + carry
+		local c2: u64 = 0
+		if s2 < s1 then c2 = 1 end
+		dst[i] = s2
+		carry = c1 + c2
+		i += 1
+	end
+	return carry
+end
+
+function _u64_sub_inplace(dst: *u64, src: *const u64, nw: u64): u64
+	local borrow: u64 = 0
+	local i: u64 = 0
+	while i < nw do
+		local a = dst[i]
+		local b = src[i]
+		local d1 = a - b
+		local b1: u64 = 0
+		if a < b then b1 = 1 end
+		local d2 = d1 - borrow
+		local b2: u64 = 0
+		if d1 < borrow then b2 = 1 end
+		dst[i] = d2
+		borrow = b1 + b2
+		i += 1
+	end
+	return borrow
+end
+
+function _modinv_odd_u64(vm: *core.VmState, a_mod: *core.PyBigInt, m_abs: *core.PyBigInt): (*core.PyBigInt, bool)
+	local nw: u64 = ((m_abs.len + 1) >> 1) as u64
+	local u:  [32]u64
+	local v:  [32]u64
+	local mv: [32]u64
+	local x1: [32]u64
+	local x2: [32]u64
+	local i: u64 = 0
+	while i < nw do
+		u[i] = 0; v[i] = 0; mv[i] = 0; x1[i] = 0; x2[i] = 0
+		i += 1
+	end
+	local li: u32 = 0
+	while li < a_mod.len do
+		local wi = (li >> 1) as u64
+		if (li & 1) == 0 then u[wi] = a_mod.limbs[li as u64] as u64
+		else u[wi] = u[wi] | ((a_mod.limbs[li as u64] as u64) << 32) end
+		li += 1
+	end
+	li = 0
+	while li < m_abs.len do
+		local wi = (li >> 1) as u64
+		if (li & 1) == 0 then mv[wi] = m_abs.limbs[li as u64] as u64
+		else mv[wi] = mv[wi] | ((m_abs.limbs[li as u64] as u64) << 32) end
+		li += 1
+	end
+	i = 0
+	while i < nw do v[i] = mv[i]; i += 1 end
+	x1[0] = 1
+
+	while not _u64_is_one(&u[0], nw) and not _u64_is_one(&v[0], nw) do
+		if _u64_is_zero(&u[0], nw) or _u64_is_zero(&v[0], nw) then
+			return 0 as *core.PyBigInt, false
+		end
+		while (u[0] & 1) == 0 do
+			_u64_shr1(&u[0], nw, 0)
+			if (x1[0] & 1) == 0 then
+				_u64_shr1(&x1[0], nw, 0)
+			else
+				local cy = _u64_add_inplace(&x1[0], &mv[0], nw)
+				_u64_shr1(&x1[0], nw, cy)
+			end
+		end
+		while (v[0] & 1) == 0 do
+			_u64_shr1(&v[0], nw, 0)
+			if (x2[0] & 1) == 0 then
+				_u64_shr1(&x2[0], nw, 0)
+			else
+				local cy = _u64_add_inplace(&x2[0], &mv[0], nw)
+				_u64_shr1(&x2[0], nw, cy)
+			end
+		end
+		if _u64_ge(&u[0], &v[0], nw) then
+			_u64_sub_inplace(&u[0], &v[0], nw)
+			if _u64_sub_inplace(&x1[0], &x2[0], nw) ~= 0 then
+				_u64_add_inplace(&x1[0], &mv[0], nw)
+			end
+		else
+			_u64_sub_inplace(&v[0], &u[0], nw)
+			if _u64_sub_inplace(&x2[0], &x1[0], nw) ~= 0 then
+				_u64_add_inplace(&x2[0], &mv[0], nw)
+			end
+		end
+	end
+
+	local src = &x2[0]
+	if _u64_is_one(&u[0], nw) then src = &x1[0] end
+	local out = _bi_alloc_uninit(vm, (nw * 2) as u32, 1)
+	if (out as u64) == 0 then return 0 as *core.PyBigInt, false end
+	i = 0
+	while i < nw do
+		out.limbs[i * 2] = (src[i] & 0xFFFFFFFF) as u32
+		out.limbs[i * 2 + 1] = (src[i] >> 32) as u32
+		i += 1
+	end
+	_bi_trim(out)
+	return out, true
+end
+
 export function bi_modinv(vm: *core.VmState, a: *core.PyBigInt, m: *core.PyBigInt): (*core.PyBigInt, bool)
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, a as *core.GcHdr)
@@ -1278,8 +1477,15 @@ export function bi_modinv(vm: *core.VmState, a: *core.PyBigInt, m: *core.PyBigIn
 		core.gc_root_restore(vm, rm)
 		return z, (z as u64) ~= 0
 	end
-	local _, r = bi_divmod_floor(vm, a, m_abs)
+	local r = bi_mod_floor(vm, a, m_abs)
 	if (r as u64) == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyBigInt, false end
+	if r.len == 0 then core.gc_root_restore(vm, rm); return 0 as *core.PyBigInt, false end
+	// Zero-alloc 64-bit Binary Modular Inverse fast path for odd moduli <= 2048 bits!
+	if (m_abs.limbs[0] & 1) ~= 0 and m_abs.len <= 64 then
+		local inv_fast, ok_fast = _modinv_odd_u64(vm, r, m_abs)
+		core.gc_root_restore(vm, rm)
+		return inv_fast, ok_fast
+	end
 	local old_r = m_abs
 	local old_t = bi_from_u64_signed(vm, 0, 1)
 	local t = bi_from_u64_signed(vm, 1, 1)
@@ -1307,7 +1513,7 @@ export function bi_modinv(vm: *core.VmState, a: *core.PyBigInt, m: *core.PyBigIn
 		return 0 as *core.PyBigInt, false
 	end
 	core.gc_root_push_obj(vm, old_t as *core.GcHdr)
-	local _, inv = bi_divmod_floor(vm, old_t, m_abs)
+	local inv = bi_mod_floor(vm, old_t, m_abs)
 	core.gc_root_restore(vm, rm)
 	return inv, (inv as u64) ~= 0
 end
@@ -1322,7 +1528,7 @@ export function bi_pow_mod_val(vm: *core.VmState, a: *core.PyBigInt, e: *core.Py
 	if m.sign > 0 and m.len >= 2 and (m.limbs[0] & 1) ~= 0 then
 		local base = a
 		if a.sign < 0 or _cmp_mag(a, m) >= 0 then
-			local _, bmod = bi_divmod_floor(vm, a, m)
+			local bmod = bi_mod_floor(vm, a, m)
 			if (bmod as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			core.gc_root_push_obj(vm, bmod as *core.GcHdr)
 			base = bmod
@@ -1383,7 +1589,7 @@ export function bi_pow_mod_val(vm: *core.VmState, a: *core.PyBigInt, e: *core.Py
 			local r_bi = bi_shl_raw(vm, one_t, (n as u64) * 64)
 			if (r_bi as u64) == 0 then core.raw_free(vm, slab as *u8); core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			core.gc_root_push_obj(vm, r_bi as *core.GcHdr)
-			local _, r_mod = bi_divmod_floor(vm, r_bi, m)
+			local r_mod = bi_mod_floor(vm, r_bi, m)
 			if (r_mod as u64) == 0 then core.raw_free(vm, slab as *u8); core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			ci = 0
 			while ci < n do
@@ -1493,11 +1699,11 @@ export function bi_pow_mod_val(vm: *core.VmState, a: *core.PyBigInt, e: *core.Py
 	local one = bi_from_u64_signed(vm, 1, 1)
 	if (one as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 	core.gc_root_push_obj(vm, one as *core.GcHdr)
-	local _, base = bi_divmod_floor(vm, a, m)
+	local base = bi_mod_floor(vm, a, m)
 	if (base as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 	core.gc_root_push_obj(vm, base as *core.GcHdr)
 
-	local _, res = bi_divmod_floor(vm, one, m)
+	local res = bi_mod_floor(vm, one, m)
 	if (res as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 	core.gc_root_push_obj(vm, res as *core.GcHdr)
 
@@ -1513,7 +1719,7 @@ export function bi_pow_mod_val(vm: *core.VmState, a: *core.PyBigInt, e: *core.Py
 			local prod = bi_mul_raw(vm, res, base)
 			if (prod as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			core.gc_root_push_obj(vm, prod as *core.GcHdr)
-			local _, nr = bi_divmod_floor(vm, prod, m)
+			local nr = bi_mod_floor(vm, prod, m)
 			if (nr as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			res = nr
 			core.gc_root_push_obj(vm, res as *core.GcHdr)
@@ -1522,7 +1728,7 @@ export function bi_pow_mod_val(vm: *core.VmState, a: *core.PyBigInt, e: *core.Py
 			local sq = bi_mul_raw(vm, base, base)
 			if (sq as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			core.gc_root_push_obj(vm, sq as *core.GcHdr)
-			local _, nb = bi_divmod_floor(vm, sq, m)
+			local nb = bi_mod_floor(vm, sq, m)
 			if (nb as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			base = nb
 		end
