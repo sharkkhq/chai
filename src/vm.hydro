@@ -4854,6 +4854,13 @@ function _do_del_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 				return false
 			end
 			return true
+		elseif h.kind == core.GC_FUNC then
+			local fn = h as *core.PyFunc
+			if (fn.dict as u64) == 0 or not core.dict_del(vm, fn.dict, core.val_from_str(attr)) then
+				core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
+				return false
+			end
+			return true
 		end
 	end
 	core.vm_raise(vm, core.EXC_ATTR, "object does not support attribute deletion" as *const u8, line)
