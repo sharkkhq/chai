@@ -143,6 +143,8 @@ const NAT_FORMAT:        u32 = 398
 const NAT_DICT_POPITEM:  u32 = 399
 const NAT_TYPE_CALL:     u32 = 400
 const NAT_STR_ISPRINT:   u32 = 401
+const NAT_STR_INDEX:     u32 = 402
+const NAT_STR_RINDEX:    u32 = 403
 const NAT_STR_SPLITLINES: u32 = 344
 const NAT_STR_PART:      u32 = 345
 const NAT_STR_RPART:     u32 = 346
@@ -4600,6 +4602,8 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 		if core.str_eq_bytes(attr, "endswith" as *const u8, 8) then return _make_native(vm, attr, NAT_STR_ENDSWITH, obj) end
 		if core.str_eq_bytes(attr, "find" as *const u8, 4) then return _make_native(vm, attr, NAT_STR_FIND, obj) end
 		if core.str_eq_bytes(attr, "rfind" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_RFIND, obj) end
+		if core.str_eq_bytes(attr, "index" as *const u8, 5) then return _make_native(vm, attr, NAT_STR_INDEX, obj) end
+		if core.str_eq_bytes(attr, "rindex" as *const u8, 6) then return _make_native(vm, attr, NAT_STR_RINDEX, obj) end
 		if core.str_eq_bytes(attr, "splitlines" as *const u8, 10) then return _make_native(vm, attr, NAT_STR_SPLITLINES, obj) end
 		if core.str_eq_bytes(attr, "partition" as *const u8, 9) then return _make_native(vm, attr, NAT_STR_PART, obj) end
 		if core.str_eq_bytes(attr, "rpartition" as *const u8, 10) then return _make_native(vm, attr, NAT_STR_RPART, obj) end
@@ -7290,7 +7294,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local off = st_b as u64
 		if id == NAT_STR_ENDSWITH then off = (en_b - p.byte_len) as u64 end
 		return core.val_from_bool(mem.eq(((s.data as u64) + off) as *const u8, p.data as *const u8, p.byte_len as usize))
-	elseif id == NAT_STR_FIND or id == NAT_STR_RFIND or id == NAT_STR_COUNT then
+	elseif id == NAT_STR_FIND or id == NAT_STR_RFIND or id == NAT_STR_INDEX or id == NAT_STR_RINDEX or id == NAT_STR_COUNT then
 		if argc < 1 or argc > 3 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "expected str" as *const u8, line) end
 		local s = core.val_as_str(nat.self_val)
 		local sub = core.val_as_str(args[0])
@@ -7309,6 +7313,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		if en_cp > (s.len as i64) then en_cp = s.len as i64 end
 		if st_cp > en_cp then
 			if id == NAT_STR_COUNT then return core.val_from_i48(0) end
+			if id == NAT_STR_INDEX or id == NAT_STR_RINDEX then return core.vm_raise(vm, core.EXC_VALUE, "substring not found" as *const u8, line) end
 			return core.val_from_i48(-1)
 		end
 		local st_b: u32 = st_cp as u32
@@ -7318,12 +7323,15 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			en_b = core.utf8_cp_offset(s.data as *const u8, s.byte_len, en_cp as u32)
 		end
 		if sub.byte_len == 0 then
-			if id == NAT_STR_FIND then return core.val_from_i48(st_cp) end
-			if id == NAT_STR_RFIND then return core.val_from_i48(en_cp) end
+			if id == NAT_STR_FIND or id == NAT_STR_INDEX then return core.val_from_i48(st_cp) end
+			if id == NAT_STR_RFIND or id == NAT_STR_RINDEX then return core.val_from_i48(en_cp) end
 			return core.val_from_i48((en_cp - st_cp) + 1)
 		end
-		if id == NAT_STR_RFIND then
-			if sub.byte_len > en_b - st_b then return core.val_from_i48(-1) end
+		if id == NAT_STR_RFIND or id == NAT_STR_RINDEX then
+			if sub.byte_len > en_b - st_b then
+				if id == NAT_STR_RINDEX then return core.vm_raise(vm, core.EXC_VALUE, "substring not found" as *const u8, line) end
+				return core.val_from_i48(-1)
+			end
 			local ri: i64 = (en_b - sub.byte_len) as i64
 			while ri >= (st_b as i64) do
 				if mem.eq(((s.data as u64) + (ri as u64)) as *const u8, sub.data as *const u8, sub.byte_len as usize) then
@@ -7332,13 +7340,14 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 				end
 				ri -= 1
 			end
+			if id == NAT_STR_RINDEX then return core.vm_raise(vm, core.EXC_VALUE, "substring not found" as *const u8, line) end
 			return core.val_from_i48(-1)
 		end
 		local cnt: i64 = 0
 		local i: u32 = st_b
 		while i + sub.byte_len <= en_b do
 			if mem.eq(((s.data as u64) + (i as u64)) as *const u8, sub.data as *const u8, sub.byte_len as usize) then
-				if id == NAT_STR_FIND then
+				if id == NAT_STR_FIND or id == NAT_STR_INDEX then
 					if s.hdr.aux == core.STR_KIND_ASCII then return core.val_from_i48(i as i64) end
 					return core.val_from_i48(core.utf8_cp_len(s.data as *const u8, i) as i64)
 				end
@@ -7349,6 +7358,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			end
 		end
 		if id == NAT_STR_FIND then return core.val_from_i48(-1) end
+		if id == NAT_STR_INDEX then return core.vm_raise(vm, core.EXC_VALUE, "substring not found" as *const u8, line) end
 		return core.val_from_i48(cnt)
 	elseif id == NAT_STR_ISDIGIT or id == NAT_STR_ISALPHA then
 		local s = core.val_as_str(nat.self_val)

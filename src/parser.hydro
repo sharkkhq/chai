@@ -813,31 +813,24 @@ function _parse_postfix(p: *Parser): u32
 			local line = p.cur.line
 			_advance(p)
 			local idx: u32 = 0
-			// Check for slice: [:], [a:], [a:b], [a:b:c], [::c]
-			if p.cur.kind == lex.TOK_COLON then
-				idx = _parse_slice_after_start(p, 0, line)
-			else
-				local first = _parse_expr(p)
-				if p.cur.kind == lex.TOK_COLON then
-					idx = _parse_slice_after_start(p, first, line)
-				elseif p.cur.kind == lex.TOK_COMMA then
-					// Tuple subscript a[1, 2]
-					local mark = p.arena.scr_len
-					_scr_push(p.arena, first)
-					while p.cur.kind == lex.TOK_COMMA do
-						_advance(p)
-						if p.cur.kind == lex.TOK_RBRACK then break end
-						_scr_push(p.arena, _parse_expr(p))
-					end
-					local st, cnt = _commit_items(p.arena, mark)
-					idx = _ast_new(p.arena, AST_TUPLE, line)
-					if idx ~= 0 then
-						p.arena.nodes[idx as u64].a = st
-						p.arena.nodes[idx as u64].b = cnt
-					end
-				else
-					idx = first
+			local first = _parse_subscr_item(p, line)
+			if p.err == 0 and p.cur.kind == lex.TOK_COMMA then
+				// Tuple subscript: a[1, 2], a[0:p, 0:n], a[:, 1]
+				local mark = p.arena.scr_len
+				_scr_push(p.arena, first)
+				while p.err == 0 and p.cur.kind == lex.TOK_COMMA do
+					_advance(p)
+					if p.cur.kind == lex.TOK_RBRACK then break end
+					_scr_push(p.arena, _parse_subscr_item(p, line))
 				end
+				local st, cnt = _commit_items(p.arena, mark)
+				idx = _ast_new(p.arena, AST_TUPLE, line)
+				if idx ~= 0 then
+					p.arena.nodes[idx as u64].a = st
+					p.arena.nodes[idx as u64].b = cnt
+				end
+			else
+				idx = first
 			end
 			_expect(p, lex.TOK_RBRACK, "expected ']' after subscript" as *const u8)
 			local id = _ast_new(p.arena, AST_SUBSCRIPT, line)
@@ -872,12 +865,12 @@ function _parse_slice_after_start(p: *Parser, start_e: u32, line: u32): u32
 	_advance(p) // consume first ':'
 	local stop_e: u32 = 0
 	local step_e: u32 = 0
-	if p.cur.kind ~= lex.TOK_COLON and p.cur.kind ~= lex.TOK_RBRACK then
+	if p.cur.kind ~= lex.TOK_COLON and p.cur.kind ~= lex.TOK_RBRACK and p.cur.kind ~= lex.TOK_COMMA then
 		stop_e = _parse_expr(p)
 	end
 	if p.cur.kind == lex.TOK_COLON then
 		_advance(p)
-		if p.cur.kind ~= lex.TOK_RBRACK then
+		if p.cur.kind ~= lex.TOK_RBRACK and p.cur.kind ~= lex.TOK_COMMA then
 			step_e = _parse_expr(p)
 		end
 	end
@@ -888,6 +881,17 @@ function _parse_slice_after_start(p: *Parser, start_e: u32, line: u32): u32
 		p.arena.nodes[id as u64].c = step_e
 	end
 	return id
+end
+
+function _parse_subscr_item(p: *Parser, line: u32): u32
+	if p.cur.kind == lex.TOK_COLON then
+		return _parse_slice_after_start(p, 0, line)
+	end
+	local first = _parse_expr(p)
+	if p.err == 0 and p.cur.kind == lex.TOK_COLON then
+		return _parse_slice_after_start(p, first, line)
+	end
+	return first
 end
 
 function _hex_dig(c: u8): i32
@@ -1487,7 +1491,7 @@ function _parse_expr_list(p: *Parser): u32
 	end
 	local mark = p.arena.scr_len
 	_scr_push(p.arena, first)
-	while p.cur.kind == lex.TOK_COMMA do
+	while p.err == 0 and p.cur.kind == lex.TOK_COMMA do
 		_advance(p)
 		local k = p.cur.kind
 		if k == lex.TOK_NEWLINE or k == lex.TOK_SEMI or k == lex.TOK_EOF or k == lex.TOK_ASSIGN or k == lex.TOK_COLON or k == lex.TOK_IN then
