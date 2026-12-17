@@ -848,13 +848,18 @@ end
 
 // Compile regex pattern (str or bytes) -> (prog: PyBytes, groupindex: PyDict)
 export function re_compile(vm: *core.VmState, pat_val: u64, flags: u32, line: u32): (u64, u64)
+	local pv_raw = pat_val
+	if core.val_obj_kind(pv_raw) == core.GC_INSTANCE then
+		local bv = (core.val_as_gc(pv_raw) as *core.PyInstance).base_val
+		if bv ~= core.VAL_UNBOUND then pv_raw = bv end
+	end
 	local p_ptr = 0 as *const u8
 	local p_len: u32 = 0
-	if core.val_is_str(pat_val) then
-		local ps = core.val_as_str(pat_val)
+	if core.val_is_str(pv_raw) then
+		local ps = core.val_as_str(pv_raw)
 		p_ptr = ps.data as *const u8; p_len = ps.byte_len
-	elseif core.val_obj_kind(pat_val) == core.GC_BYTES or core.val_obj_kind(pat_val) == core.GC_BYTEARRAY then
-		local pb = core.val_as_gc(pat_val) as *core.PyBytes
+	elseif core.val_obj_kind(pv_raw) == core.GC_BYTES or core.val_obj_kind(pv_raw) == core.GC_BYTEARRAY then
+		local pb = core.val_as_gc(pv_raw) as *core.PyBytes
 		p_ptr = pb.data as *const u8; p_len = pb.len
 	else
 		return core.vm_raise(vm, core.EXC_TYPE, "first argument must be string or compiled pattern" as *const u8, line), core.VAL_NONE
@@ -1277,16 +1282,21 @@ export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u
 	local ins = ((blob.data as u64) + HDR_SIZE) as *const u64
 	local cls_base = ((blob.data as u64) + HDR_SIZE + (n_ins as u64) * 8) as *const u8
 
+	local sv_raw = str_v
+	if core.val_obj_kind(sv_raw) == core.GC_INSTANCE then
+		local bv = (core.val_as_gc(sv_raw) as *core.PyInstance).base_val
+		if bv ~= core.VAL_UNBOUND then sv_raw = bv end
+	end
 	local s_ptr = 0 as *const u8
 	local s_blen: u32 = 0
 	local s_clen: u32 = 0
 	local is_ascii = true
-	if core.val_is_str(str_v) then
-		local ss = core.val_as_str(str_v)
+	if core.val_is_str(sv_raw) then
+		local ss = core.val_as_str(sv_raw)
 		s_ptr = ss.data as *const u8; s_blen = ss.byte_len; s_clen = ss.len
 		is_ascii = (ss.hdr.aux == core.STR_KIND_ASCII)
-	elseif core.val_obj_kind(str_v) == core.GC_BYTES or core.val_obj_kind(str_v) == core.GC_BYTEARRAY then
-		local sb = core.val_as_gc(str_v) as *core.PyBytes
+	elseif core.val_obj_kind(sv_raw) == core.GC_BYTES or core.val_obj_kind(sv_raw) == core.GC_BYTEARRAY then
+		local sb = core.val_as_gc(sv_raw) as *core.PyBytes
 		s_ptr = sb.data as *const u8; s_blen = sb.len; s_clen = sb.len; is_ascii = true
 	else
 		return core.vm_raise(vm, core.EXC_TYPE, "expected string or bytes-like object" as *const u8, line)

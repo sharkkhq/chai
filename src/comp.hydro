@@ -167,6 +167,7 @@ struct Compiler
 	vm:          *core.VmState
 	arena:       *par.AstArena
 	parent:      *Compiler
+	cls_name:    *core.PyStr
 	is_module:   u32
 	is_class:    u32
 	arg_count:   u32
@@ -269,7 +270,30 @@ function _comp_init(c: *Compiler, vm: *core.VmState, arena: *par.AstArena, paren
 	c.parent = parent
 	c.is_module = is_module
 	c.cls_cell_ix = 0xFFFF
-	if (parent as u64) ~= 0 then c.future_ann = parent.future_ann end
+	if (parent as u64) ~= 0 then
+		c.future_ann = parent.future_ann
+		c.cls_name = parent.cls_name
+	end
+end
+
+function _mangle(c: *Compiler, nm: *core.PyStr): *core.PyStr
+	if (c.cls_name as u64) == 0 or (nm as u64) == 0 or nm.byte_len < 3 then return nm end
+	if nm.data[0] ~= 95 or nm.data[1] ~= 95 then return nm end
+	if nm.data[(nm.byte_len - 1) as u64] == 95 and nm.data[(nm.byte_len - 2) as u64] == 95 then return nm end
+	local cn = c.cls_name
+	local lead: u32 = 0
+	while lead < cn.byte_len and cn.data[lead as u64] == 95 do lead += 1 end
+	if lead >= cn.byte_len then return nm end
+	local clen = cn.byte_len - lead
+	local tot = 1 + clen + nm.byte_len
+	if tot > 240 then return nm end
+	local buf: [256]u8
+	buf[0] = 95
+	mem.copy(&buf[1], ((cn.data as u64) + (lead as u64)) as *const u8, clen as usize)
+	mem.copy(&buf[(1 + clen) as u64], nm.data as *const u8, nm.byte_len as usize)
+	local ms = core.str_intern(c.vm, &buf[0] as *const u8, tot)
+	if (ms as u64) == 0 then return nm end
+	return ms
 end
 
 function _comp_free(c: *Compiler)
@@ -456,9 +480,10 @@ end
 // ============================================================================
 
 function _sym_find(c: *Compiler, name: *core.PyStr): i32
+	local mn = _mangle(c, name)
 	local i: u32 = 0
 	while i < c.sym_len do
-		if core.str_eq(c.syms[i as u64].name, name) then
+		if core.str_eq(c.syms[i as u64].name, mn) then
 			return i as i32
 		end
 		i += 1
@@ -467,7 +492,8 @@ function _sym_find(c: *Compiler, name: *core.PyStr): i32
 end
 
 function _sym_add(c: *Compiler, name: *core.PyStr, kind: u32, param_ix: u32): i32
-	local ex = _sym_find(c, name)
+	local mn = _mangle(c, name)
+	local ex = _sym_find(c, mn)
 	if ex >= 0 then
 		return ex
 	end
@@ -486,7 +512,7 @@ function _sym_add(c: *Compiler, name: *core.PyStr, kind: u32, param_ix: u32): i3
 	local idx = c.sym_len
 	c.sym_len += 1
 	local s = &c.syms[idx as u64]
-	s.name = name
+	s.name = mn
 	s.kind = kind
 	s.slot = 0
 	s.param_ix = param_ix
@@ -1155,6 +1181,7 @@ function _comp_bind_target_vars(c: *Compiler, target_id: u32)
 end
 
 function _compile_load_name(c: *Compiler, name: *core.PyStr, dst: u32, line: u32)
+	name = _mangle(c, name)
 	local cr = _comp_var_find(c, name)
 	if cr >= 0 then
 		if dst ~= (cr as u32) then
@@ -1208,6 +1235,7 @@ function _compile_load_name(c: *Compiler, name: *core.PyStr, dst: u32, line: u32
 end
 
 function _compile_store_name(c: *Compiler, name: *core.PyStr, src: u32, line: u32)
+	name = _mangle(c, name)
 	local cr = _comp_var_find(c, name)
 	if cr >= 0 then
 		if src ~= (cr as u32) then
@@ -1281,7 +1309,7 @@ function _compile_store_target(c: *Compiler, target_id: u32, val_reg: u32, line:
 		local saved = c.reg_top
 		local obj_r = _compile_expr_reg(c, n.a)
 		local attr_r = _alloc_reg(c)
-		local kidx = _add_const(c, core.val_from_str(n.str_val))
+		local kidx = _add_const(c, core.val_from_str(_mangle(c, n.str_val)))
 		_emit(c, enc_abx(OP_LOAD_K, attr_r, kidx), line)
 		_emit(c, enc_abc(OP_SET_ATTR, obj_r, val_reg, attr_r), line)
 		c.reg_top = saved
@@ -1501,7 +1529,7 @@ function _compile_func_obj(c: *Compiler, name: *core.PyStr, node_id: u32, is_exp
 			local pn = &c.arena.nodes[c.arena.items[(pstart + i) as u64] as u64]
 			if pn.flags == par.PARAM_STAR or pn.flags == par.PARAM_STAR_SEP then seen_star = true
 			elseif seen_star and pn.flags == par.PARAM_NORMAL and pn.a ~= 0 then
-				local kidx = _add_const(c, core.val_from_str(pn.str_val))
+				local kidx = _add_const(c, core.val_from_str(_mangle(c, pn.str_val)))
 				_emit(c, enc_abx(OP_LOAD_K, base + di * 2, kidx), line)
 				_compile_expr(c, pn.a, base + di * 2 + 1)
 				di += 1
@@ -1555,8 +1583,9 @@ function _compile_func_obj(c: *Compiler, name: *core.PyStr, node_id: u32, is_exp
 		local pn = &c.arena.nodes[c.arena.items[(pstart + i) as u64] as u64]
 		if pn.flags == par.PARAM_STAR or pn.flags == par.PARAM_STAR_SEP then seen_star = true
 		elseif pn.flags == par.PARAM_NORMAL then
-			_sym_add(&sub, pn.str_val, VAR_LOCAL, slot)
-			if (sub.varnames as u64) ~= 0 then sub.varnames[slot as u64] = pn.str_val end
+			local mpn = _mangle(&sub, pn.str_val)
+			_sym_add(&sub, mpn, VAR_LOCAL, slot)
+			if (sub.varnames as u64) ~= 0 then sub.varnames[slot as u64] = mpn end
 			slot += 1
 		end
 		i += 1
@@ -2231,7 +2260,7 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 		local saved = c.reg_top
 		local obj_r = _compile_expr_reg(c, n.a)
 		local attr_r = _alloc_reg(c)
-		local kidx = _add_const(c, core.val_from_str(n.str_val))
+		local kidx = _add_const(c, core.val_from_str(_mangle(c, n.str_val)))
 		_emit(c, enc_abx(OP_LOAD_K, attr_r, kidx), line)
 		_emit(c, enc_abc(OP_GET_ATTR, dst, obj_r, attr_r), line)
 		c.reg_top = saved
@@ -2335,7 +2364,7 @@ function _compile_expr(c: *Compiler, node_id: u32, dst: u32)
 			local base = _alloc_regs(c, argc + 2)
 			local an = &c.arena.nodes[n.a as u64]
 			local obj_r = _compile_expr_reg(c, an.a)
-			local kidx = _add_const(c, core.val_from_str(an.str_val))
+			local kidx = _add_const(c, core.val_from_str(_mangle(c, an.str_val)))
 			_emit(c, enc_abx(OP_LOAD_K, base + 1, kidx), line)
 			_emit(c, enc_abc(OP_LOAD_METHOD, base, obj_r, base + 1), line)
 			i = 0
@@ -2976,7 +3005,7 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			local obj_r = _compile_expr_reg(c, tn.a)
 			local attr_r = _alloc_reg(c)
 			local cur_r = _alloc_reg(c)
-			local kidx = _add_const(c, core.val_from_str(tn.str_val))
+			local kidx = _add_const(c, core.val_from_str(_mangle(c, tn.str_val)))
 			_emit(c, enc_abx(OP_LOAD_K, attr_r, kidx), line)
 			_emit(c, enc_abc(OP_GET_ATTR, cur_r, obj_r, attr_r), line)
 			local rhs_r = _compile_expr_reg(c, n.b)
@@ -3163,6 +3192,7 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 		local sub: Compiler
 		_comp_init(&sub, c.vm, c.arena, c, 0)
 		sub.is_class = 1
+		sub.cls_name = n.str_val
 		sub.flags = core.CODE_FLAG_CLASS_BODY
 		local cls_sym = core.str_intern(c.vm, "__class__" as *const u8, 9)
 		_sym_add(&sub, cls_sym, VAR_CELL, 0xFFFF)
@@ -3359,7 +3389,7 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 				local obj_r = _alloc_reg(c)
 				local attr_r = _alloc_reg(c)
 				_compile_expr(c, tn.a, obj_r)
-				local kidx = _add_const(c, core.val_from_str(tn.str_val))
+				local kidx = _add_const(c, core.val_from_str(_mangle(c, tn.str_val)))
 				_emit(c, enc_abx(OP_LOAD_K, attr_r, kidx), line)
 				_emit(c, enc_abc(OP_DEL_ATTR, obj_r, attr_r, 0), line)
 				c.reg_top = saved

@@ -146,6 +146,7 @@ const NAT_STR_ISPRINT:   u32 = 401
 const NAT_STR_INDEX:     u32 = 402
 const NAT_STR_RINDEX:    u32 = 403
 const NAT_FUNC_NEW:      u32 = 404
+const NAT_MUT_INIT:      u32 = 405
 const NAT_STR_SPLITLINES: u32 = 344
 const NAT_STR_PART:      u32 = 345
 const NAT_STR_RPART:     u32 = 346
@@ -1121,14 +1122,26 @@ function _instantiate_type(vm: *core.VmState, tp: *core.PyType, cs: *CallSpec): 
 		if (inst as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 		obj_val = core.val_from_obj(inst as *core.GcHdr)
 		core.gc_root_push(vm, obj_val)
-		// Subclass of a builtin type (e.g. class MyInt(int), class MyDict(dict)): construct base_val!
+		// Subclass of a builtin type (e.g. class MyInt(int), class MyDict(dict), class ResultSet(list)): construct base_val!
 		if tp.builtin_id ~= 0 then
 			local nat: core.PyNative
 			nat.name = tp.name
 			nat.self_val = core.VAL_NONE
 			nat.native_id = tp.builtin_id
 			nat.flags = 0
-			local bv = _call_native_kw(vm, &nat, cs)
+			local bid = tp.builtin_id
+			local is_mut_base = (bid == NAT_LIST or bid == NAT_DICT or bid == NAT_SET or bid == NAT_BYTEARRAY)
+			local has_custom_init = (tp.cached_init ~= core.VAL_UNBOUND) and not (core.val_obj_kind(tp.cached_init) == core.GC_NATIVE and (core.val_as_gc(tp.cached_init) as *core.PyNative).native_id == NAT_NOOP_INIT)
+			local bv: u64 = core.VAL_NONE
+			if is_mut_base and has_custom_init then
+				local empty_cs: CallSpec
+				empty_cs.pos_args = 0 as *u64; empty_cs.pos_argc = 0
+				empty_cs.kw_names = 0 as *u64; empty_cs.kw_vals = 0 as *u64; empty_cs.kw_dict = 0 as *core.PyDict; empty_cs.kw_cnt = 0
+				empty_cs.ret_reg = 0; empty_cs.line = line
+				bv = _call_native_kw(vm, &nat, &empty_cs)
+			else
+				bv = _call_native_kw(vm, &nat, cs)
+			end
 			if bv == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 			inst.base_val = bv
 		end
@@ -3784,6 +3797,10 @@ export function vm_init_builtins(vm: *core.VmState)
 	bt.tp_tuple = _reg_builtin_type(vm, "tuple" as *const u8, vm.type_object, NAT_TUPLE, true)
 	bt.tp_dict = _reg_builtin_type(vm, "dict" as *const u8, vm.type_object, NAT_DICT, true)
 	bt.tp_set = _reg_builtin_type(vm, "set" as *const u8, vm.type_object, NAT_SET, true)
+	local s_minit = core.str_intern(vm, "__init__" as *const u8, 8)
+	core.dict_set_str(vm, bt.tp_list.dict, s_minit, _make_native(vm, s_minit, NAT_MUT_INIT, core.VAL_NONE))
+	core.dict_set_str(vm, bt.tp_dict.dict, s_minit, _make_native(vm, s_minit, NAT_MUT_INIT, core.VAL_NONE))
+	core.dict_set_str(vm, bt.tp_set.dict, s_minit, _make_native(vm, s_minit, NAT_MUT_INIT, core.VAL_NONE))
 	bt.tp_frozenset = _reg_builtin_type(vm, "frozenset" as *const u8, vm.type_object, NAT_FROZENSET, true)
 	bt.tp_bytes = _reg_builtin_type(vm, "bytes" as *const u8, vm.type_object, NAT_BYTES, true)
 	bt.tp_bytearray = _reg_builtin_type(vm, "bytearray" as *const u8, vm.type_object, NAT_BYTEARRAY, true)
@@ -4221,7 +4238,7 @@ function _bind_descr_get(vm: *core.VmState, descr: u64, obj: u64, owner_tp: *cor
 			end
 			return _do_get_attr_builtin(vm, recv, nat.name, line)
 		end
-		if obj ~= core.VAL_UNBOUND and (nat.native_id == NAT_OBJ_SETATTR or nat.native_id == NAT_OBJ_GETATTRIB or nat.native_id == NAT_OBJ_DELATTR or nat.native_id == NAT_D_REPR or nat.native_id == NAT_D_STR or nat.native_id == NAT_OBJ_HASH) then
+		if obj ~= core.VAL_UNBOUND and (nat.native_id == NAT_OBJ_SETATTR or nat.native_id == NAT_OBJ_GETATTRIB or nat.native_id == NAT_OBJ_DELATTR or nat.native_id == NAT_D_REPR or nat.native_id == NAT_D_STR or nat.native_id == NAT_OBJ_HASH or nat.native_id == NAT_MUT_INIT) then
 			return _make_bound_method(vm, descr, obj)
 		end
 		return descr
@@ -4525,27 +4542,8 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			return _do_get_attr(vm, bm.func, attr, line)
 		elseif h.kind == core.GC_FUNC then
 			local fn = h as *core.PyFunc
-			if (fn.dict as u64) ~= 0 then
-				local fv, ff = core.dict_get_str(vm, fn.dict, attr)
-				if ff then return fv end
-			end
-			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) or core.str_eq_bytes(attr, "__qualname__" as *const u8, 12) then return core.val_from_str(fn.name) end
+			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) then return core.val_from_str(fn.name) end
 			if core.str_eq_bytes(attr, "__get__" as *const u8, 7) then return _make_native(vm, attr, NAT_D_GET, obj) end
-			if core.str_eq_bytes(attr, "__doc__" as *const u8, 7) then return core.VAL_NONE end
-			if core.str_eq_bytes(attr, "__module__" as *const u8, 10) then
-				if (fn.globals as u64) ~= 0 then
-					local mn, hf = core.dict_get_str(vm, fn.globals, core.str_intern(vm, "__name__" as *const u8, 8))
-					if hf then return mn end
-				end
-				return core.val_from_str(core.str_intern(vm, "__main__" as *const u8, 8))
-			end
-			if core.str_eq_bytes(attr, "__annotations__" as *const u8, 15) then
-				if (fn.dict as u64) == 0 then fn.dict = core.dict_new(vm) end
-				local ad = core.dict_new(vm)
-				if (ad as u64) == 0 then return core.VAL_EXC end
-				core.dict_set_str(vm, fn.dict, attr, core.val_from_obj(ad as *core.GcHdr))
-				return core.val_from_obj(ad as *core.GcHdr)
-			end
 			if core.str_eq_bytes(attr, "__defaults__" as *const u8, 12) then
 				if (fn.defaults as u64) ~= 0 then return core.val_from_obj(fn.defaults as *core.GcHdr) end
 				return core.VAL_NONE
@@ -4579,6 +4577,26 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 				if (fn.dict as u64) == 0 then fn.dict = core.dict_new(vm) end
 				if (fn.dict as u64) == 0 then return core.VAL_EXC end
 				return core.val_from_obj(fn.dict as *core.GcHdr)
+			end
+			if (fn.dict as u64) ~= 0 then
+				local fv, ff = core.dict_get_str(vm, fn.dict, attr)
+				if ff then return fv end
+			end
+			if core.str_eq_bytes(attr, "__qualname__" as *const u8, 12) then return core.val_from_str(fn.name) end
+			if core.str_eq_bytes(attr, "__doc__" as *const u8, 7) then return core.VAL_NONE end
+			if core.str_eq_bytes(attr, "__module__" as *const u8, 10) then
+				if (fn.globals as u64) ~= 0 then
+					local mn, hf = core.dict_get_str(vm, fn.globals, core.str_intern(vm, "__name__" as *const u8, 8))
+					if hf then return mn end
+				end
+				return core.val_from_str(core.str_intern(vm, "__main__" as *const u8, 8))
+			end
+			if core.str_eq_bytes(attr, "__annotations__" as *const u8, 15) then
+				if (fn.dict as u64) == 0 then fn.dict = core.dict_new(vm) end
+				local ad = core.dict_new(vm)
+				if (ad as u64) == 0 then return core.VAL_EXC end
+				core.dict_set_str(vm, fn.dict, attr, core.val_from_obj(ad as *core.GcHdr))
+				return core.val_from_obj(ad as *core.GcHdr)
 			end
 			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_NATIVE then
@@ -4838,6 +4856,17 @@ function _do_set_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, va
 			local fn = h as *core.PyFunc
 			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) and core.val_is_str(val) then
 				fn.name = core.val_as_str(val); return true
+			end
+			if core.str_eq_bytes(attr, "__defaults__" as *const u8, 12) then
+				if val == core.VAL_NONE then fn.defaults = 0 as *core.PyTuple; return true end
+				if core.val_obj_kind(val) == core.GC_TUPLE then fn.defaults = core.val_as_gc(val) as *core.PyTuple; return true end
+			end
+			if core.str_eq_bytes(attr, "__kwdefaults__" as *const u8, 14) then
+				if val == core.VAL_NONE then fn.kwdefaults = 0 as *core.PyDict; return true end
+				if core.val_obj_kind(val) == core.GC_DICT then fn.kwdefaults = core.val_as_gc(val) as *core.PyDict; return true end
+			end
+			if core.str_eq_bytes(attr, "__code__" as *const u8, 8) and (val & core.TAG_MASK) == core.TAG_INTERNAL and core.val_as_gc(val).kind == core.GC_CODE then
+				fn.code = core.val_as_gc(val) as *core.PyCode; return true
 			end
 			if (fn.dict as u64) == 0 then
 				local rm = core.gc_root_mark(vm)
@@ -6375,6 +6404,22 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		while i < mv.len do lst.items[i as u64] = core.val_from_i48(bs.data[(mv.offset + i) as u64] as i64); i += 1 end
 		lst.len = mv.len
 		return core.val_from_obj(lst as *core.GcHdr)
+	elseif id == NAT_MUT_INIT then
+		// list.__init__(self, iterable=()), dict.__init__(self, ...), set.__init__(self, iterable=()) on subclasses!
+		if argc >= 1 and core.val_obj_kind(args[0]) == core.GC_INSTANCE then
+			local inst = core.val_as_gc(args[0]) as *core.PyInstance
+			local bid = inst.cls.builtin_id
+			if bid == NAT_LIST or bid == NAT_DICT or bid == NAT_SET or bid == NAT_BYTEARRAY then
+				local bnat: core.PyNative
+				bnat.name = inst.cls.name; bnat.self_val = core.VAL_NONE; bnat.native_id = bid; bnat.flags = 0
+				local bargs = 0 as *u64
+				if argc > 1 then bargs = ((args as u64) + 8) as *u64 end
+				local bv = _call_native(vm, &bnat, bargs, argc - 1, line)
+				if bv == core.VAL_EXC then return core.VAL_EXC end
+				inst.base_val = bv
+			end
+		end
+		return core.VAL_NONE
 	elseif id == NAT_FUNC_NEW then
 		// types.FunctionType(code, globals[, name[, argdefs[, closure]]])
 		if argc < 2 or argc > 5 then return core.vm_raise(vm, core.EXC_TYPE, "function() takes 2 to 5 arguments" as *const u8, line) end
@@ -7029,7 +7074,7 @@ end
 
 function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: u32, line: u32): u64
 	local id = nat.native_id
-	if id >= NAT_EXEC and id <= NAT_MV_TOLIST or id == NAT_CONTAINS or id == NAT_DICT_SETDEF or id == NAT_MV_CAST or id == NAT_FORMAT or id == NAT_DICT_POPITEM or id == NAT_FUNC_NEW or id == core.NAT_CPY_CFUNC or (id >= NAT_UNBOUND_METH and id <= NAT_STR_ISIDENT) then
+	if id >= NAT_EXEC and id <= NAT_MV_TOLIST or id == NAT_CONTAINS or id == NAT_DICT_SETDEF or id == NAT_MV_CAST or id == NAT_FORMAT or id == NAT_DICT_POPITEM or id == NAT_FUNC_NEW or id == NAT_MUT_INIT or id == core.NAT_CPY_CFUNC or (id >= NAT_UNBOUND_METH and id <= NAT_STR_ISIDENT) then
 		return _call_native_ext(vm, nat, args, argc, line)
 	end
 	if id >= NAT_STR_SPLITLINES and id <= NAT_STR_EXPANDTABS then
@@ -8821,6 +8866,24 @@ function _call_native_kw(vm: *core.VmState, nat: *core.PyNative, cs: *CallSpec):
 			end
 		end
 		core.gc_root_restore(vm, rm)
+		return core.VAL_NONE
+	elseif id == NAT_MUT_INIT then
+		if argc >= 1 and core.val_obj_kind(args[0]) == core.GC_INSTANCE then
+			local inst = core.val_as_gc(args[0]) as *core.PyInstance
+			local bid = inst.cls.builtin_id
+			if bid == NAT_LIST or bid == NAT_DICT or bid == NAT_SET or bid == NAT_BYTEARRAY then
+				local bnat: core.PyNative
+				bnat.name = inst.cls.name; bnat.self_val = core.VAL_NONE; bnat.native_id = bid; bnat.flags = 0
+				local ncs: CallSpec
+				if argc > 1 then ncs.pos_args = ((args as u64) + 8) as *u64 else ncs.pos_args = 0 as *u64 end
+				ncs.pos_argc = argc - 1
+				ncs.kw_names = cs.kw_names; ncs.kw_vals = cs.kw_vals; ncs.kw_dict = cs.kw_dict; ncs.kw_cnt = cs.kw_cnt
+				ncs.ret_reg = 0; ncs.line = cs.line
+				local bv = _call_native_kw(vm, &bnat, &ncs)
+				if bv == core.VAL_EXC then return core.VAL_EXC end
+				inst.base_val = bv
+			end
+		end
 		return core.VAL_NONE
 	elseif id == NAT_PROPERTY then
 		local fg_v, has_fg = _cs_get_kw(vm, cs, "fget" as *const u8, 4)
