@@ -234,6 +234,7 @@ struct Compiler
 	comp_len:    u32
 	in_cls_comp: u32
 	cls_cell_ix: u32
+	needs_cls:   u32
 	has_del:     u32
 	has_walrus:  u32
 	future_ann:  u32
@@ -821,8 +822,12 @@ function _scan_nested_captures(c: *Compiler, node_id: u32, inside_nested: bool)
 	local n = &c.arena.nodes[node_id as u64]
 	local k = n.kind
 	if k == par.AST_NAME then
+		local sv = n.str_val
+		if core.str_eq_bytes(sv, "super" as *const u8, 5) or core.str_eq_bytes(sv, "__class__" as *const u8, 9) or core.str_eq_bytes(sv, "eval" as *const u8, 4) or core.str_eq_bytes(sv, "exec" as *const u8, 4) or core.str_eq_bytes(sv, "locals" as *const u8, 6) then
+			c.needs_cls = 1
+		end
 		if inside_nested then
-			local ex = _sym_find(c, n.str_val)
+			local ex = _sym_find(c, sv)
 			if ex >= 0 and c.syms[ex as u64].kind == VAR_LOCAL then
 				c.syms[ex as u64].kind = VAR_CELL
 			end
@@ -1615,9 +1620,9 @@ function _compile_func_obj(c: *Compiler, name: *core.PyStr, node_id: u32, is_exp
 	_scan_nested_captures(&sub, body_id, false)
 	_assign_slots(&sub)
 
-	// If this function is defined inside a class body, ensure `__class__` cell is captured
-	// whenever `super` is referenced (or unconditionally if parent is a class!) so 0-arg `super()` works!
-	if c.is_class ~= 0 then
+	// PEP 3135: only capture `__class__` cell when this method (or a nested scope) actually references
+	// `super`, `__class__`, `eval`, `exec`, or `locals` — keeping nfree == 0 for ~90% of Python methods!
+	if (c.is_class ~= 0 or c.cls_cell_ix ~= 0xFFFF) and sub.needs_cls ~= 0 then
 		local cls_sym = core.str_intern(c.vm, "__class__" as *const u8, 9)
 		if _sym_find(&sub, cls_sym) < 0 then
 			local cs_slot = _resolve_free(&sub, cls_sym)

@@ -763,7 +763,7 @@ export struct VmState
 	jit_compile_fn:  u64
 	jit_helpers:     *JitHelpers
 	types_head:       *PyType
-	small_free:       [8]u64
+	small_free:       [12]u64
 	host_dispatch_fn: u64
 end
 
@@ -1292,12 +1292,14 @@ function _alloc_from_bins(vm: *VmState, block_sz: u64): *u8
 		end
 	end
 
-	// Search non-empty bins >= start_bin via bitmask
+	// Search non-empty bins >= start_bin via bitmask (O(1) bounded: cap range-bin start_bin scan to 4 nodes; any b > start_bin fits on first node!)
 	local mask = vm.bin_mask & (~(((1 as u32) << start_bin) - 1))
 	while mask ~= 0 do
 		local b = ctz32(mask)
 		mask = mask & (mask - 1)
 		local cur = vm.bins[b as u64] as *BlockHeader
+		local probes: u32 = 0
+		local limit_scan = (b == start_bin and start_bin >= 15 and start_bin < 31)
 		while (cur as u64) ~= 0 do
 			local csz = cur.size_flags & BLK_SIZE_MASK
 			if csz >= block_sz then
@@ -1322,6 +1324,8 @@ function _alloc_from_bins(vm: *VmState, block_sz: u64): *u8
 				end
 				return ((cur as u64) + 16) as *u8
 			end
+			probes += 1
+			if limit_scan and probes >= 4 then break end
 			cur = _blk_free_node(cur).next_free
 		end
 	end
@@ -1357,7 +1361,7 @@ end
 // Drain non-coalescing small-block freelists back into coalescing bins (does NOT touch vm.bytes_used!)
 function _drain_small_free(vm: *VmState)
 	local i: u64 = 0
-	while i < 8 do
+	while i < 12 do
 		local cur = vm.small_free[i] as *BlockHeader
 		vm.small_free[i] = 0
 		local sz = 32 + (i << 4)
@@ -1379,8 +1383,8 @@ export function raw_alloc(vm: *VmState, bytes: u64): *u8
 	if vm.max_memory ~= 0 and vm.bytes_used + block_sz > vm.max_memory and vm.in_gc == 0 then
 		gc_collect(vm)
 	end
-	// Fast path 0: O(1) singly-linked small-object freelist (32..144B blocks, covers PyInstance = 144B!)
-	if block_sz <= 144 then
+	// Fast path 0: O(1) singly-linked small-object freelist (32..208B blocks: PyInstance=144B, PyList(16)=144B, PyDict(8)=176B!)
+	if block_sz <= 208 then
 		local idx = (block_sz >> 4) - 2
 		local head = vm.small_free[idx]
 		if head ~= 0 then
@@ -1402,7 +1406,7 @@ export function raw_alloc(vm: *VmState, bytes: u64): *u8
 	end
 	if vm.in_gc == 0 then
 		gc_collect(vm)
-		if block_sz <= 144 then
+		if block_sz <= 208 then
 			local idx = (block_sz >> 4) - 2
 			local head = vm.small_free[idx]
 			if head ~= 0 then
@@ -1451,7 +1455,7 @@ export function raw_free(vm: *VmState, ptr: *u8)
 	else
 		vm.bytes_used = 0
 	end
-	if sz <= 144 then
+	if sz <= 208 then
 		local idx = (sz >> 4) - 2
 		local slot = ptr as *u64
 		slot[0] = vm.small_free[idx]
@@ -4643,6 +4647,20 @@ export function core_set_jit_helper(vm: *VmState, slot: u32, fn_ptr: u64)
 	elseif slot == 15 then h.for_iter_u2 = fn_ptr
 	elseif slot == 16 then h.load_method = fn_ptr
 	elseif slot == 17 then h.call_method = fn_ptr end
+end
+
+export function core_has_frame_introspect(co: *PyCode): bool
+	local ni: u32 = 0
+	while ni < co.name_len do
+		local nm = co.names[ni as u64]
+		if (nm as u64) ~= 0 then
+			if str_eq_bytes(nm, "locals" as *const u8, 6) or str_eq_bytes(nm, "vars" as *const u8, 4) or str_eq_bytes(nm, "dir" as *const u8, 3) or str_eq_bytes(nm, "eval" as *const u8, 4) or str_eq_bytes(nm, "exec" as *const u8, 4) or str_eq_bytes(nm, "super" as *const u8, 5) or str_eq_bytes(nm, "_getframe" as *const u8, 9) then
+				return true
+			end
+		end
+		ni += 1
+	end
+	return false
 end
 
 export function core_jit_invalidate_all(vm: *VmState)

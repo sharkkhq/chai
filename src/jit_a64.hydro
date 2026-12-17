@@ -1468,7 +1468,7 @@ function _emit_call(e: *A64Emit, a: u32, b: u32, c: u32)
 end
 
 function _is_jit_slow_op(op: u32): bool
-	return op == comp.OP_BUILD_SLICE or op == comp.OP_BUILD_SET or op == comp.OP_SET_ADD or op == comp.OP_DICT_SET or op == comp.OP_FORMAT_VAL or op == comp.OP_STR_JOIN or op == comp.OP_UNPACK_SEQ or op == comp.OP_CALL_KW or op == comp.OP_CALL_EX or op == comp.OP_MAKE_FUNC or op == comp.OP_MATCH_SEQ or op == comp.OP_MATCH_MAP or op == comp.OP_MATCH_CLASS or op == comp.OP_MATCH_POS_ATTR or op == comp.OP_HAS_ATTR or op == comp.OP_WITH_ENTER or op == comp.OP_WITH_EXIT or op == comp.OP_LIST_EXTEND or op == comp.OP_DICT_MERGE or op == comp.OP_RAISE or op == comp.OP_RAISE_FROM
+	return op == comp.OP_BUILD_SLICE or op == comp.OP_BUILD_SET or op == comp.OP_SET_ADD or op == comp.OP_DICT_SET or op == comp.OP_FORMAT_VAL or op == comp.OP_STR_JOIN or op == comp.OP_UNPACK_SEQ or op == comp.OP_CALL_KW or op == comp.OP_CALL_EX or op == comp.OP_MAKE_FUNC or op == comp.OP_MATCH_SEQ or op == comp.OP_MATCH_MAP or op == comp.OP_MATCH_CLASS or op == comp.OP_MATCH_POS_ATTR or op == comp.OP_HAS_ATTR or op == comp.OP_WITH_ENTER or op == comp.OP_WITH_EXIT or op == comp.OP_LIST_EXTEND or op == comp.OP_DICT_MERGE or op == comp.OP_RAISE or op == comp.OP_RAISE_FROM or op == comp.OP_ASSERT or op == comp.OP_EXC_MATCH or op == comp.OP_POP_EXCEPT or op == comp.OP_DEL_ATTR or op == comp.OP_DEL_GLOBAL or op == comp.OP_DEL_DEREF or op == comp.OP_SET_KWDEFS or op == comp.OP_IMPORT_NAME or op == comp.OP_IMPORT_FROM or op == comp.OP_UNPACK_EX or op == comp.OP_LIST_TO_TUPLE or op == comp.OP_SET_UPDATE or op == comp.OP_DICT_UPDATE or op == comp.OP_DICT_COPY_EX or op == comp.OP_MATMUL or op == comp.OP_INPLACE_MATMUL
 end
 
 function _is_jit_supported_op(op: u32): bool
@@ -1544,7 +1544,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	if vm.frame_top > 0 and (vm.frames[(vm.frame_top - 1) as u64].globals as u64) ~= 0 then
 		e.compile_globals = vm.frames[(vm.frame_top - 1) as u64].globals
 	end
-	if all_supported and imm.handler_len == 0 and imm.kwonly_cnt == 0 and imm.ncells == 0 and imm.nfree == 0 and (imm.flags & (core.CODE_FLAG_VARARGS | core.CODE_FLAG_VARKEYWORDS)) == 0 then
+	if all_supported and imm.handler_len == 0 and imm.kwonly_cnt == 0 and imm.ncells == 0 and imm.nfree == 0 and (imm.flags & (core.CODE_FLAG_VARARGS | core.CODE_FLAG_VARKEYWORDS)) == 0 and not core.core_has_frame_introspect(co) then
 		e.can_self_rec = 1
 	end
 	e.pc_off = core.raw_alloc_zero(vm, ((imm.code_len + 1) as u64) * 4) as *u32

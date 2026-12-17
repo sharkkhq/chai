@@ -13293,6 +13293,142 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 			core.vm_raise(vm, core.EXC_TYPE, "exceptions must derive from BaseException" as *const u8, line)
 		end
 		return 1
+	elseif op == comp.OP_ASSERT then
+		local tr, ok = _val_truthy_vm(vm, vm.stack[(base + a) as u64], line)
+		if not ok then return 1 end
+		if not tr then
+			if c ~= 0 then
+				local ms = val_to_str(vm, vm.stack[(base + b) as u64], false)
+				core.vm_raise_str(vm, core.EXC_ASSERTION, ms, line)
+			else
+				core.vm_raise(vm, core.EXC_ASSERTION, "" as *const u8, line)
+			end
+			return 1
+		end
+		return 0
+	elseif op == comp.OP_EXC_MATCH then
+		local ev = vm.stack[(base + b) as u64]
+		local tv = vm.stack[(base + c) as u64]
+		local matched = false
+		local valid_type = false
+		if core.val_obj_kind(tv) == core.GC_TYPE and ((core.val_as_gc(tv) as *core.PyType).hdr.flags & core.TP_FLAG_IS_EXC) ~= 0 then
+			valid_type = true
+			matched = _check_isinstance(ev, tv, vm)
+		elseif core.val_obj_kind(tv) == core.GC_TUPLE then
+			valid_type = true
+			local tup = core.val_as_gc(tv) as *core.PyTuple
+			local items = core.tuple_items(tup)
+			local ti: u32 = 0
+			while ti < tup.len do
+				local elem = items[ti as u64]
+				if core.val_obj_kind(elem) == core.GC_TYPE and ((core.val_as_gc(elem) as *core.PyType).hdr.flags & core.TP_FLAG_IS_EXC) ~= 0 then
+					if _check_isinstance(ev, elem, vm) then matched = true end
+				else
+					valid_type = false; break
+				end
+				ti += 1
+			end
+		end
+		if not valid_type then
+			core.vm_raise(vm, core.EXC_TYPE, "catching classes that do not inherit from BaseException is not allowed" as *const u8, line)
+			return 1
+		end
+		vm.stack[(base + a) as u64] = core.val_from_bool(matched)
+		return 0
+	elseif op == comp.OP_POP_EXCEPT then
+		local fr = &vm.frames[(vm.frame_top - 1) as u64]
+		if fr.exc_depth > 0 then
+			core.core_exc_pop(vm)
+			fr.exc_depth -= 1
+		end
+		fr.active_exc = core.core_exc_top(vm)
+		return 0
+	elseif op == comp.OP_DEL_ATTR then
+		local attr_v = vm.stack[(base + b) as u64]
+		if not core.val_is_str(attr_v) then
+			core.vm_raise(vm, core.EXC_TYPE, "attribute name must be string" as *const u8, line)
+			return 1
+		end
+		if not _do_del_attr(vm, vm.stack[(base + a) as u64], core.val_as_str(attr_v), line) then return 1 end
+		return 0
+	elseif op == comp.OP_DEL_GLOBAL then
+		local bx = ins >> 16
+		local nm = co.names[bx as u64]
+		local fr = &vm.frames[(vm.frame_top - 1) as u64]
+		if not core.dict_del(vm, fr.globals, core.val_from_str(nm)) and a == 0 then
+			core.vm_raise_str(vm, core.EXC_NAME, nm, line)
+			return 1
+		end
+		return 0
+	elseif op == comp.OP_DEL_DEREF then
+		local fr = &vm.frames[(vm.frame_top - 1) as u64]
+		fr.cells[b as u64].val = core.VAL_UNBOUND
+		return 0
+	elseif op == comp.OP_SET_KWDEFS then
+		local fn_o = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyFunc
+		fn_o.kwdefaults = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyDict
+		return 0
+	elseif op == comp.OP_IMPORT_NAME then
+		local mname = core.val_as_str(vm.stack[(base + b) as u64])
+		local fr = &vm.frames[(vm.frame_top - 1) as u64]
+		local mv = _do_import_name(vm, fr, mname, c, line)
+		if mv == core.VAL_EXC then return 1 end
+		vm.stack[(base + a) as u64] = mv
+		return 0
+	elseif op == comp.OP_IMPORT_FROM then
+		local aname = core.val_as_str(vm.stack[(base + c) as u64])
+		local av = _do_import_from(vm, vm.stack[(base + b) as u64], aname, line)
+		if av == core.VAL_EXC then return 1 end
+		vm.stack[(base + a) as u64] = av
+		return 0
+	elseif op == comp.OP_UNPACK_EX then
+		if not _do_unpack_ex(vm, base, a, b, c, line) then return 1 end
+		return 0
+	elseif op == comp.OP_LIST_TO_TUPLE then
+		local lst = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyList
+		local tup = core.tuple_new(vm, lst.len)
+		if (tup as u64) == 0 then return 1 end
+		if lst.len > 0 then mem.copy(core.tuple_items(tup) as *u8, lst.items as *const u8, ((lst.len as u64) * 8) as usize) end
+		vm.stack[(base + a) as u64] = core.val_from_obj(tup as *core.GcHdr)
+		return 0
+	elseif op == comp.OP_SET_UPDATE then
+		if not _do_set_update(vm, vm.stack[(base + a) as u64], vm.stack[(base + b) as u64], line) then return 1 end
+		return 0
+	elseif op == comp.OP_DICT_UPDATE then
+		if not _do_dict_update(vm, vm.stack[(base + a) as u64], vm.stack[(base + b) as u64], line) then return 1 end
+		return 0
+	elseif op == comp.OP_DICT_COPY_EX then
+		local src = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyDict
+		local excl = core.val_as_gc(vm.stack[(base + c) as u64]) as *core.PyTuple
+		local eitems = core.tuple_items(excl)
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, vm.stack[(base + b) as u64])
+		core.gc_root_push(vm, vm.stack[(base + c) as u64])
+		local nd = core.dict_new(vm)
+		if (nd as u64) == 0 then core.gc_root_restore(vm, rm); return 1 end
+		core.gc_root_push_obj(vm, nd as *core.GcHdr)
+		local di: u32 = 0
+		while di < src.ent_len do
+			local ent = &src.entries[di as u64]
+			if ent.key ~= core.VAL_UNBOUND then
+				local skip = false
+				local ei: u32 = 0
+				while ei < excl.len do
+					if core.val_key_eq(vm, ent.key, eitems[ei as u64]) then skip = true; break end
+					ei += 1
+				end
+				if not skip then core.dict_set_hashed(vm, nd, ent.key, ent.val, ent.hash) end
+			end
+			di += 1
+		end
+		core.gc_root_restore(vm, rm)
+		vm.stack[(base + a) as u64] = core.val_from_obj(nd as *core.GcHdr)
+		return 0
+	elseif op == comp.OP_MATMUL or op == comp.OP_INPLACE_MATMUL then
+		local mr = _do_matmul(vm, op == comp.OP_INPLACE_MATMUL, vm.stack[(base + b) as u64], vm.stack[(base + c) as u64], line)
+		if mr == core.VAL_EXC then return 1 end
+		vm.stack[(base + a) as u64] = mr
+		return 0
 	end
 	return 1
 end
