@@ -2117,6 +2117,9 @@ function _do_get_subscr(vm: *core.VmState, obj: u64, idx: u64, line: u32): u64
 		local tp = core.val_as_gc(obj) as *core.PyType
 		local cgf, ok = _lookup_dunder(vm, tp, "__class_getitem__" as *const u8, 17)
 		if ok then
+			if core.val_obj_kind(cgf) == core.GC_FUNC then
+				return _vm_call_sync_2(vm, cgf, obj, idx, line)
+			end
 			local bound = _bind_descr_get(vm, cgf, core.VAL_UNBOUND, tp, line)
 			if bound == core.VAL_EXC then return core.VAL_EXC end
 			return _vm_call_sync_1(vm, bound, idx, line)
@@ -5364,7 +5367,28 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			end
 			local tp = core.type_new(vm, core.val_as_str(args[0]), bases, core.val_as_gc(args[2]) as *core.PyDict)
 			if (tp as u64) == 0 then return core.vm_raise(vm, core.EXC_TYPE, "Cannot create a consistent method resolution order (MRO)" as *const u8, line) end
-			return core.val_from_obj(tp as *core.GcHdr)
+			local tp_v = core.val_from_obj(tp as *core.GcHdr)
+			if (tp.mro as u64) ~= 0 and tp.mro.len > 1 then
+				local rm_t = core.gc_root_mark(vm)
+				core.gc_root_push(vm, tp_v)
+				local mitems = core.tuple_items(tp.mro)
+				local is_name = core.str_intern(vm, "__init_subclass__" as *const u8, 17)
+				local mi: u32 = 1
+				while mi < tp.mro.len do
+					local pt = core.val_as_gc(mitems[mi as u64]) as *core.PyType
+					local isf, has_is = core.dict_get_str(vm, pt.dict, is_name)
+					if has_is then
+						local fn_v = isf
+						if core.val_obj_kind(isf) == core.GC_CLASSMETHOD then fn_v = (core.val_as_gc(isf) as *core.PyWrapDesc).func end
+						local isr = _vm_call_sync_1(vm, fn_v, tp_v, line)
+						if isr == core.VAL_EXC then core.gc_root_restore(vm, rm_t); return core.VAL_EXC end
+						break
+					end
+					mi += 1
+				end
+				core.gc_root_restore(vm, rm_t)
+			end
+			return tp_v
 		end
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "type() takes 1 or 3 arguments" as *const u8, line) end
 		return core.val_from_obj(_val_type(vm, args[0]) as *core.GcHdr)
@@ -8791,6 +8815,14 @@ function _call_native_kw(vm: *core.VmState, nat: *core.PyNative, cs: *CallSpec):
 		return _vm_call_sync(vm, open_fn, cs)
 	end
 
+	if (nat.name as u64) ~= 0 then
+		local sb: StrBuf
+		_sb_init(&sb, vm)
+		_sb_append(&sb, nat.name.data as *const u8, nat.name.byte_len as u64)
+		_sb_cstr(&sb, "() takes no keyword arguments" as *const u8)
+		local ms = _sb_finish(&sb)
+		return core.vm_raise_str(vm, core.EXC_TYPE, ms, line)
+	end
 	return core.vm_raise(vm, core.EXC_TYPE, "builtin function takes no keyword arguments" as *const u8, line)
 end
 
