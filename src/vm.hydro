@@ -810,6 +810,17 @@ function _is_data_descriptor(v: u64): bool
 	return false
 end
 
+// A data descriptor only overrides instance __dict__ on READ if it also defines __get__!
+function _is_get_data_descriptor(v: u64): bool
+	local k = core.val_obj_kind(v)
+	if k == core.GC_PROPERTY then return true end
+	if k == core.GC_INSTANCE then
+		local fl = (core.val_as_gc(v) as *core.PyInstance).cls.hdr.flags
+		return (fl & core.TP_FLAG_DATA_DESC) ~= 0 and (fl & core.TP_FLAG_NONDATA_DESC) ~= 0
+	end
+	return false
+end
+
 function _make_bound_method(vm: *core.VmState, fn_val: u64, self_val: u64): u64
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push(vm, fn_val)
@@ -4296,7 +4307,7 @@ function _do_get_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 				end
 			end
 			local descr, has_d = core.type_lookup_mro(vm, cls, attr)
-			if has_d and _is_data_descriptor(descr) then
+			if has_d and _is_get_data_descriptor(descr) then
 				return _bind_descr_get(vm, descr, obj, cls, line)
 			end
 			local iv, has_i = core.inst_get_attr_local(vm, inst, attr)

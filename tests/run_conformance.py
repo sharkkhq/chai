@@ -2235,6 +2235,16 @@ def test_for_else_break():
                 break
     return seen, list(reversed({"a": 1, "b": 2, "c": 3})), list(reversed("chai"))
 print("FOR_ELSE_BRK:", test_for_else_break())
+
+# 13. __set__-only descriptor (no __get__) reads from instance __dict__ + private name mangling
+class _SetOnlyDesc:
+    def __set__(self, obj, val): obj.__dict__["x"] = val * 10
+class _SetOnlyHost:
+    x = _SetOnlyDesc()
+    def __init__(self, v): self.x = v; self.__priv = v + 1
+    def get_priv(self): return self.__priv
+_soh = _SetOnlyHost(4)
+print("SETONLY_MANGLE:", _soh.x, _soh.get_priv(), _soh._SetOnlyHost__priv)
 """),
 ]
 
