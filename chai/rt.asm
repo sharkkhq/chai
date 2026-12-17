@@ -8,6 +8,7 @@
 module_version 1, 0, 0
 
 import "std/math_f64.asm" as mf
+import "std/simd/scan.asm" as scan
 
 // hydro: function call1(fn_ptr: u64, a: u64): u64
 // hydro: function call2(fn_ptr: u64, a: u64, b: u64): u64
@@ -15,6 +16,9 @@ import "std/math_f64.asm" as mf
 // hydro: function call3(fn_ptr: u64, a: u64, b: u64, c: u64): u64
 // hydro: function call3_ret2(fn_ptr: u64, a: u64, b: u64, c: u64): (u64, u64)
 // hydro: function call4(fn_ptr: u64, a: u64, b: u64, c: u64, d: u64): u64
+// hydro: function simd_find_byte(ptr: *const u8, len: usize, b0: u8): (usize, bool)
+// hydro: function simd_find_mem(hay: *const u8, hay_len: usize, nd_ptr: *const u8, nd_len: usize): (usize, bool)
+// hydro: function simd_count_mem(hay: *const u8, hay_len: usize, nd_ptr: *const u8, nd_len: usize): usize
 // hydro: function i48_mul_checked(a: i64, b: i64): (i64, u64)
 // hydro: function f64_add(a: u64, b: u64): u64
 // hydro: function f64_sub(a: u64, b: u64): u64
@@ -192,6 +196,24 @@ end
 contract i48_mul_checked
 	inputs    abi.arg0, abi.arg1
 	outputs   abi.ret0, abi.ret1
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract simd_find_byte
+	inputs    abi.arg0, abi.arg1, abi.arg2
+	outputs   abi.ret0, abi.ret1
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract simd_find_mem
+	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+	outputs   abi.ret0, abi.ret1
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract simd_count_mem
+	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+	outputs   abi.ret0
 	clobbers  abi.volatile_gp, flags
 	stack_net 0
 end
@@ -391,6 +413,7 @@ end
 
 region rodata, align=8
 	emit mf.rodata
+	emit scan.rodata
 end
 
 region text, align=16
@@ -1164,5 +1187,266 @@ f64_cbrt:
 		tail_invoke _mf_call1
 	end
 
+// ---- GP-Clean Silicon-Accelerated std/simd/scan.asm Wrappers (NEON asimd / SSE2) ----
+
+align 4
+simd_find_byte:
+	do
+		let p @ abi.arg0, n @ abi.arg1, needle @ abi.arg2
+		let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+		// Fast scalar loop for < 16 bytes (zero SIMD save/restore overhead on short strings!)
+		if n <u 16 then
+			t0 = 0
+			while t0 <u n do
+				t1 = mem8[p + t0]
+				if t1 == needle then
+					r0 := t0
+					r1 = 1
+					ret
+				end
+				t0 += 1
+			end
+			r0 := n
+			r1 = 0
+			ret
+		end
+		if_arch x86
+			sub rsp, 136
+			movdqu [rsp + 32], xmm0
+			movdqu [rsp + 48], xmm1
+			movdqu [rsp + 64], xmm2
+			movdqu [rsp + 80], xmm3
+			movdqu [rsp + 96], xmm4
+			movdqu [rsp + 112], xmm5
+			call scan.find_byte
+			movdqu xmm5, [rsp + 112]
+			movdqu xmm4, [rsp + 96]
+			movdqu xmm3, [rsp + 80]
+			movdqu xmm2, [rsp + 64]
+			movdqu xmm1, [rsp + 48]
+			movdqu xmm0, [rsp + 32]
+			add rsp, 136
+		elseif_arch aarch64
+			stp x29, x30, [sp, #-128]!
+			stp q0, q1, [sp, #16]
+			stp q2, q3, [sp, #48]
+			stp q4, q5, [sp, #80]
+			str q6, [sp, #112]
+			bl scan.find_byte
+			ldr q6, [sp, #112]
+			ldp q4, q5, [sp, #80]
+			ldp q2, q3, [sp, #48]
+			ldp q0, q1, [sp, #16]
+			ldp x29, x30, [sp], #128
+		end
+		ret
+	end
+
+align 4
+simd_find_mem:
+	do
+		let hay @ abi.arg0, hlen @ abi.arg1, ndp @ abi.arg2, nlen @ abi.arg3
+		let r0 @ abi.ret0, r1 @ abi.ret1
+		if nlen == 0 then
+			r0 = 0
+			r1 = 1
+			ret
+		end
+		if nlen == 1 then
+			ndp = mem8[ndp]
+			tail_invoke simd_find_byte
+		end
+		if hlen <u nlen then
+			r0 := hlen
+			r1 = 0
+			ret
+		end
+		if_arch x86
+			// Stack: 8 (ret) + 184 (32 shadow + 24 MemNeedle + 8 pad + 96 xmm0..5 + 24 saved s0/s1/pad) = 192 (16B aligned!)
+			push rbx
+			push r12
+			sub rsp, 168
+			mov rbx, @hay
+			mov r12, @hlen
+			// mem_needle_init(&nd [rsp+32], ndp, nlen)
+			if_abi win64_x64
+				lea rcx, [rsp + 32]
+				mov rdx, r8
+				mov r8, r9
+			else
+				lea rdi, [rsp + 32]
+				mov rsi, rdx
+				mov rdx, rcx
+			end
+			call scan.mem_needle_init
+			movdqu [rsp + 64], xmm0
+			movdqu [rsp + 80], xmm1
+			movdqu [rsp + 96], xmm2
+			movdqu [rsp + 112], xmm3
+			movdqu [rsp + 128], xmm4
+			movdqu [rsp + 144], xmm5
+			if_abi win64_x64
+				mov rcx, rbx
+				mov rdx, r12
+				lea r8, [rsp + 32]
+			else
+				mov rdi, rbx
+				mov rsi, r12
+				lea rdx, [rsp + 32]
+			end
+			call scan.find_mem
+			movdqu xmm5, [rsp + 144]
+			movdqu xmm4, [rsp + 128]
+			movdqu xmm3, [rsp + 112]
+			movdqu xmm2, [rsp + 96]
+			movdqu xmm1, [rsp + 80]
+			movdqu xmm0, [rsp + 64]
+			add rsp, 168
+			pop r12
+			pop rbx
+		elseif_arch aarch64
+			stp x29, x30, [sp, #-192]!
+			stp x19, x20, [sp, #16]
+			mov x19, x0
+			mov x20, x1
+			// mem_needle_init(&nd [sp+32], ndp=x2, nlen=x3)
+			add x0, sp, #32
+			mov x1, x2
+			mov x2, x3
+			bl scan.mem_needle_init
+			stp q0, q1, [sp, #64]
+			stp q2, q3, [sp, #96]
+			stp q4, q5, [sp, #128]
+			stp q6, q7, [sp, #160]
+			mov x0, x19
+			mov x1, x20
+			add x2, sp, #32
+			bl scan.find_mem
+			ldp q6, q7, [sp, #160]
+			ldp q4, q5, [sp, #128]
+			ldp q2, q3, [sp, #96]
+			ldp q0, q1, [sp, #64]
+			ldp x19, x20, [sp, #16]
+			ldp x29, x30, [sp], #192
+		end
+		ret
+	end
+
+align 4
+simd_count_mem:
+	do
+		let hay @ abi.arg0, hlen @ abi.arg1, ndp @ abi.arg2, nlen @ abi.arg3
+		let r0 @ abi.ret0
+		if nlen == 0 then
+			r0 = 0
+			ret
+		end
+		if hlen <u nlen then
+			r0 = 0
+			ret
+		end
+		if_arch x86
+			push rbx
+			push r12
+			push r13
+			push r14
+			sub rsp, 168
+			mov rbx, @hay
+			mov r12, @hlen
+			mov r13, @nlen
+			xor r14d, r14d
+			if_abi win64_x64
+				lea rcx, [rsp + 32]
+				mov rdx, r8
+				mov r8, r9
+			else
+				lea rdi, [rsp + 32]
+				mov rsi, rdx
+				mov rdx, rcx
+			end
+			call scan.mem_needle_init
+			movdqu [rsp + 64], xmm0
+			movdqu [rsp + 80], xmm1
+			movdqu [rsp + 96], xmm2
+			movdqu [rsp + 112], xmm3
+			movdqu [rsp + 128], xmm4
+			movdqu [rsp + 144], xmm5
+		.cnt_x_lp:
+			cmp r12, r13
+			jb .cnt_x_done
+			if_abi win64_x64
+				mov rcx, rbx
+				mov rdx, r12
+				lea r8, [rsp + 32]
+			else
+				mov rdi, rbx
+				mov rsi, r12
+				lea rdx, [rsp + 32]
+			end
+			call scan.find_mem
+			test rdx, rdx
+			jz .cnt_x_done
+			inc r14
+			add rax, r13
+			add rbx, rax
+			sub r12, rax
+			jmp .cnt_x_lp
+		.cnt_x_done:
+			mov rax, r14
+			movdqu xmm5, [rsp + 144]
+			movdqu xmm4, [rsp + 128]
+			movdqu xmm3, [rsp + 112]
+			movdqu xmm2, [rsp + 96]
+			movdqu xmm1, [rsp + 80]
+			movdqu xmm0, [rsp + 64]
+			add rsp, 168
+			pop r14
+			pop r13
+			pop r12
+			pop rbx
+		elseif_arch aarch64
+			stp x29, x30, [sp, #-208]!
+			stp x19, x20, [sp, #16]
+			stp x21, x22, [sp, #32]
+			mov x19, x0
+			mov x20, x1
+			mov x21, x3
+			mov x22, #0
+			add x0, sp, #48
+			mov x1, x2
+			mov x2, x3
+			bl scan.mem_needle_init
+			stp q0, q1, [sp, #80]
+			stp q2, q3, [sp, #112]
+			stp q4, q5, [sp, #144]
+			stp q6, q7, [sp, #176]
+		.cnt_a_lp:
+			cmp x20, x21
+			b.lo .cnt_a_done
+			mov x0, x19
+			mov x1, x20
+			add x2, sp, #48
+			bl scan.find_mem
+			cbz x1, .cnt_a_done
+			add x22, x22, #1
+			add x0, x0, x21
+			add x19, x19, x0
+			sub x20, x20, x0
+			b .cnt_a_lp
+		.cnt_a_done:
+			mov x0, x22
+			ldp q6, q7, [sp, #176]
+			ldp q4, q5, [sp, #144]
+			ldp q2, q3, [sp, #112]
+			ldp q0, q1, [sp, #80]
+			ldp x21, x22, [sp, #32]
+			ldp x19, x20, [sp, #16]
+			ldp x29, x30, [sp], #208
+		end
+		ret
+	end
+
 emit mf.text
+emit scan.text
+emit scan.text_simd
 end

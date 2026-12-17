@@ -1883,15 +1883,12 @@ function _val_contains(vm: *core.VmState, item: u64, container: u64, line: u32):
 		local ndl = core.val_as_str(item)
 		if ndl.byte_len == 0 then return true, true end
 		if ndl.byte_len > hay.byte_len then return false, true end
-		local limit = hay.byte_len - ndl.byte_len
-		local i: u32 = 0
-		while i <= limit do
-			if mem.eq(((hay.data as u64) + (i as u64)) as *const u8, ndl.data as *const u8, ndl.byte_len as usize) then
-				return true, true
-			end
-			i += 1
+		if ndl.byte_len == 1 then
+			local _, hit = rt.simd_find_byte(hay.data as *const u8, hay.byte_len as usize, ndl.data[0])
+			return hit, true
 		end
-		return false, true
+		local _, hit = rt.simd_find_mem(hay.data as *const u8, hay.byte_len as usize, ndl.data as *const u8, ndl.byte_len as usize)
+		return hit, true
 	end
 	if core.val_is_obj(container) then
 		local h = core.val_as_gc(container)
@@ -1932,28 +1929,16 @@ function _val_contains(vm: *core.VmState, item: u64, container: u64, line: u32):
 					core.vm_raise(vm, core.EXC_VALUE, "byte must be in range(0, 256)" as *const u8, line)
 					return false, false
 				end
-				local target_b = bv as u8
-				local i: u32 = 0
-				while i < hay.len do
-					if hay.data[i as u64] == target_b then return true, true end
-					i += 1
-				end
-				return false, true
+				local _, hit = rt.simd_find_byte(hay.data as *const u8, hay.len as usize, bv as u8)
+				return hit, true
 			end
 			local ik = core.val_obj_kind(item)
 			if ik == core.GC_BYTES or ik == core.GC_BYTEARRAY then
 				local ndl = core.val_as_gc(item) as *core.PyBytes
 				if ndl.len == 0 then return true, true end
 				if ndl.len > hay.len then return false, true end
-				local limit = hay.len - ndl.len
-				local i: u32 = 0
-				while i <= limit do
-					if mem.eq(((hay.data as u64) + (i as u64)) as *const u8, ndl.data as *const u8, ndl.len as usize) then
-						return true, true
-					end
-					i += 1
-				end
-				return false, true
+				local _, hit = rt.simd_find_mem(hay.data as *const u8, hay.len as usize, ndl.data as *const u8, ndl.len as usize)
+				return hit, true
 			end
 			core.vm_raise(vm, core.EXC_TYPE, "a bytes-like object or int is required" as *const u8, line)
 			return false, false
@@ -7440,9 +7425,9 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		// Fast 1-byte -> 1-byte ASCII replace (zero StrBuf, zero alloc if not present!)
 		if old_s.byte_len == 1 and new_s.byte_len == 1 and old_s.hdr.aux == core.STR_KIND_ASCII and new_s.hdr.aux == core.STR_KIND_ASCII then
 			local ob = old_s.data[0]; local nb = new_s.data[0]
-			local first: u32 = 0
-			while first < s.byte_len and s.data[first as u64] ~= ob do first += 1 end
-			if first == s.byte_len then return nat.self_val end
+			local fpos, found = rt.simd_find_byte(s.data as *const u8, s.byte_len as usize, ob)
+			if not found then return nat.self_val end
+			local first = fpos as u32
 			local rm = core.gc_root_mark(vm)
 			core.gc_root_push(vm, nat.self_val)
 			local ns = core.str_alloc_raw(vm, s.byte_len, s.len, s.hdr.aux == core.STR_KIND_ASCII)
@@ -7577,23 +7562,18 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			if id == NAT_STR_RINDEX then return core.vm_raise(vm, core.EXC_VALUE, "substring not found" as *const u8, line) end
 			return core.val_from_i48(-1)
 		end
-		local cnt: i64 = 0
-		local i: u32 = st_b
-		while i + sub.byte_len <= en_b do
-			if mem.eq(((s.data as u64) + (i as u64)) as *const u8, sub.data as *const u8, sub.byte_len as usize) then
-				if id == NAT_STR_FIND or id == NAT_STR_INDEX then
-					if s.hdr.aux == core.STR_KIND_ASCII then return core.val_from_i48(i as i64) end
-					return core.val_from_i48(core.utf8_cp_len(s.data as *const u8, i) as i64)
-				end
-				cnt += 1
-				i += sub.byte_len
-			else
-				i += 1
+		if id == NAT_STR_FIND or id == NAT_STR_INDEX then
+			local off, hit = rt.simd_find_mem(((s.data as u64) + (st_b as u64)) as *const u8, (en_b - st_b) as usize, sub.data as *const u8, sub.byte_len as usize)
+			if hit then
+				local pos_b = st_b + (off as u32)
+				if s.hdr.aux == core.STR_KIND_ASCII then return core.val_from_i48(pos_b as i64) end
+				return core.val_from_i48(core.utf8_cp_len(s.data as *const u8, pos_b) as i64)
 			end
+			if id == NAT_STR_INDEX then return core.vm_raise(vm, core.EXC_VALUE, "substring not found" as *const u8, line) end
+			return core.val_from_i48(-1)
 		end
-		if id == NAT_STR_FIND then return core.val_from_i48(-1) end
-		if id == NAT_STR_INDEX then return core.vm_raise(vm, core.EXC_VALUE, "substring not found" as *const u8, line) end
-		return core.val_from_i48(cnt)
+		local cnt = rt.simd_count_mem(((s.data as u64) + (st_b as u64)) as *const u8, (en_b - st_b) as usize, sub.data as *const u8, sub.byte_len as usize)
+		return core.val_from_i48(cnt as i64)
 	when NAT_STR_ISDIGIT, NAT_STR_ISALPHA then
 		local s = core.val_as_str(nat.self_val)
 		if s.byte_len == 0 then return core.VAL_FALSE end

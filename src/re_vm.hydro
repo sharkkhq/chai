@@ -6,6 +6,7 @@
 module_version 1, 0, 0
 
 import "core.hydro" as core
+import "chai/rt.asm" as rt
 import "std/mem.asm" as mem
 
 // Python re flag bits (exact CPython values)
@@ -1490,8 +1491,10 @@ export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u
 			local cur = start_b
 			while cur <= end_b do
 				if first_byte < 128 then
-					while cur < end_b and (s_ptr[cur as u64] as u32) ~= first_byte do cur += 1 end
-					if cur == end_b then break end
+					if cur >= end_b then break end
+					local skip, found = rt.simd_find_byte(((s_ptr as u64) + (cur as u64)) as *const u8, (end_b - cur) as usize, first_byte as u8)
+					if not found then break end
+					cur += skip as u32
 				elseif has_mask then
 					while cur < end_b and not _mask_byte_ok(mask_lo, mask_hi, s_ptr[cur as u64]) do cur += 1 end
 					if cur == end_b then break end
