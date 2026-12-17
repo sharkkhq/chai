@@ -25134,5 +25134,5 @@ end
 // @hydro-input kind=asm path=std/mem.asm ver=1.0.0 blake3=fd1f6813a4ebc53f61a3d3b344443c6f9a4699fafd712cd1757ffbb641b735e3
 // @hydro-input kind=asm path=std/unicode.asm ver=1.0.0 blake3=4d080e869c88b7bae7d0611c764a73d47c329d6d0ffd6d0c6d7739f5c36ab736
 // @hydro-input kind=hydro path=stdlib.hydro ver=1.0.0 blake3=f537b43f30c3bc6caf90d5e339e3e97f0f3f7483e689807830342b68c011dff0
-// @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=65164ebf4dd38e14bf94cf7b84da07860516b5018ace9b68d81b66e77307ad3c
+// @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=d45a505845df88b82a259c501740bdb6f36815e2126fbd97899a6b3fe20ab377
 // @hydro-provenance-end

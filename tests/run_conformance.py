@@ -2349,6 +2349,92 @@ except ValueError:
     inv_err = "VE"
 print("P5:", q1, r1 == p256 - 5, q2, r2, (12345678901234567890123456789 * inv1) % p256, (13 * inv2) % (1 << 128), (9876543210987654321 * inv3) % p3072, inv_err)
 """),
+
+    ("perf_waves_p7_p11_invariants", r"""
+import gc, re
+
+# 1. Wave P7: OP_LOAD_METHOD AttrIC + del-shadow + del M.f + mutated __defaults__
+class P7C:
+    def foo(self, x=10): return ("cls", x)
+def p7_call(o, ud=False): return o.foo() if ud else o.foo(5)
+a = P7C(); a.foo = lambda x=10: ("a", x); del a.foo
+b = P7C(); b.foo = lambda x=10: ("b", x)
+for _ in range(25): _ = p7_call(a)
+r_p7 = [p7_call(a), p7_call(b), p7_call(a, True), p7_call(b, True)]
+class P7M:
+    def f(self, x=1, y=2): return x + y
+def p7_m(o): return o.f() + o.f(10) + o.f(10, 20)
+m = P7M()
+for _ in range(25): r1 = p7_m(m)
+P7M.f = lambda self, x=1, y=2: x * 100 + y
+gc.collect()
+r2 = p7_m(m)
+del P7M.f; gc.collect()
+try: p7_m(m); r3 = "BAD"
+except AttributeError: r3 = "AE"
+def p7_g(x, y=7): return x + y
+for _ in range(25): _ = p7_g(3)
+p7_g.__defaults__ = (10, 20, 30, 40)
+print("P7:", r_p7, r1, r2, r3, p7_g(3), p7_g())
+
+# 2. Wave P8: native re.Pattern.{match,fullmatch,search}, __self__, kwargs, unbound, str subclass
+rx = re.compile(r"(?P<k>[a-z]+)=(\d+)")
+class P8Str(str): pass
+m1 = rx.match("abc=123")
+m2 = rx.match(string="xxabc=123", pos=2, endpos=9)
+m3 = re.Pattern.match(rx, "abc=123")
+m4 = rx.search("xxabc=123yy", pos=1)
+m5 = rx.match(P8Str("foo=99"))
+print("P8:", rx.match.__self__ is rx, m1.groupdict(), m2.span(), m3.group(2), m4.span(), m5.group(0), type(m5.string) is P8Str)
+
+# 3. Wave P10: 64-bit bi_mul_raw (odd/even/max-carry) + JIT TAG_STR/NaN/subclass ==/!=
+nums = [(1 << b) - 1 for b in (31, 32, 33, 63, 64, 65, 95, 96, 97, 129, 255, 256, 257)]
+acc = 0
+for x in nums:
+    for y in nums:
+        acc ^= ((x * y) & 0xFFFFFFFFFFFFFFFF)
+class NeverEq:
+    def __eq__(self, o): return False
+    def __ne__(self, o): return True
+class P10Str(str):
+    def __eq__(self, o): return "EQ"
+    def __ne__(self, o): return "NE"
+def hot_eq(u, v): return (u == v, u != v)
+nan = float("nan"); ne = NeverEq(); ps = P10Str("a")
+pairs = [("a", "a"), ("a", "b"), ("ab"[:1], "ac"[:1]), ("é", "é"), (nan, nan), (ne, ne), (ps, "a"), (1<<100, 1<<100), (1<<100, (1<<100)+1)]
+for _ in range(25): cmp_res = [hot_eq(u, v) for u, v in pairs]
+print("P10:", hex(acc), cmp_res)
+
+# 4. Wave P11: yield from zero-alloc fast-stop (return val, None return, explicit StopIteration, send)
+def sub_ret(n):
+    acc = 0
+    for i in range(n):
+        got = yield i
+        acc += (got or 0)
+    return acc + 100
+def sub_none():
+    yield 1
+    yield 2
+class SubIter:
+    def __init__(self): self.done = False
+    def __iter__(self): return self
+    def __next__(self):
+        if not self.done: self.done = True; return 7
+        raise StopIteration("explicit_val")
+def outer():
+    r1 = yield from sub_ret(3)
+    r2 = yield from sub_none()
+    r3 = yield from SubIter()
+    yield (r1, r2, r3)
+
+g = outer()
+ys = [next(g)]
+ys.append(g.send(10))
+ys.append(g.send(20))
+ys.append(g.send(30))
+for x in g: ys.append(x)
+print("P11:", ys)
+"""),
 ]
 
 

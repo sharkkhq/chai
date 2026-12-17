@@ -9382,10 +9382,11 @@ function _gen_suspend(vm: *core.VmState, fr: *core.CallFrame, yield_reg: u32)
 	vm.frame_top -= 1
 end
 
-// mode: 0 = send(arg_val), 1 = fast_stop next() (returns VAL_STOP_ITER), 2 = throw(arg_val)
+// mode: 0 = send(arg_val), 1 = fast_stop next() (returns VAL_STOP_ITER), 2 = throw(arg_val), 3 = yield_from fast_stop (stores return val in gn.active_exc)
 function _gen_resume(vm: *core.VmState, gn: *core.PyGenerator, arg_val: u64, mode: u32, line: u32): u64
 	local is_throw = (mode == 2)
 	local fast_stop = (mode == 1)
+	local yf_stop = (mode == 3)
 	local send_val = arg_val
 	local throw_exc = arg_val
 	if is_throw then send_val = core.VAL_NONE else throw_exc = core.VAL_NONE end
@@ -9398,6 +9399,7 @@ function _gen_resume(vm: *core.VmState, gn: *core.PyGenerator, arg_val: u64, mod
 			vm.status = core.STATUS_RUNTIME_ERR
 			return core.VAL_EXC
 		end
+		if yf_stop then gn.active_exc = core.VAL_NONE; return core.VAL_STOP_ITER end
 		if fast_stop then return core.VAL_STOP_ITER end
 		return _raise_stop_iter_val(vm, core.VAL_NONE, line)
 	end
@@ -9536,7 +9538,7 @@ function _gen_resume(vm: *core.VmState, gn: *core.PyGenerator, arg_val: u64, mod
 	fr.pc = gn.pc
 	fr.base = new_base
 	fr.ret_reg = 0
-	if fast_stop then fr.flags = 1 else fr.flags = 0 end
+	if fast_stop then fr.flags = 1 elseif yf_stop then fr.flags = 2 else fr.flags = 0 end
 	fr.ncells = gn.ncells
 	fr.exc_depth = 0
 	fr.active_exc = gn.active_exc
@@ -9956,13 +9958,14 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			while fr.exc_depth > 0 do core.core_exc_pop(vm); fr.exc_depth -= 1 end
 			if (fr.gen as u64) ~= 0 then
 				local gn = fr.gen
-				local fast_s = fr.flags == 1
+				local gfl = fr.flags
 				gn.state = core.GEN_CLOSED
 				if (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8); gn.saved_regs = 0 as *u64 end
 				fr.cells = 0 as **core.PyCell; fr.ncells = 0; fr.gen = 0 as *core.PyGenerator
 				vm.stack_top = fr.base
 				vm.frame_top -= 1
-				if fast_s then ret_val = core.VAL_STOP_ITER; break end
+				if gfl == 1 then ret_val = core.VAL_STOP_ITER; break end
+				if gfl == 2 then gn.active_exc = core.VAL_NONE; ret_val = core.VAL_STOP_ITER; break end
 				_raise_stop_iter_val(vm, core.VAL_NONE, 0)
 				return core.VAL_EXC, vm.status
 			end
@@ -10234,7 +10237,13 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			local it = _make_iter(vm, vm.stack[(base + b) as u64], line)
 			if it == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = it end
 		when comp.OP_FOR_ITER then
-			local nv = _iter_next(vm, vm.stack[(base + a) as u64], line)
+			local itv = vm.stack[(base + a) as u64]
+			local nv = core.VAL_NONE
+			if core.val_obj_kind(itv) == core.GC_GENERATOR then
+				nv = _gen_resume(vm, core.val_as_gc(itv) as *core.PyGenerator, core.VAL_NONE, 1, line)
+			else
+				nv = _iter_next(vm, itv, line)
+			end
 			if nv == core.VAL_EXC then
 				exc_hit = true
 			elseif nv == core.VAL_STOP_ITER then
@@ -10745,8 +10754,12 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				local sub_it = vm.stack[(base + b) as u64]
 				local sent_v = vm.stack[(base + c) as u64]
 				if core.val_obj_kind(sub_it) == core.GC_GENERATOR then
-					local yv = _gen_resume(vm, core.val_as_gc(sub_it) as *core.PyGenerator, sent_v, 0, line)
-					if yv == core.VAL_EXC then
+					local sg = core.val_as_gc(sub_it) as *core.PyGenerator
+					local yv = _gen_resume(vm, sg, sent_v, 3, line)
+					if yv == core.VAL_STOP_ITER then
+						vm.stack[(base + a) as u64] = sg.active_exc
+						sg.active_exc = core.VAL_NONE
+					elseif yv == core.VAL_EXC then
 						if core.val_obj_kind(vm.cur_exc) == core.GC_EXC and (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind == core.EXC_STOP_ITERATION then
 							local ex = core.val_as_gc(vm.cur_exc) as *core.PyExc
 							local sval = core.VAL_NONE
@@ -10773,30 +10786,34 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 					elseif core.val_obj_kind(sub_it) == core.GC_INSTANCE then
 						cust_inst = sub_it
 					end
-					if cust_inst ~= core.VAL_UNBOUND and sent_v ~= core.VAL_NONE then
-						local send_m = _do_get_attr(vm, cust_inst, core.str_intern(vm, "send" as *const u8, 4), line)
-						if send_m == core.VAL_EXC then
-							exc_hit = true
+					if cust_inst ~= core.VAL_UNBOUND then
+						local yv = core.VAL_EXC
+						if sent_v ~= core.VAL_NONE then
+							local send_m = _do_get_attr(vm, cust_inst, core.str_intern(vm, "send" as *const u8, 4), line)
+							if send_m ~= core.VAL_EXC then yv = _vm_call_sync_1(vm, send_m, sent_v, line) end
 						else
-							local yv = _vm_call_sync_1(vm, send_m, sent_v, line)
-							if yv == core.VAL_EXC then
-								if core.val_obj_kind(vm.cur_exc) == core.GC_EXC and (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind == core.EXC_STOP_ITERATION then
-									local ex = core.val_as_gc(vm.cur_exc) as *core.PyExc
-									local sval = core.VAL_NONE
-									if (ex.args as u64) ~= 0 and ex.args.len > 0 then sval = core.tuple_items(ex.args)[0] end
-									vm.cur_exc = core.VAL_NONE
-									vm.status = core.STATUS_OK
-									vm.stack[(base + a) as u64] = sval
-								else
-									exc_hit = true
-								end
+							local inst_c = core.val_as_gc(cust_inst) as *core.PyInstance
+							local nf, has_n = _lookup_dunder(vm, inst_c.cls, "__next__" as *const u8, 8)
+							if has_n then yv = _vm_call_sync_1(vm, nf, cust_inst, line)
+							else core.vm_raise(vm, core.EXC_TYPE, "iterator has no __next__" as *const u8, line) end
+						end
+						if yv == core.VAL_EXC then
+							if core.val_obj_kind(vm.cur_exc) == core.GC_EXC and (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind == core.EXC_STOP_ITERATION then
+								local ex = core.val_as_gc(vm.cur_exc) as *core.PyExc
+								local sval = core.VAL_NONE
+								if (ex.args as u64) ~= 0 and ex.args.len > 0 then sval = core.tuple_items(ex.args)[0] end
+								vm.cur_exc = core.VAL_NONE
+								vm.status = core.STATUS_OK
+								vm.stack[(base + a) as u64] = sval
 							else
-								local cfr = &vm.frames[(vm.frame_top - 1) as u64]
-								cfr.pc -= 1
-								_gen_suspend(vm, cfr, c)
-								ret_val = yv
-								break
+								exc_hit = true
 							end
+						else
+							local cfr = &vm.frames[(vm.frame_top - 1) as u64]
+							cfr.pc -= 1
+							_gen_suspend(vm, cfr, c)
+							ret_val = yv
+							break
 						end
 					else
 						local yv = _iter_next(vm, sub_it, line)
@@ -10841,13 +10858,14 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			end
 			if (fr.gen as u64) ~= 0 then
 				local gn = fr.gen
-				local fast_s = fr.flags == 1
+				local gfl = fr.flags
 				gn.state = core.GEN_CLOSED
 				if (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8); gn.saved_regs = 0 as *u64 end
 				fr.cells = 0 as **core.PyCell; fr.ncells = 0; fr.gen = 0 as *core.PyGenerator
 				vm.stack_top = fr.base
 				vm.frame_top -= 1
-				if fast_s then ret_val = core.VAL_STOP_ITER; break end
+				if gfl == 1 then ret_val = core.VAL_STOP_ITER; break end
+				if gfl == 2 then gn.active_exc = rv; ret_val = core.VAL_STOP_ITER; break end
 				_raise_stop_iter_val(vm, rv, line)
 				return core.VAL_EXC, vm.status
 			end
