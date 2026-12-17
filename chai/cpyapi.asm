@@ -739,15 +739,15 @@ _hop:
 
 // @hydro-local cpy_init ctx *CpyState cpyapi.hydro 99 1 1 0 8 7
 // @hydro-local cpy_init vm *core.VmState cpyapi.hydro 99 1 2 0 8 7
-// @hydro-local cpy_init none_p u64 cpyapi.hydro 99 0 0 0 8 3
-// @hydro-local cpy_init true_p u64 cpyapi.hydro 99 0 0 8 8 3
-// @hydro-local cpy_init false_p u64 cpyapi.hydro 99 0 0 16 8 3
-// @hydro-local cpy_init exc_base u64 cpyapi.hydro 99 0 0 24 8 3
+// @hydro-local cpy_init none_p u64 cpyapi.hydro 99 1 3 0 8 7
+// @hydro-local cpy_init true_p u64 cpyapi.hydro 99 1 4 0 8 7
+// @hydro-local cpy_init false_p u64 cpyapi.hydro 99 0 0 0 8 3
+// @hydro-local cpy_init exc_base u64 cpyapi.hydro 99 1 0 0 8 7
 // @hydro-local cpy_init ci u32 cpyapi.hydro 110 1 0 0 4 6
-// @hydro-local cpy_init np *CpyObj cpyapi.hydro 114 1 3 0 8 6
-// @hydro-local cpy_init tp *CpyObj cpyapi.hydro 116 1 4 0 8 6
-// @hydro-local cpy_init fp *CpyObj cpyapi.hydro 118 0 0 32 8 2
-// @hydro-local cpy_init pl *core.PyList cpyapi.hydro 122 0 0 40 8 2
+// @hydro-local cpy_init np *CpyObj cpyapi.hydro 114 1 0 0 8 6
+// @hydro-local cpy_init tp *CpyObj cpyapi.hydro 116 1 0 0 8 6
+// @hydro-local cpy_init fp *CpyObj cpyapi.hydro 118 1 0 0 8 6
+// @hydro-local cpy_init pl *core.PyList cpyapi.hydro 122 1 0 0 8 6
 // @loc cpyapi.hydro:99
 align 4
 cpy_init:
@@ -766,14 +766,14 @@ cpy_init:
             mov @t0, x4
             mov @t1, x5
         end
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l2: u64, l3: u64, l4: u64, l5: u64, l9: u64, l10: u64, e0: u64, e1: u64, e2: u64, e3: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l4: u64, e0: u64, e1: u64, e2: u64, e3: u64), align 16
             mem64[stack + frame.l4] = t0
             t0 := t1
-            mem64[stack + frame.l5] = t0
+            r_s0 := t0
             r_s1 := a0
             r_s2 := a1
-            mem64[stack + frame.l2] = a2
-            mem64[stack + frame.l3] = a3
+            r_s3 := a2
+            r_s4 := a3
         // @loc cpyapi.hydro:100
             t0 := r_s2
             mem64[r_s1] = t0
@@ -793,16 +793,16 @@ cpy_init:
             t0 = 0
             mem64[r_s1 + 32] = t0
         // @loc cpyapi.hydro:106
-            t0 = mem64[stack + frame.l2]
+            t0 := r_s3
             mem64[r_s1 + 40] = t0
         // @loc cpyapi.hydro:107
-            t0 = mem64[stack + frame.l3]
+            t0 := r_s4
             mem64[r_s1 + 48] = t0
         // @loc cpyapi.hydro:108
             t0 = mem64[stack + frame.l4]
             mem64[r_s1 + 56] = t0
         // @loc cpyapi.hydro:109
-            t0 = mem64[stack + frame.l5]
+            t0 := r_s0
             mem64[r_s1 + 64] = t0
         // @loc cpyapi.hydro:110
             r_s0 = 0
@@ -827,77 +827,58 @@ cpy_init:
             goto .L5
             .L6:
         // @loc cpyapi.hydro:114
-            t0 = mem64[stack + frame.l2]
-            r_s3 := t0
+            t0 := r_s3
+            r_s0 := t0
         // @loc cpyapi.hydro:115
             movi @t0, 1073741824
-            mem64[r_s3] = t0
+            mem64[r_s0] = t0
             t0 = 0
-            mem64[r_s3 + 8] = t0
+            mem64[r_s0 + 8] = t0
             movi @t0, 18444773748872577024
-            mem64[r_s3 + 16] = t0
+            mem64[r_s0 + 16] = t0
             movi @t0, 18446744073709551615
-            mem32[r_s3 + 24] = t0
+            mem32[r_s0 + 24] = t0
             movi @t0, 18446744073709551615
-            mem32[r_s3 + 28] = t0
+            mem32[r_s0 + 28] = t0
         // @loc cpyapi.hydro:116
-            t0 = mem64[stack + frame.l3]
-            r_s4 := t0
+            t0 := r_s4
+            r_s0 := t0
         // @loc cpyapi.hydro:117
             movi @t0, 1073741824
-            mem64[r_s4] = t0
+            mem64[r_s0] = t0
             t0 = 0
-            mem64[r_s4 + 8] = t0
+            mem64[r_s0 + 8] = t0
             movi @t0, 18444773748872577027
-            mem64[r_s4 + 16] = t0
+            mem64[r_s0 + 16] = t0
             movi @t0, 18446744073709551615
-            mem32[r_s4 + 24] = t0
+            mem32[r_s0 + 24] = t0
             movi @t0, 18446744073709551615
-            mem32[r_s4 + 28] = t0
+            mem32[r_s0 + 28] = t0
         // @loc cpyapi.hydro:118
             t0 = mem64[stack + frame.l4]
-            mem64[stack + frame.l9] = t0
+            r_s0 := t0
         // @loc cpyapi.hydro:119
-            t0 = mem64[stack + frame.l9]
-            mem64[stack + frame.e0] = t0
             movi @t0, 1073741824
-            t1 = mem64[stack + frame.e0]
-            mem64[t1] = t0
-            t0 = mem64[stack + frame.l9]
-            t0 += 8
-            mem64[stack + frame.e0] = t0
+            mem64[r_s0] = t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
-            mem64[t1] = t0
-            t0 = mem64[stack + frame.l9]
-            t0 += 16
-            mem64[stack + frame.e0] = t0
+            mem64[r_s0 + 8] = t0
             movi @t0, 18444773748872577026
-            t1 = mem64[stack + frame.e0]
-            mem64[t1] = t0
-            t0 = mem64[stack + frame.l9]
-            t0 += 24
-            mem64[stack + frame.e0] = t0
+            mem64[r_s0 + 16] = t0
             movi @t0, 18446744073709551615
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 = mem64[stack + frame.l9]
-            t0 += 28
-            mem64[stack + frame.e0] = t0
+            mem32[r_s0 + 24] = t0
             movi @t0, 18446744073709551615
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
+            mem32[r_s0 + 28] = t0
         // @loc cpyapi.hydro:122
             a0 := r_s2
             a1 = 256
             invoke core.list_new
             t0 := r0
-            mem64[stack + frame.l10] = t0
+            r_s0 := t0
         // @loc cpyapi.hydro:123
-            t0 = mem64[stack + frame.l10]
+            t0 := r_s0
             mem64[r_s1 + 8] = t0
         // @loc cpyapi.hydro:124
-            t0 = mem64[stack + frame.l10]
+            t0 := r_s0
             if t0 ~= 0 then
         // @loc cpyapi.hydro:125
             t0 := r_s2
@@ -911,9 +892,7 @@ cpy_init:
             invoke core.str_intern
             t0 := r0
             mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.l10]
-            mem64[stack + frame.e3] = t0
-            t0 = mem64[stack + frame.e3]
+            t0 := r_s0
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -931,10 +910,10 @@ cpy_init:
     end
 
 // @hydro-local _cpy_slot_ptr ctx *CpyState cpyapi.hydro 129 1 1 0 8 7
-// @hydro-local _cpy_slot_ptr slot i32 cpyapi.hydro 129 1 2 0 4 7
+// @hydro-local _cpy_slot_ptr slot i32 cpyapi.hydro 129 1 0 0 4 7
 // @hydro-local _cpy_slot_ptr u u32 cpyapi.hydro 130 1 0 0 4 6
-// @hydro-local _cpy_slot_ptr ci u32 cpyapi.hydro 131 1 3 0 4 6
-// @hydro-local _cpy_slot_ptr oi u32 cpyapi.hydro 132 1 4 0 4 6
+// @hydro-local _cpy_slot_ptr ci u32 cpyapi.hydro 131 1 2 0 4 6
+// @hydro-local _cpy_slot_ptr oi u32 cpyapi.hydro 132 1 0 0 4 6
 // @loc cpyapi.hydro:129
 align 4
 _cpy_slot_ptr:
@@ -942,34 +921,34 @@ _cpy_slot_ptr:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.s0, abi.s1, abi.s2, locals(e0: u64), align 16
             r_s1 := a0
-            r_s2 := a1
-            r_s2 = sext32(r_s2)
+            r_s0 := a1
+            r_s0 = sext32(r_s0)
         // @loc cpyapi.hydro:130
-            t0 := r_s2
+            t0 := r_s0
             t0:32 := t0:32
             r_s0 := t0
         // @loc cpyapi.hydro:131
             t0 := r_s0
             t0 >>= 9
-            r_s3 := t0
+            r_s2 := t0
         // @loc cpyapi.hydro:132
             t0 := r_s0
             t0 &= 511
-            r_s4 := t0
+            r_s0 := t0
         // @loc cpyapi.hydro:133
             t0 := r_s1
             t0 += 72
             mem64[stack + frame.e0] = t0
-            t0 := r_s3
+            t0 := r_s2
             t0 <<= 3
             t1 = mem64[stack + frame.e0]
             t0 += t1
             t0 = mem64[t0]
             mem64[stack + frame.e0] = t0
-            t0 := r_s4
+            t0 := r_s0
             t1 = 32
             t0 *= t1
             t1 = mem64[stack + frame.e0]
@@ -983,8 +962,8 @@ _cpy_slot_ptr:
 // @hydro-local cpy_wrap ctx *CpyState cpyapi.hydro 137 1 0 0 8 7
 // @hydro-local cpy_wrap v u64 cpyapi.hydro 137 1 1 0 8 7
 // @hydro-local cpy_wrap slot i32 cpyapi.hydro 143 1 2 0 4 6
-// @hydro-local cpy_wrap ci u32 cpyapi.hydro 148 1 4 0 4 6
-// @hydro-local cpy_wrap ch *CpyObj cpyapi.hydro 151 0 0 0 8 2
+// @hydro-local cpy_wrap ci u32 cpyapi.hydro 148 1 3 0 4 6
+// @hydro-local cpy_wrap ch *CpyObj cpyapi.hydro 151 1 4 0 8 6
 // @hydro-local cpy_wrap o *CpyObj cpyapi.hydro 163 1 3 0 8 6
 // @loc cpyapi.hydro:137
 align 4
@@ -994,7 +973,7 @@ cpy_wrap:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l4: u64, e0: u64, e1: u64, e2: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, e1: u64), align 16
             r_s0 := a0
             r_s1 := a1
         // @loc cpyapi.hydro:138
@@ -1044,9 +1023,9 @@ cpy_wrap:
         // @loc cpyapi.hydro:148
             t0 = mem32[r_s0 + 20]
             t0 >>= 9
-            r_s4 := t0
+            r_s3 := t0
         // @loc cpyapi.hydro:149
-            if r_s4 >=u 64 then
+            if r_s3 >=u 64 then
             t0 = 0
             r0 := t0
             goto .L8
@@ -1055,7 +1034,7 @@ cpy_wrap:
             t0 := r_s0
             t0 += 72
             mem64[stack + frame.e0] = t0
-            t0 := r_s4
+            t0 := r_s3
             t0 <<= 3
             t1 = mem64[stack + frame.e0]
             t0 += t1
@@ -1073,9 +1052,9 @@ cpy_wrap:
             a1 := t0
             invoke core.raw_alloc_zero
             t0 := r0
-            mem64[stack + frame.l4] = t0
+            r_s4 := t0
         // @loc cpyapi.hydro:152
-            t0 = mem64[stack + frame.l4]
+            t0 := r_s4
             if t0 == 0 then
             t0 = 0
             r0 := t0
@@ -1085,16 +1064,15 @@ cpy_wrap:
             t0 := r_s0
             t0 += 72
             mem64[stack + frame.e0] = t0
-            t0 := r_s4
+            t0 := r_s3
             t0 <<= 3
             t1 = mem64[stack + frame.e0]
             t0 += t1
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l4]
-            t1 = mem64[stack + frame.e0]
+            t1 := t0
+            t0 := r_s4
             mem64[t1] = t0
         // @loc cpyapi.hydro:154
-            t0 := r_s4
+            t0 := r_s3
             t0 += 1
             t0:32 := t0:32
             mem32[r_s0 + 16] = t0
@@ -1165,16 +1143,14 @@ cpy_wrap:
             t0 <<= 3
             t1 = mem64[stack + frame.e0]
             t0 += t1
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 := r_s1
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
         // @loc cpyapi.hydro:171
             t0 = mem64[r_s0]
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s0 + 8]
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem16[t0 + 10]
             t1 = 49152
             t0 &= t1
@@ -1182,16 +1158,11 @@ cpy_wrap:
             if t0 ~= t1 then
                 goto .L11
             end
-            t0 := r_s1
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
-            movi @t1, 18445336698825998336
-            if t0 <u t1 then
+            movi @t0, 18445336698825998336
+            if r_s1 <u t0 then
                 goto .L11
             end
             t0 := r_s1
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
             t0 = mem16[t0 + 10]
@@ -1200,10 +1171,8 @@ cpy_wrap:
             if t0 ~= 0 then
                 goto .L11
             end
-            t0 = mem64[stack + frame.e0]
-            a0 := t0
-            t0 = mem64[stack + frame.e1]
-            a1 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
             invoke core._gc_rem_push
             .L11:
             .L10:
@@ -1325,9 +1294,8 @@ cpy_dealloc:
             t0 <<= 3
             t1 = mem64[stack + frame.e0]
             t0 += t1
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             movi @t0, 18444773748872577024
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             .L17:
         // @loc cpyapi.hydro:193
@@ -1388,8 +1356,8 @@ cpy_dec_ref:
         ret
     end
 
-// @hydro-local _exc_kind_from_ptr ctx *CpyState cpyapi.hydro 207 1 1 0 8 7
-// @hydro-local _exc_kind_from_ptr exc_ptr u64 cpyapi.hydro 207 1 2 0 8 7
+// @hydro-local _exc_kind_from_ptr ctx *CpyState cpyapi.hydro 207 1 0 0 8 7
+// @hydro-local _exc_kind_from_ptr exc_ptr u64 cpyapi.hydro 207 1 1 0 8 7
 // @hydro-local _exc_kind_from_ptr idx u64 cpyapi.hydro 210 1 0 0 8 6
 // @loc cpyapi.hydro:207
 align 4
@@ -1398,15 +1366,15 @@ _exc_kind_from_ptr:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
-        frame save abi.s0, abi.s1, abi.s2, locals(e0: u64), align 16
-            r_s1 := a0
-            r_s2 := a1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1
+        frame save abi.s0, abi.s1, align 16
+            r_s0 := a0
+            r_s1 := a1
         // @loc cpyapi.hydro:208
-            if r_s2 == 0 then
+            if r_s1 == 0 then
                 goto .L23
             end
-            t0 = mem64[r_s1 + 64]
+            t0 = mem64[r_s0 + 64]
             if t0 ~= 0 then
                 goto .L22
             end
@@ -1415,14 +1383,11 @@ _exc_kind_from_ptr:
             goto .L21
             .L22:
         // @loc cpyapi.hydro:209
-            t0 = mem64[r_s1 + 64]
-            if r_s2 >=u t0 then
+            t0 = mem64[r_s0 + 64]
+            if r_s1 >=u t0 then
         // @loc cpyapi.hydro:210
-            t0 := r_s2
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[r_s1 + 64]
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
+            t0 := r_s1
+            t1 = mem64[r_s0 + 64]
             t0 -= t1
             t0 >>= 5
             r_s0 := t0
@@ -1564,7 +1529,7 @@ cpy_err_clear:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0
-        frame save abi.s0, locals(e0: u64), align 16
+        frame save abi.s0, align 16
             r_s0 := a0
         // @loc cpyapi.hydro:237
             t0 = 0
@@ -1575,16 +1540,14 @@ cpy_err_clear:
         // @loc cpyapi.hydro:239
             t0 = mem64[r_s0]
             t0 += 196
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
         // @loc cpyapi.hydro:240
             t0 = mem64[r_s0]
             t0 += 216
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             movi @t0, 18444773748872577024
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
         .L26:
         end
@@ -1680,8 +1643,6 @@ cpy_long_from_ulong:
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 := r_s1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445055223849287680
@@ -1712,8 +1673,8 @@ cpy_long_from_ulong:
     end
 
 // @hydro-local cpy_long_as_long ctx *CpyState cpyapi.hydro 262 1 2 0 8 7
-// @hydro-local cpy_long_as_long o *CpyObj cpyapi.hydro 262 1 4 0 8 7
-// @hydro-local cpy_long_as_long v u64 cpyapi.hydro 264 1 3 0 8 6
+// @hydro-local cpy_long_as_long o *CpyObj cpyapi.hydro 262 1 0 0 8 7
+// @hydro-local cpy_long_as_long v u64 cpyapi.hydro 264 1 0 0 8 6
 // @hydro-local cpy_long_as_long b *core.PyBigInt cpyapi.hydro 267 1 0 0 8 6
 // @hydro-local cpy_long_as_long lo u64 cpyapi.hydro 268 1 1 0 8 6
 // @loc cpyapi.hydro:262
@@ -1723,12 +1684,12 @@ cpy_long_as_long:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, e1: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64, e1: u64), align 16
             r_s2 := a0
-            r_s4 := a1
+            r_s0 := a1
         // @loc cpyapi.hydro:263
-            t0 := r_s4
+            t0 := r_s0
             if t0 == 0 then
             a0 := r_s2
             t0 = mem64[r_s2 + 64]
@@ -1742,21 +1703,17 @@ cpy_long_as_long:
             goto .L30
             end
         // @loc cpyapi.hydro:264
-            t0 = mem64[r_s4 + 16]
-            r_s3 := t0
+            t0 = mem64[r_s0 + 16]
+            r_s0 := t0
         // @loc cpyapi.hydro:265
-            t0 := r_s3
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
+            t0 := r_s0
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445055223849287680
             if t0 == t1 then
                 goto .L32
             end
-            t0 := r_s3
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
+            t0 := r_s0
             movi @t1, 18446744073709551614
             t0 &= t1
             movi @t1, 18444773748872577026
@@ -1764,20 +1721,18 @@ cpy_long_as_long:
                 goto .L31
             end
             .L32:
-            t0 := r_s3
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
+            t0 := r_s0
             movi @t1, 18446744073709551614
             t0 &= t1
             movi @t1, 18444773748872577026
             if t0 ~= t1 then
                 goto .L34
             end
-            t0 := r_s3
+            t0 := r_s0
             t0 &= 1
             goto .L33
             .L34:
-            t0 := r_s3
+            t0 := r_s0
             t0 <<= 16
             t0 >>>= 16
             .L33:
@@ -1785,7 +1740,7 @@ cpy_long_as_long:
             goto .L30
             .L31:
         // @loc cpyapi.hydro:266
-            t0 := r_s3
+            t0 := r_s0
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445618173802708992
@@ -1793,7 +1748,7 @@ cpy_long_as_long:
                 goto .L35
             end
         // @loc cpyapi.hydro:267
-            t0 := r_s3
+            t0 := r_s0
             movi @t1, 281474976710655
             t0 &= t1
             r_s0 := t0
@@ -1900,8 +1855,8 @@ cpy_float_from_bits:
 
 // @hydro-local cpy_float_as_bits ctx *CpyState cpyapi.hydro 282 1 0 0 8 7
 // @hydro-local cpy_float_as_bits o *CpyObj cpyapi.hydro 282 1 1 0 8 7
-// @hydro-local cpy_float_as_bits fb u64 cpyapi.hydro 284 1 2 0 8 6
-// @hydro-local cpy_float_as_bits ok bool cpyapi.hydro 284 1 3 0 1 6
+// @hydro-local cpy_float_as_bits fb u64 cpyapi.hydro 284 1 1 0 8 6
+// @hydro-local cpy_float_as_bits ok bool cpyapi.hydro 284 1 2 0 1 6
 // @loc cpyapi.hydro:282
 align 4
 cpy_float_as_bits:
@@ -1909,8 +1864,8 @@ cpy_float_as_bits:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, align 16
             r_s0 := a0
             r_s1 := a1
         // @loc cpyapi.hydro:283
@@ -1931,10 +1886,10 @@ cpy_float_as_bits:
             t0 = mem64[r_s1 + 16]
             a0 := t0
             invoke core.val_to_f64_bits
-            r_s2 := r0
-            r_s3 := r1
+            r_s1 := r0
+            r_s2 := r1
         // @loc cpyapi.hydro:285
-            if r_s3 ~= 0 then
+            if r_s2 ~= 0 then
                 goto .L40
             end
         // @loc cpyapi.hydro:286
@@ -1951,7 +1906,7 @@ cpy_float_as_bits:
             goto .L39
             .L40:
         // @loc cpyapi.hydro:289
-            r0 := r_s2
+            r0 := r_s1
         .L39:
         end
         ret
@@ -1986,8 +1941,8 @@ cpy_bool_from_long:
 
 // @hydro-local cpy_unicode_from_str ctx *CpyState cpyapi.hydro 299 1 0 0 8 7
 // @hydro-local cpy_unicode_from_str s const*u8 cpyapi.hydro 299 1 1 0 8 7
-// @hydro-local cpy_unicode_from_str n u32 cpyapi.hydro 300 1 3 0 4 6
-// @hydro-local cpy_unicode_from_str ps *core.PyStr cpyapi.hydro 301 1 2 0 8 6
+// @hydro-local cpy_unicode_from_str n u32 cpyapi.hydro 300 1 2 0 4 6
+// @hydro-local cpy_unicode_from_str ps *core.PyStr cpyapi.hydro 301 1 1 0 8 6
 // @loc cpyapi.hydro:299
 align 4
 cpy_unicode_from_str:
@@ -1995,8 +1950,8 @@ cpy_unicode_from_str:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64), align 16
             r_s0 := a0
             r_s1 := a1
         // @loc cpyapi.hydro:300
@@ -2004,17 +1959,17 @@ cpy_unicode_from_str:
             invoke _cstr_len
             t0 := r0
             t0:32 := t0:32
-            r_s3 := t0
+            r_s2 := t0
         // @loc cpyapi.hydro:301
             t0 = mem64[r_s0]
             a0 := t0
             a1 := r_s1
-            a2 := r_s3
+            a2 := r_s2
             invoke core.str_new_bytes
             t0 := r0
-            r_s2 := t0
+            r_s1 := t0
         // @loc cpyapi.hydro:302
-            t0 := r_s2
+            t0 := r_s1
             if t0 == 0 then
             t0 = 0
             r0 := t0
@@ -2023,7 +1978,7 @@ cpy_unicode_from_str:
         // @loc cpyapi.hydro:303
             t0 := r_s0
             mem64[stack + frame.e0] = t0
-            t0 := r_s2
+            t0 := r_s1
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445336698825998336
@@ -2037,9 +1992,9 @@ cpy_unicode_from_str:
     end
 
 // @hydro-local cpy_unicode_from_str_len ctx *CpyState cpyapi.hydro 306 1 1 0 8 7
-// @hydro-local cpy_unicode_from_str_len s const*u8 cpyapi.hydro 306 1 3 0 8 7
+// @hydro-local cpy_unicode_from_str_len s const*u8 cpyapi.hydro 306 1 2 0 8 7
 // @hydro-local cpy_unicode_from_str_len len i64 cpyapi.hydro 306 1 0 0 8 7
-// @hydro-local cpy_unicode_from_str_len ps *core.PyStr cpyapi.hydro 308 1 2 0 8 6
+// @hydro-local cpy_unicode_from_str_len ps *core.PyStr cpyapi.hydro 308 1 0 0 8 6
 // @loc cpyapi.hydro:306
 align 4
 cpy_unicode_from_str_len:
@@ -2047,10 +2002,10 @@ cpy_unicode_from_str_len:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64), align 16
             r_s1 := a0
-            r_s3 := a1
+            r_s2 := a1
             r_s0 := a2
         // @loc cpyapi.hydro:307
             if r_s0 <s 0 then
@@ -2059,15 +2014,15 @@ cpy_unicode_from_str_len:
         // @loc cpyapi.hydro:308
             t0 = mem64[r_s1]
             a0 := t0
-            a1 := r_s3
+            a1 := r_s2
             t0 := r_s0
             t0:32 := t0:32
             a2 := t0
             invoke core.str_new_bytes
             t0 := r0
-            r_s2 := t0
+            r_s0 := t0
         // @loc cpyapi.hydro:309
-            t0 := r_s2
+            t0 := r_s0
             if t0 == 0 then
             t0 = 0
             r0 := t0
@@ -2076,7 +2031,7 @@ cpy_unicode_from_str_len:
         // @loc cpyapi.hydro:310
             t0 := r_s1
             mem64[stack + frame.e0] = t0
-            t0 := r_s2
+            t0 := r_s0
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445336698825998336
@@ -2092,7 +2047,7 @@ cpy_unicode_from_str_len:
 // @hydro-local cpy_unicode_as_utf8_len ctx *CpyState cpyapi.hydro 313 1 1 0 8 7
 // @hydro-local cpy_unicode_as_utf8_len o *CpyObj cpyapi.hydro 313 1 0 0 8 7
 // @hydro-local cpy_unicode_as_utf8_len out_size *i64 cpyapi.hydro 313 1 2 0 8 7
-// @hydro-local cpy_unicode_as_utf8_len ps *core.PyStr cpyapi.hydro 318 1 3 0 8 6
+// @hydro-local cpy_unicode_as_utf8_len ps *core.PyStr cpyapi.hydro 318 1 0 0 8 6
 // @loc cpyapi.hydro:313
 align 4
 cpy_unicode_as_utf8_len:
@@ -2100,8 +2055,8 @@ cpy_unicode_as_utf8_len:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64), align 16
             r_s1 := a0
             r_s0 := a1
             r_s2 := a2
@@ -2111,8 +2066,6 @@ cpy_unicode_as_utf8_len:
                 goto .L46
             end
             t0 = mem64[r_s0 + 16]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445336698825998336
@@ -2135,19 +2088,17 @@ cpy_unicode_as_utf8_len:
             .L45:
         // @loc cpyapi.hydro:318
             t0 = mem64[r_s0 + 16]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
-            r_s3 := t0
+            r_s0 := t0
         // @loc cpyapi.hydro:319
             t0 := r_s2
             if t0 ~= 0 then
-            t0 = mem32[r_s3 + 28]
+            t0 = mem32[r_s0 + 28]
             mem64[r_s2] = t0
             end
         // @loc cpyapi.hydro:320
-            t0 = mem64[r_s3 + 32]
+            t0 = mem64[r_s0 + 32]
             r0 := t0
         .L44:
         end
@@ -2173,8 +2124,6 @@ cpy_unicode_get_len:
                 goto .L49
             end
             t0 = mem64[r_s0 + 16]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445336698825998336
@@ -2188,8 +2137,6 @@ cpy_unicode_get_len:
             .L48:
         // @loc cpyapi.hydro:325
             t0 = mem64[r_s0 + 16]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
             t0 = mem32[t0 + 24]
@@ -2201,8 +2148,8 @@ cpy_unicode_get_len:
 
 // @hydro-local cpy_bytes_from_str ctx *CpyState cpyapi.hydro 328 1 0 0 8 7
 // @hydro-local cpy_bytes_from_str s const*u8 cpyapi.hydro 328 1 1 0 8 7
-// @hydro-local cpy_bytes_from_str n u32 cpyapi.hydro 329 1 3 0 4 6
-// @hydro-local cpy_bytes_from_str bs *core.PyBytes cpyapi.hydro 330 1 2 0 8 6
+// @hydro-local cpy_bytes_from_str n u32 cpyapi.hydro 329 1 2 0 4 6
+// @hydro-local cpy_bytes_from_str bs *core.PyBytes cpyapi.hydro 330 1 1 0 8 6
 // @loc cpyapi.hydro:328
 align 4
 cpy_bytes_from_str:
@@ -2210,8 +2157,8 @@ cpy_bytes_from_str:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64, e1: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64, e1: u64), align 16
             r_s0 := a0
             r_s1 := a1
         // @loc cpyapi.hydro:329
@@ -2219,18 +2166,18 @@ cpy_bytes_from_str:
             invoke _cstr_len
             t0 := r0
             t0:32 := t0:32
-            r_s3 := t0
+            r_s2 := t0
         // @loc cpyapi.hydro:330
             t0 = mem64[r_s0]
             a0 := t0
             a1 := r_s1
-            a2 := r_s3
+            a2 := r_s2
             a3 = 0
             invoke core.bytes_new
             t0 := r0
-            r_s2 := t0
+            r_s1 := t0
         // @loc cpyapi.hydro:331
-            t0 := r_s2
+            t0 := r_s1
             if t0 == 0 then
             t0 = 0
             r0 := t0
@@ -2239,9 +2186,7 @@ cpy_bytes_from_str:
         // @loc cpyapi.hydro:332
             t0 := r_s0
             mem64[stack + frame.e0] = t0
-            t0 := r_s2
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
+            t0 := r_s1
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -2255,9 +2200,9 @@ cpy_bytes_from_str:
     end
 
 // @hydro-local cpy_bytes_from_str_len ctx *CpyState cpyapi.hydro 335 1 1 0 8 7
-// @hydro-local cpy_bytes_from_str_len s const*u8 cpyapi.hydro 335 1 3 0 8 7
+// @hydro-local cpy_bytes_from_str_len s const*u8 cpyapi.hydro 335 1 2 0 8 7
 // @hydro-local cpy_bytes_from_str_len len i64 cpyapi.hydro 335 1 0 0 8 7
-// @hydro-local cpy_bytes_from_str_len bs *core.PyBytes cpyapi.hydro 337 1 2 0 8 6
+// @hydro-local cpy_bytes_from_str_len bs *core.PyBytes cpyapi.hydro 337 1 0 0 8 6
 // @loc cpyapi.hydro:335
 align 4
 cpy_bytes_from_str_len:
@@ -2265,10 +2210,10 @@ cpy_bytes_from_str_len:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64, e1: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64, e1: u64), align 16
             r_s1 := a0
-            r_s3 := a1
+            r_s2 := a1
             r_s0 := a2
         // @loc cpyapi.hydro:336
             if r_s0 <s 0 then
@@ -2277,16 +2222,16 @@ cpy_bytes_from_str_len:
         // @loc cpyapi.hydro:337
             t0 = mem64[r_s1]
             a0 := t0
-            a1 := r_s3
+            a1 := r_s2
             t0 := r_s0
             t0:32 := t0:32
             a2 := t0
             a3 = 0
             invoke core.bytes_new
             t0 := r0
-            r_s2 := t0
+            r_s0 := t0
         // @loc cpyapi.hydro:338
-            t0 := r_s2
+            t0 := r_s0
             if t0 == 0 then
             t0 = 0
             r0 := t0
@@ -2295,9 +2240,7 @@ cpy_bytes_from_str_len:
         // @loc cpyapi.hydro:339
             t0 := r_s1
             mem64[stack + frame.e0] = t0
-            t0 := r_s2
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
+            t0 := r_s0
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -2312,7 +2255,7 @@ cpy_bytes_from_str_len:
 
 // @hydro-local cpy_bytes_as_str ctx *CpyState cpyapi.hydro 342 1 1 0 8 7
 // @hydro-local cpy_bytes_as_str o *CpyObj cpyapi.hydro 342 1 0 0 8 7
-// @hydro-local cpy_bytes_as_str bs *core.PyBytes cpyapi.hydro 347 1 2 0 8 6
+// @hydro-local cpy_bytes_as_str bs *core.PyBytes cpyapi.hydro 347 1 0 0 8 6
 // @loc cpyapi.hydro:342
 align 4
 cpy_bytes_as_str:
@@ -2320,8 +2263,8 @@ cpy_bytes_as_str:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64, e1: u64, e2: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1
+        frame save abi.lr, abi.s0, abi.s1, locals(e0: u64, e1: u64), align 16
             r_s1 := a0
             r_s0 := a1
         // @loc cpyapi.hydro:343
@@ -2331,9 +2274,6 @@ cpy_bytes_as_str:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -2344,12 +2284,8 @@ cpy_bytes_as_str:
             goto .L55
             .L56:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L55:
             if t0 == 16 then
@@ -2357,9 +2293,6 @@ cpy_bytes_as_str:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -2370,12 +2303,8 @@ cpy_bytes_as_str:
             goto .L57
             .L58:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L57:
             if t0 == 17 then
@@ -2398,19 +2327,18 @@ cpy_bytes_as_str:
         // @loc cpyapi.hydro:347
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
-            r_s2 := t0
+            r_s0 := t0
         // @loc cpyapi.hydro:348
-            t0 = mem64[r_s2 + 32]
+            t0 = mem64[r_s0 + 32]
             if t0 == 0 then
             addr.near @t0, _hstr_1739
             r0 := t0
             goto .L52
             end
         // @loc cpyapi.hydro:349
-            t0 = mem64[r_s2 + 32]
+            t0 = mem64[r_s0 + 32]
             r0 := t0
         .L52:
         end
@@ -2427,7 +2355,7 @@ cpy_bytes_size:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0
-        frame save abi.lr, abi.s0, locals(l0: u64, e0: u64, e1: u64, e2: u64), align 16
+        frame save abi.lr, abi.s0, locals(l0: u64, e0: u64, e1: u64), align 16
             mem64[stack + frame.l0] = a0
             r_s0 := a1
         // @loc cpyapi.hydro:353
@@ -2437,9 +2365,6 @@ cpy_bytes_size:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -2450,12 +2375,8 @@ cpy_bytes_size:
             goto .L62
             .L63:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L62:
             if t0 == 16 then
@@ -2463,9 +2384,6 @@ cpy_bytes_size:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -2476,12 +2394,8 @@ cpy_bytes_size:
             goto .L64
             .L65:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L64:
             if t0 == 17 then
@@ -2495,7 +2409,6 @@ cpy_bytes_size:
         // @loc cpyapi.hydro:354
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
             t0 = mem32[t0 + 24]
@@ -2570,8 +2483,6 @@ cpy_tuple_new:
             t0 := r_s4
             mem64[stack + frame.e0] = t0
             t0 := r_s3
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -2594,7 +2505,7 @@ cpy_tuple_size:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0
-        frame save abi.lr, abi.s0, locals(l0: u64, e0: u64, e1: u64, e2: u64), align 16
+        frame save abi.lr, abi.s0, locals(l0: u64, e0: u64, e1: u64), align 16
             mem64[stack + frame.l0] = a0
             r_s0 := a1
         // @loc cpyapi.hydro:370
@@ -2604,9 +2515,6 @@ cpy_tuple_size:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -2617,12 +2525,8 @@ cpy_tuple_size:
             goto .L72
             .L73:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L72:
             if t0 == 4 then
@@ -2636,7 +2540,6 @@ cpy_tuple_size:
         // @loc cpyapi.hydro:371
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
             t0 = mem32[t0 + 24]
@@ -2646,10 +2549,10 @@ cpy_tuple_size:
         ret
     end
 
-// @hydro-local cpy_tuple_get_item ctx *CpyState cpyapi.hydro 374 1 3 0 8 7
+// @hydro-local cpy_tuple_get_item ctx *CpyState cpyapi.hydro 374 1 2 0 8 7
 // @hydro-local cpy_tuple_get_item o *CpyObj cpyapi.hydro 374 1 0 0 8 7
 // @hydro-local cpy_tuple_get_item idx i64 cpyapi.hydro 374 1 1 0 8 7
-// @hydro-local cpy_tuple_get_item t *core.PyTuple cpyapi.hydro 376 1 2 0 8 6
+// @hydro-local cpy_tuple_get_item t *core.PyTuple cpyapi.hydro 376 1 0 0 8 6
 // @loc cpyapi.hydro:374
 align 4
 cpy_tuple_get_item:
@@ -2657,9 +2560,9 @@ cpy_tuple_get_item:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64, e1: u64, e2: u64), align 16
-            r_s3 := a0
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64, e1: u64), align 16
+            r_s2 := a0
             r_s0 := a1
             r_s1 := a2
         // @loc cpyapi.hydro:375
@@ -2669,9 +2572,6 @@ cpy_tuple_get_item:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -2682,12 +2582,9 @@ cpy_tuple_get_item:
             goto .L77
             .L78:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L77:
             if t0 == 4 then
@@ -2701,15 +2598,14 @@ cpy_tuple_get_item:
         // @loc cpyapi.hydro:376
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
-            r_s2 := t0
+            r_s0 := t0
         // @loc cpyapi.hydro:377
             if r_s1 <s 0 then
                 goto .L80
             end
-            t0 = mem32[r_s2 + 24]
+            t0 = mem32[r_s0 + 24]
             if r_s1 <s t0 then
                 goto .L79
             end
@@ -2719,9 +2615,9 @@ cpy_tuple_get_item:
             goto .L74
             .L79:
         // @loc cpyapi.hydro:378
-            t0 := r_s3
-            mem64[stack + frame.e0] = t0
             t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
             mem64[stack + frame.e1] = t0
             t0 = 32
             t1 := t0
@@ -2741,12 +2637,12 @@ cpy_tuple_get_item:
         ret
     end
 
-// @hydro-local cpy_tuple_set_item ctx *CpyState cpyapi.hydro 381 1 3 0 8 7
+// @hydro-local cpy_tuple_set_item ctx *CpyState cpyapi.hydro 381 1 2 0 8 7
 // @hydro-local cpy_tuple_set_item o *CpyObj cpyapi.hydro 381 1 0 0 8 7
 // @hydro-local cpy_tuple_set_item idx i64 cpyapi.hydro 381 1 1 0 8 7
-// @hydro-local cpy_tuple_set_item item *CpyObj cpyapi.hydro 381 1 4 0 8 7
-// @hydro-local cpy_tuple_set_item t *core.PyTuple cpyapi.hydro 383 1 2 0 8 6
-// @hydro-local cpy_tuple_set_item v u64 cpyapi.hydro 385 0 0 0 8 2
+// @hydro-local cpy_tuple_set_item item *CpyObj cpyapi.hydro 381 1 3 0 8 7
+// @hydro-local cpy_tuple_set_item t *core.PyTuple cpyapi.hydro 383 1 0 0 8 6
+// @hydro-local cpy_tuple_set_item v u64 cpyapi.hydro 385 1 4 0 8 6
 // @loc cpyapi.hydro:381
 align 4
 cpy_tuple_set_item:
@@ -2755,11 +2651,11 @@ cpy_tuple_set_item:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l5: u64, e0: u64, e1: u64, e2: u64), align 16
-            r_s3 := a0
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, e1: u64), align 16
+            r_s2 := a0
             r_s0 := a1
             r_s1 := a2
-            r_s4 := a3
+            r_s3 := a3
         // @loc cpyapi.hydro:382
             t0 := r_s0
             if t0 == 0 then
@@ -2767,9 +2663,6 @@ cpy_tuple_set_item:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -2780,12 +2673,9 @@ cpy_tuple_set_item:
             goto .L84
             .L85:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L84:
             if t0 == 4 then
@@ -2799,15 +2689,14 @@ cpy_tuple_set_item:
         // @loc cpyapi.hydro:383
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
-            r_s2 := t0
+            r_s0 := t0
         // @loc cpyapi.hydro:384
             if r_s1 <s 0 then
                 goto .L87
             end
-            t0 = mem32[r_s2 + 24]
+            t0 = mem32[r_s0 + 24]
             if r_s1 <s t0 then
                 goto .L86
             end
@@ -2817,16 +2706,16 @@ cpy_tuple_set_item:
             goto .L81
             .L86:
         // @loc cpyapi.hydro:385
-            t0 := r_s4
+            t0 := r_s3
             if t0 == 0 then
             movi @t0, 18444773748872577030
             goto .L88
             end
-            t0 = mem64[r_s4 + 16]
+            t0 = mem64[r_s3 + 16]
             .L88:
-            mem64[stack + frame.l5] = t0
+            r_s4 := t0
         // @loc cpyapi.hydro:386
-            t0 := r_s2
+            t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = 32
             t1 := t0
@@ -2837,16 +2726,14 @@ cpy_tuple_set_item:
             t0 <<= 3
             t1 = mem64[stack + frame.e0]
             t0 += t1
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l5]
-            t1 = mem64[stack + frame.e0]
+            t1 := t0
+            t0 := r_s4
             mem64[t1] = t0
         // @loc cpyapi.hydro:387
-            t0 = mem64[r_s3]
+            t0 = mem64[r_s2]
             mem64[stack + frame.e0] = t0
-            t0 := r_s2
+            t0 := r_s0
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem16[t0 + 10]
             t1 = 49152
             t0 &= t1
@@ -2854,12 +2741,11 @@ cpy_tuple_set_item:
             if t0 ~= t1 then
                 goto .L90
             end
-            t0 = mem64[stack + frame.l5]
-            movi @t1, 18445336698825998336
-            if t0 <u t1 then
+            movi @t0, 18445336698825998336
+            if r_s4 <u t0 then
                 goto .L90
             end
-            t0 = mem64[stack + frame.l5]
+            t0 := r_s4
             movi @t1, 281474976710655
             t0 &= t1
             t0 = mem16[t0 + 10]
@@ -2868,34 +2754,30 @@ cpy_tuple_set_item:
             if t0 ~= 0 then
                 goto .L90
             end
-            t0 = mem64[stack + frame.e0]
-            a0 := t0
-            t0 = mem64[stack + frame.e1]
-            a1 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
             invoke core._gc_rem_push
             .L90:
             .L89:
         // @loc cpyapi.hydro:388
-            t0 := r_s4
+            t0 := r_s3
             if t0 == 0 then
                 goto .L93
             end
-            t0 = smem32[r_s4 + 24]
+            t0 = smem32[r_s3 + 24]
             if t0 >=s 0 then
                 goto .L92
             end
             .L93:
             goto .L91
             .L92:
-            t0 = mem64[r_s4]
+            t0 = mem64[r_s3]
             t0 -= 1
-            mem64[r_s4] = t0
-            t0 = mem64[r_s4]
+            mem64[r_s3] = t0
+            t0 = mem64[r_s3]
             if t0 <=s 0 then
-            t0 := r_s3
-            a0 := t0
-            t0 := r_s4
-            a1 := t0
+            a0 := r_s2
+            a1 := r_s3
             invoke cpy_dealloc
             end
             .L91:
@@ -2956,9 +2838,8 @@ cpy_list_new:
             t0 <<= 3
             t1 = mem64[stack + frame.e0]
             t0 += t1
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             movi @t0, 18444773748872577024
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             r_s0 += 1
             r_s0:32 := r_s0:32
@@ -2972,8 +2853,6 @@ cpy_list_new:
             t0 := r_s3
             mem64[stack + frame.e0] = t0
             t0 := r_s2
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -2996,7 +2875,7 @@ cpy_list_size:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0
-        frame save abi.lr, abi.s0, locals(l0: u64, e0: u64, e1: u64, e2: u64), align 16
+        frame save abi.lr, abi.s0, locals(l0: u64, e0: u64, e1: u64), align 16
             mem64[stack + frame.l0] = a0
             r_s0 := a1
         // @loc cpyapi.hydro:403
@@ -3006,9 +2885,6 @@ cpy_list_size:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -3019,12 +2895,8 @@ cpy_list_size:
             goto .L100
             .L101:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L100:
             if t0 == 3 then
@@ -3038,7 +2910,6 @@ cpy_list_size:
         // @loc cpyapi.hydro:404
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
             t0 = mem32[t0 + 24]
@@ -3048,10 +2919,10 @@ cpy_list_size:
         ret
     end
 
-// @hydro-local cpy_list_get_item ctx *CpyState cpyapi.hydro 407 1 3 0 8 7
+// @hydro-local cpy_list_get_item ctx *CpyState cpyapi.hydro 407 1 2 0 8 7
 // @hydro-local cpy_list_get_item o *CpyObj cpyapi.hydro 407 1 0 0 8 7
 // @hydro-local cpy_list_get_item idx i64 cpyapi.hydro 407 1 1 0 8 7
-// @hydro-local cpy_list_get_item l *core.PyList cpyapi.hydro 409 1 2 0 8 6
+// @hydro-local cpy_list_get_item l *core.PyList cpyapi.hydro 409 1 0 0 8 6
 // @loc cpyapi.hydro:407
 align 4
 cpy_list_get_item:
@@ -3059,9 +2930,9 @@ cpy_list_get_item:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64, e1: u64, e2: u64), align 16
-            r_s3 := a0
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64, e1: u64), align 16
+            r_s2 := a0
             r_s0 := a1
             r_s1 := a2
         // @loc cpyapi.hydro:408
@@ -3071,9 +2942,6 @@ cpy_list_get_item:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -3084,12 +2952,8 @@ cpy_list_get_item:
             goto .L105
             .L106:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L105:
             if t0 == 3 then
@@ -3103,15 +2967,14 @@ cpy_list_get_item:
         // @loc cpyapi.hydro:409
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
-            r_s2 := t0
+            r_s0 := t0
         // @loc cpyapi.hydro:410
             if r_s1 <s 0 then
                 goto .L108
             end
-            t0 = mem32[r_s2 + 24]
+            t0 = mem32[r_s0 + 24]
             if r_s1 <s t0 then
                 goto .L107
             end
@@ -3121,8 +2984,8 @@ cpy_list_get_item:
             goto .L102
             .L107:
         // @loc cpyapi.hydro:411
-            a0 := r_s3
-            t0 = mem64[r_s2 + 16]
+            a0 := r_s2
+            t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
             t0 := r_s1
             t0 <<= 3
@@ -3136,12 +2999,12 @@ cpy_list_get_item:
         ret
     end
 
-// @hydro-local cpy_list_set_item ctx *CpyState cpyapi.hydro 414 1 3 0 8 7
+// @hydro-local cpy_list_set_item ctx *CpyState cpyapi.hydro 414 1 2 0 8 7
 // @hydro-local cpy_list_set_item o *CpyObj cpyapi.hydro 414 1 0 0 8 7
 // @hydro-local cpy_list_set_item idx i64 cpyapi.hydro 414 1 1 0 8 7
-// @hydro-local cpy_list_set_item item *CpyObj cpyapi.hydro 414 1 4 0 8 7
-// @hydro-local cpy_list_set_item l *core.PyList cpyapi.hydro 416 1 2 0 8 6
-// @hydro-local cpy_list_set_item v u64 cpyapi.hydro 418 0 0 0 8 2
+// @hydro-local cpy_list_set_item item *CpyObj cpyapi.hydro 414 1 3 0 8 7
+// @hydro-local cpy_list_set_item l *core.PyList cpyapi.hydro 416 1 0 0 8 6
+// @hydro-local cpy_list_set_item v u64 cpyapi.hydro 418 1 4 0 8 6
 // @loc cpyapi.hydro:414
 align 4
 cpy_list_set_item:
@@ -3150,11 +3013,11 @@ cpy_list_set_item:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l5: u64, e0: u64, e1: u64, e2: u64), align 16
-            r_s3 := a0
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, e1: u64), align 16
+            r_s2 := a0
             r_s0 := a1
             r_s1 := a2
-            r_s4 := a3
+            r_s3 := a3
         // @loc cpyapi.hydro:415
             t0 := r_s0
             if t0 == 0 then
@@ -3162,9 +3025,6 @@ cpy_list_set_item:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -3175,12 +3035,9 @@ cpy_list_set_item:
             goto .L112
             .L113:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L112:
             if t0 == 3 then
@@ -3194,15 +3051,14 @@ cpy_list_set_item:
         // @loc cpyapi.hydro:416
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
-            r_s2 := t0
+            r_s0 := t0
         // @loc cpyapi.hydro:417
             if r_s1 <s 0 then
                 goto .L115
             end
-            t0 = mem32[r_s2 + 24]
+            t0 = mem32[r_s0 + 24]
             if r_s1 <s t0 then
                 goto .L114
             end
@@ -3212,31 +3068,29 @@ cpy_list_set_item:
             goto .L109
             .L114:
         // @loc cpyapi.hydro:418
-            t0 := r_s4
+            t0 := r_s3
             if t0 == 0 then
             movi @t0, 18444773748872577030
             goto .L116
             end
-            t0 = mem64[r_s4 + 16]
+            t0 = mem64[r_s3 + 16]
             .L116:
-            mem64[stack + frame.l5] = t0
+            r_s4 := t0
         // @loc cpyapi.hydro:419
-            t0 = mem64[r_s2 + 16]
+            t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
             t0 := r_s1
             t0 <<= 3
             t1 = mem64[stack + frame.e0]
             t0 += t1
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l5]
-            t1 = mem64[stack + frame.e0]
+            t1 := t0
+            t0 := r_s4
             mem64[t1] = t0
         // @loc cpyapi.hydro:420
-            t0 = mem64[r_s3]
+            t0 = mem64[r_s2]
             mem64[stack + frame.e0] = t0
-            t0 := r_s2
+            t0 := r_s0
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem16[t0 + 10]
             t1 = 49152
             t0 &= t1
@@ -3244,12 +3098,11 @@ cpy_list_set_item:
             if t0 ~= t1 then
                 goto .L118
             end
-            t0 = mem64[stack + frame.l5]
-            movi @t1, 18445336698825998336
-            if t0 <u t1 then
+            movi @t0, 18445336698825998336
+            if r_s4 <u t0 then
                 goto .L118
             end
-            t0 = mem64[stack + frame.l5]
+            t0 := r_s4
             movi @t1, 281474976710655
             t0 &= t1
             t0 = mem16[t0 + 10]
@@ -3258,34 +3111,30 @@ cpy_list_set_item:
             if t0 ~= 0 then
                 goto .L118
             end
-            t0 = mem64[stack + frame.e0]
-            a0 := t0
-            t0 = mem64[stack + frame.e1]
-            a1 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
             invoke core._gc_rem_push
             .L118:
             .L117:
         // @loc cpyapi.hydro:421
-            t0 := r_s4
+            t0 := r_s3
             if t0 == 0 then
                 goto .L121
             end
-            t0 = smem32[r_s4 + 24]
+            t0 = smem32[r_s3 + 24]
             if t0 >=s 0 then
                 goto .L120
             end
             .L121:
             goto .L119
             .L120:
-            t0 = mem64[r_s4]
+            t0 = mem64[r_s3]
             t0 -= 1
-            mem64[r_s4] = t0
-            t0 = mem64[r_s4]
+            mem64[r_s3] = t0
+            t0 = mem64[r_s3]
             if t0 <=s 0 then
-            t0 := r_s3
-            a0 := t0
-            t0 := r_s4
-            a1 := t0
+            a0 := r_s2
+            a1 := r_s3
             invoke cpy_dealloc
             end
             .L119:
@@ -3299,7 +3148,7 @@ cpy_list_set_item:
 // @hydro-local cpy_list_append ctx *CpyState cpyapi.hydro 425 1 1 0 8 7
 // @hydro-local cpy_list_append o *CpyObj cpyapi.hydro 425 1 0 0 8 7
 // @hydro-local cpy_list_append item *CpyObj cpyapi.hydro 425 1 2 0 8 7
-// @hydro-local cpy_list_append l *core.PyList cpyapi.hydro 427 1 3 0 8 6
+// @hydro-local cpy_list_append l *core.PyList cpyapi.hydro 427 1 0 0 8 6
 // @loc cpyapi.hydro:425
 align 4
 cpy_list_append:
@@ -3307,8 +3156,8 @@ cpy_list_append:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64, e1: u64, e2: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64, e1: u64), align 16
             r_s1 := a0
             r_s0 := a1
             r_s2 := a2
@@ -3319,9 +3168,6 @@ cpy_list_append:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -3332,12 +3178,9 @@ cpy_list_append:
             goto .L125
             .L126:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L125:
             if t0 == 3 then
@@ -3351,14 +3194,13 @@ cpy_list_append:
         // @loc cpyapi.hydro:427
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
-            r_s3 := t0
+            r_s0 := t0
         // @loc cpyapi.hydro:428
             t0 = mem64[r_s1]
             mem64[stack + frame.e0] = t0
-            t0 := r_s3
+            t0 := r_s0
             mem64[stack + frame.e1] = t0
             t0 := r_s2
             if t0 == 0 then
@@ -3401,15 +3243,12 @@ cpy_dict_new:
         // @loc cpyapi.hydro:433
             t0 = mem64[r_s0]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             a0 := t0
             t0 = 48
             a1 := t0
             a2 = 5
             invoke core.gc_alloc
             t0 := r0
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             .L130:
             r_s1 := t0
         // @loc cpyapi.hydro:434
@@ -3423,8 +3262,6 @@ cpy_dict_new:
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 := r_s1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -3447,7 +3284,7 @@ cpy_dict_size:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0
-        frame save abi.lr, abi.s0, locals(l0: u64, e0: u64, e1: u64, e2: u64), align 16
+        frame save abi.lr, abi.s0, locals(l0: u64, e0: u64, e1: u64), align 16
             mem64[stack + frame.l0] = a0
             r_s0 := a1
         // @loc cpyapi.hydro:439
@@ -3457,9 +3294,6 @@ cpy_dict_size:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -3470,12 +3304,8 @@ cpy_dict_size:
             goto .L134
             .L135:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L134:
             if t0 == 5 then
@@ -3489,7 +3319,6 @@ cpy_dict_size:
         // @loc cpyapi.hydro:440
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
             t0 = mem32[t0 + 44]
@@ -3523,9 +3352,6 @@ cpy_dict_set_item:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -3536,12 +3362,9 @@ cpy_dict_set_item:
             goto .L139
             .L140:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L139:
             if t0 == 5 then
@@ -3557,7 +3380,6 @@ cpy_dict_set_item:
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.e1] = t0
@@ -3599,8 +3421,8 @@ cpy_dict_set_item:
 // @hydro-local cpy_dict_set_item_str ctx *CpyState cpyapi.hydro 449 1 1 0 8 7
 // @hydro-local cpy_dict_set_item_str d_o *CpyObj cpyapi.hydro 449 1 0 0 8 7
 // @hydro-local cpy_dict_set_item_str key const*u8 cpyapi.hydro 449 1 2 0 8 7
-// @hydro-local cpy_dict_set_item_str v_o *CpyObj cpyapi.hydro 449 1 4 0 8 7
-// @hydro-local cpy_dict_set_item_str ks *core.PyStr cpyapi.hydro 451 1 3 0 8 6
+// @hydro-local cpy_dict_set_item_str v_o *CpyObj cpyapi.hydro 449 1 3 0 8 7
+// @hydro-local cpy_dict_set_item_str ks *core.PyStr cpyapi.hydro 451 1 2 0 8 6
 // @loc cpyapi.hydro:449
 align 4
 cpy_dict_set_item_str:
@@ -3608,12 +3430,12 @@ cpy_dict_set_item_str:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, e1: u64, e2: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64, e1: u64, e2: u64), align 16
             r_s1 := a0
             r_s0 := a1
             r_s2 := a2
-            r_s4 := a3
+            r_s3 := a3
         // @loc cpyapi.hydro:450
             t0 := r_s0
             if t0 == 0 then
@@ -3621,9 +3443,6 @@ cpy_dict_set_item_str:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -3634,12 +3453,9 @@ cpy_dict_set_item_str:
             goto .L147
             .L148:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L147:
             if t0 == 5 then
@@ -3664,9 +3480,9 @@ cpy_dict_set_item_str:
             a1 = mem64[stack + frame.e1]
             invoke core.str_intern
             t0 := r0
-            r_s3 := t0
+            r_s2 := t0
         // @loc cpyapi.hydro:452
-            t0 := r_s3
+            t0 := r_s2
             if t0 == 0 then
             movi @t0, 18446744073709551615
             r0 := t0
@@ -3677,18 +3493,17 @@ cpy_dict_set_item_str:
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.e1] = t0
-            t0 := r_s3
+            t0 := r_s2
             mem64[stack + frame.e2] = t0
-            t0 := r_s4
+            t0 := r_s3
             if t0 == 0 then
             movi @t0, 18444773748872577030
             goto .L150
             end
-            t0 = mem64[r_s4 + 16]
+            t0 = mem64[r_s3 + 16]
             .L150:
             a3 := t0
             a0 = mem64[stack + frame.e0]
@@ -3713,9 +3528,9 @@ cpy_dict_set_item_str:
 // @hydro-local cpy_dict_get_item_str ctx *CpyState cpyapi.hydro 457 1 0 0 8 7
 // @hydro-local cpy_dict_get_item_str d_o *CpyObj cpyapi.hydro 457 1 1 0 8 7
 // @hydro-local cpy_dict_get_item_str key const*u8 cpyapi.hydro 457 1 2 0 8 7
-// @hydro-local cpy_dict_get_item_str ks *core.PyStr cpyapi.hydro 459 1 3 0 8 6
-// @hydro-local cpy_dict_get_item_str v u64 cpyapi.hydro 460 1 4 0 8 6
-// @hydro-local cpy_dict_get_item_str found bool cpyapi.hydro 460 0 0 0 1 2
+// @hydro-local cpy_dict_get_item_str ks *core.PyStr cpyapi.hydro 459 1 2 0 8 6
+// @hydro-local cpy_dict_get_item_str v u64 cpyapi.hydro 460 1 1 0 8 6
+// @hydro-local cpy_dict_get_item_str found bool cpyapi.hydro 460 1 2 0 1 6
 // @loc cpyapi.hydro:457
 align 4
 cpy_dict_get_item_str:
@@ -3723,8 +3538,8 @@ cpy_dict_get_item_str:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l5: u64, e0: u64, e1: u64, e2: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64, e1: u64), align 16
             r_s0 := a0
             r_s1 := a1
             r_s2 := a2
@@ -3735,9 +3550,6 @@ cpy_dict_get_item_str:
             end
             t0 = mem64[r_s1 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -3748,12 +3560,9 @@ cpy_dict_get_item_str:
             goto .L154
             .L155:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L154:
             if t0 == 5 then
@@ -3778,26 +3587,24 @@ cpy_dict_get_item_str:
             a1 = mem64[stack + frame.e1]
             invoke core.str_intern
             t0 := r0
-            r_s3 := t0
+            r_s2 := t0
         // @loc cpyapi.hydro:460
             t0 = mem64[r_s0]
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s1 + 16]
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.e1] = t0
-            t0 := r_s3
+            t0 := r_s2
             a2 := t0
             a0 = mem64[stack + frame.e0]
             a1 = mem64[stack + frame.e1]
             invoke core.dict_get_str
-            r_s4 := r0
-            mem64[stack + frame.l5] = r1
+            r_s1 := r0
+            r_s2 := r1
         // @loc cpyapi.hydro:461
-            t0 = mem64[stack + frame.l5]
-            if t0 ~= 0 then
+            if r_s2 ~= 0 then
                 goto .L156
             end
             t0 = 0
@@ -3806,23 +3613,23 @@ cpy_dict_get_item_str:
             .L156:
         // @loc cpyapi.hydro:462
             a0 := r_s0
-            a1 := r_s4
+            a1 := r_s1
             invoke cpy_wrap
         .L151:
         end
         ret
     end
 
-// @hydro-local _register_cfunc ctx *CpyState cpyapi.hydro 467 0 0 0 8 3
-// @hydro-local _register_cfunc d *core.PyDict cpyapi.hydro 467 0 0 8 8 3
-// @hydro-local _register_cfunc mod_v u64 cpyapi.hydro 467 0 0 16 8 3
+// @hydro-local _register_cfunc ctx *CpyState cpyapi.hydro 467 1 0 0 8 7
+// @hydro-local _register_cfunc d *core.PyDict cpyapi.hydro 467 0 0 0 8 3
+// @hydro-local _register_cfunc mod_v u64 cpyapi.hydro 467 0 0 8 8 3
 // @hydro-local _register_cfunc md *PyMethodDefC cpyapi.hydro 467 1 1 0 8 7
 // @hydro-local _register_cfunc vm *core.VmState cpyapi.hydro 468 1 0 0 8 6
-// @hydro-local _register_cfunc nm *core.PyStr cpyapi.hydro 469 1 4 0 8 6
-// @hydro-local _register_cfunc rm u32 cpyapi.hydro 471 0 0 24 4 2
+// @hydro-local _register_cfunc nm *core.PyStr cpyapi.hydro 469 1 3 0 8 6
+// @hydro-local _register_cfunc rm u32 cpyapi.hydro 471 0 0 16 4 2
 // @hydro-local _register_cfunc meta *core.PyTuple cpyapi.hydro 474 1 2 0 8 6
-// @hydro-local _register_cfunc items *u64 cpyapi.hydro 477 0 0 32 8 2
-// @hydro-local _register_cfunc nat *core.PyNative cpyapi.hydro 483 1 3 0 8 6
+// @hydro-local _register_cfunc items *u64 cpyapi.hydro 477 1 4 0 8 6
+// @hydro-local _register_cfunc nat *core.PyNative cpyapi.hydro 483 1 1 0 8 6
 // @loc cpyapi.hydro:467
 align 4
 _register_cfunc:
@@ -3831,14 +3638,13 @@ _register_cfunc:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l0: u64, l1: u64, l2: u64, l6: u64, l8: u64, e0: u64, e1: u64, e2: u64, e3: u64), align 16
-            mem64[stack + frame.l0] = a0
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, l6: u64, e0: u64, e1: u64, e2: u64, e3: u64), align 16
+            r_s0 := a0
             mem64[stack + frame.l1] = a1
             mem64[stack + frame.l2] = a2
             r_s1 := a3
         // @loc cpyapi.hydro:468
-            t0 = mem64[stack + frame.l0]
-            t0 = mem64[t0]
+            t0 = mem64[r_s0]
             r_s0 := t0
         // @loc cpyapi.hydro:469
             t0 := r_s0
@@ -3855,9 +3661,9 @@ _register_cfunc:
             a1 = mem64[stack + frame.e1]
             invoke core.str_intern
             t0 := r0
-            r_s4 := t0
+            r_s3 := t0
         // @loc cpyapi.hydro:470
-            t0 := r_s4
+            t0 := r_s3
             if t0 == 0 then
             goto .L157
             end
@@ -3865,16 +3671,12 @@ _register_cfunc:
             t0 = mem32[r_s0 + 96]
             mem64[stack + frame.l6] = t0
         // @loc cpyapi.hydro:472
-            t0 := r_s4
+            t0 := r_s3
             mem64[stack + frame.e0] = t0
             t0 = mem32[r_s0 + 96]
-            mem64[stack + frame.e2] = t0
-            t0 = mem32[r_s0 + 100]
-            t1 := t0
-            t0 = mem64[stack + frame.e2]
+            t1 = mem32[r_s0 + 100]
             if t0 >=u t1 then
-            t0 := r_s0
-            a0 := t0
+            a0 := r_s0
             invoke core._gc_root_grow
             t0 := r0
             if t0 ~= 0 then
@@ -3901,9 +3703,8 @@ _register_cfunc:
             t0 <<= 3
             t1 = mem64[stack + frame.e2]
             t0 += t1
-            mem64[stack + frame.e2] = t0
+            t1 := t0
             t0 = mem64[stack + frame.e1]
-            t1 = mem64[stack + frame.e2]
             mem64[t1] = t0
             t0 = mem32[r_s0 + 96]
             t0 += 1
@@ -3913,13 +3714,9 @@ _register_cfunc:
             .L158:
         // @loc cpyapi.hydro:473
             t0 = mem32[r_s0 + 96]
-            mem64[stack + frame.e0] = t0
-            t0 = mem32[r_s0 + 100]
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
+            t1 = mem32[r_s0 + 100]
             if t0 >=u t1 then
-            t0 := r_s0
-            a0 := t0
+            a0 := r_s0
             invoke core._gc_root_grow
             t0 := r0
             if t0 ~= 0 then
@@ -3935,9 +3732,8 @@ _register_cfunc:
             t0 <<= 3
             t1 = mem64[stack + frame.e0]
             t0 += t1
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = mem64[stack + frame.l2]
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             t0 = mem32[r_s0 + 96]
             t0 += 1
@@ -3963,13 +3759,9 @@ _register_cfunc:
             t0 := r_s2
             mem64[stack + frame.e0] = t0
             t0 = mem32[r_s0 + 96]
-            mem64[stack + frame.e2] = t0
-            t0 = mem32[r_s0 + 100]
-            t1 := t0
-            t0 = mem64[stack + frame.e2]
+            t1 = mem32[r_s0 + 100]
             if t0 >=u t1 then
-            t0 := r_s0
-            a0 := t0
+            a0 := r_s0
             invoke core._gc_root_grow
             t0 := r0
             if t0 ~= 0 then
@@ -3996,9 +3788,8 @@ _register_cfunc:
             t0 <<= 3
             t1 = mem64[stack + frame.e2]
             t0 += t1
-            mem64[stack + frame.e2] = t0
+            t1 := t0
             t0 = mem64[stack + frame.e1]
-            t1 = mem64[stack + frame.e2]
             mem64[t1] = t0
             t0 = mem32[r_s0 + 96]
             t0 += 1
@@ -4013,7 +3804,7 @@ _register_cfunc:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 += t1
-            mem64[stack + frame.l8] = t0
+            r_s4 := t0
         // @loc cpyapi.hydro:478
             t0 = mem64[r_s1 + 8]
             mem64[stack + frame.e0] = t0
@@ -4021,31 +3812,15 @@ _register_cfunc:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 <=u t1 then
-            t0 = mem64[stack + frame.l8]
-            mem64[stack + frame.e0] = t0
-            t0 = 0
-            t0 <<= 3
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
             t0 = mem64[r_s1 + 8]
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
+            mem64[stack + frame.e0] = t0
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445055223849287680
             t0 |= t1
-            t1 = mem64[stack + frame.e0]
-            mem64[t1] = t0
+            mem64[r_s4] = t0
             else
         // @loc cpyapi.hydro:479
-            t0 = mem64[stack + frame.l8]
-            mem64[stack + frame.e0] = t0
-            t0 = 0
-            t0 <<= 3
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
             a0 := r_s0
             t0 = mem64[r_s1 + 8]
             a1 := t0
@@ -4055,50 +3830,29 @@ _register_cfunc:
             a0 := t0
             invoke bi.bi_to_val
             t0 := r0
-            t1 = mem64[stack + frame.e0]
-            mem64[t1] = t0
+            mem64[r_s4] = t0
             end
         // @loc cpyapi.hydro:480
-            t0 = mem64[stack + frame.l8]
-            mem64[stack + frame.e0] = t0
-            t0 = 1
-            t0 <<= 3
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
             t0 = smem32[r_s1 + 16]
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
+            mem64[stack + frame.e0] = t0
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445055223849287680
             t0 |= t1
-            t1 = mem64[stack + frame.e0]
-            mem64[t1] = t0
+            mem64[r_s4 + 8] = t0
         // @loc cpyapi.hydro:481
-            t0 = mem64[stack + frame.l8]
-            mem64[stack + frame.e0] = t0
-            t0 = 2
-            t0 <<= 3
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l2]
-            t1 = mem64[stack + frame.e0]
-            mem64[t1] = t0
+            mem64[r_s4 + 16] = t0
         // @loc cpyapi.hydro:482
             t0 := r_s2
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             t0 = mem16[t0 + 10]
             t1 = 49152
             t0 &= t1
             t1 = 16384
             if t0 == t1 then
-            t0 := r_s0
-            a0 := t0
-            t0 = mem64[stack + frame.e0]
-            a1 := t0
+            a0 := r_s0
+            a1 = mem64[stack + frame.e0]
             invoke core._gc_rem_push
             end
             .L165:
@@ -4109,41 +3863,38 @@ _register_cfunc:
             a2 = 12
             invoke core.gc_alloc
             t0 := r0
-            r_s3 := t0
+            r_s1 := t0
         // @loc cpyapi.hydro:484
             t0 = mem64[stack + frame.l6]
             mem32[r_s0 + 96] = t0
             .L166:
         // @loc cpyapi.hydro:485
-            t0 := r_s3
+            t0 := r_s1
             if t0 == 0 then
             goto .L157
             end
         // @loc cpyapi.hydro:486
-            t0 := r_s4
-            mem64[r_s3 + 16] = t0
+            t0 := r_s3
+            mem64[r_s1 + 16] = t0
         // @loc cpyapi.hydro:487
             t0 = 366
-            mem32[r_s3 + 32] = t0
+            mem32[r_s1 + 32] = t0
         // @loc cpyapi.hydro:488
             t0 := r_s2
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445899648779419648
             t0 |= t1
-            mem64[r_s3 + 24] = t0
+            mem64[r_s1 + 24] = t0
         // @loc cpyapi.hydro:489
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l1]
             mem64[stack + frame.e1] = t0
-            t0 := r_s4
-            mem64[stack + frame.e2] = t0
             t0 := r_s3
-            mem64[stack + frame.e3] = t0
-            t0 = mem64[stack + frame.e3]
+            mem64[stack + frame.e2] = t0
+            t0 := r_s1
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -4162,11 +3913,11 @@ _register_cfunc:
 // @hydro-local cpy_module_create2 ctx *CpyState cpyapi.hydro 492 1 3 0 8 7
 // @hydro-local cpy_module_create2 def *PyModuleDefC cpyapi.hydro 492 1 1 0 8 7
 // @hydro-local cpy_module_create2 api_ver i32 cpyapi.hydro 492 0 0 0 4 3
-// @hydro-local cpy_module_create2 vm *core.VmState cpyapi.hydro 493 1 4 0 8 6
-// @hydro-local cpy_module_create2 mname *core.PyStr cpyapi.hydro 494 0 0 8 8 2
+// @hydro-local cpy_module_create2 vm *core.VmState cpyapi.hydro 493 1 0 0 8 6
+// @hydro-local cpy_module_create2 mname *core.PyStr cpyapi.hydro 494 1 2 0 8 6
 // @hydro-local cpy_module_create2 m *core.PyModule cpyapi.hydro 496 1 2 0 8 6
-// @hydro-local cpy_module_create2 mv u64 cpyapi.hydro 498 0 0 16 8 2
-// @hydro-local cpy_module_create2 ds *core.PyStr cpyapi.hydro 500 0 0 24 8 2
+// @hydro-local cpy_module_create2 mv u64 cpyapi.hydro 498 1 4 0 8 6
+// @hydro-local cpy_module_create2 ds *core.PyStr cpyapi.hydro 500 0 0 8 8 2
 // @hydro-local cpy_module_create2 i u64 cpyapi.hydro 504 1 0 0 8 6
 // @loc cpyapi.hydro:492
 align 4
@@ -4176,7 +3927,7 @@ cpy_module_create2:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l2: u64, l4: u64, l6: u64, l7: u64, e0: u64, e1: u64, e2: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l2: u64, l7: u64, e0: u64, e1: u64, e2: u64), align 16
             r_s3 := a0
             r_s1 := a1
             t0 := a2
@@ -4184,9 +3935,9 @@ cpy_module_create2:
             mem64[stack + frame.l2] = t0
         // @loc cpyapi.hydro:493
             t0 = mem64[r_s3]
-            r_s4 := t0
+            r_s0 := t0
         // @loc cpyapi.hydro:494
-            t0 := r_s4
+            t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s1 + 40]
             mem64[stack + frame.e1] = t0
@@ -4200,17 +3951,17 @@ cpy_module_create2:
             a1 = mem64[stack + frame.e1]
             invoke core.str_intern
             t0 := r0
-            mem64[stack + frame.l4] = t0
+            r_s2 := t0
         // @loc cpyapi.hydro:495
-            t0 = mem64[stack + frame.l4]
+            t0 := r_s2
             if t0 == 0 then
             t0 = 0
             r0 := t0
             goto .L167
             end
         // @loc cpyapi.hydro:496
-            a0 := r_s4
-            a1 = mem64[stack + frame.l4]
+            a0 := r_s0
+            a1 := r_s2
             invoke core.module_new
             t0 := r0
             r_s2 := t0
@@ -4224,17 +3975,16 @@ cpy_module_create2:
         // @loc cpyapi.hydro:498
             t0 := r_s2
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445899648779419648
             t0 |= t1
-            mem64[stack + frame.l6] = t0
+            r_s4 := t0
         // @loc cpyapi.hydro:499
             t0 = mem64[r_s1 + 48]
             if t0 ~= 0 then
         // @loc cpyapi.hydro:500
-            t0 := r_s4
+            t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s1 + 48]
             mem64[stack + frame.e1] = t0
@@ -4250,13 +4000,12 @@ cpy_module_create2:
             t0 := r0
             mem64[stack + frame.l7] = t0
         // @loc cpyapi.hydro:501
-            t0 = mem64[stack + frame.l7]
             if t0 ~= 0 then
-            t0 := r_s4
+            t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s2 + 24]
             mem64[stack + frame.e1] = t0
-            a0 := r_s4
+            a0 := r_s0
             addr.near @t0, _hstr_3021
             a1 := t0
             a2 = 7
@@ -4298,7 +4047,7 @@ cpy_module_create2:
             a0 := r_s3
             t0 = mem64[r_s2 + 24]
             a1 := t0
-            a2 = mem64[stack + frame.l6]
+            a2 := r_s4
             t0 = mem64[r_s1 + 64]
             mem64[stack + frame.e0] = t0
             t0 := r_s0
@@ -4315,7 +4064,7 @@ cpy_module_create2:
             end
         // @loc cpyapi.hydro:510
             a0 := r_s3
-            a1 = mem64[stack + frame.l6]
+            a1 := r_s4
             invoke cpy_wrap
         .L167:
         end
@@ -4326,8 +4075,8 @@ cpy_module_create2:
 // @hydro-local cpy_module_add_object mod_o *CpyObj cpyapi.hydro 513 1 1 0 8 7
 // @hydro-local cpy_module_add_object name const*u8 cpyapi.hydro 513 1 2 0 8 7
 // @hydro-local cpy_module_add_object val_o *CpyObj cpyapi.hydro 513 1 3 0 8 7
-// @hydro-local cpy_module_add_object m *core.PyModule cpyapi.hydro 515 1 4 0 8 6
-// @hydro-local cpy_module_add_object ns *core.PyStr cpyapi.hydro 516 0 0 0 8 2
+// @hydro-local cpy_module_add_object m *core.PyModule cpyapi.hydro 515 1 1 0 8 6
+// @hydro-local cpy_module_add_object ns *core.PyStr cpyapi.hydro 516 1 2 0 8 6
 // @loc cpyapi.hydro:513
 align 4
 cpy_module_add_object:
@@ -4335,8 +4084,8 @@ cpy_module_add_object:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l5: u64, e0: u64, e1: u64, e2: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64, e1: u64, e2: u64), align 16
             r_s0 := a0
             r_s1 := a1
             r_s2 := a2
@@ -4348,9 +4097,6 @@ cpy_module_add_object:
             end
             t0 = mem64[r_s1 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -4361,12 +4107,9 @@ cpy_module_add_object:
             goto .L173
             .L174:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L173:
             if t0 == 26 then
@@ -4380,10 +4123,9 @@ cpy_module_add_object:
         // @loc cpyapi.hydro:515
             t0 = mem64[r_s1 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
-            r_s4 := t0
+            r_s1 := t0
         // @loc cpyapi.hydro:516
             t0 = mem64[r_s0]
             mem64[stack + frame.e0] = t0
@@ -4398,13 +4140,13 @@ cpy_module_add_object:
             a1 = mem64[stack + frame.e1]
             invoke core.str_intern
             t0 := r0
-            mem64[stack + frame.l5] = t0
+            r_s2 := t0
         // @loc cpyapi.hydro:517
             t0 = mem64[r_s0]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[r_s4 + 24]
+            t0 = mem64[r_s1 + 24]
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l5]
+            t0 := r_s2
             mem64[stack + frame.e2] = t0
             t0 := r_s3
             if t0 == 0 then
@@ -4443,10 +4185,8 @@ cpy_module_add_object:
             mem64[r_s3] = t0
             t0 = mem64[r_s3]
             if t0 <=s 0 then
-            t0 := r_s0
-            a0 := t0
-            t0 := r_s3
-            a1 := t0
+            a0 := r_s0
+            a1 := r_s3
             invoke cpy_dealloc
             end
             .L177:
@@ -4460,7 +4200,7 @@ cpy_module_add_object:
 // @hydro-local cpy_module_add_int_const ctx *CpyState cpyapi.hydro 522 1 0 0 8 7
 // @hydro-local cpy_module_add_int_const mod_o *CpyObj cpyapi.hydro 522 1 2 0 8 7
 // @hydro-local cpy_module_add_int_const name const*u8 cpyapi.hydro 522 1 3 0 8 7
-// @hydro-local cpy_module_add_int_const v i64 cpyapi.hydro 522 1 4 0 8 7
+// @hydro-local cpy_module_add_int_const v i64 cpyapi.hydro 522 1 1 0 8 7
 // @hydro-local cpy_module_add_int_const vo *CpyObj cpyapi.hydro 523 1 1 0 8 6
 // @loc cpyapi.hydro:522
 align 4
@@ -4469,15 +4209,15 @@ cpy_module_add_int_const:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, align 16
             r_s0 := a0
             r_s2 := a1
             r_s3 := a2
-            r_s4 := a3
+            r_s1 := a3
         // @loc cpyapi.hydro:523
             a0 := r_s0
-            a1 := r_s4
+            a1 := r_s1
             invoke cpy_long_from_long
             t0 := r0
             r_s1 := t0
@@ -4502,7 +4242,7 @@ cpy_module_add_int_const:
 // @hydro-local cpy_module_add_str_const ctx *CpyState cpyapi.hydro 528 1 0 0 8 7
 // @hydro-local cpy_module_add_str_const mod_o *CpyObj cpyapi.hydro 528 1 2 0 8 7
 // @hydro-local cpy_module_add_str_const name const*u8 cpyapi.hydro 528 1 3 0 8 7
-// @hydro-local cpy_module_add_str_const v const*u8 cpyapi.hydro 528 1 4 0 8 7
+// @hydro-local cpy_module_add_str_const v const*u8 cpyapi.hydro 528 1 1 0 8 7
 // @hydro-local cpy_module_add_str_const vo *CpyObj cpyapi.hydro 529 1 1 0 8 6
 // @loc cpyapi.hydro:528
 align 4
@@ -4511,15 +4251,15 @@ cpy_module_add_str_const:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, align 16
             r_s0 := a0
             r_s2 := a1
             r_s3 := a2
-            r_s4 := a3
+            r_s1 := a3
         // @loc cpyapi.hydro:529
             a0 := r_s0
-            a1 := r_s4
+            a1 := r_s1
             invoke cpy_unicode_from_str
             t0 := r0
             r_s1 := t0
@@ -4551,7 +4291,7 @@ cpy_module_get_dict:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1
-        frame save abi.lr, abi.s0, abi.s1, locals(e0: u64, e1: u64, e2: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, locals(e0: u64, e1: u64), align 16
             r_s1 := a0
             r_s0 := a1
         // @loc cpyapi.hydro:535
@@ -4561,9 +4301,6 @@ cpy_module_get_dict:
             end
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -4574,12 +4311,8 @@ cpy_module_get_dict:
             goto .L185
             .L186:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L185:
             if t0 == 26 then
@@ -4594,13 +4327,9 @@ cpy_module_get_dict:
             t0 := r_s1
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s0 + 16]
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 281474976710655
             t0 &= t1
             t0 = mem64[t0 + 24]
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -4614,36 +4343,36 @@ cpy_module_get_dict:
     end
 
 // @hydro-local cpy_arg_parse_tuple ctx *CpyState cpyapi.hydro 541 1 0 0 8 7
-// @hydro-local cpy_arg_parse_tuple args_o *CpyObj cpyapi.hydro 541 0 0 0 8 3
-// @hydro-local cpy_arg_parse_tuple fmt const*u8 cpyapi.hydro 541 0 0 8 8 3
-// @hydro-local cpy_arg_parse_tuple outs *u64 cpyapi.hydro 541 0 0 16 8 3
-// @hydro-local cpy_arg_parse_tuple tup *core.PyTuple cpyapi.hydro 546 0 0 24 8 2
-// @hydro-local cpy_arg_parse_tuple items *u64 cpyapi.hydro 547 0 0 32 8 2
+// @hydro-local cpy_arg_parse_tuple args_o *CpyObj cpyapi.hydro 541 1 1 0 8 7
+// @hydro-local cpy_arg_parse_tuple fmt const*u8 cpyapi.hydro 541 0 0 0 8 3
+// @hydro-local cpy_arg_parse_tuple outs *u64 cpyapi.hydro 541 0 0 8 8 3
+// @hydro-local cpy_arg_parse_tuple tup *core.PyTuple cpyapi.hydro 546 0 0 16 8 2
+// @hydro-local cpy_arg_parse_tuple items *u64 cpyapi.hydro 547 0 0 24 8 2
 // @hydro-local cpy_arg_parse_tuple fi u32 cpyapi.hydro 548 1 2 0 4 6
-// @hydro-local cpy_arg_parse_tuple ai u32 cpyapi.hydro 549 0 0 40 4 2
+// @hydro-local cpy_arg_parse_tuple ai u32 cpyapi.hydro 549 0 0 32 4 2
 // @hydro-local cpy_arg_parse_tuple oi u32 cpyapi.hydro 550 1 4 0 4 6
-// @hydro-local cpy_arg_parse_tuple optional bool cpyapi.hydro 551 0 0 48 1 2
+// @hydro-local cpy_arg_parse_tuple optional bool cpyapi.hydro 551 0 0 40 1 2
 // @hydro-local cpy_arg_parse_tuple c u8 cpyapi.hydro 553 1 1 0 1 6
 // @hydro-local cpy_arg_parse_tuple av u64 cpyapi.hydro 562 1 3 0 8 6
-// @hydro-local cpy_arg_parse_tuple dst u64 cpyapi.hydro 563 0 0 56 8 2
-// @hydro-local cpy_arg_parse_tuple p32 *i32 cpyapi.hydro 566 0 0 64 8 2
-// @hydro-local cpy_arg_parse_tuple tmp *CpyObj cpyapi.hydro 568 0 0 72 8 2
-// @hydro-local cpy_arg_parse_tuple iv i64 cpyapi.hydro 569 0 0 80 8 2
-// @hydro-local cpy_arg_parse_tuple p64 *i64 cpyapi.hydro 572 0 0 88 8 2
-// @hydro-local cpy_arg_parse_tuple fb u64 cpyapi.hydro 574 0 0 96 8 2
-// @hydro-local cpy_arg_parse_tuple ok bool cpyapi.hydro 574 0 0 104 1 2
-// @hydro-local cpy_arg_parse_tuple pu64 *u64 cpyapi.hydro 576 0 0 112 8 2
-// @hydro-local cpy_arg_parse_tuple ps *core.PyStr cpyapi.hydro 579 0 0 120 8 2
-// @hydro-local cpy_arg_parse_tuple pu64 *u64 cpyapi.hydro 580 0 0 128 8 2
-// @hydro-local cpy_arg_parse_tuple dst2 u64 cpyapi.hydro 583 0 0 136 8 2
-// @hydro-local cpy_arg_parse_tuple p64 *i64 cpyapi.hydro 584 0 0 144 8 2
-// @hydro-local cpy_arg_parse_tuple bs *core.PyBytes cpyapi.hydro 590 0 0 152 8 2
-// @hydro-local cpy_arg_parse_tuple pu64 *u64 cpyapi.hydro 591 0 0 160 8 2
-// @hydro-local cpy_arg_parse_tuple dst2 u64 cpyapi.hydro 595 0 0 168 8 2
-// @hydro-local cpy_arg_parse_tuple p64 *i64 cpyapi.hydro 596 0 0 176 8 2
-// @hydro-local cpy_arg_parse_tuple pu64 *u64 cpyapi.hydro 599 0 0 184 8 2
-// @hydro-local cpy_arg_parse_tuple b i32 cpyapi.hydro 601 0 0 192 4 2
-// @hydro-local cpy_arg_parse_tuple p32 *i32 cpyapi.hydro 603 0 0 200 8 2
+// @hydro-local cpy_arg_parse_tuple dst u64 cpyapi.hydro 563 0 0 48 8 2
+// @hydro-local cpy_arg_parse_tuple p32 *i32 cpyapi.hydro 566 0 0 56 8 2
+// @hydro-local cpy_arg_parse_tuple tmp *CpyObj cpyapi.hydro 568 0 0 64 8 2
+// @hydro-local cpy_arg_parse_tuple iv i64 cpyapi.hydro 569 0 0 72 8 2
+// @hydro-local cpy_arg_parse_tuple p64 *i64 cpyapi.hydro 572 0 0 80 8 2
+// @hydro-local cpy_arg_parse_tuple fb u64 cpyapi.hydro 574 0 0 88 8 2
+// @hydro-local cpy_arg_parse_tuple ok bool cpyapi.hydro 574 0 0 96 1 2
+// @hydro-local cpy_arg_parse_tuple pu64 *u64 cpyapi.hydro 576 0 0 104 8 2
+// @hydro-local cpy_arg_parse_tuple ps *core.PyStr cpyapi.hydro 579 0 0 112 8 2
+// @hydro-local cpy_arg_parse_tuple pu64 *u64 cpyapi.hydro 580 0 0 120 8 2
+// @hydro-local cpy_arg_parse_tuple dst2 u64 cpyapi.hydro 583 0 0 128 8 2
+// @hydro-local cpy_arg_parse_tuple p64 *i64 cpyapi.hydro 584 0 0 136 8 2
+// @hydro-local cpy_arg_parse_tuple bs *core.PyBytes cpyapi.hydro 590 0 0 144 8 2
+// @hydro-local cpy_arg_parse_tuple pu64 *u64 cpyapi.hydro 591 0 0 152 8 2
+// @hydro-local cpy_arg_parse_tuple dst2 u64 cpyapi.hydro 595 0 0 160 8 2
+// @hydro-local cpy_arg_parse_tuple p64 *i64 cpyapi.hydro 596 0 0 168 8 2
+// @hydro-local cpy_arg_parse_tuple pu64 *u64 cpyapi.hydro 599 0 0 176 8 2
+// @hydro-local cpy_arg_parse_tuple b i32 cpyapi.hydro 601 1 1 0 4 6
+// @hydro-local cpy_arg_parse_tuple p32 *i32 cpyapi.hydro 603 1 3 0 8 6
 // @loc cpyapi.hydro:541
 align 4
 cpy_arg_parse_tuple:
@@ -4652,22 +4381,18 @@ cpy_arg_parse_tuple:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, l3: u64, l4: u64, l5: u64, l7: u64, l9: u64, l12: u64, l13: u64, l14: u64, l15: u64, l16: u64, l17: u64, l18: u64, l19: u64, l20: u64, l21: u64, l22: u64, l23: u64, l24: u64, l25: u64, l26: u64, l27: u64, l28: u64, l29: u64, l30: u64, e0: u64, e1: u64, e2: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l2: u64, l3: u64, l4: u64, l5: u64, l7: u64, l9: u64, l12: u64, l13: u64, l14: u64, l15: u64, l16: u64, l17: u64, l18: u64, l19: u64, l20: u64, l21: u64, l22: u64, l23: u64, l24: u64, l25: u64, l26: u64, l27: u64, l28: u64, e0: u64, e1: u64), align 16
             r_s0 := a0
-            mem64[stack + frame.l1] = a1
+            r_s1 := a1
             mem64[stack + frame.l2] = a2
             mem64[stack + frame.l3] = a3
         // @loc cpyapi.hydro:542
-            t0 = mem64[stack + frame.l1]
+            t0 := r_s1
             if t0 == 0 then
                 goto .L189
             end
-            t0 = mem64[stack + frame.l1]
-            t0 = mem64[t0 + 16]
+            t0 = mem64[r_s1 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -4678,12 +4403,8 @@ cpy_arg_parse_tuple:
             goto .L190
             .L191:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L190:
             if t0 == 4 then
@@ -4703,15 +4424,12 @@ cpy_arg_parse_tuple:
             goto .L187
             .L188:
         // @loc cpyapi.hydro:546
-            t0 = mem64[stack + frame.l1]
-            t0 = mem64[t0 + 16]
+            t0 = mem64[r_s1 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.l4] = t0
         // @loc cpyapi.hydro:547
-            t0 = mem64[stack + frame.l4]
             mem64[stack + frame.e0] = t0
             t0 = 32
             t1 := t0
@@ -4817,8 +4535,6 @@ cpy_arg_parse_tuple:
             if r_s1 == 105 then
         // @loc cpyapi.hydro:565
             t0 := r_s3
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445055223849287680
@@ -4826,8 +4542,6 @@ cpy_arg_parse_tuple:
                 goto .L198
             end
             t0 := r_s3
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 18446744073709551614
             t0 &= t1
             movi @t1, 18444773748872577026
@@ -4847,16 +4561,12 @@ cpy_arg_parse_tuple:
         // @loc cpyapi.hydro:566
             t0 = mem64[stack + frame.l12]
             mem64[stack + frame.l13] = t0
-            t0 = mem64[stack + frame.l13]
-            mem64[stack + frame.e0] = t0
             t0 = 0
             t0 <<= 2
-            t1 = mem64[stack + frame.e0]
+            t1 = mem64[stack + frame.l13]
             t0 += t1
             mem64[stack + frame.e0] = t0
             t0 := r_s3
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 18446744073709551614
             t0 &= t1
             movi @t1, 18444773748872577026
@@ -4920,8 +4630,7 @@ cpy_arg_parse_tuple:
             t0 = mem64[stack + frame.l14]
             t0 = mem64[t0]
             if t0 <=s 0 then
-            t0 := r_s0
-            a0 := t0
+            a0 := r_s0
             a1 = mem64[stack + frame.l14]
             invoke cpy_dealloc
             end
@@ -4935,15 +4644,12 @@ cpy_arg_parse_tuple:
         // @loc cpyapi.hydro:572
             t0 = mem64[stack + frame.l12]
             mem64[stack + frame.l16] = t0
-            t0 = mem64[stack + frame.l16]
-            mem64[stack + frame.e0] = t0
             t0 = 0
             t0 <<= 3
-            t1 = mem64[stack + frame.e0]
+            t1 = mem64[stack + frame.l16]
             t0 += t1
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = mem64[stack + frame.l15]
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             goto .L206
             .L201:
@@ -4972,15 +4678,12 @@ cpy_arg_parse_tuple:
         // @loc cpyapi.hydro:576
             t0 = mem64[stack + frame.l12]
             mem64[stack + frame.l19] = t0
-            t0 = mem64[stack + frame.l19]
-            mem64[stack + frame.e0] = t0
             t0 = 0
             t0 <<= 3
-            t1 = mem64[stack + frame.e0]
+            t1 = mem64[stack + frame.l19]
             t0 += t1
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = mem64[stack + frame.l17]
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             else
         // @loc cpyapi.hydro:577
@@ -5011,11 +4714,9 @@ cpy_arg_parse_tuple:
         // @loc cpyapi.hydro:580
             t0 = mem64[stack + frame.l12]
             mem64[stack + frame.l21] = t0
-            t0 = mem64[stack + frame.l21]
-            mem64[stack + frame.e0] = t0
             t0 = 0
             t0 <<= 3
-            t1 = mem64[stack + frame.e0]
+            t1 = mem64[stack + frame.l21]
             t0 += t1
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l20]
@@ -5042,11 +4743,9 @@ cpy_arg_parse_tuple:
         // @loc cpyapi.hydro:584
             t0 = mem64[stack + frame.l22]
             mem64[stack + frame.l23] = t0
-            t0 = mem64[stack + frame.l23]
-            mem64[stack + frame.e0] = t0
             t0 = 0
             t0 <<= 3
-            t1 = mem64[stack + frame.e0]
+            t1 = mem64[stack + frame.l23]
             t0 += t1
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l20]
@@ -5059,8 +4758,6 @@ cpy_arg_parse_tuple:
             if r_s1 == 121 then
         // @loc cpyapi.hydro:587
             t0 := r_s3
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -5071,20 +4768,15 @@ cpy_arg_parse_tuple:
             goto .L210
             .L211:
             t0 := r_s3
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             t0 = mem8[t0 + 8]
             .L210:
             if t0 == 16 then
                 goto .L209
             end
             t0 := r_s3
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -5095,12 +4787,9 @@ cpy_arg_parse_tuple:
             goto .L212
             .L213:
             t0 := r_s3
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 281474976710655
             t0 &= t1
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             t0 = mem8[t0 + 8]
             .L212:
             if t0 == 17 then
@@ -5129,22 +4818,18 @@ cpy_arg_parse_tuple:
             t0 = mem64[stack + frame.l24]
             t0 = mem64[t0 + 32]
             if t0 == 0 then
-            t0 = mem64[stack + frame.l25]
-            mem64[stack + frame.e0] = t0
             t0 = 0
             t0 <<= 3
-            t1 = mem64[stack + frame.e0]
+            t1 = mem64[stack + frame.l25]
             t0 += t1
             mem64[stack + frame.e0] = t0
             addr.near @t0, _hstr_3708
             t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             else
-            t0 = mem64[stack + frame.l25]
-            mem64[stack + frame.e0] = t0
             t0 = 0
             t0 <<= 3
-            t1 = mem64[stack + frame.e0]
+            t1 = mem64[stack + frame.l25]
             t0 += t1
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l24]
@@ -5172,11 +4857,9 @@ cpy_arg_parse_tuple:
         // @loc cpyapi.hydro:596
             t0 = mem64[stack + frame.l26]
             mem64[stack + frame.l27] = t0
-            t0 = mem64[stack + frame.l27]
-            mem64[stack + frame.e0] = t0
             t0 = 0
             t0 <<= 3
-            t1 = mem64[stack + frame.e0]
+            t1 = mem64[stack + frame.l27]
             t0 += t1
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l24]
@@ -5190,11 +4873,9 @@ cpy_arg_parse_tuple:
         // @loc cpyapi.hydro:599
             t0 = mem64[stack + frame.l12]
             mem64[stack + frame.l28] = t0
-            t0 = mem64[stack + frame.l28]
-            mem64[stack + frame.e0] = t0
             t0 = 0
             t0 <<= 3
-            t1 = mem64[stack + frame.e0]
+            t1 = mem64[stack + frame.l28]
             t0 += t1
             mem64[stack + frame.e0] = t0
             a0 := r_s0
@@ -5207,29 +4888,19 @@ cpy_arg_parse_tuple:
         // @loc cpyapi.hydro:600
             if r_s1 == 112 then
         // @loc cpyapi.hydro:601
-            t0 = 0
-            mem64[stack + frame.l29] = t0
+            r_s1 = 0
         // @loc cpyapi.hydro:602
             a0 := r_s3
             invoke core.val_truthy
             t0 := r0
             if t0 ~= 0 then
-            t0 = 1
-            mem64[stack + frame.l29] = t0
+            r_s1 = 1
             end
         // @loc cpyapi.hydro:603
             t0 = mem64[stack + frame.l12]
-            mem64[stack + frame.l30] = t0
-            t0 = mem64[stack + frame.l30]
-            mem64[stack + frame.e0] = t0
-            t0 = 0
-            t0 <<= 2
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l29]
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
+            r_s3 := t0
+            t0 := r_s1
+            mem32[r_s3] = t0
             end
             end
             end
@@ -5306,7 +4977,7 @@ cpy_obj_is_true:
     end
 
 // @hydro-local cpy_obj_length ctx *CpyState cpyapi.hydro 622 0 0 0 8 3
-// @hydro-local cpy_obj_length o *CpyObj cpyapi.hydro 622 1 2 0 8 7
+// @hydro-local cpy_obj_length o *CpyObj cpyapi.hydro 622 1 0 0 8 7
 // @hydro-local cpy_obj_length v u64 cpyapi.hydro 624 1 0 0 8 6
 // @hydro-local cpy_obj_length k u8 cpyapi.hydro 626 1 1 0 1 6
 // @loc cpyapi.hydro:622
@@ -5316,19 +4987,19 @@ cpy_obj_length:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(l0: u64, e0: u64, e1: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1
+        frame save abi.lr, abi.s0, abi.s1, locals(l0: u64, e0: u64), align 16
             mem64[stack + frame.l0] = a0
-            r_s2 := a1
+            r_s0 := a1
         // @loc cpyapi.hydro:623
-            t0 := r_s2
+            t0 := r_s0
             if t0 == 0 then
             movi @t0, 18446744073709551615
             r0 := t0
             goto .L215
             end
         // @loc cpyapi.hydro:624
-            t0 = mem64[r_s2 + 16]
+            t0 = mem64[r_s0 + 16]
             r_s0 := t0
         // @loc cpyapi.hydro:625
             t0 := r_s0
@@ -5347,8 +5018,6 @@ cpy_obj_length:
             .L216:
         // @loc cpyapi.hydro:626
             t0 := r_s0
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -5359,12 +5028,8 @@ cpy_obj_length:
             goto .L217
             .L218:
             t0 := r_s0
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             t0 = mem8[t0 + 8]
             .L217:
             r_s1 := t0
@@ -5429,8 +5094,8 @@ cpy_obj_length:
 
 // @hydro-local cpy_obj_str ctx *CpyState cpyapi.hydro 635 1 0 0 8 7
 // @hydro-local cpy_obj_str o *CpyObj cpyapi.hydro 635 1 1 0 8 7
-// @hydro-local cpy_obj_str is_repr u32 cpyapi.hydro 635 1 3 0 4 7
-// @hydro-local cpy_obj_str s *core.PyStr cpyapi.hydro 637 1 2 0 8 6
+// @hydro-local cpy_obj_str is_repr u32 cpyapi.hydro 635 1 2 0 4 7
+// @hydro-local cpy_obj_str s *core.PyStr cpyapi.hydro 637 1 1 0 8 6
 // @loc cpyapi.hydro:635
 align 4
 cpy_obj_str:
@@ -5438,12 +5103,12 @@ cpy_obj_str:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64, e1: u64, e2: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64, e1: u64, e2: u64), align 16
             r_s0 := a0
             r_s1 := a1
-            r_s3 := a2
-            r_s3:32 := r_s3:32
+            r_s2 := a2
+            r_s2:32 := r_s2:32
         // @loc cpyapi.hydro:636
             t0 := r_s1
             if t0 == 0 then
@@ -5456,7 +5121,7 @@ cpy_obj_str:
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s1 + 16]
             mem64[stack + frame.e1] = t0
-            t0 := r_s3
+            t0 := r_s2
             t1 = 0
             if_arch aarch64
                 cmp @t0, @t1
@@ -5467,18 +5132,15 @@ cpy_obj_str:
                 movzx @t0:32, r10b
             end
             mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e0]
-            a0 := t0
-            t0 = mem64[stack + frame.e1]
-            a1 := t0
-            t0 = mem64[stack + frame.e2]
-            a2 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
             invoke vm_m.val_to_str
             t0 := r0
             .L222:
-            r_s2 := t0
+            r_s1 := t0
         // @loc cpyapi.hydro:638
-            t0 := r_s2
+            t0 := r_s1
             if t0 == 0 then
             t0 = 1
             mem32[r_s0 + 28] = t0
@@ -5489,7 +5151,7 @@ cpy_obj_str:
         // @loc cpyapi.hydro:639
             t0 := r_s0
             mem64[stack + frame.e0] = t0
-            t0 := r_s2
+            t0 := r_s1
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445336698825998336
@@ -5505,8 +5167,8 @@ cpy_obj_str:
 // @hydro-local cpy_obj_getattr_str ctx *CpyState cpyapi.hydro 642 1 0 0 8 7
 // @hydro-local cpy_obj_getattr_str o *CpyObj cpyapi.hydro 642 1 2 0 8 7
 // @hydro-local cpy_obj_getattr_str name const*u8 cpyapi.hydro 642 1 1 0 8 7
-// @hydro-local cpy_obj_getattr_str ns *core.PyStr cpyapi.hydro 644 1 3 0 8 6
-// @hydro-local cpy_obj_getattr_str r u64 cpyapi.hydro 646 1 4 0 8 6
+// @hydro-local cpy_obj_getattr_str ns *core.PyStr cpyapi.hydro 644 1 1 0 8 6
+// @hydro-local cpy_obj_getattr_str r u64 cpyapi.hydro 646 1 1 0 8 6
 // @loc cpyapi.hydro:642
 align 4
 cpy_obj_getattr_str:
@@ -5514,8 +5176,8 @@ cpy_obj_getattr_str:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, e1: u64, e2: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64, e1: u64, e2: u64), align 16
             r_s0 := a0
             r_s2 := a1
             r_s1 := a2
@@ -5547,9 +5209,9 @@ cpy_obj_getattr_str:
             a1 = mem64[stack + frame.e1]
             invoke core.str_intern
             t0 := r0
-            r_s3 := t0
+            r_s1 := t0
         // @loc cpyapi.hydro:645
-            t0 := r_s3
+            t0 := r_s1
             if t0 == 0 then
             t0 = 1
             mem32[r_s0 + 28] = t0
@@ -5562,7 +5224,7 @@ cpy_obj_getattr_str:
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s2 + 16]
             mem64[stack + frame.e1] = t0
-            t0 := r_s3
+            t0 := r_s1
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445336698825998336
@@ -5574,10 +5236,10 @@ cpy_obj_getattr_str:
             a2 = mem64[stack + frame.e2]
             invoke vm_m.vm_jit_get_attr
             t0 := r0
-            r_s4 := t0
+            r_s1 := t0
         // @loc cpyapi.hydro:647
             movi @t0, 18444773748872577030
-            if r_s4 == t0 then
+            if r_s1 == t0 then
             t0 = 1
             mem32[r_s0 + 28] = t0
             t0 = 0
@@ -5586,7 +5248,7 @@ cpy_obj_getattr_str:
             end
         // @loc cpyapi.hydro:648
             a0 := r_s0
-            a1 := r_s4
+            a1 := r_s1
             invoke cpy_wrap
         .L223:
         end
@@ -5596,8 +5258,8 @@ cpy_obj_getattr_str:
 // @hydro-local cpy_obj_setattr_str ctx *CpyState cpyapi.hydro 651 1 0 0 8 7
 // @hydro-local cpy_obj_setattr_str o *CpyObj cpyapi.hydro 651 1 2 0 8 7
 // @hydro-local cpy_obj_setattr_str name const*u8 cpyapi.hydro 651 1 1 0 8 7
-// @hydro-local cpy_obj_setattr_str v_o *CpyObj cpyapi.hydro 651 1 4 0 8 7
-// @hydro-local cpy_obj_setattr_str ns *core.PyStr cpyapi.hydro 653 1 3 0 8 6
+// @hydro-local cpy_obj_setattr_str v_o *CpyObj cpyapi.hydro 651 1 3 0 8 7
+// @hydro-local cpy_obj_setattr_str ns *core.PyStr cpyapi.hydro 653 1 1 0 8 6
 // @loc cpyapi.hydro:651
 align 4
 cpy_obj_setattr_str:
@@ -5605,12 +5267,12 @@ cpy_obj_setattr_str:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, e1: u64, e2: u64), outargs 48, align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64, e1: u64, e2: u64), outargs 48, align 16
             r_s0 := a0
             r_s2 := a1
             r_s1 := a2
-            r_s4 := a3
+            r_s3 := a3
         // @loc cpyapi.hydro:652
             t0 := r_s2
             if t0 == 0 then
@@ -5639,9 +5301,9 @@ cpy_obj_setattr_str:
             a1 = mem64[stack + frame.e1]
             invoke core.str_intern
             t0 := r0
-            r_s3 := t0
+            r_s1 := t0
         // @loc cpyapi.hydro:654
-            t0 := r_s3
+            t0 := r_s1
             if t0 == 0 then
             t0 = 1
             mem32[r_s0 + 28] = t0
@@ -5654,22 +5316,18 @@ cpy_obj_setattr_str:
             mem64[stack + frame.e0] = t0
             t0 = mem64[r_s2 + 16]
             mem64[stack + frame.e1] = t0
-            t0 := r_s4
+            t0 := r_s3
             if t0 == 0 then
             movi @t0, 18444773748872577030
             goto .L230
             end
-            t0 = mem64[r_s4 + 16]
+            t0 = mem64[r_s3 + 16]
             .L230:
             mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e0]
-            a0 := t0
-            t0 = mem64[stack + frame.e1]
-            a1 := t0
-            t0 := r_s3
-            a2 := t0
-            t0 = mem64[stack + frame.e2]
-            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 := r_s1
+            a3 = mem64[stack + frame.e2]
             t0 = 0
             if_abi win64_x64
                 mov [rsp + 32], @t0
@@ -5702,8 +5360,8 @@ cpy_obj_setattr_str:
 // @hydro-local cpy_obj_call_object args_o *CpyObj cpyapi.hydro 659 1 1 0 8 7
 // @hydro-local cpy_obj_call_object aptr *u64 cpyapi.hydro 661 1 3 0 8 6
 // @hydro-local cpy_obj_call_object acnt u32 cpyapi.hydro 662 1 4 0 4 6
-// @hydro-local cpy_obj_call_object t *core.PyTuple cpyapi.hydro 668 0 0 0 8 2
-// @hydro-local cpy_obj_call_object r u64 cpyapi.hydro 672 0 0 8 8 2
+// @hydro-local cpy_obj_call_object t *core.PyTuple cpyapi.hydro 668 1 1 0 8 6
+// @hydro-local cpy_obj_call_object r u64 cpyapi.hydro 672 1 1 0 8 6
 // @loc cpyapi.hydro:659
 align 4
 cpy_obj_call_object:
@@ -5712,7 +5370,7 @@ cpy_obj_call_object:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l5: u64, l6: u64, e0: u64, e1: u64, e2: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, e1: u64), align 16
             r_s0 := a0
             r_s2 := a1
             r_s1 := a2
@@ -5741,9 +5399,6 @@ cpy_obj_call_object:
         // @loc cpyapi.hydro:664
             t0 = mem64[r_s1 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -5754,12 +5409,8 @@ cpy_obj_call_object:
             goto .L234
             .L235:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L234:
             if t0 ~= 4 then
@@ -5779,12 +5430,11 @@ cpy_obj_call_object:
         // @loc cpyapi.hydro:668
             t0 = mem64[r_s1 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.l5] = t0
+            r_s1 := t0
         // @loc cpyapi.hydro:669
-            t0 = mem64[stack + frame.l5]
+            t0 := r_s1
             mem64[stack + frame.e0] = t0
             t0 = 32
             t1 := t0
@@ -5792,8 +5442,7 @@ cpy_obj_call_object:
             t0 += t1
             r_s3 := t0
         // @loc cpyapi.hydro:670
-            t0 = mem64[stack + frame.l5]
-            t0 = mem32[t0 + 24]
+            t0 = mem32[r_s1 + 24]
             r_s4 := t0
             .L233:
         // @loc cpyapi.hydro:672
@@ -5805,11 +5454,10 @@ cpy_obj_call_object:
             a3 := r_s4
             invoke vm_m.vm_jit_call_gen
             t0 := r0
-            mem64[stack + frame.l6] = t0
+            r_s1 := t0
         // @loc cpyapi.hydro:673
-            t0 = mem64[stack + frame.l6]
-            movi @t1, 18444773748872577030
-            if t0 == t1 then
+            movi @t0, 18444773748872577030
+            if r_s1 == t0 then
             t0 = 1
             mem32[r_s0 + 28] = t0
             t0 = 0
@@ -5818,7 +5466,7 @@ cpy_obj_call_object:
             end
         // @loc cpyapi.hydro:674
             a0 := r_s0
-            a1 = mem64[stack + frame.l6]
+            a1 := r_s1
             invoke cpy_wrap
         .L232:
         end
@@ -5846,10 +5494,10 @@ cpy_obj_call_object:
 // @hydro-local cpy_build_value sp const*u8 cpyapi.hydro 710 0 0 104 8 2
 // @hydro-local cpy_build_value ps *core.PyStr cpyapi.hydro 713 0 0 112 8 2
 // @hydro-local cpy_build_value po *CpyObj cpyapi.hydro 717 0 0 120 8 2
-// @hydro-local cpy_build_value res_v u64 cpyapi.hydro 724 0 0 128 8 2
-// @hydro-local cpy_build_value t *core.PyTuple cpyapi.hydro 730 0 0 136 8 2
-// @hydro-local cpy_build_value ti *u64 cpyapi.hydro 732 0 0 144 8 2
-// @hydro-local cpy_build_value i u32 cpyapi.hydro 733 0 0 152 4 2
+// @hydro-local cpy_build_value res_v u64 cpyapi.hydro 724 1 1 0 8 6
+// @hydro-local cpy_build_value t *core.PyTuple cpyapi.hydro 730 1 3 0 8 6
+// @hydro-local cpy_build_value ti *u64 cpyapi.hydro 732 1 2 0 8 6
+// @hydro-local cpy_build_value i u32 cpyapi.hydro 733 1 0 0 4 6
 // @loc cpyapi.hydro:677
 align 4
 cpy_build_value:
@@ -5858,7 +5506,7 @@ cpy_build_value:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, l3: u64, l4: u64, l5: u64, l6: u64, l7: u64, l10: u64, l13: u64, l14: u64, l15: u64, l16: u64, l17: u64, l18: u64, l19: u64, l20: u64, l21: u64, l22: u64, l23: u64, l24: u64, e0: u64, e1: u64, e2: u64, e3: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, l3: u64, l4: u64, l5: u64, l6: u64, l7: u64, l10: u64, l13: u64, l14: u64, l15: u64, l16: u64, l17: u64, l18: u64, l19: u64, l20: u64, e0: u64, e1: u64, e2: u64, e3: u64), align 16
             r_s4 := a0
             mem64[stack + frame.l1] = a1
             mem64[stack + frame.l2] = a2
@@ -5881,7 +5529,6 @@ cpy_build_value:
         // @loc cpyapi.hydro:679
             t0 = mem64[r_s4]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             t0 = mem32[t0 + 96]
             mem64[stack + frame.l4] = t0
         // @loc cpyapi.hydro:680
@@ -5892,15 +5539,12 @@ cpy_build_value:
             t0 := r0
             mem64[stack + frame.l5] = t0
         // @loc cpyapi.hydro:681
-            t0 = mem64[stack + frame.l5]
             if t0 == 0 then
             t0 = mem64[r_s4]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             t0 += 96
-            mem64[stack + frame.e1] = t0
+            t1 := t0
             t0 = mem64[stack + frame.l4]
-            t1 = mem64[stack + frame.e1]
             mem32[t1] = t0
             .L239:
             t0 = 0
@@ -5920,8 +5564,7 @@ cpy_build_value:
             t1 := t0
             t0 = mem64[stack + frame.e3]
             if t0 >=u t1 then
-            t0 = mem64[stack + frame.e0]
-            a0 := t0
+            a0 = mem64[stack + frame.e0]
             invoke core._gc_root_grow
             t0 := r0
             if t0 ~= 0 then
@@ -5950,9 +5593,8 @@ cpy_build_value:
             t0 <<= 3
             t1 = mem64[stack + frame.e3]
             t0 += t1
-            mem64[stack + frame.e3] = t0
+            t1 := t0
             t0 = mem64[stack + frame.e2]
-            t1 = mem64[stack + frame.e3]
             mem64[t1] = t0
             t0 = mem64[stack + frame.e0]
             t0 += 96
@@ -6185,7 +5827,6 @@ cpy_build_value:
             t0 := r0
             mem64[stack + frame.l19] = t0
         // @loc cpyapi.hydro:714
-            t0 = mem64[stack + frame.l19]
             if t0 ~= 0 then
             t0 = mem64[stack + frame.l19]
             movi @t1, 281474976710655
@@ -6244,8 +5885,7 @@ cpy_build_value:
             t0 = mem64[stack + frame.l20]
             t0 = mem64[t0]
             if t0 <=s 0 then
-            t0 := r_s4
-            a0 := t0
+            a0 := r_s4
             a1 = mem64[stack + frame.l20]
             invoke cpy_dealloc
             end
@@ -6269,20 +5909,18 @@ cpy_build_value:
             goto .L242
             .L243:
         // @loc cpyapi.hydro:724
-            movi @t0, 18444773748872577024
-            mem64[stack + frame.l21] = t0
+            movi @r_s1, 18444773748872577024
         // @loc cpyapi.hydro:725
             t0 = mem64[stack + frame.l6]
             if t0 ~= 0 then
         // @loc cpyapi.hydro:726
             t0 = mem64[stack + frame.l5]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445899648779419648
             t0 |= t1
-            mem64[stack + frame.l21] = t0
+            r_s1 := t0
             else
         // @loc cpyapi.hydro:727
             t0 = mem64[stack + frame.l5]
@@ -6298,7 +5936,7 @@ cpy_build_value:
             t0 = mem64[stack + frame.l5]
             t0 = mem64[t0 + 16]
             t0 = mem64[t0]
-            mem64[stack + frame.l21] = t0
+            r_s1 := t0
             goto .L262
             .L261:
         // @loc cpyapi.hydro:730
@@ -6309,80 +5947,68 @@ cpy_build_value:
             a1 := t0
             invoke core.tuple_new
             t0 := r0
-            mem64[stack + frame.l22] = t0
+            r_s3 := t0
         // @loc cpyapi.hydro:731
-            t0 = mem64[stack + frame.l22]
+            t0 := r_s3
             if t0 ~= 0 then
         // @loc cpyapi.hydro:732
-            t0 = mem64[stack + frame.l22]
+            t0 := r_s3
             mem64[stack + frame.e0] = t0
             t0 = 32
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 += t1
-            mem64[stack + frame.l23] = t0
+            r_s2 := t0
         // @loc cpyapi.hydro:733
-            t0 = 0
-            mem64[stack + frame.l24] = t0
+            r_s0 = 0
         // @loc cpyapi.hydro:734
             .L263:
-            t0 = mem64[stack + frame.l24]
-            mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l5]
             t0 = mem32[t0 + 24]
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            if t0 >=u t1 then
+            if r_s0 >=u t0 then
                 goto .L264
             end
-            t0 = mem64[stack + frame.l23]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l24]
+            t0 := r_s0
             t0 <<= 3
-            t1 = mem64[stack + frame.e0]
+            t1 := r_s2
             t0 += t1
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l5]
             t0 = mem64[t0 + 16]
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l24]
+            t0 := r_s0
             t0 <<= 3
             t1 = mem64[stack + frame.e1]
             t0 += t1
             t0 = mem64[t0]
             t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
-            t0 = mem64[stack + frame.l24]
-            t0 += 1
-            t0:32 := t0:32
-            mem64[stack + frame.l24] = t0
+            r_s0 += 1
+            r_s0:32 := r_s0:32
             goto .L263
             .L264:
         // @loc cpyapi.hydro:735
-            t0 = mem64[stack + frame.l22]
+            t0 := r_s3
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445899648779419648
             t0 |= t1
-            mem64[stack + frame.l21] = t0
+            r_s1 := t0
             end
             .L262:
             end
         // @loc cpyapi.hydro:738
             t0 = mem64[r_s4]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             t0 += 96
-            mem64[stack + frame.e1] = t0
+            t1 := t0
             t0 = mem64[stack + frame.l4]
-            t1 = mem64[stack + frame.e1]
             mem32[t1] = t0
             .L265:
         // @loc cpyapi.hydro:739
             a0 := r_s4
-            a1 = mem64[stack + frame.l21]
+            a1 := r_s1
             invoke cpy_wrap
         .L236:
         end
@@ -6394,9 +6020,9 @@ cpy_build_value:
 // @hydro-local cpy_obj_get_buffer view *PyBufferC cpyapi.hydro 742 1 0 0 8 7
 // @hydro-local cpy_obj_get_buffer flags i32 cpyapi.hydro 742 0 0 0 4 3
 // @hydro-local cpy_obj_get_buffer k u8 cpyapi.hydro 744 1 3 0 1 6
-// @hydro-local cpy_obj_get_buffer bs *core.PyBytes cpyapi.hydro 746 0 0 8 8 2
-// @hydro-local cpy_obj_get_buffer mv *core.PyMemView cpyapi.hydro 756 1 4 0 8 6
-// @hydro-local cpy_obj_get_buffer bs *core.PyBytes cpyapi.hydro 757 0 0 16 8 2
+// @hydro-local cpy_obj_get_buffer bs *core.PyBytes cpyapi.hydro 746 1 4 0 8 6
+// @hydro-local cpy_obj_get_buffer mv *core.PyMemView cpyapi.hydro 756 1 3 0 8 6
+// @hydro-local cpy_obj_get_buffer bs *core.PyBytes cpyapi.hydro 757 1 4 0 8 6
 // @loc cpyapi.hydro:742
 align 4
 cpy_obj_get_buffer:
@@ -6405,7 +6031,7 @@ cpy_obj_get_buffer:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l3: u64, l5: u64, l7: u64, e0: u64, e1: u64, e2: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l3: u64, e0: u64, e1: u64), align 16
             r_s2 := a0
             r_s1 := a1
             r_s0 := a2
@@ -6429,9 +6055,6 @@ cpy_obj_get_buffer:
         // @loc cpyapi.hydro:744
             t0 = mem64[r_s1 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -6442,12 +6065,8 @@ cpy_obj_get_buffer:
             goto .L269
             .L270:
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.e2]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             t0 = mem8[t0 + 8]
             .L269:
             r_s3 := t0
@@ -6462,20 +6081,17 @@ cpy_obj_get_buffer:
         // @loc cpyapi.hydro:746
             t0 = mem64[r_s1 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.l5] = t0
+            r_s4 := t0
         // @loc cpyapi.hydro:747
-            t0 = mem64[stack + frame.l5]
-            t0 = mem64[t0 + 32]
+            t0 = mem64[r_s4 + 32]
             mem64[r_s0] = t0
         // @loc cpyapi.hydro:748
             t0 := r_s1
             mem64[r_s0 + 8] = t0
         // @loc cpyapi.hydro:749
-            t0 = mem64[stack + frame.l5]
-            t0 = mem32[t0 + 24]
+            t0 = mem32[r_s4 + 24]
             mem64[r_s0 + 16] = t0
         // @loc cpyapi.hydro:750
             t0 = 1
@@ -6524,22 +6140,19 @@ cpy_obj_get_buffer:
         // @loc cpyapi.hydro:756
             t0 = mem64[r_s1 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
+            movi @t1, 281474976710655
+            t0 &= t1
+            r_s3 := t0
+        // @loc cpyapi.hydro:757
+            t0 = mem64[r_s3 + 16]
+            mem64[stack + frame.e0] = t0
             movi @t1, 281474976710655
             t0 &= t1
             r_s4 := t0
-        // @loc cpyapi.hydro:757
-            t0 = mem64[r_s4 + 16]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            movi @t1, 281474976710655
-            t0 &= t1
-            mem64[stack + frame.l7] = t0
         // @loc cpyapi.hydro:758
-            t0 = mem64[stack + frame.l7]
-            t0 = mem64[t0 + 32]
+            t0 = mem64[r_s4 + 32]
             mem64[stack + frame.e0] = t0
-            t0 = mem32[r_s4 + 24]
+            t0 = mem32[r_s3 + 24]
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 += t1
@@ -6548,7 +6161,7 @@ cpy_obj_get_buffer:
             t0 := r_s1
             mem64[r_s0 + 8] = t0
         // @loc cpyapi.hydro:760
-            t0 = mem32[r_s4 + 28]
+            t0 = mem32[r_s3 + 28]
             mem64[r_s0 + 16] = t0
         // @loc cpyapi.hydro:761
             t0 = 1
@@ -6627,7 +6240,6 @@ cpy_buffer_release:
         // @loc cpyapi.hydro:772
             t0 = mem64[r_s0 + 8]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             if t0 == 0 then
                 goto .L280
             end
@@ -6648,10 +6260,8 @@ cpy_buffer_release:
             t0 = mem64[stack + frame.e0]
             t0 = mem64[t0]
             if t0 <=s 0 then
-            t0 := r_s1
-            a0 := t0
-            t0 = mem64[stack + frame.e0]
-            a1 := t0
+            a0 := r_s1
+            a1 = mem64[stack + frame.e0]
             invoke cpy_dealloc
             end
             .L278:
@@ -6692,8 +6302,8 @@ cpy_mem_malloc:
     end
 
 // @hydro-local cpy_mem_calloc ctx *CpyState cpyapi.hydro 782 1 1 0 8 7
-// @hydro-local cpy_mem_calloc n u64 cpyapi.hydro 782 1 2 0 8 7
-// @hydro-local cpy_mem_calloc sz u64 cpyapi.hydro 782 1 3 0 8 7
+// @hydro-local cpy_mem_calloc n u64 cpyapi.hydro 782 1 0 0 8 7
+// @hydro-local cpy_mem_calloc sz u64 cpyapi.hydro 782 1 2 0 8 7
 // @hydro-local cpy_mem_calloc total u64 cpyapi.hydro 783 1 0 0 8 6
 // @loc cpyapi.hydro:782
 align 4
@@ -6702,14 +6312,14 @@ cpy_mem_calloc:
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, align 16
             r_s1 := a0
-            r_s2 := a1
-            r_s3 := a2
+            r_s0 := a1
+            r_s2 := a2
         // @loc cpyapi.hydro:783
-            t0 := r_s2
-            t0 *= r_s3
+            t0 := r_s0
+            t0 *= r_s2
             r_s0 := t0
         // @loc cpyapi.hydro:784
             if r_s0 == 0 then
@@ -6752,20 +6362,20 @@ cpy_mem_free:
     end
 
 // @hydro-local _try_dlopen_path vm *core.VmState cpyapi.hydro 794 1 4 0 8 7
-// @hydro-local _try_dlopen_path dir *core.PyStr cpyapi.hydro 794 0 0 0 8 3
-// @hydro-local _try_dlopen_path mod_name *core.PyStr cpyapi.hydro 794 0 0 8 8 3
-// @hydro-local _try_dlopen_path suf const*u8 cpyapi.hydro 794 0 0 16 8 3
-// @hydro-local _try_dlopen_path suf_len u32 cpyapi.hydro 794 0 0 24 4 3
-// @hydro-local _try_dlopen_path dlen u64 cpyapi.hydro 795 0 0 32 8 2
-// @hydro-local _try_dlopen_path mlen u64 cpyapi.hydro 796 0 0 40 8 2
-// @hydro-local _try_dlopen_path need u64 cpyapi.hydro 797 0 0 48 8 2
+// @hydro-local _try_dlopen_path dir *core.PyStr cpyapi.hydro 794 1 2 0 8 7
+// @hydro-local _try_dlopen_path mod_name *core.PyStr cpyapi.hydro 794 0 0 0 8 3
+// @hydro-local _try_dlopen_path suf const*u8 cpyapi.hydro 794 0 0 8 8 3
+// @hydro-local _try_dlopen_path suf_len u32 cpyapi.hydro 794 0 0 16 4 3
+// @hydro-local _try_dlopen_path dlen u64 cpyapi.hydro 795 1 1 0 8 6
+// @hydro-local _try_dlopen_path mlen u64 cpyapi.hydro 796 0 0 24 8 2
+// @hydro-local _try_dlopen_path need u64 cpyapi.hydro 797 1 0 0 8 6
 // @hydro-local _try_dlopen_path buf *u8 cpyapi.hydro 798 1 3 0 8 6
 // @hydro-local _try_dlopen_path pos u64 cpyapi.hydro 800 1 0 0 8 6
 // @hydro-local _try_dlopen_path i u64 cpyapi.hydro 806 1 1 0 8 6
 // @hydro-local _try_dlopen_path c u8 cpyapi.hydro 808 1 2 0 1 6
-// @hydro-local _try_dlopen_path ha core.HostArgs cpyapi.hydro 815 0 0 56 32 2
-// @hydro-local _try_dlopen_path ex i64 cpyapi.hydro 817 0 0 88 8 2
-// @hydro-local _try_dlopen_path h i64 cpyapi.hydro 820 0 0 96 8 2
+// @hydro-local _try_dlopen_path ha core.HostArgs cpyapi.hydro 815 0 0 32 32 2
+// @hydro-local _try_dlopen_path ex i64 cpyapi.hydro 817 1 0 0 8 6
+// @hydro-local _try_dlopen_path h i64 cpyapi.hydro 820 1 0 0 8 6
 // @loc cpyapi.hydro:794
 align 4
 _try_dlopen_path:
@@ -6781,23 +6391,22 @@ _try_dlopen_path:
         elseif_arch aarch64
             mov @t0, x4
         end
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, l3: u64, l4: u64, l5: u64, l6: u64, l7: u64, l12: u8[32], l13: u64, l14: u64, e0: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l2: u64, l3: u64, l4: u64, l6: u64, l12: u8[32], e0: u64), align 16
             t0:32 := t0:32
             mem64[stack + frame.l4] = t0
             r_s4 := a0
-            mem64[stack + frame.l1] = a1
+            r_s2 := a1
             mem64[stack + frame.l2] = a2
             mem64[stack + frame.l3] = a3
         // @loc cpyapi.hydro:795
-            t0 = mem64[stack + frame.l1]
-            t0 = mem32[t0 + 28]
-            mem64[stack + frame.l5] = t0
+            t0 = mem32[r_s2 + 28]
+            r_s1 := t0
         // @loc cpyapi.hydro:796
             t0 = mem64[stack + frame.l2]
             t0 = mem32[t0 + 28]
             mem64[stack + frame.l6] = t0
         // @loc cpyapi.hydro:797
-            t0 = mem64[stack + frame.l5]
+            t0 := r_s1
             t0 += 1
             t1 = mem64[stack + frame.l6]
             t0 += t1
@@ -6807,10 +6416,10 @@ _try_dlopen_path:
             t0 = mem64[stack + frame.e0]
             t0 += t1
             t0 += 1
-            mem64[stack + frame.l7] = t0
+            r_s0 := t0
         // @loc cpyapi.hydro:798
             a0 := r_s4
-            a1 = mem64[stack + frame.l7]
+            a1 := r_s0
             invoke core.raw_alloc
             t0 := r0
             r_s3 := t0
@@ -6823,19 +6432,17 @@ _try_dlopen_path:
         // @loc cpyapi.hydro:800
             r_s0 = 0
         // @loc cpyapi.hydro:801
-            t0 = mem64[stack + frame.l5]
-            if t0 >u 0 then
+            if r_s1 >u 0 then
         // @loc cpyapi.hydro:802
             a0 := r_s3
-            t0 = mem64[stack + frame.l1]
-            t0 = mem64[t0 + 32]
+            t0 = mem64[r_s2 + 32]
             a1 := t0
-            t0 = mem64[stack + frame.l5]
+            t0 := r_s1
             a2 := t0
             invoke mem.copy
             t0 := r0
         // @loc cpyapi.hydro:803
-            r_s0 = mem64[stack + frame.l5]
+            r_s0 := r_s1
         // @loc cpyapi.hydro:804
             t0 := r_s0
             t0 -= 1
@@ -6894,21 +6501,18 @@ _try_dlopen_path:
             mem64[t1] = t0
             addr_stack @t0, frame.l12
             t0 += 8
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             addr_stack @t0, frame.l12
             t0 += 16
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             addr_stack @t0, frame.l12
             t0 += 24
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
         // @loc cpyapi.hydro:817
             addr_stack @t0, frame.l12
@@ -6928,10 +6532,9 @@ _try_dlopen_path:
             invoke rt.call3
             t0 := r0
             .L287:
-            mem64[stack + frame.l13] = t0
+            r_s0 := t0
         // @loc cpyapi.hydro:818
-            t0 = mem64[stack + frame.l13]
-            if t0 <=s 0 then
+            if r_s0 <=s 0 then
             a0 := r_s4
             a1 := r_s3
             invoke core.raw_free
@@ -6946,9 +6549,8 @@ _try_dlopen_path:
             mem64[t1] = t0
             addr_stack @t0, frame.l12
             t0 += 8
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 2
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
         // @loc cpyapi.hydro:820
             addr_stack @t0, frame.l12
@@ -6968,14 +6570,13 @@ _try_dlopen_path:
             invoke rt.call3
             t0 := r0
             .L288:
-            mem64[stack + frame.l14] = t0
+            r_s0 := t0
         // @loc cpyapi.hydro:821
             a0 := r_s4
             a1 := r_s3
             invoke core.raw_free
         // @loc cpyapi.hydro:822
-            t0 = mem64[stack + frame.l14]
-            r0 := t0
+            r0 := r_s0
         .L284:
         end
         ret
@@ -6987,33 +6588,33 @@ _try_dlopen_path:
 // @hydro-local cpy_vm_dispatch arg u64 cpyapi.hydro 825 0 0 16 8 3
 // @hydro-local cpy_vm_dispatch mod_name *core.PyStr cpyapi.hydro 828 1 2 0 8 6
 // @hydro-local cpy_vm_dispatch h i64 cpyapi.hydro 830 1 1 0 8 6
-// @hydro-local cpy_vm_dispatch pi u32 cpyapi.hydro 831 0 0 24 4 2
-// @hydro-local cpy_vm_dispatch pv u64 cpyapi.hydro 833 0 0 32 8 2
-// @hydro-local cpy_vm_dispatch dir *core.PyStr cpyapi.hydro 835 0 0 40 8 2
-// @hydro-local cpy_vm_dispatch leaf_off u32 cpyapi.hydro 845 0 0 48 4 2
+// @hydro-local cpy_vm_dispatch pi u32 cpyapi.hydro 831 1 4 0 4 6
+// @hydro-local cpy_vm_dispatch pv u64 cpyapi.hydro 833 1 3 0 8 6
+// @hydro-local cpy_vm_dispatch dir *core.PyStr cpyapi.hydro 835 1 3 0 8 6
+// @hydro-local cpy_vm_dispatch leaf_off u32 cpyapi.hydro 845 1 4 0 4 6
 // @hydro-local cpy_vm_dispatch si u32 cpyapi.hydro 846 1 3 0 4 6
-// @hydro-local cpy_vm_dispatch leaf_len u32 cpyapi.hydro 851 0 0 56 4 2
-// @hydro-local cpy_vm_dispatch sym *u8 cpyapi.hydro 852 0 0 64 8 2
-// @hydro-local cpy_vm_dispatch ha core.HostArgs cpyapi.hydro 857 0 0 72 32 2
-// @hydro-local cpy_vm_dispatch init_fn i64 cpyapi.hydro 859 0 0 104 8 2
-// @hydro-local cpy_vm_dispatch mod_o *CpyObj cpyapi.hydro 866 0 0 112 8 2
-// @hydro-local cpy_vm_dispatch mv u64 cpyapi.hydro 868 0 0 120 8 2
-// @hydro-local cpy_vm_dispatch ca *core.CpyCallArgs cpyapi.hydro 873 0 0 128 8 2
-// @hydro-local cpy_vm_dispatch meta *core.PyTuple cpyapi.hydro 874 0 0 136 8 2
-// @hydro-local cpy_vm_dispatch items *u64 cpyapi.hydro 875 0 0 144 8 2
-// @hydro-local cpy_vm_dispatch fn_ptr u64 cpyapi.hydro 876 0 0 152 8 2
-// @hydro-local cpy_vm_dispatch b *core.PyBigInt cpyapi.hydro 879 0 0 160 8 2
-// @hydro-local cpy_vm_dispatch flags i32 cpyapi.hydro 883 0 0 168 4 2
-// @hydro-local cpy_vm_dispatch self_v u64 cpyapi.hydro 884 0 0 176 8 2
-// @hydro-local cpy_vm_dispatch self_o *CpyObj cpyapi.hydro 885 0 0 184 8 2
-// @hydro-local cpy_vm_dispatch arg_o *CpyObj cpyapi.hydro 886 0 0 192 8 2
-// @hydro-local cpy_vm_dispatch tup *core.PyTuple cpyapi.hydro 894 0 0 200 8 2
-// @hydro-local cpy_vm_dispatch ti *u64 cpyapi.hydro 896 0 0 208 8 2
-// @hydro-local cpy_vm_dispatch i u32 cpyapi.hydro 897 1 4 0 4 6
-// @hydro-local cpy_vm_dispatch gp [6]u64 cpyapi.hydro 901 0 0 216 48 2
-// @hydro-local cpy_vm_dispatch ha core.HostArgs cpyapi.hydro 904 0 0 264 32 2
-// @hydro-local cpy_vm_dispatch res_o *CpyObj cpyapi.hydro 906 0 0 296 8 2
-// @hydro-local cpy_vm_dispatch rv u64 cpyapi.hydro 915 0 0 304 8 2
+// @hydro-local cpy_vm_dispatch leaf_len u32 cpyapi.hydro 851 0 0 24 4 2
+// @hydro-local cpy_vm_dispatch sym *u8 cpyapi.hydro 852 1 3 0 8 6
+// @hydro-local cpy_vm_dispatch ha core.HostArgs cpyapi.hydro 857 0 0 32 32 2
+// @hydro-local cpy_vm_dispatch init_fn i64 cpyapi.hydro 859 1 1 0 8 6
+// @hydro-local cpy_vm_dispatch mod_o *CpyObj cpyapi.hydro 866 1 1 0 8 6
+// @hydro-local cpy_vm_dispatch mv u64 cpyapi.hydro 868 1 2 0 8 6
+// @hydro-local cpy_vm_dispatch ca *core.CpyCallArgs cpyapi.hydro 873 1 2 0 8 6
+// @hydro-local cpy_vm_dispatch meta *core.PyTuple cpyapi.hydro 874 1 1 0 8 6
+// @hydro-local cpy_vm_dispatch items *u64 cpyapi.hydro 875 1 1 0 8 6
+// @hydro-local cpy_vm_dispatch fn_ptr u64 cpyapi.hydro 876 1 4 0 8 6
+// @hydro-local cpy_vm_dispatch b *core.PyBigInt cpyapi.hydro 879 1 3 0 8 6
+// @hydro-local cpy_vm_dispatch flags i32 cpyapi.hydro 883 0 0 64 4 2
+// @hydro-local cpy_vm_dispatch self_v u64 cpyapi.hydro 884 1 1 0 8 6
+// @hydro-local cpy_vm_dispatch self_o *CpyObj cpyapi.hydro 885 0 0 72 8 2
+// @hydro-local cpy_vm_dispatch arg_o *CpyObj cpyapi.hydro 886 1 3 0 8 6
+// @hydro-local cpy_vm_dispatch tup *core.PyTuple cpyapi.hydro 894 0 0 80 8 2
+// @hydro-local cpy_vm_dispatch ti *u64 cpyapi.hydro 896 0 0 88 8 2
+// @hydro-local cpy_vm_dispatch i u32 cpyapi.hydro 897 1 1 0 4 6
+// @hydro-local cpy_vm_dispatch gp [6]u64 cpyapi.hydro 901 0 0 96 48 2
+// @hydro-local cpy_vm_dispatch ha core.HostArgs cpyapi.hydro 904 0 0 144 32 2
+// @hydro-local cpy_vm_dispatch res_o *CpyObj cpyapi.hydro 906 1 1 0 8 6
+// @hydro-local cpy_vm_dispatch rv u64 cpyapi.hydro 915 1 0 0 8 6
 // @loc cpyapi.hydro:825
 align 4
 cpy_vm_dispatch:
@@ -7022,7 +6623,7 @@ cpy_vm_dispatch:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l0: u64, l2: u64, l3: u64, l6: u64, l7: u64, l8: u64, l9: u64, l11: u64, l12: u64, l13: u8[32], l14: u64, l15: u64, l16: u64, l17: u64, l18: u64, l19: u64, l20: u64, l21: u64, l22: u64, l23: u64, l24: u64, l25: u64, l26: u64, l27: u64, l29: u8[48], l30: u8[32], l31: u64, l32: u64, e0: u64, e1: u64), outargs 48, align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l0: u64, l2: u64, l3: u64, l11: u64, l13: u8[32], l22: u64, l24: u64, l26: u64, l27: u64, l29: u8[48], l30: u8[32], e0: u64, e1: u64), outargs 48, align 16
             mem64[stack + frame.l0] = a0
             r_s0 := a1
             mem64[stack + frame.l2] = a2
@@ -7043,17 +6644,12 @@ cpy_vm_dispatch:
         // @loc cpyapi.hydro:830
             r_s1 = 0
         // @loc cpyapi.hydro:831
-            t0 = 0
-            mem64[stack + frame.l6] = t0
+            r_s4 = 0
         // @loc cpyapi.hydro:832
             .L290:
-            t0 = mem64[stack + frame.l6]
-            mem64[stack + frame.e0] = t0
             t0 = mem64[r_s0 + 264]
             t0 = mem32[t0 + 24]
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            if t0 >=u t1 then
+            if r_s4 >=u t0 then
                 goto .L291
             end
             if r_s1 ~= 0 then
@@ -7063,14 +6659,14 @@ cpy_vm_dispatch:
             t0 = mem64[r_s0 + 264]
             t0 = mem64[t0 + 16]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l6]
+            t0 := r_s4
             t0 <<= 3
             t1 = mem64[stack + frame.e0]
             t0 += t1
             t0 = mem64[t0]
-            mem64[stack + frame.l7] = t0
+            r_s3 := t0
         // @loc cpyapi.hydro:834
-            t0 = mem64[stack + frame.l7]
+            t0 := r_s3
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445336698825998336
@@ -7078,13 +6674,13 @@ cpy_vm_dispatch:
                 goto .L292
             end
         // @loc cpyapi.hydro:835
-            t0 = mem64[stack + frame.l7]
+            t0 := r_s3
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.l8] = t0
+            r_s3 := t0
         // @loc cpyapi.hydro:836
             a0 := r_s0
-            a1 = mem64[stack + frame.l8]
+            a1 := r_s3
             a2 := r_s2
             addr.near @t0, _hstr_5467
             a3 := t0
@@ -7102,7 +6698,7 @@ cpy_vm_dispatch:
         // @loc cpyapi.hydro:837
             if r_s1 == 0 then
             a0 := r_s0
-            a1 = mem64[stack + frame.l8]
+            a1 := r_s3
             a2 := r_s2
             addr.near @t0, _hstr_5483
             a3 := t0
@@ -7121,7 +6717,7 @@ cpy_vm_dispatch:
         // @loc cpyapi.hydro:838
             if r_s1 == 0 then
             a0 := r_s0
-            a1 = mem64[stack + frame.l8]
+            a1 := r_s3
             a2 := r_s2
             addr.near @t0, _hstr_5500
             a3 := t0
@@ -7140,7 +6736,7 @@ cpy_vm_dispatch:
         // @loc cpyapi.hydro:839
             if r_s1 == 0 then
             a0 := r_s0
-            a1 = mem64[stack + frame.l8]
+            a1 := r_s3
             a2 := r_s2
             addr.near @t0, _hstr_5517
             a3 := t0
@@ -7158,10 +6754,8 @@ cpy_vm_dispatch:
             end
             .L292:
         // @loc cpyapi.hydro:841
-            t0 = mem64[stack + frame.l6]
-            t0 += 1
-            t0:32 := t0:32
-            mem64[stack + frame.l6] = t0
+            r_s4 += 1
+            r_s4:32 := r_s4:32
             goto .L290
             .L291:
         // @loc cpyapi.hydro:843
@@ -7171,8 +6765,7 @@ cpy_vm_dispatch:
             goto .L289
             end
         // @loc cpyapi.hydro:845
-            t0 = 0
-            mem64[stack + frame.l9] = t0
+            r_s4 = 0
         // @loc cpyapi.hydro:846
             r_s3 = 0
         // @loc cpyapi.hydro:847
@@ -7192,7 +6785,7 @@ cpy_vm_dispatch:
             t0 := r_s3
             t0 += 1
             t0:32 := t0:32
-            mem64[stack + frame.l9] = t0
+            r_s4 := t0
             end
         // @loc cpyapi.hydro:849
             r_s3 += 1
@@ -7201,8 +6794,7 @@ cpy_vm_dispatch:
             .L294:
         // @loc cpyapi.hydro:851
             t0 = mem32[r_s2 + 28]
-            t1 = mem64[stack + frame.l9]
-            t0 -= t1
+            t0 -= r_s4
             t0:32 := t0:32
             mem64[stack + frame.l11] = t0
         // @loc cpyapi.hydro:852
@@ -7213,28 +6805,28 @@ cpy_vm_dispatch:
             a1 := t0
             invoke core.raw_alloc
             t0 := r0
-            mem64[stack + frame.l12] = t0
+            r_s3 := t0
         // @loc cpyapi.hydro:853
-            t0 = mem64[stack + frame.l12]
+            t0 := r_s3
             if t0 == 0 then
             movi @t0, 18444773748872577030
             r0 := t0
             goto .L289
             end
         // @loc cpyapi.hydro:854
-            a0 = mem64[stack + frame.l12]
+            a0 := r_s3
             addr.near @t0, _hstr_5598
             a1 := t0
             a2 = 7
             invoke mem.copy
             t0 := r0
         // @loc cpyapi.hydro:855
-            t0 = mem64[stack + frame.l12]
+            t0 := r_s3
             t0 += 7
             a0 := t0
             t0 = mem64[r_s2 + 32]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l9]
+            t0 := r_s4
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 += t1
@@ -7244,17 +6836,12 @@ cpy_vm_dispatch:
             invoke mem.copy
             t0 := r0
         // @loc cpyapi.hydro:856
-            t0 = mem64[stack + frame.l12]
-            mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l11]
             t0 += 7
             t0:32 := t0:32
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
-            mem8[t1] = t0
+            mem8[r_s3 + t1] = t0
         // @loc cpyapi.hydro:857
         // @loc cpyapi.hydro:858
             addr_stack @t0, frame.l13
@@ -7265,20 +6852,18 @@ cpy_vm_dispatch:
             addr_stack @t0, frame.l13
             t0 += 8
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l12]
+            t0 := r_s3
             t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             addr_stack @t0, frame.l13
             t0 += 16
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             addr_stack @t0, frame.l13
             t0 += 24
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
         // @loc cpyapi.hydro:859
             addr_stack @t0, frame.l13
@@ -7298,14 +6883,13 @@ cpy_vm_dispatch:
             invoke rt.call3
             t0 := r0
             .L295:
-            mem64[stack + frame.l14] = t0
+            r_s1 := t0
         // @loc cpyapi.hydro:860
             a0 := r_s0
-            a1 = mem64[stack + frame.l12]
+            a1 := r_s3
             invoke core.raw_free
         // @loc cpyapi.hydro:861
-            t0 = mem64[stack + frame.l14]
-            if t0 == 0 then
+            if r_s1 == 0 then
         // @loc cpyapi.hydro:862
             a0 := r_s0
             a1 = 18
@@ -7318,33 +6902,29 @@ cpy_vm_dispatch:
         // @loc cpyapi.hydro:864
             t0 = mem64[stack + frame.l0]
             t0 += 28
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
         // @loc cpyapi.hydro:865
             addr_stack @t0, frame.l13
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l14]
+            t0 := r_s1
             t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             addr_stack @t0, frame.l13
             t0 += 8
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             addr_stack @t0, frame.l13
             t0 += 16
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             addr_stack @t0, frame.l13
             t0 += 24
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
         // @loc cpyapi.hydro:866
             addr_stack @t0, frame.l13
@@ -7364,9 +6944,9 @@ cpy_vm_dispatch:
             invoke rt.call3
             t0 := r0
             .L296:
-            mem64[stack + frame.l15] = t0
+            r_s1 := t0
         // @loc cpyapi.hydro:867
-            t0 = mem64[stack + frame.l15]
+            t0 := r_s1
             if t0 == 0 then
                 goto .L298
             end
@@ -7381,45 +6961,38 @@ cpy_vm_dispatch:
             goto .L289
             .L297:
         // @loc cpyapi.hydro:868
-            t0 = mem64[stack + frame.l15]
+            t0 := r_s1
             if t0 == 0 then
             movi @t0, 18444773748872577030
             goto .L299
             end
-            t0 = mem64[stack + frame.l15]
-            t0 = mem64[t0 + 16]
+            t0 = mem64[r_s1 + 16]
             .L299:
-            mem64[stack + frame.l16] = t0
+            r_s2 := t0
         // @loc cpyapi.hydro:869
-            t0 = mem64[stack + frame.l15]
+            t0 := r_s1
             if t0 == 0 then
                 goto .L302
             end
-            t0 = mem64[stack + frame.l15]
-            t0 = smem32[t0 + 24]
+            t0 = smem32[r_s1 + 24]
             if t0 >=s 0 then
                 goto .L301
             end
             .L302:
             goto .L300
             .L301:
-            t0 = mem64[stack + frame.l15]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[t0]
+            t0 = mem64[r_s1]
             t0 -= 1
-            t1 = mem64[stack + frame.e0]
-            mem64[t1] = t0
-            t0 = mem64[stack + frame.l15]
-            t0 = mem64[t0]
+            mem64[r_s1] = t0
+            t0 = mem64[r_s1]
             if t0 <=s 0 then
             a0 = mem64[stack + frame.l0]
-            a1 = mem64[stack + frame.l15]
+            a1 := r_s1
             invoke cpy_dealloc
             end
             .L300:
         // @loc cpyapi.hydro:870
-            t0 = mem64[stack + frame.l16]
-            r0 := t0
+            r0 := r_s2
             goto .L289
             else
         // @loc cpyapi.hydro:871
@@ -7427,33 +7000,26 @@ cpy_vm_dispatch:
             if t0 == 1 then
         // @loc cpyapi.hydro:873
             t0 = mem64[stack + frame.l3]
-            mem64[stack + frame.l17] = t0
+            r_s2 := t0
         // @loc cpyapi.hydro:874
-            t0 = mem64[stack + frame.l17]
-            t0 = mem64[t0]
+            t0 = mem64[r_s2]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.l18] = t0
+            r_s1 := t0
         // @loc cpyapi.hydro:875
-            t0 = mem64[stack + frame.l18]
+            t0 := r_s1
             mem64[stack + frame.e0] = t0
             t0 = 32
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 += t1
-            mem64[stack + frame.l19] = t0
+            r_s1 := t0
         // @loc cpyapi.hydro:876
-            t0 = 0
-            mem64[stack + frame.l20] = t0
+            r_s4 = 0
         // @loc cpyapi.hydro:877
-            t0 = mem64[stack + frame.l19]
-            t0 = mem64[t0]
+            t0 = mem64[r_s1]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445055223849287680
@@ -7461,8 +7027,6 @@ cpy_vm_dispatch:
                 goto .L304
             end
             t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 18446744073709551614
             t0 &= t1
             movi @t1, 18444773748872577026
@@ -7470,12 +7034,8 @@ cpy_vm_dispatch:
                 goto .L303
             end
             .L304:
-            t0 = mem64[stack + frame.l19]
-            t0 = mem64[t0]
+            t0 = mem64[r_s1]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 18446744073709551614
             t0 &= t1
             movi @t1, 18444773748872577026
@@ -7490,14 +7050,12 @@ cpy_vm_dispatch:
             t0 <<= 16
             t0 >>>= 16
             .L305:
-            mem64[stack + frame.l20] = t0
+            r_s4 := t0
             goto .L307
             .L303:
         // @loc cpyapi.hydro:878
-            t0 = mem64[stack + frame.l19]
-            t0 = mem64[t0]
+            t0 = mem64[r_s1]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 18446462598732840960
             t0 &= t1
             movi @t1, 18445618173802708992
@@ -7505,46 +7063,36 @@ cpy_vm_dispatch:
                 goto .L308
             end
         // @loc cpyapi.hydro:879
-            t0 = mem64[stack + frame.l19]
-            t0 = mem64[t0]
+            t0 = mem64[r_s1]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
             movi @t1, 281474976710655
             t0 &= t1
-            mem64[stack + frame.l21] = t0
+            r_s3 := t0
         // @loc cpyapi.hydro:880
-            t0 = mem64[stack + frame.l21]
-            t0 = mem32[t0 + 16]
+            t0 = mem32[r_s3 + 16]
             if t0 >=u 1 then
-            t0 = mem64[stack + frame.l21]
-            t0 = mem64[t0 + 24]
+            t0 = mem64[r_s3 + 24]
             t0 = mem32[t0]
-            mem64[stack + frame.l20] = t0
+            r_s4 := t0
             end
         // @loc cpyapi.hydro:881
-            t0 = mem64[stack + frame.l21]
-            t0 = mem32[t0 + 16]
+            t0 = mem32[r_s3 + 16]
             if t0 >=u 2 then
-            t0 = mem64[stack + frame.l20]
+            t0 := r_s4
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l21]
-            t0 = mem64[t0 + 24]
+            t0 = mem64[r_s3 + 24]
             t0 = mem32[t0 + 4]
             t0 <<= 32
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 |= t1
-            mem64[stack + frame.l20] = t0
+            r_s4 := t0
             end
             .L308:
             .L307:
         // @loc cpyapi.hydro:883
-            t0 = mem64[stack + frame.l19]
-            t0 = mem64[t0 + 8]
+            t0 = mem64[r_s1 + 8]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.e0]
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 18446744073709551614
             t0 &= t1
             movi @t1, 18444773748872577026
@@ -7562,26 +7110,24 @@ cpy_vm_dispatch:
             t0 = sext32(t0)
             mem64[stack + frame.l22] = t0
         // @loc cpyapi.hydro:884
-            t0 = mem64[stack + frame.l19]
-            t0 = mem64[t0 + 16]
-            mem64[stack + frame.l23] = t0
+            t0 = mem64[r_s1 + 16]
+            r_s1 := t0
         // @loc cpyapi.hydro:885
             a0 = mem64[stack + frame.l0]
-            a1 = mem64[stack + frame.l23]
+            a1 := r_s1
             invoke cpy_wrap
             t0 := r0
             mem64[stack + frame.l24] = t0
         // @loc cpyapi.hydro:886
             t0 = 0
-            mem64[stack + frame.l25] = t0
+            r_s3 := t0
         // @loc cpyapi.hydro:887
             t0 = mem64[stack + frame.l22]
             t1 = 4
             t0 &= t1
             if t0 ~= 0 then
         // @loc cpyapi.hydro:888
-            t0 = mem64[stack + frame.l17]
-            t0 = mem32[t0 + 16]
+            t0 = mem32[r_s2 + 16]
             if t0 ~= 0 then
             t0 = mem64[stack + frame.l24]
             if t0 == 0 then
@@ -7613,15 +7159,14 @@ cpy_vm_dispatch:
             a1 = 3
             addr.near @t0, _hstr_5891
             a2 := t0
-            t0 = mem64[stack + frame.l17]
-            t0 = mem32[t0 + 20]
+            t0 = mem32[r_s2 + 20]
             a3 := t0
             invoke core.vm_raise
             goto .L289
             end
         // @loc cpyapi.hydro:889
             t0 = 0
-            mem64[stack + frame.l25] = t0
+            r_s3 := t0
             else
         // @loc cpyapi.hydro:890
             t0 = mem64[stack + frame.l22]
@@ -7629,8 +7174,7 @@ cpy_vm_dispatch:
             t0 &= t1
             if t0 ~= 0 then
         // @loc cpyapi.hydro:891
-            t0 = mem64[stack + frame.l17]
-            t0 = mem32[t0 + 16]
+            t0 = mem32[r_s2 + 16]
             if t0 ~= 1 then
             t0 = mem64[stack + frame.l24]
             if t0 == 0 then
@@ -7662,32 +7206,28 @@ cpy_vm_dispatch:
             a1 = 3
             addr.near @t0, _hstr_5928
             a2 := t0
-            t0 = mem64[stack + frame.l17]
-            t0 = mem32[t0 + 20]
+            t0 = mem32[r_s2 + 20]
             a3 := t0
             invoke core.vm_raise
             goto .L289
             end
         // @loc cpyapi.hydro:892
             a0 = mem64[stack + frame.l0]
-            t0 = mem64[stack + frame.l17]
-            t0 = mem64[t0 + 8]
+            t0 = mem64[r_s2 + 8]
             t0 = mem64[t0]
             a1 := t0
             invoke cpy_wrap
             t0 := r0
-            mem64[stack + frame.l25] = t0
+            r_s3 := t0
             else
         // @loc cpyapi.hydro:894
             a0 := r_s0
-            t0 = mem64[stack + frame.l17]
-            t0 = mem32[t0 + 16]
+            t0 = mem32[r_s2 + 16]
             a1 := t0
             invoke core.tuple_new
             t0 := r0
             mem64[stack + frame.l26] = t0
         // @loc cpyapi.hydro:895
-            t0 = mem64[stack + frame.l26]
             if t0 == 0 then
             t0 = mem64[stack + frame.l24]
             if t0 == 0 then
@@ -7728,33 +7268,29 @@ cpy_vm_dispatch:
             t0 += t1
             mem64[stack + frame.l27] = t0
         // @loc cpyapi.hydro:897
-            r_s4 = 0
+            r_s1 = 0
         // @loc cpyapi.hydro:898
             .L320:
-            t0 = mem64[stack + frame.l17]
-            t0 = mem32[t0 + 16]
-            if r_s4 >=u t0 then
+            t0 = mem32[r_s2 + 16]
+            if r_s1 >=u t0 then
                 goto .L321
             end
-            t0 = mem64[stack + frame.l27]
-            mem64[stack + frame.e0] = t0
-            t0 := r_s4
+            t0 := r_s1
             t0 <<= 3
-            t1 = mem64[stack + frame.e0]
+            t1 = mem64[stack + frame.l27]
             t0 += t1
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l17]
-            t0 = mem64[t0 + 8]
+            t0 = mem64[r_s2 + 8]
             mem64[stack + frame.e1] = t0
-            t0 := r_s4
+            t0 := r_s1
             t0 <<= 3
             t1 = mem64[stack + frame.e1]
             t0 += t1
             t0 = mem64[t0]
             t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
-            r_s4 += 1
-            r_s4:32 := r_s4:32
+            r_s1 += 1
+            r_s1:32 := r_s1:32
             goto .L320
             .L321:
         // @loc cpyapi.hydro:899
@@ -7762,7 +7298,6 @@ cpy_vm_dispatch:
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l26]
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.e1]
             movi @t1, 281474976710655
             t0 &= t1
             movi @t1, 18445899648779419648
@@ -7771,7 +7306,7 @@ cpy_vm_dispatch:
             a0 = mem64[stack + frame.e0]
             invoke cpy_wrap
             t0 := r0
-            mem64[stack + frame.l25] = t0
+            r_s3 := t0
             end
             end
         // @loc cpyapi.hydro:901
@@ -7793,7 +7328,7 @@ cpy_vm_dispatch:
             t1 = mem64[stack + frame.e0]
             t0 += t1
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l25]
+            t0 := r_s3
             t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             addr_stack @t0, frame.l29
@@ -7802,9 +7337,8 @@ cpy_vm_dispatch:
             t0 <<= 3
             t1 = mem64[stack + frame.e0]
             t0 += t1
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             addr_stack @t0, frame.l29
             mem64[stack + frame.e0] = t0
@@ -7812,9 +7346,8 @@ cpy_vm_dispatch:
             t0 <<= 3
             t1 = mem64[stack + frame.e0]
             t0 += t1
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             addr_stack @t0, frame.l29
             mem64[stack + frame.e0] = t0
@@ -7822,9 +7355,8 @@ cpy_vm_dispatch:
             t0 <<= 3
             t1 = mem64[stack + frame.e0]
             t0 += t1
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             addr_stack @t0, frame.l29
             mem64[stack + frame.e0] = t0
@@ -7832,23 +7364,20 @@ cpy_vm_dispatch:
             t0 <<= 3
             t1 = mem64[stack + frame.e0]
             t0 += t1
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
         // @loc cpyapi.hydro:903
             t0 = mem64[stack + frame.l0]
             t0 += 28
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
         // @loc cpyapi.hydro:904
         // @loc cpyapi.hydro:905
             addr_stack @t0, frame.l30
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l20]
-            t1 = mem64[stack + frame.e0]
+            t1 := t0
+            t0 := r_s4
             mem64[t1] = t0
             addr_stack @t0, frame.l30
             t0 += 8
@@ -7863,15 +7392,13 @@ cpy_vm_dispatch:
             mem64[t1] = t0
             addr_stack @t0, frame.l30
             t0 += 16
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
             addr_stack @t0, frame.l30
             t0 += 24
-            mem64[stack + frame.e0] = t0
+            t1 := t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
             mem64[t1] = t0
         // @loc cpyapi.hydro:906
             addr_stack @t0, frame.l30
@@ -7891,7 +7418,7 @@ cpy_vm_dispatch:
             invoke rt.call3
             t0 := r0
             .L322:
-            mem64[stack + frame.l31] = t0
+            r_s1 := t0
         // @loc cpyapi.hydro:907
             t0 = mem64[stack + frame.l24]
             if t0 == 0 then
@@ -7920,37 +7447,32 @@ cpy_vm_dispatch:
             end
             .L323:
         // @loc cpyapi.hydro:908
-            t0 = mem64[stack + frame.l25]
+            t0 := r_s3
             if t0 ~= 0 then
-            t0 = mem64[stack + frame.l25]
+            t0 := r_s3
             if t0 == 0 then
                 goto .L328
             end
-            t0 = mem64[stack + frame.l25]
-            t0 = smem32[t0 + 24]
+            t0 = smem32[r_s3 + 24]
             if t0 >=s 0 then
                 goto .L327
             end
             .L328:
             goto .L326
             .L327:
-            t0 = mem64[stack + frame.l25]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[t0]
+            t0 = mem64[r_s3]
             t0 -= 1
-            t1 = mem64[stack + frame.e0]
-            mem64[t1] = t0
-            t0 = mem64[stack + frame.l25]
-            t0 = mem64[t0]
+            mem64[r_s3] = t0
+            t0 = mem64[r_s3]
             if t0 <=s 0 then
             a0 = mem64[stack + frame.l0]
-            a1 = mem64[stack + frame.l25]
+            a1 := r_s3
             invoke cpy_dealloc
             end
             .L326:
             end
         // @loc cpyapi.hydro:909
-            t0 = mem64[stack + frame.l31]
+            t0 := r_s1
             if t0 == 0 then
                 goto .L330
             end
@@ -7968,8 +7490,7 @@ cpy_vm_dispatch:
             a1 = 11
             addr.near @t0, _hstr_6128
             a2 := t0
-            t0 = mem64[stack + frame.l17]
-            t0 = mem32[t0 + 20]
+            t0 = mem32[r_s2 + 20]
             a3 := t0
             invoke core.vm_raise
             t0 := r0
@@ -7980,45 +7501,38 @@ cpy_vm_dispatch:
             goto .L289
             .L329:
         // @loc cpyapi.hydro:915
-            t0 = mem64[stack + frame.l31]
+            t0 := r_s1
             if t0 == 0 then
             movi @t0, 18444773748872577030
             goto .L331
             end
-            t0 = mem64[stack + frame.l31]
-            t0 = mem64[t0 + 16]
+            t0 = mem64[r_s1 + 16]
             .L331:
-            mem64[stack + frame.l32] = t0
+            r_s0 := t0
         // @loc cpyapi.hydro:916
-            t0 = mem64[stack + frame.l31]
+            t0 := r_s1
             if t0 == 0 then
                 goto .L334
             end
-            t0 = mem64[stack + frame.l31]
-            t0 = smem32[t0 + 24]
+            t0 = smem32[r_s1 + 24]
             if t0 >=s 0 then
                 goto .L333
             end
             .L334:
             goto .L332
             .L333:
-            t0 = mem64[stack + frame.l31]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[t0]
+            t0 = mem64[r_s1]
             t0 -= 1
-            t1 = mem64[stack + frame.e0]
-            mem64[t1] = t0
-            t0 = mem64[stack + frame.l31]
-            t0 = mem64[t0]
+            mem64[r_s1] = t0
+            t0 = mem64[r_s1]
             if t0 <=s 0 then
             a0 = mem64[stack + frame.l0]
-            a1 = mem64[stack + frame.l31]
+            a1 := r_s1
             invoke cpy_dealloc
             end
             .L332:
         // @loc cpyapi.hydro:917
-            t0 = mem64[stack + frame.l32]
-            r0 := t0
+            r0 := r_s0
             goto .L289
             end
             end
@@ -8093,7 +7607,7 @@ _hstr_6128:
     byte "NULL returned without setting exception", 0
 end
 // @hydro-provenance v1
-// @hydro-tool ver=0.1.0 commit=dev blake3=65043f9824f73fc4f51062328a01975a09e06fef4c81f365de2b5ed88e112cf3 target=portable
+// @hydro-tool ver=0.1.0 commit=dev blake3=4c3f8faa8dfac2a4949319041f2bd50f314a97f31b73434dfb95c738eb99c33b target=portable
 // @hydro-input kind=hydro path=bigint.hydro ver=1.0.0 blake3=bf1e3f1d0c51012c1b67c55eed0289797444d751bf90b02b4132e0aaff8871d5
 // @hydro-input kind=hydro path=cbc.hydro ver=1.0.0 blake3=d020b29e0e1fc5f6e72da410af26232804c2c4806dbc2a82639bc3fbadf47b4b
 // @hydro-input kind=asm path=chai/jit_rt.asm ver=1.0.0 blake3=68610e392a3af1a3b6667de327412f181a51de25dcf76c785a2ad7f53500c1a7
