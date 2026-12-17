@@ -13124,7 +13124,7 @@ end
 // @hydro-input kind=hydro path=bigint.hydro ver=1.0.0 blake3=9a983633544a1dee590c50c5b9ab736eb105be3027bb5d0e83f0d1fdb6b61356
 // @hydro-input kind=asm path=chai/jit_rt.asm ver=1.0.0 blake3=68610e392a3af1a3b6667de327412f181a51de25dcf76c785a2ad7f53500c1a7
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
-// @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=faf0e8715753af2edad329b7df1a74f3937e96755fbd8f3229039ac7c16d08e7
+// @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=f0495d91eff67b6e7b9d219cbc1c946086f27d6772e4ffeeb35543354ef9dd76
 // @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=af30f8071f6d1f85c9d01310bb80798ee1a6fdd22aad20c3de480a0957d3eda1
 // @hydro-input kind=hydro path=jit_x64.hydro ver=1.0.0 blake3=e83111da79310110a9ce70efedc8e715a68d405d6c1ae57e877036cbecdf7ba8
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=737723091d1626f6b67828db9ca6d0984c6e4ac778531ec3e18d15be1198b827

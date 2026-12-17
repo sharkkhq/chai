@@ -45,6 +45,7 @@ import "chai/parser.asm" as par
 import "chai/comp.asm" as comp
 import "chai/cbc.asm" as cbc
 import "chai/vm.asm" as vm
+import "chai/re_vm.asm" as re_vm
 import "chai/stdlib.asm" as stdlib
 import "chai/jit_a64.asm" as jita64
 import "chai/jit_x64.asm" as jitx64
@@ -95,6 +96,7 @@ contract chai_init
 end
 
 region rodata
+	emit re_vm.rodata
 	emit stdlib.rodata
 	emit vm.rodata
 	emit comp.rodata
@@ -243,6 +245,7 @@ chai_init:
 		emit jitx64.text
 	end
 	emit jrt.text
+	emit re_vm.text
 	emit stdlib.text
 	emit vm.text
 	emit cbc.text

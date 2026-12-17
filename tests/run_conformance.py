@@ -2216,6 +2216,25 @@ def test_ann_capture(outer):
         return g, 0
     return mid(10)
 print("ANN_CAP:", test_ann_capture(100))
+
+# 12. break/continue inside for..else & while..else must target enclosing loop!
+def test_for_else_break():
+    s = "ab"
+    pos = 0
+    seen = []
+    while True:
+        for c in "xyz":
+            if pos < len(s) and s[pos] == c:
+                pos += 1
+                break
+        else:
+            try:
+                seen.append(s[pos])
+                pos += 1
+            except IndexError:
+                break
+    return seen, list(reversed({"a": 1, "b": 2, "c": 3})), list(reversed("chai"))
+print("FOR_ELSE_BRK:", test_for_else_break())
 """),
 ]
 

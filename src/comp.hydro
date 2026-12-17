@@ -2505,6 +2505,30 @@ function _pop_loop(c: *Compiler, after_loop_pc: u32)
 	end
 end
 
+// Pop loop BEFORE compiling `else:` so break/continue inside `else:` targets any enclosing loop!
+function _pop_loop_with_else(c: *Compiler, else_id: u32)
+	c.loop_len -= 1
+	local b_st = c.loops[c.loop_len as u64].break_start
+	local b_en = c.brk_len
+	if else_id ~= 0 then
+		_compile_stmt(c, else_id)
+	end
+	local after_pc = c.code_len
+	local bi = b_st
+	while bi < b_en do
+		_patch_jmp(c, c.breaks[bi as u64], after_pc)
+		bi += 1
+	end
+	// Compact any breaks emitted by `else:` (for an enclosing loop) down over [b_st..b_en)
+	local added = c.brk_len - b_en
+	local ci: u32 = 0
+	while ci < added do
+		c.breaks[(b_st + ci) as u64] = c.breaks[(b_en + ci) as u64]
+		ci += 1
+	end
+	c.brk_len = b_st + added
+end
+
 function _emit_fin_unwind(c: *Compiler, min_loop_depth: u32, line: u32)
 	local fi = c.fin_len
 	while fi > 0 do
@@ -2995,11 +3019,8 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 		_emit(c, enc_sj(OP_JMP, back_rel), line)
 		_patch_jmp(c, jexit, c.code_len)
 		c.bound_mask = pre_m
-		if n.c ~= 0 then
-			_compile_stmt(c, n.c)
-		end
+		_pop_loop_with_else(c, n.c)
 		c.bound_mask = pre_m
-		_pop_loop(c, c.code_len)
 	elseif k == par.AST_FOR then
 		local saved = c.reg_top
 		if n.flags ~= 0 then
@@ -3038,8 +3059,7 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			local back_rel = (loop_pc as i32) - ((c.code_len + 1) as i32)
 			_emit(c, enc_sj(OP_JMP, back_rel), line)
 			_patch_jmp(c, j_exit, c.code_len)
-			if n.d ~= 0 then _compile_stmt(c, n.d) end
-			_pop_loop(c, c.code_len)
+			_pop_loop_with_else(c, n.d)
 			c.reg_top = saved
 		else
 			local is_u2 = _is_pair_target(c, n.a)
@@ -3068,11 +3088,8 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 			_emit(c, enc_sj(OP_JMP, back_rel), line)
 			_patch_jmp(c, jexit, c.code_len)
 			c.bound_mask = pre_m
-			if n.d ~= 0 then
-				_compile_stmt(c, n.d)
-			end
+			_pop_loop_with_else(c, n.d)
 			c.bound_mask = pre_m
-			_pop_loop(c, c.code_len)
 			c.reg_top = saved
 		end
 	elseif k == par.AST_BREAK then

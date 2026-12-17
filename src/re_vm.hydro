@@ -1,0 +1,1357 @@
+// src/re_vm.hydro — Native Freestanding Python 3 Regex Compiler & Backtracking Bytecode VM
+// Zero-allocation execution loop over raw UTF-8/ASCII/bytes buffers with 256-bit ASCII charclass bitmaps,
+// O(1) undo-logged capture groups, lookahead/lookbehind, inline & scoped flags, possessive quantifiers,
+// and first-byte / anchored fast-skip. Zero libc, zero global state.
+
+module_version 1, 0, 0
+
+import "core.hydro" as core
+import "std/mem.asm" as mem
+
+// Python re flag bits (exact CPython values)
+export const RE_IGNORECASE: u32 = 2
+export const RE_MULTILINE:  u32 = 8
+export const RE_DOTALL:     u32 = 16
+export const RE_UNICODE:    u32 = 32
+export const RE_VERBOSE:    u32 = 64
+export const RE_ASCII:      u32 = 256
+
+// Bytecode opcodes
+const OP_MATCH:      u8 = 0
+const OP_LIT:        u8 = 1   // b = codepoint; fl = effective flags (IGNORECASE)
+const OP_ANY:        u8 = 2   // fl = effective flags (DOTALL)
+const OP_CLS:        u8 = 3   // b = byte offset in cls_buf; fl = effective flags
+const OP_SHORT:      u8 = 4   // a = 0:\d 1:\D 2:\w 3:\W 4:\s 5:\S
+const OP_ANCHOR:     u8 = 5   // a = 0:^ 1:$ 2:\A 3:\Z 4:\b 5:\B; fl = MULTILINE
+const OP_JMP:        u8 = 6   // b = target pc
+const OP_SPLIT:      u8 = 7   // a=0: try pc+1 then b; a=1: try b then pc+1
+const OP_SAVE:       u8 = 8   // a = capture slot (0..511)
+const OP_ASSERT:     u8 = 9   // a=0: pos lookahead, a=1: neg lookahead; sub starts at pc+1, jumps to b after
+const OP_LOOKBEHIND: u8 = 10  // a=0: pos, a=1: neg; b = (width_bytes << 16) | after_pc
+const OP_BACKREF:    u8 = 11  // a = group number (1..255); fl = IGNORECASE
+const OP_PROGRESS:   u8 = 12  // a = loop slot (0..63); fails if sp == prog_sp[a], else saves sp
+const OP_MARK:       u8 = 13  // a = cut slot (0..63); saves bt_top into cut_stack[a]
+const OP_CUT:        u8 = 14  // a = cut slot (0..63); restores bt_top = cut_stack[a]
+
+// Program header layout (24 bytes):
+// [0..3]   u32 n_ins
+// [4..7]   u32 n_groups
+// [8..11]  u32 flags
+// [12..15] u32 cls_len (bytes)
+// [16..19] u32 first_byte (0..255 or 0xFFFFFFFF)
+// [20..23] u32 anchored (0 or 1)
+const HDR_SIZE: u64 = 24
+const MAX_GROUPS: u32 = 128
+const MAX_SLOTS:  u32 = 256  // 2 * MAX_GROUPS
+const MAX_AUX:    u32 = 64
+
+struct ReCompiler
+	vm:         *core.VmState
+	pat:        *const u8
+	pat_len:    u32
+	pos:        u32
+	flags:      u32
+	ngroups:    u32
+	nprog:      u32
+	ncut:       u32
+	err:        u32
+	err_msg:    *const u8
+	ins:        *u64
+	ins_len:    u32
+	ins_cap:    u32
+	cls:        *u8
+	cls_len:    u32
+	cls_cap:    u32
+	gnames:     *core.PyDict
+	line:       u32
+end
+
+// Backtrack frame (16 bytes):
+// kind == 0: choice point (pc = val_a, sp = val_b)
+// kind == 1: undo capture slot (slot = val_a, prev_val = val_b)
+// kind == 2: undo progress slot (slot = val_a, prev_val = val_b)
+struct BtFrame
+	kind:  u32
+	val_a: u32
+	val_b: u64
+end
+
+struct ReExecCtx
+	vm:           *core.VmState
+	ins:          *const u64
+	cls_base:     *const u8
+	s:            *const u8
+	n_ins:        u32
+	slen:         u32
+	end_sp:       u32
+	nslots:       u32
+	is_ascii:     bool
+	require_full: bool
+end
+
+region text
+
+function _enc_ins(op: u8, fl: u8, a: u16, b: u32): u64
+	return (op as u64) | ((fl as u64) << 8) | ((a as u64) << 16) | ((b as u64) << 32)
+end
+
+function _emit(c: *ReCompiler, op: u8, fl: u8, a: u16, b: u32): u32
+	if c.err ~= 0 then return 0 end
+	if c.ins_len >= c.ins_cap then
+		local ncap = c.ins_cap * 2
+		if ncap < 64 then ncap = 64 end
+		local nb = core.raw_alloc(c.vm, (ncap as u64) * 8) as *u64
+		if (nb as u64) == 0 then c.err = 1; c.err_msg = "out of memory compiling regex" as *const u8; return 0 end
+		if c.ins_len > 0 then mem.copy(nb as *u8, c.ins as *const u8, ((c.ins_len as u64) * 8) as usize) end
+		if (c.ins as u64) ~= 0 then core.raw_free(c.vm, c.ins as *u8) end
+		c.ins = nb; c.ins_cap = ncap
+	end
+	local pc = c.ins_len
+	c.ins[pc as u64] = _enc_ins(op, fl, a, b)
+	c.ins_len += 1
+	return pc
+end
+
+function _patch_b(c: *ReCompiler, pc: u32, b: u32)
+	if c.err ~= 0 or pc >= c.ins_len then return end
+	c.ins[pc as u64] = (c.ins[pc as u64] & 0x00000000FFFFFFFF) | ((b as u64) << 32)
+end
+
+function _cls_reserve(c: *ReCompiler, add: u32): u32
+	if c.err ~= 0 then return 0 end
+	local need = c.cls_len + add
+	if need > c.cls_cap then
+		local ncap = c.cls_cap * 2
+		if ncap < 128 then ncap = 128 end
+		while ncap < need do ncap = ncap * 2 end
+		local nb = core.raw_alloc_zero(c.vm, ncap as u64)
+		if (nb as u64) == 0 then c.err = 1; c.err_msg = "out of memory compiling regex class" as *const u8; return 0 end
+		if c.cls_len > 0 then mem.copy(nb, c.cls as *const u8, c.cls_len as usize) end
+		if (c.cls as u64) ~= 0 then core.raw_free(c.vm, c.cls) end
+		c.cls = nb; c.cls_cap = ncap
+	end
+	local off = c.cls_len
+	c.cls_len = need
+	return off
+end
+
+function _wr_u32(dst: *u8, off: u64, v: u32)
+	dst[off]     = (v & 0xFF) as u8
+	dst[off + 1] = ((v >> 8) & 0xFF) as u8
+	dst[off + 2] = ((v >> 16) & 0xFF) as u8
+	dst[off + 3] = ((v >> 24) & 0xFF) as u8
+end
+
+function _rd_u32(src: *const u8, off: u64): u32
+	return (src[off] as u32) | ((src[off + 1] as u32) << 8) | ((src[off + 2] as u32) << 16) | ((src[off + 3] as u32) << 24)
+end
+
+function _ascii_lower(ch: u32): u32
+	if ch >= 65 and ch <= 90 then return ch + 32 end
+	return ch
+end
+
+function _is_word_cp(cp: u32): bool
+	if (cp >= 97 and cp <= 122) or (cp >= 65 and cp <= 90) or (cp >= 48 and cp <= 57) or cp == 95 then return true end
+	if cp >= 128 then return true end // simplified Unicode word char (non-ASCII letters/digits)
+	return false
+end
+
+function _is_space_cp(cp: u32): bool
+	return cp == 32 or cp == 9 or cp == 10 or cp == 13 or cp == 12 or cp == 11
+end
+
+function _hex_val(ch: u8): i32
+	if ch >= 48 and ch <= 57 then return (ch - 48) as i32 end
+	if ch >= 97 and ch <= 102 then return (ch - 87) as i32 end
+	if ch >= 65 and ch <= 70 then return (ch - 55) as i32 end
+	return -1
+end
+
+// Decode one UTF-8 codepoint at pat[pos], advancing pos
+function _next_pat_cp(c: *ReCompiler): u32
+	local p = c.pos
+	if p >= c.pat_len then return 0 end
+	local b0 = c.pat[p as u64]
+	if b0 < 128 then c.pos = p + 1; return b0 as u32 end
+	local cp, nb = core.utf8_decode_at(c.pat, c.pat_len, p)
+	if nb == 0 then c.pos = p + 1; return b0 as u32 end
+	c.pos = p + nb
+	return cp
+end
+
+// Strip VERBOSE whitespace & # comments from pattern (respecting [...] and \escapes)
+function _strip_verbose(vm: *core.VmState, src: *const u8, slen: u32): (*u8, u32)
+	local dst = core.raw_alloc(vm, (slen as u64) + 1)
+	if (dst as u64) == 0 then return 0 as *u8, 0 end
+	local i: u32 = 0
+	local o: u32 = 0
+	local in_cls = false
+	local cls_first = false
+	while i < slen do
+		local ch = src[i as u64]
+		if ch == 92 and i + 1 < slen then
+			dst[o as u64] = ch; o += 1
+			dst[o as u64] = src[(i + 1) as u64]; o += 1
+			i += 2; cls_first = false; continue
+		end
+		if ch == 91 and not in_cls then
+			in_cls = true; cls_first = true
+			dst[o as u64] = ch; o += 1; i += 1
+			if i < slen and src[i as u64] == 94 then dst[o as u64] = 94; o += 1; i += 1 end
+			continue
+		end
+		if ch == 93 and in_cls and not cls_first then
+			in_cls = false; dst[o as u64] = ch; o += 1; i += 1; continue
+		end
+		cls_first = false
+		if not in_cls then
+			if ch == 35 then // '#'
+				while i < slen and src[i as u64] ~= 10 do i += 1 end
+				continue
+			end
+			if ch == 32 or ch == 9 or ch == 10 or ch == 13 or ch == 12 or ch == 11 then
+				i += 1; continue
+			end
+		end
+		dst[o as u64] = ch; o += 1; i += 1
+	end
+	return dst, o
+end
+
+// Parse escape after '\'; returns (kind, value):
+// kind 0 = literal codepoint, kind 1 = shorthand (0..5), kind 2 = anchor (0..5), kind 3 = backref (1..99)
+function _parse_escape(c: *ReCompiler, in_cls: bool): (u32, u32)
+	if c.pos >= c.pat_len then return 0, 92 end
+	local ch = c.pat[c.pos as u64]
+	c.pos += 1
+	if ch == 100 then return 1, 0 end // d
+	if ch == 68 then return 1, 1 end  // D
+	if ch == 119 then return 1, 2 end // w
+	if ch == 87 then return 1, 3 end  // W
+	if ch == 115 then return 1, 4 end // s
+	if ch == 83 then return 1, 5 end  // S
+	if not in_cls then
+		if ch == 65 then return 2, 2 end // \A
+		if ch == 90 then return 2, 3 end // \Z
+		if ch == 98 then return 2, 4 end // \b
+		if ch == 66 then return 2, 5 end // \B
+	else
+		if ch == 98 then return 0, 8 end // \b in class = backspace
+	end
+	if ch == 110 then return 0, 10 end // \n
+	if ch == 116 then return 0, 9 end  // \t
+	if ch == 114 then return 0, 13 end // \r
+	if ch == 102 then return 0, 12 end // \f
+	if ch == 118 then return 0, 11 end // \v
+	if ch == 97 then return 0, 7 end   // \a
+	if ch == 120 and c.pos + 2 <= c.pat_len then // \xHH
+		local h1 = _hex_val(c.pat[c.pos as u64])
+		local h2 = _hex_val(c.pat[(c.pos + 1) as u64])
+		if h1 >= 0 and h2 >= 0 then c.pos += 2; return 0, ((h1 << 4) | h2) as u32 end
+	end
+	if ch == 117 and c.pos + 4 <= c.pat_len then // \uHHHH
+		local v: u32 = 0
+		local ok = true
+		local k: u32 = 0
+		while k < 4 do
+			local h = _hex_val(c.pat[(c.pos + k) as u64])
+			if h < 0 then ok = false; break end
+			v = (v << 4) | (h as u32); k += 1
+		end
+		if ok then c.pos += 4; return 0, v end
+	end
+	if ch == 85 and c.pos + 8 <= c.pat_len then // \UHHHHHHHH
+		local v: u32 = 0
+		local ok = true
+		local k: u32 = 0
+		while k < 8 do
+			local h = _hex_val(c.pat[(c.pos + k) as u64])
+			if h < 0 then ok = false; break end
+			v = (v << 4) | (h as u32); k += 1
+		end
+		if ok then c.pos += 8; return 0, v end
+	end
+	if ch >= 48 and ch <= 57 then
+		// Octal \0 or \0NN or backreference \1..\99
+		if not in_cls and ch >= 49 and ch <= 57 then
+			local g = (ch - 48) as u32
+			if c.pos < c.pat_len and c.pat[c.pos as u64] >= 48 and c.pat[c.pos as u64] <= 57 then
+				local d2 = (c.pat[c.pos as u64] - 48) as u32
+				if c.pos + 1 < c.pat_len and c.pat[(c.pos + 1) as u64] >= 48 and c.pat[(c.pos + 1) as u64] <= 55 and ch <= 55 then
+					// 3-digit octal \NNN
+					local d3 = (c.pat[(c.pos + 1) as u64] - 48) as u32
+					c.pos += 2
+					return 0, ((g << 6) | (d2 << 3) | d3) & 0xFF
+				end
+				if g * 10 + d2 <= c.ngroups then
+					c.pos += 1
+					return 3, g * 10 + d2
+				end
+			end
+			return 3, g
+		end
+		// Octal inside class or \0..
+		local ov = (ch - 48) as u32
+		local od: u32 = 0
+		while od < 2 and c.pos < c.pat_len and c.pat[c.pos as u64] >= 48 and c.pat[c.pos as u64] <= 55 do
+			ov = (ov << 3) | ((c.pat[c.pos as u64] - 48) as u32)
+			c.pos += 1; od += 1
+		end
+		return 0, ov & 0xFF
+	end
+	if ch >= 128 then
+		c.pos -= 1
+		return 0, _next_pat_cp(c)
+	end
+	return 0, ch as u32
+end
+
+function _cls_set_bit(bm: *u8, ch: u32)
+	if ch < 256 then
+		bm[(ch >> 3) as u64] = bm[(ch >> 3) as u64] | ((1 as u8) << ((ch & 7) as u8))
+	end
+end
+
+function _cls_add_short(bm: *u8, sk: u32, non_ascii_flag: *u32)
+	local ch: u32 = 0
+	while ch < 256 do
+		local hit = false
+		if sk == 0 then hit = (ch >= 48 and ch <= 57)
+		elseif sk == 1 then hit = not (ch >= 48 and ch <= 57)
+		elseif sk == 2 then hit = _is_word_cp(ch)
+		elseif sk == 3 then hit = not _is_word_cp(ch)
+		elseif sk == 4 then hit = _is_space_cp(ch)
+		elseif sk == 5 then hit = not _is_space_cp(ch) end
+		if hit then _cls_set_bit(bm, ch) end
+		ch += 1
+	end
+	// Track non-ASCII matching for \D, \w, \S (negated/unicode classes)
+	if sk == 1 or sk == 2 or sk == 5 then non_ascii_flag[0] = 1 end
+end
+
+// Class table entry layout:
+// [0..31]  32-byte bitmap for codepoints 0..255 (ALREADY negated if [^...], ALREADY case-folded if IGNORECASE!)
+// [32..35] u32 flags_hi: bit0 = neg, bit1 = match_non_ascii_default (from \w/\D/\S), bit2 = icase
+// [36..39] u32 n_ranges (non-ASCII (lo, hi) pairs)
+// [40..]   n_ranges * 8 bytes of (lo: u32, hi: u32)
+function _parse_char_class(c: *ReCompiler): u32
+	local neg: u32 = 0
+	if c.pos < c.pat_len and c.pat[c.pos as u64] == 94 then neg = 1; c.pos += 1 end
+	local bm: [32]u8
+	mem.zero(&bm[0], 32)
+	local rlo: [64]u32
+	local rhi: [64]u32
+	local nr: u32 = 0
+	local non_ascii: u32 = 0
+	local icase = (c.flags & RE_IGNORECASE) ~= 0
+
+	local first = true
+	while c.pos < c.pat_len do
+		local ch = c.pat[c.pos as u64]
+		if ch == 93 and not first then c.pos += 1; break end
+		first = false
+		local kind: u32 = 0
+		local val: u32 = 0
+		if ch == 92 then
+			c.pos += 1
+			local pk, pv = _parse_escape(c, true)
+			kind = pk; val = pv
+		else
+			val = _next_pat_cp(c)
+		end
+		if kind == 1 then
+			_cls_add_short(&bm[0], val, &non_ascii)
+			continue
+		end
+		// Check range a-b
+		if c.pos + 1 < c.pat_len and c.pat[c.pos as u64] == 45 and c.pat[(c.pos + 1) as u64] ~= 93 then
+			c.pos += 1 // '-'
+			local ek: u32 = 0
+			local hi: u32 = 0
+			if c.pat[c.pos as u64] == 92 then
+				c.pos += 1
+				local pk2, pv2 = _parse_escape(c, true)
+				ek = pk2; hi = pv2
+			else
+				hi = _next_pat_cp(c)
+			end
+			if ek == 0 and hi >= val then
+				local lo_b = val
+				local hi_b = hi
+				if hi_b > 255 then hi_b = 255 end
+				local x = lo_b
+				while x <= hi_b do
+					_cls_set_bit(&bm[0], x)
+					if icase then
+						if x >= 65 and x <= 90 then _cls_set_bit(&bm[0], x + 32)
+						elseif x >= 97 and x <= 122 then _cls_set_bit(&bm[0], x - 32) end
+					end
+					x += 1
+				end
+				if hi >= 256 and nr < 64 then
+					local nlo = val
+					if nlo < 256 then nlo = 256 end
+					rlo[nr as u64] = nlo; rhi[nr as u64] = hi; nr += 1
+				end
+			else
+				_cls_set_bit(&bm[0], val)
+				_cls_set_bit(&bm[0], 45)
+				if ek == 1 then _cls_add_short(&bm[0], hi, &non_ascii) end
+			end
+		else
+			if val < 256 then
+				_cls_set_bit(&bm[0], val)
+				if icase then
+					if val >= 65 and val <= 90 then _cls_set_bit(&bm[0], val + 32)
+					elseif val >= 97 and val <= 122 then _cls_set_bit(&bm[0], val - 32) end
+				end
+			elseif nr < 64 then
+				rlo[nr as u64] = val; rhi[nr as u64] = val; nr += 1
+			end
+		end
+	end
+	if neg ~= 0 then
+		local bi: u64 = 0
+		while bi < 32 do bm[bi] = bm[bi] ^ 0xFF; bi += 1 end
+	end
+	local off = _cls_reserve(c, 40 + nr * 8)
+	if c.err ~= 0 then return 0 end
+	mem.copy(((c.cls as u64) + (off as u64)) as *u8, &bm[0] as *const u8, 32)
+	local fhi = neg | (non_ascii << 1)
+	if icase then fhi = fhi | 4 end
+	_wr_u32(c.cls, (off as u64) + 32, fhi)
+	_wr_u32(c.cls, (off as u64) + 36, nr)
+	local ri: u32 = 0
+	while ri < nr do
+		_wr_u32(c.cls, (off as u64) + 40 + (ri as u64) * 8, rlo[ri as u64])
+		_wr_u32(c.cls, (off as u64) + 44 + (ri as u64) * 8, rhi[ri as u64])
+		ri += 1
+	end
+	return off
+end
+
+// Clone instruction range [src_start..src_end) to the end of c.ins, relocating internal jump/split targets!
+function _clone_ins(c: *ReCompiler, src_start: u32, src_end: u32)
+	local len = src_end - src_start
+	if len == 0 then return end
+	local dst_start = c.ins_len
+	local delta = (dst_start as i64) - (src_start as i64)
+	local i: u32 = 0
+	while i < len do
+		local w = c.ins[(src_start + i) as u64]
+		local op = (w & 0xFF) as u8
+		local fl = ((w >> 8) & 0xFF) as u8
+		local a = ((w >> 16) & 0xFFFF) as u16
+		local b = (w >> 32) as u32
+		if op == OP_JMP or op == OP_SPLIT or op == OP_ASSERT then
+			if b >= src_start and b <= src_end then
+				b = ((b as i64) + delta) as u32
+			end
+		elseif op == OP_LOOKBEHIND then
+			local after = b & 0xFFFF
+			if after >= src_start and after <= src_end then
+				after = ((after as i64) + delta) as u32
+				b = (b & 0xFFFF0000) | (after & 0xFFFF)
+			end
+		end
+		_emit(c, op, fl, a, b)
+		i += 1
+	end
+end
+
+// Estimate fixed byte width of a compiled sub-program [st..en) for lookbehind (?<=...) / (?<!...)
+function _fixed_width(c: *ReCompiler, st: u32, en: u32): u32
+	local w: u32 = 0
+	local pc = st
+	while pc < en do
+		local op = (c.ins[pc as u64] & 0xFF) as u8
+		if op == OP_LIT or op == OP_ANY or op == OP_CLS or op == OP_SHORT then w += 1
+		elseif op == OP_SAVE or op == OP_ANCHOR or op == OP_MATCH then
+		else return w end
+		pc += 1
+	end
+	return w
+end
+
+// Forward-declared mutually recursive parser functions
+function _parse_alt(c: *ReCompiler)
+	local branches: [64]u32
+	local jumps: [64]u32
+	local nb: u32 = 0
+
+	// First pass: check if there's an alternation at all (emit speculatively)
+	local first_start = c.ins_len
+	_parse_seq(c)
+	if c.err ~= 0 then return end
+	if c.pos >= c.pat_len or c.pat[c.pos as u64] ~= 124 then return end // no '|'
+
+	// There IS an alternation! Copy first branch into temp buffer so we can prepend SPLITs cleanly.
+	local b1_len = c.ins_len - first_start
+	local b1_buf = 0 as *u64
+	if b1_len > 0 then
+		b1_buf = core.raw_alloc(c.vm, (b1_len as u64) * 8) as *u64
+		if (b1_buf as u64) == 0 then c.err = 1; return end
+		mem.copy(b1_buf as *u8, &c.ins[first_start as u64] as *const u8, ((b1_len as u64) * 8) as usize)
+	end
+	c.ins_len = first_start
+
+	// Emit SPLIT for branch 1 -> branch 2
+	local sp0 = _emit(c, OP_SPLIT, 0, 0, 0)
+	local delta0: i64 = 1
+	local i: u32 = 0
+	while i < b1_len do
+		local w = b1_buf[i as u64]
+		local op = (w & 0xFF) as u8
+		local fl = ((w >> 8) & 0xFF) as u8
+		local a = ((w >> 16) & 0xFFFF) as u16
+		local b = (w >> 32) as u32
+		if op == OP_JMP or op == OP_SPLIT or op == OP_ASSERT then
+			if b >= first_start and b <= first_start + b1_len then b = ((b as i64) + delta0) as u32 end
+		elseif op == OP_LOOKBEHIND then
+			local af = b & 0xFFFF
+			if af >= first_start and af <= first_start + b1_len then b = (b & 0xFFFF0000) | (((af as i64) + delta0) as u32 & 0xFFFF) end
+		end
+		_emit(c, op, fl, a, b)
+		i += 1
+	end
+	if (b1_buf as u64) ~= 0 then core.raw_free(c.vm, b1_buf as *u8) end
+
+	// Collect jump-to-end PCs across all branches (unlimited via raw_alloc if > 64)
+	local jcap: u32 = 64
+	local jarr = core.raw_alloc(c.vm, (jcap as u64) * 4) as *u32
+	if (jarr as u64) == 0 then c.err = 1; return end
+	local jn: u32 = 0
+	jarr[0] = _emit(c, OP_JMP, 0, 0, 0); jn = 1
+	local prev_split = sp0
+
+	while c.err == 0 and c.pos < c.pat_len and c.pat[c.pos as u64] == 124 do
+		c.pos += 1 // consume '|'
+		// Peek if another '|' follows after this branch by emitting a placeholder SPLIT if needed
+		_patch_b(c, prev_split, c.ins_len)
+		local br_start = c.ins_len
+		_parse_seq(c)
+		if c.err ~= 0 then break end
+		if c.pos < c.pat_len and c.pat[c.pos as u64] == 124 then
+			// Another branch follows -> shift this branch down by 1 and insert SPLIT before it!
+			local blen = c.ins_len - br_start
+			_emit(c, OP_MATCH, 0, 0, 0) // grow by 1
+			local k = blen
+			while k > 0 do
+				k -= 1
+				local w = c.ins[(br_start + k) as u64]
+				local op = (w & 0xFF) as u8
+				local b = (w >> 32) as u32
+				if op == OP_JMP or op == OP_SPLIT or op == OP_ASSERT then
+					if b >= br_start and b <= br_start + blen then w = (w & 0xFFFFFFFF) | (((b + 1) as u64) << 32) end
+				elseif op == OP_LOOKBEHIND then
+					local af = b & 0xFFFF
+					if af >= br_start and af <= br_start + blen then w = (w & 0xFFFFFFFF) | (((b & 0xFFFF0000) | ((af + 1) & 0xFFFF)) as u64 << 32) end
+				end
+				c.ins[(br_start + k + 1) as u64] = w
+			end
+			c.ins[br_start as u64] = _enc_ins(OP_SPLIT, 0, 0, 0)
+			prev_split = br_start
+			if jn >= jcap then
+				local nj = core.raw_alloc(c.vm, (jcap as u64) * 8) as *u32
+				if (nj as u64) == 0 then c.err = 1; break end
+				mem.copy(nj as *u8, jarr as *const u8, ((jn as u64) * 4) as usize)
+				core.raw_free(c.vm, jarr as *u8); jarr = nj; jcap = jcap * 2
+			end
+			jarr[jn as u64] = _emit(c, OP_JMP, 0, 0, 0); jn += 1
+		end
+	end
+	local end_pc = c.ins_len
+	local ji: u32 = 0
+	while ji < jn do _patch_b(c, jarr[ji as u64], end_pc); ji += 1 end
+	core.raw_free(c.vm, jarr as *u8)
+	// Suppress unused warning
+	branches[0] = 0; jumps[0] = 0; nb = 0
+end
+
+function _parse_seq(c: *ReCompiler)
+	while c.err == 0 and c.pos < c.pat_len do
+		local ch = c.pat[c.pos as u64]
+		if ch == 124 or ch == 41 then break end // '|' or ')'
+
+		local atom_start = c.ins_len
+		local fl_byte = (c.flags & 0xFF) as u8
+		local quantifiable = true
+
+		if ch == 94 then // '^'
+			c.pos += 1
+			_emit(c, OP_ANCHOR, fl_byte, 0, 0)
+			quantifiable = false
+		elseif ch == 36 then // '$'
+			c.pos += 1
+			_emit(c, OP_ANCHOR, fl_byte, 1, 0)
+			quantifiable = false
+		elseif ch == 46 then // '.'
+			c.pos += 1
+			_emit(c, OP_ANY, fl_byte, 0, 0)
+		elseif ch == 91 then // '['
+			c.pos += 1
+			local coff = _parse_char_class(c)
+			_emit(c, OP_CLS, fl_byte, 0, coff)
+		elseif ch == 92 then // '\'
+			c.pos += 1
+			local ek, ev = _parse_escape(c, false)
+			if ek == 0 then _emit(c, OP_LIT, fl_byte, 0, ev)
+			elseif ek == 1 then _emit(c, OP_SHORT, fl_byte, ev as u16, 0)
+			elseif ek == 2 then _emit(c, OP_ANCHOR, fl_byte, ev as u16, 0); quantifiable = false
+			elseif ek == 3 then _emit(c, OP_BACKREF, fl_byte, ev as u16, 0) end
+		elseif ch == 40 then // '('
+			c.pos += 1
+			local cap: u32 = 0 // 0 = non-capturing
+			local saved_flags = c.flags
+			local is_la: u32 = 0 // 1=pos la, 2=neg la, 3=pos lb, 4=neg lb
+			local is_atomic = false
+			local skip_group = false
+			if c.pos < c.pat_len and c.pat[c.pos as u64] == 63 then // '(?'
+				c.pos += 1
+				if c.pos < c.pat_len then
+					local q = c.pat[c.pos as u64]
+					if q == 58 then // '(?:'
+						c.pos += 1
+					elseif q == 61 then // '(?='
+						c.pos += 1; is_la = 1; quantifiable = false
+					elseif q == 33 then // '(?!'
+						c.pos += 1; is_la = 2; quantifiable = false
+					elseif q == 62 then // '(?>' atomic group
+						c.pos += 1; is_atomic = true
+					elseif q == 35 then // '(?#' comment
+						c.pos += 1
+						while c.pos < c.pat_len and c.pat[c.pos as u64] ~= 41 do c.pos += 1 end
+						if c.pos < c.pat_len then c.pos += 1 end
+						continue
+					elseif q == 60 and c.pos + 1 < c.pat_len and (c.pat[(c.pos + 1) as u64] == 61 or c.pat[(c.pos + 1) as u64] == 33) then
+						if c.pat[(c.pos + 1) as u64] == 61 then is_la = 3 else is_la = 4 end
+						c.pos += 2; quantifiable = false
+					elseif q == 80 and c.pos + 1 < c.pat_len and c.pat[(c.pos + 1) as u64] == 60 then // '(?P<name>'
+						c.pos += 2
+						local nst = c.pos
+						while c.pos < c.pat_len and c.pat[c.pos as u64] ~= 62 do c.pos += 1 end
+						local nlen = c.pos - nst
+						if c.pos < c.pat_len then c.pos += 1 end
+						if c.ngroups < MAX_GROUPS - 1 then
+							c.ngroups += 1; cap = c.ngroups
+							if (c.gnames as u64) ~= 0 and nlen > 0 then
+								local ns = core.str_new_bytes(c.vm, ((c.pat as u64) + (nst as u64)) as *const u8, nlen)
+								if (ns as u64) ~= 0 then core.dict_set_str(c.vm, c.gnames, ns, core.val_from_i48(cap as i64)) end
+							end
+						end
+					elseif q == 80 and c.pos + 1 < c.pat_len and c.pat[(c.pos + 1) as u64] == 61 then // '(?P=name)'
+						c.pos += 2
+						local nst = c.pos
+						while c.pos < c.pat_len and c.pat[c.pos as u64] ~= 41 do c.pos += 1 end
+						local nlen = c.pos - nst
+						if c.pos < c.pat_len then c.pos += 1 end
+						if (c.gnames as u64) ~= 0 and nlen > 0 then
+							local ns = core.str_new_bytes(c.vm, ((c.pat as u64) + (nst as u64)) as *const u8, nlen)
+							if (ns as u64) ~= 0 then
+								local gv, ok = core.dict_get_str(c.vm, c.gnames, ns)
+								if ok and core.val_is_int(gv) then _emit(c, OP_BACKREF, fl_byte, core.val_as_i64(gv) as u16, 0) end
+							end
+						end
+						skip_group = true
+					else
+						// Inline or scoped flags: (?imsxa-imsx:...) or (?imsx)
+						local add_f: u32 = 0
+						local rem_f: u32 = 0
+						local in_rem = false
+						while c.pos < c.pat_len and c.pat[c.pos as u64] ~= 58 and c.pat[c.pos as u64] ~= 41 do
+							local fc = c.pat[c.pos as u64]
+							if fc == 45 then in_rem = true
+							else
+								local bit: u32 = 0
+								if fc == 105 then bit = RE_IGNORECASE
+								elseif fc == 109 then bit = RE_MULTILINE
+								elseif fc == 115 then bit = RE_DOTALL
+								elseif fc == 120 then bit = RE_VERBOSE
+								elseif fc == 97 then bit = RE_ASCII
+								elseif fc == 117 then bit = RE_UNICODE end
+								if in_rem then rem_f = rem_f | bit else add_f = add_f | bit end
+							end
+							c.pos += 1
+						end
+						c.flags = (c.flags | add_f) & (rem_f ^ 0xFFFFFFFF)
+						if c.pos < c.pat_len and c.pat[c.pos as u64] == 41 then
+							c.pos += 1; continue // global inline flag (?i)
+						end
+						if c.pos < c.pat_len and c.pat[c.pos as u64] == 58 then c.pos += 1 end
+					end
+				end
+			else
+				if c.ngroups < MAX_GROUPS - 1 then c.ngroups += 1; cap = c.ngroups end
+			end
+			if not skip_group then
+				if is_la == 1 or is_la == 2 then
+					local la_pc = _emit(c, OP_ASSERT, 0, (is_la - 1) as u16, 0)
+					_parse_alt(c)
+					_emit(c, OP_MATCH, 0, 0, 0)
+					_patch_b(c, la_pc, c.ins_len)
+				elseif is_la == 3 or is_la == 4 then
+					local lb_pc = _emit(c, OP_LOOKBEHIND, 0, (is_la - 3) as u16, 0)
+					local sub_st = c.ins_len
+					_parse_alt(c)
+					local fw = _fixed_width(c, sub_st, c.ins_len)
+					_emit(c, OP_MATCH, 0, 0, 0)
+					_patch_b(c, lb_pc, (fw << 16) | (c.ins_len & 0xFFFF))
+				else
+					local cslot: u16 = 0
+					if is_atomic and c.ncut < MAX_AUX then cslot = c.ncut as u16; c.ncut += 1; _emit(c, OP_MARK, 0, cslot, 0) end
+					if cap > 0 then _emit(c, OP_SAVE, 0, (cap * 2) as u16, 0) end
+					_parse_alt(c)
+					if cap > 0 then _emit(c, OP_SAVE, 0, (cap * 2 + 1) as u16, 0) end
+					if is_atomic then _emit(c, OP_CUT, 0, cslot, 0) end
+				end
+				if c.pos < c.pat_len and c.pat[c.pos as u64] == 41 then c.pos += 1 end
+				c.flags = saved_flags
+			end
+		else
+			local cp = _next_pat_cp(c)
+			_emit(c, OP_LIT, fl_byte, 0, cp)
+		end
+
+		local atom_end = c.ins_len
+		// Parse optional quantifier: *, +, ?, {m}, {m,}, {m,n} + optional lazy '?' or possessive '+'
+		if quantifiable and c.err == 0 and c.pos < c.pat_len then
+			local qc = c.pat[c.pos as u64]
+			local is_q = false
+			local qlo: u32 = 0
+			local qhi: u32 = 0 // 0xFFFFFFFF = unbounded
+			if qc == 42 then is_q = true; qlo = 0; qhi = 0xFFFFFFFF; c.pos += 1
+			elseif qc == 43 then is_q = true; qlo = 1; qhi = 0xFFFFFFFF; c.pos += 1
+			elseif qc == 63 then is_q = true; qlo = 0; qhi = 1; c.pos += 1
+			elseif qc == 123 then // '{m,n}'
+				local sp = c.pos + 1
+				local p1: u32 = 0; local has1 = false
+				while sp < c.pat_len and c.pat[sp as u64] >= 48 and c.pat[sp as u64] <= 57 do
+					p1 = p1 * 10 + ((c.pat[sp as u64] - 48) as u32); has1 = true; sp += 1
+				end
+				if sp < c.pat_len and c.pat[sp as u64] == 125 and has1 then
+					is_q = true; qlo = p1; qhi = p1; c.pos = sp + 1
+				elseif sp < c.pat_len and c.pat[sp as u64] == 44 then
+					sp += 1
+					local p2: u32 = 0; local has2 = false
+					while sp < c.pat_len and c.pat[sp as u64] >= 48 and c.pat[sp as u64] <= 57 do
+						p2 = p2 * 10 + ((c.pat[sp as u64] - 48) as u32); has2 = true; sp += 1
+					end
+					if sp < c.pat_len and c.pat[sp as u64] == 125 and (has1 or has2) then
+						is_q = true; qlo = p1
+						if has2 then qhi = p2 else qhi = 0xFFFFFFFF end
+						c.pos = sp + 1
+					end
+				end
+			end
+			if is_q then
+				local lazy: u16 = 0
+				local poss = false
+				if c.pos < c.pat_len and c.pat[c.pos as u64] == 63 then lazy = 1; c.pos += 1
+				elseif c.pos < c.pat_len and c.pat[c.pos as u64] == 43 then poss = true; c.pos += 1 end
+
+				// Copy atom bytecode into temporary buffer to emit exact repetition bytecode
+				local alen = atom_end - atom_start
+				local abuf = core.raw_alloc(c.vm, (alen as u64) * 8) as *u64
+				if (abuf as u64) == 0 then c.err = 1; return end
+				if alen > 0 then mem.copy(abuf as *u8, &c.ins[atom_start as u64] as *const u8, ((alen as u64) * 8) as usize) end
+				c.ins_len = atom_start
+
+				local cut_slot: u16 = 0
+				if poss and c.ncut < MAX_AUX then cut_slot = c.ncut as u16; c.ncut += 1; _emit(c, OP_MARK, 0, cut_slot, 0) end
+
+				// Helper inline: emit one copy of abuf relocated from atom_start to current c.ins_len
+				// Cap explicit unrolling at 64 so pathological {0,10000} stays bounded
+				local unroll_lo = qlo
+				if unroll_lo > 64 then unroll_lo = 64 end
+				local ri: u32 = 0
+				while ri < unroll_lo do
+					local dst = c.ins_len
+					local dl = (dst as i64) - (atom_start as i64)
+					local k: u32 = 0
+					while k < alen do
+						local w = abuf[k as u64]
+						local op = (w & 0xFF) as u8
+						local b = (w >> 32) as u32
+						if op == OP_JMP or op == OP_SPLIT or op == OP_ASSERT then
+							if b >= atom_start and b <= atom_end then w = (w & 0xFFFFFFFF) | ((((b as i64) + dl) as u64) << 32) end
+						elseif op == OP_LOOKBEHIND then
+							local af = b & 0xFFFF
+							if af >= atom_start and af <= atom_end then w = (w & 0xFFFFFFFF) | (((b & 0xFFFF0000) | ((((af as i64) + dl) as u32) & 0xFFFF)) as u64 << 32) end
+						end
+						_emit(c, (w & 0xFF) as u8, ((w >> 8) & 0xFF) as u8, ((w >> 16) & 0xFFFF) as u16, (w >> 32) as u32)
+						k += 1
+					end
+					ri += 1
+				end
+
+				if qhi == 0xFFFFFFFF then
+					// Unbounded tail: (atom)* -> SPLIT(lazy) -> [PROGRESS] -> atom -> JMP(loop_top)
+					local loop_top = c.ins_len
+					local sp_pc = _emit(c, OP_SPLIT, 0, lazy, 0)
+					local use_prog = (alen > 1) and (c.nprog < MAX_AUX)
+					local pslot: u16 = 0
+					if use_prog then pslot = c.nprog as u16; c.nprog += 1; _emit(c, OP_PROGRESS, 0, pslot, 0) end
+					local dst = c.ins_len
+					local dl = (dst as i64) - (atom_start as i64)
+					local k: u32 = 0
+					while k < alen do
+						local w = abuf[k as u64]
+						local op = (w & 0xFF) as u8
+						local b = (w >> 32) as u32
+						if op == OP_JMP or op == OP_SPLIT or op == OP_ASSERT then
+							if b >= atom_start and b <= atom_end then w = (w & 0xFFFFFFFF) | ((((b as i64) + dl) as u64) << 32) end
+						elseif op == OP_LOOKBEHIND then
+							local af = b & 0xFFFF
+							if af >= atom_start and af <= atom_end then w = (w & 0xFFFFFFFF) | (((b & 0xFFFF0000) | ((((af as i64) + dl) as u32) & 0xFFFF)) as u64 << 32) end
+						end
+						_emit(c, (w & 0xFF) as u8, ((w >> 8) & 0xFF) as u8, ((w >> 16) & 0xFFFF) as u16, (w >> 32) as u32)
+						k += 1
+					end
+					_emit(c, OP_JMP, 0, 0, loop_top)
+					_patch_b(c, sp_pc, c.ins_len)
+				elseif qhi > unroll_lo then
+					local opt_n = qhi - unroll_lo
+					if opt_n > 64 then opt_n = 64 end
+					local sp_pcs: [64]u32
+					local oi: u32 = 0
+					while oi < opt_n do
+						sp_pcs[oi as u64] = _emit(c, OP_SPLIT, 0, lazy, 0)
+						local dst = c.ins_len
+						local dl = (dst as i64) - (atom_start as i64)
+						local k: u32 = 0
+						while k < alen do
+							local w = abuf[k as u64]
+							local op = (w & 0xFF) as u8
+							local b = (w >> 32) as u32
+							if op == OP_JMP or op == OP_SPLIT or op == OP_ASSERT then
+								if b >= atom_start and b <= atom_end then w = (w & 0xFFFFFFFF) | ((((b as i64) + dl) as u64) << 32) end
+							elseif op == OP_LOOKBEHIND then
+								local af = b & 0xFFFF
+								if af >= atom_start and af <= atom_end then w = (w & 0xFFFFFFFF) | (((b & 0xFFFF0000) | ((((af as i64) + dl) as u32) & 0xFFFF)) as u64 << 32) end
+							end
+							_emit(c, (w & 0xFF) as u8, ((w >> 8) & 0xFF) as u8, ((w >> 16) & 0xFFFF) as u16, (w >> 32) as u32)
+							k += 1
+						end
+						oi += 1
+					end
+					local after_opt = c.ins_len
+					oi = 0
+					while oi < opt_n do _patch_b(c, sp_pcs[oi as u64], after_opt); oi += 1 end
+				end
+				if poss then _emit(c, OP_CUT, 0, cut_slot, 0) end
+				core.raw_free(c.vm, abuf as *u8)
+			end
+		end
+	end
+end
+
+// Compile regex pattern (str or bytes) -> (prog: PyBytes, groupindex: PyDict)
+export function re_compile(vm: *core.VmState, pat_val: u64, flags: u32, line: u32): (u64, u64)
+	local p_ptr = 0 as *const u8
+	local p_len: u32 = 0
+	if core.val_is_str(pat_val) then
+		local ps = core.val_as_str(pat_val)
+		p_ptr = ps.data as *const u8; p_len = ps.byte_len
+	elseif core.val_obj_kind(pat_val) == core.GC_BYTES or core.val_obj_kind(pat_val) == core.GC_BYTEARRAY then
+		local pb = core.val_as_gc(pat_val) as *core.PyBytes
+		p_ptr = pb.data as *const u8; p_len = pb.len
+	else
+		return core.vm_raise(vm, core.EXC_TYPE, "first argument must be string or compiled pattern" as *const u8, line), core.VAL_NONE
+	end
+
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push(vm, pat_val)
+	local gnames = core.dict_new(vm)
+	if (gnames as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC, core.VAL_NONE end
+	core.gc_root_push_obj(vm, gnames as *core.GcHdr)
+
+	local stripped = 0 as *u8
+	if (flags & RE_VERBOSE) ~= 0 then
+		local sp_buf, sl = _strip_verbose(vm, p_ptr, p_len)
+		stripped = sp_buf
+		if (stripped as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC, core.VAL_NONE end
+		p_ptr = stripped as *const u8; p_len = sl
+	end
+
+	local c: ReCompiler
+	mem.zero(&c as *u8, sizeof(ReCompiler) as usize)
+	c.vm = vm; c.pat = p_ptr; c.pat_len = p_len; c.flags = flags; c.gnames = gnames; c.line = line
+
+	// Wrap entire pattern in SAVE(0) .. SAVE(1) .. MATCH
+	_emit(&c, OP_SAVE, 0, 0, 0)
+	_parse_alt(&c)
+	_emit(&c, OP_SAVE, 0, 1, 0)
+	_emit(&c, OP_MATCH, 0, 0, 0)
+
+	if (stripped as u64) ~= 0 then core.raw_free(vm, stripped) end
+	if c.err ~= 0 then
+		if (c.ins as u64) ~= 0 then core.raw_free(vm, c.ins as *u8) end
+		if (c.cls as u64) ~= 0 then core.raw_free(vm, c.cls) end
+		core.gc_root_restore(vm, rm)
+		local msg = c.err_msg
+		if (msg as u64) == 0 then msg = "bad regular expression" as *const u8 end
+		return core.vm_raise(vm, core.EXC_VALUE, msg, line), core.VAL_NONE
+	end
+
+	// Analyze first_byte & anchored fast-skip hints (skip leading OP_SAVE)
+	local first_byte: u32 = 0xFFFFFFFF
+	local anchored: u32 = 0
+	local fi: u32 = 0
+	while fi < c.ins_len and ((c.ins[fi as u64] & 0xFF) as u8) == OP_SAVE do fi += 1 end
+	if fi < c.ins_len then
+		local w = c.ins[fi as u64]
+		local op = (w & 0xFF) as u8
+		local fl = ((w >> 8) & 0xFF) as u8
+		local a = ((w >> 16) & 0xFFFF) as u16
+		local b = (w >> 32) as u32
+		if op == OP_ANCHOR and (a == 2 or (a == 0 and (fl & (RE_MULTILINE as u8)) == 0)) then
+			anchored = 1
+		elseif op == OP_LIT and b < 128 and (fl & (RE_IGNORECASE as u8)) == 0 then
+			first_byte = b
+		end
+	end
+
+	// Pack into a single PyBytes program blob!
+	local total_sz = HDR_SIZE + (c.ins_len as u64) * 8 + (c.cls_len as u64)
+	local blob = core.bytes_new(vm, 0 as *const u8, total_sz as u32, false)
+	if (blob as u64) == 0 then
+		if (c.ins as u64) ~= 0 then core.raw_free(vm, c.ins as *u8) end
+		if (c.cls as u64) ~= 0 then core.raw_free(vm, c.cls) end
+		core.gc_root_restore(vm, rm)
+		return core.VAL_EXC, core.VAL_NONE
+	end
+	_wr_u32(blob.data, 0, c.ins_len)
+	_wr_u32(blob.data, 4, c.ngroups)
+	_wr_u32(blob.data, 8, c.flags)
+	_wr_u32(blob.data, 12, c.cls_len)
+	_wr_u32(blob.data, 16, first_byte)
+	_wr_u32(blob.data, 20, anchored)
+	if c.ins_len > 0 then mem.copy(((blob.data as u64) + HDR_SIZE) as *u8, c.ins as *const u8, ((c.ins_len as u64) * 8) as usize) end
+	if c.cls_len > 0 then mem.copy(((blob.data as u64) + HDR_SIZE + (c.ins_len as u64) * 8) as *u8, c.cls as *const u8, c.cls_len as usize) end
+
+	if (c.ins as u64) ~= 0 then core.raw_free(vm, c.ins as *u8) end
+	if (c.cls as u64) ~= 0 then core.raw_free(vm, c.cls) end
+	core.gc_root_restore(vm, rm)
+	return core.val_from_obj(blob as *core.GcHdr), core.val_from_obj(gnames as *core.GcHdr)
+end
+
+// Decode codepoint at s[sp] (ASCII fast path!)
+function _decode_at(s: *const u8, slen: u32, sp: u32, is_ascii: bool): (u32, u32)
+	local b0 = s[sp as u64]
+	if is_ascii or b0 < 128 then return b0 as u32, 1 end
+	local cp, nb = core.utf8_decode_at(s, slen, sp)
+	if nb == 0 then return b0 as u32, 1 end
+	return cp, nb
+end
+
+function _match_cls(cls_base: *const u8, off: u32, cp: u32): bool
+	local p = ((cls_base as u64) + (off as u64)) as *const u8
+	if cp < 256 then
+		return (p[(cp >> 3) as u64] & ((1 as u8) << ((cp & 7) as u8))) ~= 0
+	end
+	local fhi = _rd_u32(p, 32)
+	local neg = (fhi & 1) ~= 0
+	local def_hi = (fhi & 2) ~= 0
+	local nr = _rd_u32(p, 36)
+	local hit = def_hi
+	local i: u32 = 0
+	while i < nr do
+		local lo = _rd_u32(p, 40 + (i as u64) * 8)
+		local hi = _rd_u32(p, 44 + (i as u64) * 8)
+		if cp >= lo and cp <= hi then hit = true; break end
+		i += 1
+	end
+	if neg then return not hit end
+	return hit
+end
+
+// Core iterative backtracking VM: matches starting at `start_sp` inside `ctx.s[0..ctx.end_sp]`.
+// On match, fills `caps[0..ctx.nslots-1]` with byte offsets (or 0xFFFFFFFF if unmatched) and returns true!
+function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32): bool
+	local vm = ctx.vm
+	local ins = ctx.ins
+	local n_ins = ctx.n_ins
+	local cls_base = ctx.cls_base
+	local s = ctx.s
+	local end_sp = ctx.end_sp
+	local is_ascii = ctx.is_ascii
+	local require_full = ctx.require_full
+	local nslots = ctx.nslots
+
+	// Fast stack-allocated backtrack buffer (grows to heap only if deep backtracking)
+	local bt_inline: [64]BtFrame
+	local bt = &bt_inline[0]
+	local bt_cap: u32 = 64
+	local bt_top: u32 = 0
+	local bt_heap = false
+	local sub_caps: [256]u32
+
+	local prog_sp: [64]u32
+	local cut_sp:  [64]u32
+	local pi: u64 = 0
+	while pi < 64 do prog_sp[pi] = 0xFFFFFFFF; cut_sp[pi] = 0; pi += 1 end
+
+	local pc = start_pc
+	local sp = start_sp
+	local steps: u32 = 0
+
+	while true do
+		steps += 1
+		if (steps & 4095) == 0 then
+			if vm.fuel_limit ~= 0 then
+				if vm.fuel <= 4096 then vm.fuel = 0; vm.status = core.STATUS_FUEL; if bt_heap then core.raw_free(vm, bt as *u8) end; return false end
+				vm.fuel -= 4096
+			end
+			if steps > 4000000 then
+				if bt_heap then core.raw_free(vm, bt as *u8) end
+				return false
+			end
+		end
+
+		local fail = false
+		if pc >= n_ins then
+			fail = true
+		else
+			local w = ins[pc as u64]
+			local op = (w & 0xFF) as u8
+			local fl = ((w >> 8) & 0xFF) as u8
+			local a = ((w >> 16) & 0xFFFF) as u32
+			local b = (w >> 32) as u32
+
+			if op == OP_MATCH then
+				if not require_full or sp == end_sp then
+					if bt_heap then core.raw_free(vm, bt as *u8) end
+					return true
+				end
+				fail = true
+			elseif op == OP_LIT then
+				if sp < end_sp then
+					local cp, nb = _decode_at(s, end_sp, sp, is_ascii)
+					local eq = (cp == b)
+					if not eq and (fl & (RE_IGNORECASE as u8)) ~= 0 then
+						eq = (_ascii_lower(cp) == _ascii_lower(b))
+					end
+					if eq then sp += nb; pc += 1 else fail = true end
+				else fail = true end
+			elseif op == OP_ANY then
+				if sp < end_sp then
+					local cp, nb = _decode_at(s, end_sp, sp, is_ascii)
+					if (fl & (RE_DOTALL as u8)) ~= 0 or cp ~= 10 then sp += nb; pc += 1 else fail = true end
+				else fail = true end
+			elseif op == OP_CLS then
+				if sp < end_sp then
+					local cp, nb = _decode_at(s, end_sp, sp, is_ascii)
+					if _match_cls(cls_base, b, cp) then sp += nb; pc += 1 else fail = true end
+				else fail = true end
+			elseif op == OP_SHORT then
+				if sp < end_sp then
+					local cp, nb = _decode_at(s, end_sp, sp, is_ascii)
+					local hit = false
+					if a == 0 then hit = (cp >= 48 and cp <= 57)
+					elseif a == 1 then hit = not (cp >= 48 and cp <= 57)
+					elseif a == 2 then hit = _is_word_cp(cp)
+					elseif a == 3 then hit = not _is_word_cp(cp)
+					elseif a == 4 then hit = _is_space_cp(cp)
+					elseif a == 5 then hit = not _is_space_cp(cp) end
+					if hit then sp += nb; pc += 1 else fail = true end
+				else fail = true end
+			elseif op == OP_ANCHOR then
+				local ok = false
+				if a == 0 then // '^'
+					ok = (sp == 0) or (((fl & (RE_MULTILINE as u8)) ~= 0) and sp > 0 and s[(sp - 1) as u64] == 10)
+				elseif a == 1 then // '$'
+					ok = (sp == end_sp) or (((fl & (RE_MULTILINE as u8)) ~= 0) and sp < end_sp and s[sp as u64] == 10)
+				elseif a == 2 then ok = (sp == 0)
+				elseif a == 3 then ok = (sp == end_sp)
+				elseif a == 4 or a == 5 then // \b / \B
+					local lw = false
+					if sp > 0 then
+						local p0 = sp - 1
+						if not is_ascii then while p0 > 0 and (s[p0 as u64] & 0xC0) == 0x80 do p0 -= 1 end end
+						local lcp, _ = _decode_at(s, end_sp, p0, is_ascii)
+						lw = _is_word_cp(lcp)
+					end
+					local rw = false
+					if sp < end_sp then
+						local rcp, _ = _decode_at(s, end_sp, sp, is_ascii)
+						rw = _is_word_cp(rcp)
+					end
+					if a == 4 then ok = (lw ~= rw) else ok = (lw == rw) end
+				end
+				if ok then pc += 1 else fail = true end
+			elseif op == OP_JMP then
+				pc = b
+			elseif op == OP_SPLIT then
+				if bt_top >= bt_cap then
+					local ncap = bt_cap * 2
+					if ncap > 65536 then fail = true
+					else
+						local nb = core.raw_alloc(vm, (ncap as u64) * (sizeof(BtFrame) as u64)) as *BtFrame
+						if (nb as u64) == 0 then fail = true
+						else
+							mem.copy(nb as *u8, bt as *const u8, ((bt_top as u64) * (sizeof(BtFrame) as u64)) as usize)
+							if bt_heap then core.raw_free(vm, bt as *u8) end
+							bt = nb; bt_cap = ncap; bt_heap = true
+						end
+					end
+				end
+				if not fail then
+					bt[bt_top as u64].kind = 0
+					if a == 0 then
+						bt[bt_top as u64].val_a = b
+						bt[bt_top as u64].val_b = sp as u64
+						bt_top += 1; pc += 1
+					else
+						bt[bt_top as u64].val_a = pc + 1
+						bt[bt_top as u64].val_b = sp as u64
+						bt_top += 1; pc = b
+					end
+				end
+			elseif op == OP_SAVE then
+				if a < nslots then
+					if bt_top >= bt_cap then
+						local ncap = bt_cap * 2
+						if ncap <= 65536 then
+							local nb = core.raw_alloc(vm, (ncap as u64) * (sizeof(BtFrame) as u64)) as *BtFrame
+							if (nb as u64) ~= 0 then
+								mem.copy(nb as *u8, bt as *const u8, ((bt_top as u64) * (sizeof(BtFrame) as u64)) as usize)
+								if bt_heap then core.raw_free(vm, bt as *u8) end
+								bt = nb; bt_cap = ncap; bt_heap = true
+							end
+						end
+					end
+					if bt_top < bt_cap then
+						bt[bt_top as u64].kind = 1
+						bt[bt_top as u64].val_a = a
+						bt[bt_top as u64].val_b = caps[a as u64] as u64
+						bt_top += 1
+					end
+					caps[a as u64] = sp
+				end
+				pc += 1
+			elseif op == OP_PROGRESS then
+				if a < MAX_AUX then
+					if prog_sp[a as u64] == sp then
+						fail = true
+					else
+						if bt_top < bt_cap then
+							bt[bt_top as u64].kind = 2
+							bt[bt_top as u64].val_a = a
+							bt[bt_top as u64].val_b = prog_sp[a as u64] as u64
+							bt_top += 1
+						end
+						prog_sp[a as u64] = sp
+						pc += 1
+					end
+				else pc += 1 end
+			elseif op == OP_MARK then
+				if a < MAX_AUX then cut_sp[a as u64] = bt_top end
+				pc += 1
+			elseif op == OP_CUT then
+				if a < MAX_AUX and cut_sp[a as u64] <= bt_top then
+					// Discard choice points down to cut_sp[a] while keeping capture undo frames?
+					// Simply drop choice points above cut_sp[a] by popping only kind==0 or keeping caps intact!
+					local dst = cut_sp[a as u64]
+					local cur = dst
+					while cur < bt_top do
+						if bt[cur as u64].kind ~= 0 then
+							bt[dst as u64] = bt[cur as u64]; dst += 1
+						end
+						cur += 1
+					end
+					bt_top = dst
+				end
+				pc += 1
+			elseif op == OP_ASSERT then
+				local ci: u32 = 0
+				while ci < nslots do sub_caps[ci as u64] = caps[ci as u64]; ci += 1 end
+				local sub_ctx = ctx[0]
+				sub_ctx.require_full = false
+				local hit = _vm_exec_at(&sub_ctx, sp, pc + 1, &sub_caps[0])
+				if (a == 0 and hit) or (a == 1 and not hit) then
+					if a == 0 then
+						ci = 0; while ci < nslots do caps[ci as u64] = sub_caps[ci as u64]; ci += 1 end
+					end
+					pc = b
+				else fail = true end
+			elseif op == OP_LOOKBEHIND then
+				local fw = b >> 16
+				local after_pc = b & 0xFFFF
+				local hit = false
+				if sp >= fw then
+					local ci: u32 = 0
+					while ci < nslots do sub_caps[ci as u64] = caps[ci as u64]; ci += 1 end
+					local sub_ctx = ctx[0]
+					sub_ctx.require_full = false
+					hit = _vm_exec_at(&sub_ctx, sp - fw, pc + 1, &sub_caps[0])
+				end
+				if (a == 0 and hit) or (a == 1 and not hit) then pc = after_pc else fail = true end
+			elseif op == OP_BACKREF then
+				local gs = a * 2
+				if gs + 1 < nslots and caps[gs as u64] ~= 0xFFFFFFFF and caps[(gs + 1) as u64] ~= 0xFFFFFFFF then
+					local r0 = caps[gs as u64]
+					local rlen = caps[(gs + 1) as u64] - r0
+					if sp + rlen <= end_sp then
+						if (fl & (RE_IGNORECASE as u8)) == 0 then
+							if mem.eq(((s as u64) + (sp as u64)) as *const u8, ((s as u64) + (r0 as u64)) as *const u8, rlen as usize) then
+								sp += rlen; pc += 1
+							else fail = true end
+						else
+							local ri: u32 = 0; local ok = true
+							while ri < rlen do
+								if _ascii_lower(s[(sp + ri) as u64] as u32) ~= _ascii_lower(s[(r0 + ri) as u64] as u32) then ok = false; break end
+								ri += 1
+							end
+							if ok then sp += rlen; pc += 1 else fail = true end
+						end
+					else fail = true end
+				else fail = true end
+			else
+				fail = true
+			end
+		end
+
+		if fail then
+			local resumed = false
+			while bt_top > 0 do
+				bt_top -= 1
+				local fk = bt[bt_top as u64].kind
+				if fk == 0 then
+					pc = bt[bt_top as u64].val_a
+					sp = bt[bt_top as u64].val_b as u32
+					resumed = true
+					break
+				elseif fk == 1 then
+					caps[bt[bt_top as u64].val_a as u64] = bt[bt_top as u64].val_b as u32
+				elseif fk == 2 then
+					prog_sp[bt[bt_top as u64].val_a as u64] = bt[bt_top as u64].val_b as u32
+				end
+			end
+			if not resumed then
+				if bt_heap then core.raw_free(vm, bt as *u8) end
+				return false
+			end
+		end
+	end
+	return false
+end
+
+// Convert byte offset to UTF-8 codepoint index (O(1) for ASCII!)
+function _byte_to_cp(s: *const u8, byte_off: u32, is_ascii: bool): u32
+	if is_ascii then return byte_off end
+	local cp: u32 = 0
+	local i: u32 = 0
+	while i < byte_off do
+		if (s[i as u64] & 0xC0) ~= 0x80 then cp += 1 end
+		i += 1
+	end
+	return cp
+end
+
+// Execute compiled regex program on str/bytes.
+// mode_line: low 8 bits = mode (0=match, 1=fullmatch, 2=search), upper bits = source line
+// Returns VAL_NONE on no match, or PyTuple of (g0_s, g0_e, g1_s, g1_e, ...) in codepoint/byte indices (-1 if unset).
+export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u64, pos_cp: i64, endpos_cp: i64): u64
+	local mode = (mode_line & 0xFF) as u32
+	local line = (mode_line >> 8) as u32
+	if core.val_obj_kind(prog_v) ~= core.GC_BYTES then
+		return core.vm_raise(vm, core.EXC_TYPE, "invalid regex program" as *const u8, line)
+	end
+	local blob = core.val_as_gc(prog_v) as *core.PyBytes
+	local n_ins = _rd_u32(blob.data as *const u8, 0)
+	local ngroups = _rd_u32(blob.data as *const u8, 4)
+	local first_byte = _rd_u32(blob.data as *const u8, 16)
+	local anchored = _rd_u32(blob.data as *const u8, 20)
+	local ins = ((blob.data as u64) + HDR_SIZE) as *const u64
+	local cls_base = ((blob.data as u64) + HDR_SIZE + (n_ins as u64) * 8) as *const u8
+
+	local s_ptr = 0 as *const u8
+	local s_blen: u32 = 0
+	local s_clen: u32 = 0
+	local is_ascii = true
+	if core.val_is_str(str_v) then
+		local ss = core.val_as_str(str_v)
+		s_ptr = ss.data as *const u8; s_blen = ss.byte_len; s_clen = ss.len
+		is_ascii = (ss.hdr.aux == core.STR_KIND_ASCII)
+	elseif core.val_obj_kind(str_v) == core.GC_BYTES or core.val_obj_kind(str_v) == core.GC_BYTEARRAY then
+		local sb = core.val_as_gc(str_v) as *core.PyBytes
+		s_ptr = sb.data as *const u8; s_blen = sb.len; s_clen = sb.len; is_ascii = true
+	else
+		return core.vm_raise(vm, core.EXC_TYPE, "expected string or bytes-like object" as *const u8, line)
+	end
+
+	local p0 = pos_cp
+	if p0 < 0 then p0 = 0 end
+	if p0 > (s_clen as i64) then return core.VAL_NONE end
+	local p1 = endpos_cp
+	if p1 < 0 or p1 > (s_clen as i64) then p1 = s_clen as i64 end
+	if p1 < p0 then return core.VAL_NONE end
+
+	local start_b: u32 = p0 as u32
+	local end_b: u32 = p1 as u32
+	if not is_ascii then
+		start_b = core.utf8_cp_offset(s_ptr, s_blen, p0 as u32)
+		end_b = core.utf8_cp_offset(s_ptr, s_blen, p1 as u32)
+	end
+
+	local nslots = (ngroups + 1) * 2
+	if nslots > MAX_SLOTS then nslots = MAX_SLOTS end
+	local caps: [256]u32
+	local ci: u32 = 0
+	while ci < nslots do caps[ci as u64] = 0xFFFFFFFF; ci += 1 end
+
+	local ctx: ReExecCtx
+	ctx.vm = vm; ctx.ins = ins; ctx.cls_base = cls_base; ctx.s = s_ptr
+	ctx.n_ins = n_ins; ctx.slen = s_blen; ctx.end_sp = end_b; ctx.nslots = nslots
+	ctx.is_ascii = is_ascii; ctx.require_full = (mode == 1)
+
+	local hit = false
+	if mode == 0 or mode == 1 then
+		hit = _vm_exec_at(&ctx, start_b, 0, &caps[0])
+	else
+		// search mode
+		if anchored ~= 0 then
+			if start_b == 0 then
+				hit = _vm_exec_at(&ctx, 0, 0, &caps[0])
+			end
+		else
+			local cur = start_b
+			while cur <= end_b do
+				if first_byte < 256 then
+					while cur < end_b and (s_ptr[cur as u64] as u32) ~= first_byte do cur += 1 end
+					if cur == end_b then break end
+				end
+				ci = 0; while ci < nslots do caps[ci as u64] = 0xFFFFFFFF; ci += 1 end
+				if _vm_exec_at(&ctx, cur, 0, &caps[0]) then
+					hit = true; break
+				end
+				if vm.status ~= core.STATUS_OK then return core.VAL_EXC end
+				if cur == end_b then break end
+				if is_ascii or s_ptr[cur as u64] < 128 then cur += 1
+				else
+					local _, nb = core.utf8_decode_at(s_ptr, s_blen, cur)
+					if nb == 0 then nb = 1 end
+					cur += nb
+				end
+			end
+		end
+	end
+
+	if vm.status ~= core.STATUS_OK then return core.VAL_EXC end
+	if not hit then return core.VAL_NONE end
+
+	local tup = core.tuple_new(vm, nslots)
+	if (tup as u64) == 0 then return core.VAL_EXC end
+	local items = core.tuple_items(tup)
+	ci = 0
+	while ci < nslots do
+		local bv = caps[ci as u64]
+		if bv == 0xFFFFFFFF then items[ci as u64] = core.val_from_i48(-1)
+		else items[ci as u64] = core.val_from_i48(_byte_to_cp(s_ptr, bv, is_ascii) as i64) end
+		ci += 1
+	end
+	return core.val_from_obj(tup as *core.GcHdr)
+end
+
+end
