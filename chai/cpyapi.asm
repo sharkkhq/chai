@@ -6924,5 +6924,5 @@ end
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43
 // @hydro-input kind=asm path=std/math_f64.asm ver=1.0.0 blake3=7ba7e1bf3485eec78f467e8b45172b84264f8a0948fe7a03bac9b788eac79ace
 // @hydro-input kind=asm path=std/mem.asm ver=1.0.0 blake3=fd1f6813a4ebc53f61a3d3b344443c6f9a4699fafd712cd1757ffbb641b735e3
-// @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=8fa446e85a3ff1988a5936a197164402a51bd8717537a9e4d8b8eced8e5df927
+// @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=fbb34196126c9946d5e45718632263cf1c76ba4147ac9892f70b53c8f821974e
 // @hydro-provenance-end

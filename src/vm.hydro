@@ -145,6 +145,7 @@ const NAT_TYPE_CALL:     u32 = 400
 const NAT_STR_ISPRINT:   u32 = 401
 const NAT_STR_INDEX:     u32 = 402
 const NAT_STR_RINDEX:    u32 = 403
+const NAT_FUNC_NEW:      u32 = 404
 const NAT_STR_SPLITLINES: u32 = 344
 const NAT_STR_PART:      u32 = 345
 const NAT_STR_RPART:     u32 = 346
@@ -3789,7 +3790,7 @@ export function vm_init_builtins(vm: *core.VmState)
 	bt.tp_range = _reg_builtin_type(vm, "range" as *const u8, vm.type_object, NAT_RANGE, true)
 	bt.tp_slice = _reg_builtin_type(vm, "slice" as *const u8, vm.type_object, NAT_SLICE, true)
 	bt.tp_none = _reg_builtin_type(vm, "NoneType" as *const u8, vm.type_object, 0, false)
-	bt.tp_func = _reg_builtin_type(vm, "function" as *const u8, vm.type_object, 0, false)
+	bt.tp_func = _reg_builtin_type(vm, "function" as *const u8, vm.type_object, NAT_FUNC_NEW, false)
 	bt.tp_method = _reg_builtin_type(vm, "method" as *const u8, vm.type_object, 0, false)
 	bt.tp_builtin_fn = _reg_builtin_type(vm, "builtin_function_or_method" as *const u8, vm.type_object, 0, false)
 	bt.tp_module = _reg_builtin_type(vm, "module" as *const u8, vm.type_object, NAT_MODULE, true)
@@ -4510,6 +4511,13 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			if core.str_eq_bytes(attr, "itemsize" as *const u8, 8) then return core.val_from_i48(1) end
 			if core.str_eq_bytes(attr, "format" as *const u8, 6) then return core.val_from_str(core.str_intern(vm, "B" as *const u8, 1)) end
 			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
+		elseif h.kind == core.GC_CELL then
+			local cell = h as *core.PyCell
+			if core.str_eq_bytes(attr, "cell_contents" as *const u8, 13) then
+				if cell.val == core.VAL_UNBOUND then return core.vm_raise(vm, core.EXC_VALUE, "Cell is empty" as *const u8, line) end
+				return cell.val
+			end
+			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_BOUND_METHOD then
 			local bm = h as *core.PyBoundMethod
 			if core.str_eq_bytes(attr, "__func__" as *const u8, 8) then return bm.func end
@@ -4551,6 +4559,21 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			end
 			if core.str_eq_bytes(attr, "__code__" as *const u8, 8) and (fn.code as u64) ~= 0 then
 				return core.val_from_internal(fn.code as *core.GcHdr)
+			end
+			if core.str_eq_bytes(attr, "__closure__" as *const u8, 11) then
+				if fn.free_len == 0 or (fn.freevars as u64) == 0 then return core.VAL_NONE end
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push(vm, obj)
+				local ct = core.tuple_new(vm, fn.free_len)
+				core.gc_root_restore(vm, rm)
+				if (ct as u64) == 0 then return core.VAL_EXC end
+				local ci = core.tuple_items(ct)
+				local fi: u32 = 0
+				while fi < fn.free_len do
+					ci[fi as u64] = core.val_from_obj(fn.freevars[fi as u64] as *core.GcHdr)
+					fi += 1
+				end
+				return core.val_from_obj(ct as *core.GcHdr)
 			end
 			if core.str_eq_bytes(attr, "__dict__" as *const u8, 8) then
 				if (fn.dict as u64) == 0 then fn.dict = core.dict_new(vm) end
@@ -4803,6 +4826,14 @@ function _do_set_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, va
 		elseif h.kind == core.GC_MODULE then
 			local md = h as *core.PyModule
 			return core.dict_set_str(vm, md.dict, attr, val)
+		elseif h.kind == core.GC_CELL then
+			local cell = h as *core.PyCell
+			if core.str_eq_bytes(attr, "cell_contents" as *const u8, 13) then
+				cell.val = val
+				return true
+			end
+			core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
+			return false
 		elseif h.kind == core.GC_FUNC then
 			local fn = h as *core.PyFunc
 			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) and core.val_is_str(val) then
@@ -6344,6 +6375,42 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		while i < mv.len do lst.items[i as u64] = core.val_from_i48(bs.data[(mv.offset + i) as u64] as i64); i += 1 end
 		lst.len = mv.len
 		return core.val_from_obj(lst as *core.GcHdr)
+	elseif id == NAT_FUNC_NEW then
+		// types.FunctionType(code, globals[, name[, argdefs[, closure]]])
+		if argc < 2 or argc > 5 then return core.vm_raise(vm, core.EXC_TYPE, "function() takes 2 to 5 arguments" as *const u8, line) end
+		if (args[0] & core.TAG_MASK) ~= core.TAG_INTERNAL or core.val_as_gc(args[0]).kind ~= core.GC_CODE then
+			return core.vm_raise(vm, core.EXC_TYPE, "function() argument 'code' must be code" as *const u8, line)
+		end
+		if core.val_obj_kind(args[1]) ~= core.GC_DICT then
+			return core.vm_raise(vm, core.EXC_TYPE, "function() argument 'globals' must be dict" as *const u8, line)
+		end
+		local co = core.val_as_gc(args[0]) as *core.PyCode
+		local rm = core.gc_root_mark(vm)
+		local nfn = core.gc_alloc(vm, sizeof(core.PyFunc) as u64, core.GC_FUNC) as *core.PyFunc
+		if (nfn as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, nfn as *core.GcHdr)
+		nfn.code = co
+		nfn.globals = core.val_as_gc(args[1]) as *core.PyDict
+		nfn.name = co.name
+		if argc >= 3 and args[2] ~= core.VAL_NONE and core.val_is_str(args[2]) then nfn.name = core.val_as_str(args[2]) end
+		if argc >= 4 and core.val_obj_kind(args[3]) == core.GC_TUPLE then nfn.defaults = core.val_as_gc(args[3]) as *core.PyTuple end
+		if argc >= 5 and core.val_obj_kind(args[4]) == core.GC_TUPLE then
+			local ct = core.val_as_gc(args[4]) as *core.PyTuple
+			if ct.len > 0 then
+				local fv = core.raw_alloc(vm, (ct.len as u64) * 8) as **core.PyCell
+				if (fv as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				local ci = core.tuple_items(ct)
+				local fi: u32 = 0
+				while fi < ct.len do
+					if core.val_obj_kind(ci[fi as u64]) == core.GC_CELL then fv[fi as u64] = core.val_as_gc(ci[fi as u64]) as *core.PyCell
+					else fv[fi as u64] = 0 as *core.PyCell end
+					fi += 1
+				end
+				nfn.freevars = fv; nfn.free_len = ct.len
+			end
+		end
+		core.gc_root_restore(vm, rm)
+		return core.val_from_obj(nfn as *core.GcHdr)
 	elseif id == NAT_MV_CAST then
 		return nat.self_val
 	elseif id == NAT_FORMAT then
@@ -6962,7 +7029,7 @@ end
 
 function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: u32, line: u32): u64
 	local id = nat.native_id
-	if id >= NAT_EXEC and id <= NAT_MV_TOLIST or id == NAT_CONTAINS or id == NAT_DICT_SETDEF or id == NAT_MV_CAST or id == NAT_FORMAT or id == NAT_DICT_POPITEM or id == core.NAT_CPY_CFUNC or (id >= NAT_UNBOUND_METH and id <= NAT_STR_ISIDENT) then
+	if id >= NAT_EXEC and id <= NAT_MV_TOLIST or id == NAT_CONTAINS or id == NAT_DICT_SETDEF or id == NAT_MV_CAST or id == NAT_FORMAT or id == NAT_DICT_POPITEM or id == NAT_FUNC_NEW or id == core.NAT_CPY_CFUNC or (id >= NAT_UNBOUND_METH and id <= NAT_STR_ISIDENT) then
 		return _call_native_ext(vm, nat, args, argc, line)
 	end
 	if id >= NAT_STR_SPLITLINES and id <= NAT_STR_EXPANDTABS then
