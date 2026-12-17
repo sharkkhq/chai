@@ -2153,6 +2153,11 @@ function _do_get_subscr(vm: *core.VmState, obj: u64, idx: u64, line: u32): u64
 			if sp.len == 0 then return core.val_from_str(vm.empty_str) end
 			if sp.step == 1 and sp.start == 0 and sp.len == n then return obj end
 			if is_ascii then
+				if sp.len == 1 then
+					local c1 = core.str_ascii_char(vm, s.data[sp.start as u64])
+					if (c1 as u64) == 0 then return core.VAL_EXC end
+					return core.val_from_str(c1)
+				end
 				local rm = core.gc_root_mark(vm)
 				core.gc_root_push(vm, obj)
 				local ns = core.str_alloc_raw(vm, sp.len as u32, sp.len as u32, true)
@@ -9744,7 +9749,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			core.gc_root_push_obj(vm, fn as *core.GcHdr)
 			local pa_i: u32 = 0
 			while pa_i < argc do core.gc_root_push(vm, cs.pos_args[pa_i as u64]); pa_i += 1 end
-			local gn = core.gc_alloc(vm, (sizeof(core.PyGenerator) as u64) + (nregs as u64) * 8, core.GC_GENERATOR) as *core.PyGenerator
+			local gn = core.gc_alloc_uninit(vm, (sizeof(core.PyGenerator) as u64) + (nregs as u64) * 8, core.GC_GENERATOR) as *core.PyGenerator
 			core.gc_root_restore(vm, rm_g)
 			if (gn as u64) == 0 then return core.VAL_EXC, false end
 			gn.hdr.aux = 1
@@ -9760,6 +9765,13 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 					while mi < missing do sregs[(argc + mi) as u64] = ditems[(doff + mi) as u64]; mi += 1 end
 				end
 				local ri = fixed
+				while ri + 4 <= nregs do
+					sregs[ri as u64] = core.VAL_NONE
+					sregs[(ri + 1) as u64] = core.VAL_NONE
+					sregs[(ri + 2) as u64] = core.VAL_NONE
+					sregs[(ri + 3) as u64] = core.VAL_NONE
+					ri += 4
+				end
 				while ri < nregs do sregs[ri as u64] = core.VAL_NONE; ri += 1 end
 			end
 			gn.func = fn
@@ -9768,9 +9780,14 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			if imm.nfree > 0 and fn.free_len >= (imm.nfree as u32) then
 				gn.cells = fn.freevars
 				gn.ncells = imm.nfree as u32
+			else
+				gn.cells = 0 as **core.PyCell
+				gn.ncells = 0
 			end
 			gn.saved_regs = sregs
 			gn.active_exc = core.VAL_NONE
+			gn.exc_stack = 0 as *u64
+			gn.exc_len = 0
 			gn.pc = 0
 			gn.nregs = nregs
 			gn.state = core.GEN_CREATED
@@ -9800,8 +9817,54 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 		if kv >= old_stack_addr and kv < old_stack_end then kw_vals = (new_stack_addr + (kv - old_stack_addr)) as *u64 end
 	end
 
-	// Initialize all named param slots to VAL_UNBOUND to detect missing & duplicate bindings
+	// Fast path: simple non-generator call (zero kwargs/varargs/varkw/kwonly/ncells -> zero VAL_UNBOUND pass, zero gc_root_push!)
 	local fdst = &vm.stack[new_base as u64]
+	if cs.kw_cnt == 0 and (cs.kw_dict as u64) == 0 and not has_varargs and not has_varkw and kwonly == 0 and imm.ncells == 0 and (imm.flags & (core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE)) == 0 then
+		local missing = fixed - argc
+		if missing == 0 or ((fn.defaults as u64) ~= 0 and missing <= fn.defaults.len) then
+			local ai: u32 = 0
+			while ai < argc do fdst[ai as u64] = pos_args[ai as u64]; ai += 1 end
+			if missing > 0 then
+				local ditems = core.tuple_items(fn.defaults)
+				local doff = fn.defaults.len - missing
+				local mi: u32 = 0
+				while mi < missing do fdst[(argc + mi) as u64] = ditems[(doff + mi) as u64]; mi += 1 end
+			end
+			local ri = fixed
+			while ri + 4 <= nregs do
+				fdst[ri as u64] = core.VAL_NONE
+				fdst[(ri + 1) as u64] = core.VAL_NONE
+				fdst[(ri + 2) as u64] = core.VAL_NONE
+				fdst[(ri + 3) as u64] = core.VAL_NONE
+				ri += 4
+			end
+			while ri < nregs do fdst[ri as u64] = core.VAL_NONE; ri += 1 end
+			local fr = &vm.frames[vm.frame_top as u64]
+			fr.func = fn
+			fr.code = co
+			fr.globals = fn.globals
+			fr.locals = 0 as *core.PyDict
+			if imm.nfree > 0 and fn.free_len >= (imm.nfree as u32) then
+				fr.cells = fn.freevars
+				fr.ncells = imm.nfree as u32
+			else
+				fr.cells = 0 as **core.PyCell
+				fr.ncells = 0
+			end
+			fr.gen = 0 as *core.PyGenerator
+			fr.pc = 0
+			fr.base = new_base
+			fr.ret_reg = cs.ret_reg
+			fr.flags = 0
+			fr.exc_depth = 0
+			fr.active_exc = core.VAL_NONE
+			vm.stack_top = new_base + nregs
+			vm.frame_top += 1
+			return core.VAL_UNBOUND, true
+		end
+	end
+
+	// Initialize all named param slots to VAL_UNBOUND to detect missing & duplicate bindings
 	local ri: u32 = 0
 	while ri < total_named do
 		fdst[ri as u64] = core.VAL_UNBOUND
