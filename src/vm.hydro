@@ -846,7 +846,14 @@ function _vm_call_jit_direct(vm: *core.VmState, fn: *core.PyFunc, self_val: u64,
 	local has_self: u32 = 0
 	if self_val ~= core.VAL_UNBOUND then has_self = 1 end
 	local total_argc = argc + has_self
-	if total_argc ~= (imm.arg_count as u32) then return 0, false end
+	local fixed = imm.arg_count as u32
+	if total_argc > fixed then return 0, false end
+	local missing = fixed - total_argc
+	if missing > 0 then
+		if (fn.defaults as u64) == 0 or missing > fn.defaults.len then
+			return 0, false
+		end
+	end
 	if fn.free_len < (imm.nfree as u32) then return 0, false end
 	local nregs = imm.nregs as u32
 	if vm.frame_top + vm.jit_rec_depth >= vm.max_call_depth then return 0, false end
@@ -875,6 +882,16 @@ function _vm_call_jit_direct(vm: *core.VmState, fn: *core.PyFunc, self_val: u64,
 	local ai: u32 = 0
 	while ai < argc do dst[(di + ai) as u64] = args_ptr[ai as u64]; ai += 1 end
 	di += argc
+	if missing > 0 then
+		local ditems = core.tuple_items(fn.defaults)
+		local doff = fn.defaults.len - missing
+		local mi: u32 = 0
+		while mi < missing do
+			dst[(di + mi) as u64] = ditems[(doff + mi) as u64]
+			mi += 1
+		end
+		di += missing
+	end
 	while di < nregs do dst[di as u64] = core.VAL_NONE; di += 1 end
 
 	vm.stack_top = new_base + nregs
@@ -6220,12 +6237,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		if argc == 2 then return args[1] end
 		return core.vm_raise(vm, core.EXC_KEY, "key not found" as *const u8, line)
 	when NAT_DICT_CLEAR then
-		local d = core.val_as_gc(nat.self_val) as *core.PyDict
-		d.count = 0
-		d.ent_len = 0
-		if d.hdr.aux < 0xFFFFFFFF then d.hdr.aux += 1 end
-		local i: u32 = 0
-		while i < d.idx_cap do d.indices[i as u64] = -1; i += 1 end
+		core.dict_clear(vm, core.val_as_gc(nat.self_val) as *core.PyDict)
 		return core.VAL_NONE
 	when NAT_DICT_COPY then
 		local src = core.val_as_gc(nat.self_val) as *core.PyDict
@@ -9692,13 +9704,13 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	// 5. Fill defaults for unbound positional params & check missing required positional args
 	local def_cnt: u32 = 0
 	if (fn.defaults as u64) ~= 0 then def_cnt = fn.defaults.len end
-	local def_start: u32 = fixed
-	if fixed >= def_cnt then def_start = fixed - def_cnt end
+	local def_start: u32 = 0
+	if fixed > def_cnt then def_start = fixed - def_cnt end
 	i = 0
 	while i < fixed do
 		if vm.stack[(new_base + i) as u64] == core.VAL_UNBOUND then
-			if i >= def_start and (fn.defaults as u64) ~= 0 then
-				vm.stack[(new_base + i) as u64] = core.tuple_items(fn.defaults)[(i - def_start) as u64]
+			if i >= def_start and (fn.defaults as u64) ~= 0 and (fixed - i) <= def_cnt then
+				vm.stack[(new_base + i) as u64] = core.tuple_items(fn.defaults)[(def_cnt - (fixed - i)) as u64]
 			else
 				vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 				core.vm_raise(vm, core.EXC_TYPE, "missing required positional argument(s)" as *const u8, line)
@@ -10384,7 +10396,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				if r == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = r end
 			end
 		when comp.OP_LOAD_METHOD then
-			local m_v, s_v = vm_jit_load_method(vm, vm.stack[(base + b) as u64], vm.stack[(base + c) as u64])
+			local m_v, s_v = vm_jit_load_method(vm, vm.stack[(base + b) as u64], vm.stack[(base + c) as u64], 0)
 			if m_v == core.VAL_EXC then
 				exc_hit = true
 			else
@@ -12447,7 +12459,7 @@ export function vm_jit_call_gen(vm: *core.VmState, callee: u64, args_ptr: *u64, 
 end
 
 // Zero-alloc method loader: returns (meth, self) for bound Python/builtin methods, or (attr, VAL_UNBOUND) fallback!
-export function vm_jit_load_method(vm: *core.VmState, obj: u64, attr_v: u64): (u64, u64)
+export function vm_jit_load_method(vm: *core.VmState, obj: u64, attr_v: u64, ic_ptr: u64): (u64, u64)
 	if not core.val_is_str(attr_v) then
 		return core.vm_raise(vm, core.EXC_TYPE, "attribute name must be string" as *const u8, 0), core.VAL_UNBOUND
 	end
@@ -12488,11 +12500,19 @@ export function vm_jit_load_method(vm: *core.VmState, obj: u64, attr_v: u64): (u
 		if hk == core.GC_INSTANCE then
 			local inst = h as *core.PyInstance
 			local cls = inst.cls
-			if (cls.hdr.flags & core.TP_FLAG_HAS_GETATTRIB) == 0 then
+			if (cls.hdr.flags & core.TP_FLAG_HAS_GETATTRIB) == 0 and not core.str_eq_bytes(attr, "__class__" as *const u8, 9) and not core.str_eq_bytes(attr, "__dict__" as *const u8, 8) then
 				local descr, has_d = core.type_lookup_mro(vm, cls, attr)
 				if has_d and core.val_obj_kind(descr) == core.GC_FUNC then
 					local _, has_i = core.inst_get_attr_local(vm, inst, attr)
 					if not has_i then
+						// Populate AttrIC ONLY when shape has NO slot for `attr` (sound under `del inst.attr`!) and inst.dict == 0
+						if ic_ptr ~= 0 and inst.shape_id ~= 0 and (inst.dict as u64) == 0 and core.shape_lookup_slot(vm, inst.shape_id, attr) < 0 then
+							local ic = ic_ptr as *core.AttrIC
+							ic.shape_id = inst.shape_id
+							ic.type_epoch = vm.type_epoch
+							ic.key_val = attr_v
+							ic.req_key = descr
+						end
 						return descr, obj
 					end
 				end

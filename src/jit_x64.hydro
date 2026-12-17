@@ -864,6 +864,55 @@ function _emit_get_attr_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
 	_patch_rel32_here(e, jhit)
 end
 
+function _emit_load_method_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
+	local ic_addr = (&e.co.attr_ic[pc as u64]) as u64
+	// Preserves original tagged R[b] in X_RAX and NEVER writes R[a]/R[a+1] until ALL guards pass!
+	_ldr64(e, X_RAX, X_R12, (b * 8) as i32)
+	_mov_rr(e, X_R8, X_RAX)
+	_mov_rr(e, X_R9, X_RAX); _shr_imm(e, X_R9, 48); _cmp_imm(e, X_R9, 0xFFFD)
+	local jm1 = _jcc_ph(e, CC_NE)
+	_shl_imm(e, X_R8, 16); _shr_imm(e, X_R8, 16) // X_R8 = *PyInstance (X_RAX keeps tagged Val!)
+	_ldrbz(e, X_R9, X_R8, offsetof(core.GcHdr, kind) as i32)
+	_cmp_imm(e, X_R9, core.GC_INSTANCE as i32)
+	local jm2 = _jcc_ph(e, CC_NE)
+	_mov_imm64(e, X_R9, ic_addr) // X_R9 = *AttrIC
+	_ldr32z(e, X_R10, X_R9, offsetof(core.AttrIC, shape_id) as i32)
+	_test_rr(e, X_R10, X_R10)
+	local jm3 = _jcc_ph(e, CC_E)
+	_ldr32z(e, X_R11, X_R8, offsetof(core.PyInstance, shape_id) as i32)
+	_cmp_rr(e, X_R10, X_R11)
+	local jm4 = _jcc_ph(e, CC_NE)
+	_ldr64(e, X_R10, X_R9, offsetof(core.AttrIC, key_val) as i32)
+	_ldr64(e, X_R11, X_R12, (c * 8) as i32)
+	_cmp_rr(e, X_R10, X_R11)
+	local jm5 = _jcc_ph(e, CC_NE)
+	_ldr64(e, X_R10, X_R8, offsetof(core.PyInstance, dict) as i32)
+	_test_rr(e, X_R10, X_R10)
+	local jm6 = _jcc_ph(e, CC_NE)
+	_ldr32z(e, X_R10, X_R9, offsetof(core.AttrIC, type_epoch) as i32)
+	_ldr32z(e, X_R11, X_RBX, offsetof(core.VmState, type_epoch) as i32)
+	_cmp_rr(e, X_R10, X_R11)
+	local jm7 = _jcc_ph(e, CC_NE)
+	_ldr64(e, X_R10, X_R9, offsetof(core.AttrIC, req_key) as i32)
+	_test_rr(e, X_R10, X_R10)
+	local jm8 = _jcc_ph(e, CC_E)
+	// Hit! Store (cached_func, tagged_self) into (R[a], R[a+1])
+	_str64(e, X_R10, X_R12, (a * 8) as i32)
+	_str64(e, X_RAX, X_R12, ((a + 1) * 8) as i32)
+	local jhit = _jmp_ph(e)
+	_patch_rel32_here(e, jm1); _patch_rel32_here(e, jm2); _patch_rel32_here(e, jm3); _patch_rel32_here(e, jm4)
+	_patch_rel32_here(e, jm5); _patch_rel32_here(e, jm6); _patch_rel32_here(e, jm7); _patch_rel32_here(e, jm8)
+	_mov_rr(e, X_RDI, X_RBX)
+	_ldr64(e, X_RSI, X_R12, (b * 8) as i32)
+	_ldr64(e, X_RDX, X_R12, (c * 8) as i32)
+	_mov_imm64(e, X_RCX, ic_addr)
+	_call_helper(e, offsetof(core.JitHelpers, load_method) as i32)
+	_emit_check_exc(e)
+	_str64(e, X_RAX, X_R12, (a * 8) as i32)
+	_str64(e, X_RDX, X_R12, ((a + 1) * 8) as i32)
+	_patch_rel32_here(e, jhit)
+end
+
 function _emit_set_attr_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
 	local ic_addr = (&e.co.attr_ic[pc as u64]) as u64
 	_ldr64(e, X_R8, X_R12, (a * 8) as i32)
@@ -1344,7 +1393,7 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 		local op = ins & 0xFF
 		if not _is_jit_supported_op(op) then all_supported = false end
 		if op == comp.OP_JMP and ((ins as i32) >> 8) < 0 then any_osr = true end
-		if op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_MATCH_POS_ATTR then has_attr = true end
+		if op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_MATCH_POS_ATTR or op == comp.OP_LOAD_METHOD then has_attr = true end
 		if op == comp.OP_CHECK_LOCAL then has_check_local = true end
 		pc += 1
 	end
@@ -1673,13 +1722,7 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 		elseif op == comp.OP_CALL then
 			_emit_call(&e, a, b, c)
 		elseif op == comp.OP_LOAD_METHOD then
-			_mov_rr(&e, X_RDI, X_RBX)
-			_ldr64(&e, X_RSI, X_R12, (b * 8) as i32)
-			_ldr64(&e, X_RDX, X_R12, (c * 8) as i32)
-			_call_helper(&e, offsetof(core.JitHelpers, load_method) as i32)
-			_emit_check_exc(&e)
-			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
-			_str64(&e, X_RDX, X_R12, ((a + 1) * 8) as i32)
+			_emit_load_method_ic(&e, pc, a, b, c)
 		elseif op == comp.OP_CALL_METHOD then
 			_emit_call_fast_jit(&e, a, b, c, true)
 		elseif op == comp.OP_LOAD_UNBOUND then

@@ -1565,6 +1565,8 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 			while i < co.imm.code_len do
 				local kv = co.attr_ic[i as u64].key_val
 				if kv ~= 0 then _gc_mark_val(vm, kv) end
+				local rv = co.attr_ic[i as u64].req_key
+				if rv ~= 0 then _gc_mark_val(vm, rv) end
 				i += 1
 			end
 		end
@@ -3177,6 +3179,15 @@ export function dict_del(vm: *VmState, d: *PyDict, key: u64): bool
 		slot = ((slot * 5) + 1 + (perturb as u32)) & mask
 	end
 	return false
+end
+
+export function dict_clear(vm: *VmState, d: *PyDict)
+	d.count = 0
+	d.ent_len = 0
+	if d.hdr.aux < 0xFFFFFFFF then d.hdr.aux += 1 end
+	if (d.hdr.flags & DICT_FLAG_TYPE) ~= 0 then _bump_type_epoch(vm) end
+	local i: u32 = 0
+	while i < d.idx_cap do d.indices[i as u64] = DICT_EMPTY; i += 1 end
 end
 
 // ============================================================================
