@@ -866,8 +866,19 @@ export function re_compile(vm: *core.VmState, pat_val: u64, flags: u32, line: u3
 	if (gnames as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC, core.VAL_NONE end
 	core.gc_root_push_obj(vm, gnames as *core.GcHdr)
 
+	local need_verbose = (flags & RE_VERBOSE) ~= 0
+	if not need_verbose and p_len >= 4 and p_ptr[0] == 40 and p_ptr[1] == 63 then
+		local vi: u32 = 2
+		while vi < p_len and p_ptr[vi as u64] ~= 41 and p_ptr[vi as u64] ~= 58 do
+			if p_ptr[vi as u64] == 120 then need_verbose = true; break end
+			local fc = p_ptr[vi as u64]
+			if fc ~= 105 and fc ~= 109 and fc ~= 115 and fc ~= 97 and fc ~= 117 and fc ~= 76 then break end
+			vi += 1
+		end
+		if need_verbose and (vi >= p_len or p_ptr[vi as u64] == 58) then need_verbose = false end
+	end
 	local stripped = 0 as *u8
-	if (flags & RE_VERBOSE) ~= 0 then
+	if need_verbose then
 		local sp_buf, sl = _strip_verbose(vm, p_ptr, p_len)
 		stripped = sp_buf
 		if (stripped as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC, core.VAL_NONE end
