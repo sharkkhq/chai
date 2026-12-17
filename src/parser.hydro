@@ -1500,10 +1500,22 @@ function _parse_expr_list(p: *Parser): u32
 	return id
 end
 
-// Parse `for` target list (stops before `in`, supports `a, b`)
+function _parse_star_target(p: *Parser): u32
+	if p.cur.kind == lex.TOK_STAR then
+		local line = p.cur.line
+		_advance(p)
+		local inner = _parse_postfix(p)
+		local sid = _ast_new(p.arena, AST_STAR_ARG, line)
+		if sid ~= 0 then p.arena.nodes[sid as u64].a = inner end
+		return sid
+	end
+	return _parse_postfix(p)
+end
+
+// Parse `for` target list (stops before `in`, supports `a, b` and `*a, b`)
 function _parse_target_list(p: *Parser): u32
 	local line = p.cur.line
-	local first = _parse_postfix(p)
+	local first = _parse_star_target(p)
 	if p.cur.kind ~= lex.TOK_COMMA then
 		return first
 	end
@@ -1512,7 +1524,7 @@ function _parse_target_list(p: *Parser): u32
 	while p.cur.kind == lex.TOK_COMMA do
 		_advance(p)
 		if p.cur.kind == lex.TOK_IN then break end
-		_scr_push(p.arena, _parse_postfix(p))
+		_scr_push(p.arena, _parse_star_target(p))
 	end
 	local st, cnt = _commit_items(p.arena, mark)
 	local id = _ast_new(p.arena, AST_TUPLE, line)
