@@ -419,7 +419,8 @@ export struct PyType
 	cached_match_args: u64
 	cached_add:        u64
 	cache_epoch:       u32
-	pad_tp:            u32
+	expected_ext:      u16
+	pad_tp:            u16
 	next_type:         *PyType
 end
 
@@ -453,8 +454,14 @@ export struct BuiltinTypes
 	d_eq:          *PyStr
 	d_hash:        *PyStr
 	d_str:         *PyStr
-	d_repr:        *PyStr
-	d_match_args:  *PyStr
+	d_repr:         *PyStr
+	d_match_args:   *PyStr
+	re_keys:        [11]*PyStr
+	re_match_cls:   *PyType
+	re_pat_shape:   u32
+	re_match_shape: u32
+	re_pat_slots:   [4]u8
+	re_pad:         u32
 end
 
 export struct PyExc
@@ -2243,6 +2250,16 @@ export function gc_collect(vm: *VmState)
 		_gc_mark_obj(vm, bt.d_str as *GcHdr)
 		_gc_mark_obj(vm, bt.d_repr as *GcHdr)
 		_gc_mark_obj(vm, bt.d_match_args as *GcHdr)
+		local rki: u32 = 0
+		while rki < 11 do
+			if (bt.re_keys[rki as u64] as u64) ~= 0 then
+				_gc_mark_obj(vm, bt.re_keys[rki as u64] as *GcHdr)
+			end
+			rki += 1
+		end
+		bt.re_match_cls = 0 as *PyType
+		bt.re_pat_shape = 0
+		bt.re_match_shape = 0
 	end
 	_gc_mark_val(vm, vm.cur_exc)
 
@@ -4029,9 +4046,8 @@ end
 export function inst_new(vm: *VmState, cls: *PyType): *PyInstance
 	local rm = gc_root_mark(vm)
 	gc_root_push_obj(vm, cls as *GcHdr)
-	local h = gc_alloc(vm, (sizeof(PyInstance) as u64) + ((INLINE_SLOTS as u64) * 8), GC_INSTANCE)
-	gc_root_restore(vm, rm)
-	if (h as u64) == 0 then return 0 as *PyInstance end
+	local h = gc_alloc_uninit(vm, (sizeof(PyInstance) as u64) + ((INLINE_SLOTS as u64) * 8), GC_INSTANCE)
+	if (h as u64) == 0 then gc_root_restore(vm, rm); return 0 as *PyInstance end
 	local inst = h as *PyInstance
 	inst.cls = cls
 	inst.dict = 0 as *PyDict
@@ -4040,11 +4056,20 @@ export function inst_new(vm: *VmState, cls: *PyType): *PyInstance
 	inst.ext_cap = 0
 	inst.ext_slots = 0 as *u64
 	local slots = inst_slots(inst)
-	local i: u32 = 0
-	while i < INLINE_SLOTS do
-		slots[i as u64] = VAL_UNBOUND
-		i += 1
+	slots[0] = VAL_UNBOUND; slots[1] = VAL_UNBOUND; slots[2] = VAL_UNBOUND; slots[3] = VAL_UNBOUND
+	slots[4] = VAL_UNBOUND; slots[5] = VAL_UNBOUND; slots[6] = VAL_UNBOUND; slots[7] = VAL_UNBOUND
+	local ecap = cls.expected_ext as u32
+	if ecap > 0 then
+		gc_root_push_obj(vm, h)
+		local ebuf = raw_alloc(vm, (ecap as u64) * 8) as *u64
+		if (ebuf as u64) ~= 0 then
+			local ei: u32 = 0
+			while ei < ecap do ebuf[ei as u64] = VAL_UNBOUND; ei += 1 end
+			inst.ext_slots = ebuf
+			inst.ext_cap = ecap
+		end
 	end
+	gc_root_restore(vm, rm)
 	return inst
 end
 
@@ -4183,6 +4208,9 @@ export function inst_set_attr_local(vm: *VmState, inst: *PyInstance, key: *PyStr
 			while zi < ncap do next_buf[zi as u64] = VAL_UNBOUND; zi += 1 end
 			inst.ext_slots = next_buf
 			inst.ext_cap = ncap
+			if ncap <= 64 and (inst.cls as u64) ~= 0 and (ncap as u16) > inst.cls.expected_ext then
+				inst.cls.expected_ext = ncap as u16
+			end
 		end
 		// Mutate slot BEFORE advancing inst.shape_id (strict GC & IC soundness!)
 		inst.ext_slots[ei as u64] = val

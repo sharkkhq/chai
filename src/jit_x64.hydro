@@ -753,13 +753,13 @@ function _emit_for_iter_u2(e: *X64Emit, a: u32, target_pc: u32)
 end
 
 function _emit_get_subscr(e: *X64Emit, a: u32, b: u32, c: u32)
-	// Inline GC_LIST[i48], GC_TUPLE[i48], and ASCII TAG_STR[i48] fast paths; fallback to vm_jit_get_subscr!
+	// Inline GC_LIST[i48], GC_TUPLE[i48], GC_DICT[i48], GC_DICT[TAG_STR], and ASCII TAG_STR[i48] fast paths!
 	_ldr64(e, X_R8, X_R12, (b * 8) as i32)
-	_ldr64(e, X_R9, X_R12, (c * 8) as i32)
+	_ldr64(e, X_RCX, X_R12, (c * 8) as i32) // X_RCX = original tagged key
 	// Check idx is i48
-	_mov_rr(e, X_RAX, X_R9); _xor_rr(e, X_RAX, X_R14); _shr_imm(e, X_RAX, 48); _test_rr(e, X_RAX, X_RAX)
-	local js_idx = _jcc_ph(e, CC_NE)
-	_shl_imm(e, X_R9, 16); _sar_imm(e, X_R9, 16) // X_R9 = signed i64 index
+	_mov_rr(e, X_RAX, X_RCX); _xor_rr(e, X_RAX, X_R14); _shr_imm(e, X_RAX, 48); _test_rr(e, X_RAX, X_RAX)
+	local j_not_i48 = _jcc_ph(e, CC_NE)
+	_mov_rr(e, X_R9, X_RCX); _shl_imm(e, X_R9, 16); _sar_imm(e, X_R9, 16) // X_R9 = signed i64 index
 
 	_mov_rr(e, X_RAX, X_R8); _shr_imm(e, X_RAX, 48)
 	_cmp_imm(e, X_RAX, 0xFFFD)
@@ -785,7 +785,7 @@ function _emit_get_subscr(e: *X64Emit, a: u32, b: u32, c: u32)
 	// GC_TUPLE[i48]
 	_patch_rel32_here(e, j_not_lst)
 	_cmp_imm(e, X_RAX, core.GC_TUPLE as i32)
-	local js_not_tup = _jcc_ph(e, CC_NE)
+	local j_not_tup = _jcc_ph(e, CC_NE)
 	_ldr32z(e, X_R10, X_R8, offsetof(core.PyTuple, len) as i32)
 	_cmp_imm(e, X_R9, 0)
 	local jpos2 = _jcc_ph(e, CC_GE)
@@ -797,6 +797,58 @@ function _emit_get_subscr(e: *X64Emit, a: u32, b: u32, c: u32)
 	_ldr64_idx8(e, X_RAX, X_R11, X_R9)
 	_str64(e, X_RAX, X_R12, (a * 8) as i32)
 	local jd2 = _jmp_ph(e)
+
+	// GC_DICT[i48]: hash_i64(n) = (n == -1) ? -2 : n
+	_patch_rel32_here(e, j_not_tup)
+	_cmp_imm(e, X_RAX, core.GC_DICT as i32)
+	local js_not_dict1 = _jcc_ph(e, CC_NE)
+	_cmp_imm(e, X_R9, -1)
+	local j_h_ok = _jcc_ph(e, CC_NE)
+	_sub_imm(e, X_R9, 1)
+	_patch_rel32_here(e, j_h_ok)
+	local j_to_dprobe = _jmp_ph(e)
+
+	// Non-i48 key: check GC_DICT[hashed TAG_STR]
+	_patch_rel32_here(e, j_not_i48)
+	_mov_rr(e, X_RAX, X_RCX); _shr_imm(e, X_RAX, 48)
+	_cmp_imm(e, X_RAX, 0xFFFB)
+	local js_not_kstr = _jcc_ph(e, CC_NE)
+	_mov_rr(e, X_RAX, X_R8); _shr_imm(e, X_RAX, 48)
+	_cmp_imm(e, X_RAX, 0xFFFD)
+	local js_not_dobj = _jcc_ph(e, CC_NE)
+	_shl_imm(e, X_R8, 16); _shr_imm(e, X_R8, 16)
+	_ldrbz(e, X_RAX, X_R8, offsetof(core.GcHdr, kind) as i32)
+	_cmp_imm(e, X_RAX, core.GC_DICT as i32)
+	local js_not_dict2 = _jcc_ph(e, CC_NE)
+	_mov_rr(e, X_R9, X_RCX); _shl_imm(e, X_R9, 16); _shr_imm(e, X_R9, 16) // *PyStr
+	_ldr16z(e, X_RAX, X_R9, offsetof(core.GcHdr, flags) as i32)
+	_mov_imm32(e, X_R10, core.STR_FLAG_HASHED as u32)
+	_test_rr(e, X_RAX, X_R10)
+	local js_unhashed = _jcc_ph(e, CC_E)
+	_ldr64(e, X_R9, X_R9, offsetof(core.PyStr, hash) as i32)
+
+	// Shared 1-probe GC_DICT lookup: X_R8=*PyDict, X_R9=hash, X_RCX=tagged key
+	_patch_rel32_here(e, j_to_dprobe)
+	_ldr32z(e, X_R10, X_R8, offsetof(core.PyDict, idx_cap) as i32)
+	_test_rr(e, X_R10, X_R10)
+	local js_dempty = _jcc_ph(e, CC_E)
+	_sub_imm(e, X_R10, 1)
+	_and_rr(e, X_R9, X_R10) // slot = hash & mask
+	_ldr64(e, X_R11, X_R8, offsetof(core.PyDict, indices) as i32)
+	_shl_imm(e, X_R9, 2)
+	_add_rr(e, X_R11, X_R9)
+	_ldr32z(e, X_R10, X_R11, 0) // idx (i32 zero-extended)
+	_mov_rr(e, X_RAX, X_R10); _shr_imm(e, X_RAX, 31); _test_rr(e, X_RAX, X_RAX)
+	local js_dneg = _jcc_ph(e, CC_NE)
+	_mov_rr(e, X_RAX, X_R10); _shl_imm(e, X_RAX, 1); _add_rr(e, X_R10, X_RAX); _shl_imm(e, X_R10, 3) // idx * 24
+	_ldr64(e, X_R11, X_R8, offsetof(core.PyDict, entries) as i32)
+	_add_rr(e, X_R11, X_R10)
+	_ldr64(e, X_RAX, X_R11, offsetof(core.PyDictEntry, key) as i32)
+	_cmp_rr(e, X_RAX, X_RCX)
+	local js_dkmiss = _jcc_ph(e, CC_NE)
+	_ldr64(e, X_RAX, X_R11, offsetof(core.PyDictEntry, val) as i32)
+	_str64(e, X_RAX, X_R12, (a * 8) as i32)
+	local jd4 = _jmp_ph(e)
 
 	// TAG_STR (0xFFFB): ASCII 1-char fast path via vm.btypes.ascii_chars[byte]
 	_patch_rel32_here(e, j_not_obj)
@@ -826,7 +878,10 @@ function _emit_get_subscr(e: *X64Emit, a: u32, b: u32, c: u32)
 	_str64(e, X_RAX, X_R12, (a * 8) as i32)
 	local jd3 = _jmp_ph(e)
 
-	_patch_rel32_here(e, js_idx); _patch_rel32_here(e, js_loob); _patch_rel32_here(e, js_not_tup); _patch_rel32_here(e, js_toob)
+	_patch_rel32_here(e, js_loob); _patch_rel32_here(e, js_toob)
+	_patch_rel32_here(e, js_not_dict1); _patch_rel32_here(e, js_not_kstr); _patch_rel32_here(e, js_not_dobj)
+	_patch_rel32_here(e, js_not_dict2); _patch_rel32_here(e, js_unhashed); _patch_rel32_here(e, js_dempty)
+	_patch_rel32_here(e, js_dneg); _patch_rel32_here(e, js_dkmiss)
 	_patch_rel32_here(e, js_not_str); _patch_rel32_here(e, js_not_asc); _patch_rel32_here(e, js_soob); _patch_rel32_here(e, js_null_ch)
 	_mov_rr(e, X_RDI, X_RBX)
 	_ldr64(e, X_RSI, X_R12, (b * 8) as i32)
@@ -837,6 +892,7 @@ function _emit_get_subscr(e: *X64Emit, a: u32, b: u32, c: u32)
 	_patch_rel32_here(e, jd1)
 	_patch_rel32_here(e, jd2)
 	_patch_rel32_here(e, jd3)
+	_patch_rel32_here(e, jd4)
 end
 
 function _emit_set_subscr(e: *X64Emit, a: u32, b: u32, c: u32)

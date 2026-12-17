@@ -2060,17 +2060,69 @@ function _call_re_pat(vm: *core.VmState, nat: *core.PyNative, mode: u32, args: *
 		return core.vm_raise(vm, core.EXC_TYPE, "invalid Pattern object" as *const u8, line)
 	end
 	local pat = core.val_as_gc(pat_v) as *core.PyInstance
-	local prog_v, has_prog = core.inst_get_attr_local(vm, pat, core.str_intern(vm, "_prog" as *const u8, 5))
+	local bt = vm.btypes
+	if (bt.re_keys[0] as u64) == 0 then
+		bt.re_keys[0] = core.str_intern(vm, "_prog" as *const u8, 5)
+		bt.re_keys[1] = core.str_intern(vm, "_mcls" as *const u8, 5)
+		bt.re_keys[2] = core.str_intern(vm, "groups" as *const u8, 6)
+		bt.re_keys[3] = core.str_intern(vm, "groupindex" as *const u8, 10)
+		bt.re_keys[4] = core.str_intern(vm, "re" as *const u8, 2)
+		bt.re_keys[5] = core.str_intern(vm, "string" as *const u8, 6)
+		bt.re_keys[6] = core.str_intern(vm, "_sp" as *const u8, 3)
+		bt.re_keys[7] = core.str_intern(vm, "_n" as *const u8, 2)
+		bt.re_keys[8] = core.str_intern(vm, "_gn" as *const u8, 3)
+		bt.re_keys[9] = core.str_intern(vm, "pos" as *const u8, 3)
+		bt.re_keys[10] = core.str_intern(vm, "endpos" as *const u8, 6)
+		bt.re_pat_slots[0] = 255; bt.re_pat_slots[1] = 255; bt.re_pat_slots[2] = 255; bt.re_pat_slots[3] = 255
+	end
+	local pat_fast = ((pat.dict as u64) == 0 and pat.shape_id ~= 0 and pat.shape_id == bt.re_pat_shape and bt.re_pat_slots[0] < 8)
+	local prog_v = core.VAL_UNBOUND
+	local has_prog = false
+	if pat_fast then
+		prog_v = core.inst_slots(pat)[bt.re_pat_slots[0] as u64]
+		has_prog = (prog_v ~= core.VAL_UNBOUND)
+	else
+		local pv, hp = core.inst_get_attr_local(vm, pat, bt.re_keys[0])
+		prog_v = pv; has_prog = hp
+		if has_prog and (pat.dict as u64) == 0 and pat.shape_id ~= 0 then
+			local s0 = core.shape_lookup_slot(vm, pat.shape_id, bt.re_keys[0])
+			local s1 = core.shape_lookup_slot(vm, pat.shape_id, bt.re_keys[1])
+			local s2 = core.shape_lookup_slot(vm, pat.shape_id, bt.re_keys[2])
+			local s3 = core.shape_lookup_slot(vm, pat.shape_id, bt.re_keys[3])
+			if s0 >= 0 and s0 < 8 and s1 >= 0 and s1 < 8 and s2 >= 0 and s2 < 8 and s3 >= 0 and s3 < 8 then
+				bt.re_pat_slots[0] = s0 as u8
+				bt.re_pat_slots[1] = s1 as u8
+				bt.re_pat_slots[2] = s2 as u8
+				bt.re_pat_slots[3] = s3 as u8
+				bt.re_pat_shape = pat.shape_id
+				pat_fast = true
+			end
+		end
+	end
 	if not has_prog then return core.vm_raise(vm, core.EXC_ATTR, "_prog" as *const u8, line) end
 
 	local sp = re_vm.re_exec(vm, prog_v, s, (mode as u64) | ((line as u64) << 8), p0, p1)
 	if sp == core.VAL_NONE or sp == core.VAL_EXC then return sp end
 
 	// Matched! Construct Match instance directly in native code (zero Python __init__ frame!)
-	local mcls_v, has_mc = core.inst_get_attr_local(vm, pat, core.str_intern(vm, "_mcls" as *const u8, 5))
+	local mcls_v = core.VAL_UNBOUND
+	local has_mc = false
+	local grp_v = core.VAL_NONE
+	local gix_v = core.VAL_NONE
+	if pat_fast then
+		local pslots = core.inst_slots(pat)
+		mcls_v = pslots[bt.re_pat_slots[1] as u64]
+		has_mc = (mcls_v ~= core.VAL_UNBOUND)
+		grp_v = pslots[bt.re_pat_slots[2] as u64]
+		gix_v = pslots[bt.re_pat_slots[3] as u64]
+	else
+		local mv, hm = core.inst_get_attr_local(vm, pat, bt.re_keys[1])
+		local gv, _ = core.inst_get_attr_local(vm, pat, bt.re_keys[2])
+		local iv, _ = core.inst_get_attr_local(vm, pat, bt.re_keys[3])
+		mcls_v = mv; has_mc = hm; grp_v = gv; gix_v = iv
+	end
 	if not has_mc or core.val_obj_kind(mcls_v) ~= core.GC_TYPE then return core.VAL_NONE end
-	local grp_v, _ = core.inst_get_attr_local(vm, pat, core.str_intern(vm, "groups" as *const u8, 6))
-	local gix_v, _ = core.inst_get_attr_local(vm, pat, core.str_intern(vm, "groupindex" as *const u8, 10))
+	local mcls = core.val_as_gc(mcls_v) as *core.PyType
 	local ep = p1
 	if not has_ep then ep = _re_seq_len(s) end
 
@@ -2080,16 +2132,32 @@ function _call_re_pat(vm: *core.VmState, nat: *core.PyNative, mode: u32, args: *
 	core.gc_root_push(vm, sp)
 	core.gc_root_push(vm, grp_v)
 	core.gc_root_push(vm, gix_v)
-	local m = core.inst_new(vm, core.val_as_gc(mcls_v) as *core.PyType)
+	local m = core.inst_new(vm, mcls)
 	if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-	core.gc_root_push_obj(vm, m as *core.GcHdr)
-	core.inst_set_attr_local(vm, m, core.str_intern(vm, "re" as *const u8, 2), pat_v)
-	core.inst_set_attr_local(vm, m, core.str_intern(vm, "string" as *const u8, 6), s)
-	core.inst_set_attr_local(vm, m, core.str_intern(vm, "_sp" as *const u8, 3), sp)
-	core.inst_set_attr_local(vm, m, core.str_intern(vm, "_n" as *const u8, 2), grp_v)
-	core.inst_set_attr_local(vm, m, core.str_intern(vm, "_gn" as *const u8, 3), gix_v)
-	core.inst_set_attr_local(vm, m, core.str_intern(vm, "pos" as *const u8, 3), core.val_from_i48(p0))
-	core.inst_set_attr_local(vm, m, core.str_intern(vm, "endpos" as *const u8, 6), core.val_from_i48(ep))
+	if mcls == bt.re_match_cls and bt.re_match_shape ~= 0 then
+		local ms = core.inst_slots(m)
+		ms[0] = pat_v
+		ms[1] = s
+		ms[2] = sp
+		ms[3] = grp_v
+		ms[4] = gix_v
+		ms[5] = core.val_from_i48(p0)
+		ms[6] = core.val_from_i48(ep)
+		m.shape_id = bt.re_match_shape
+	else
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		core.inst_set_attr_local(vm, m, bt.re_keys[4], pat_v)
+		core.inst_set_attr_local(vm, m, bt.re_keys[5], s)
+		core.inst_set_attr_local(vm, m, bt.re_keys[6], sp)
+		core.inst_set_attr_local(vm, m, bt.re_keys[7], grp_v)
+		core.inst_set_attr_local(vm, m, bt.re_keys[8], gix_v)
+		core.inst_set_attr_local(vm, m, bt.re_keys[9], core.val_from_i48(p0))
+		core.inst_set_attr_local(vm, m, bt.re_keys[10], core.val_from_i48(ep))
+		if (m.dict as u64) == 0 and m.shape_id ~= 0 then
+			bt.re_match_cls = mcls
+			bt.re_match_shape = m.shape_id
+		end
+	end
 	core.gc_root_restore(vm, rm)
 	return core.val_from_obj(m as *core.GcHdr)
 end
