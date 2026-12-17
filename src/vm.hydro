@@ -3908,6 +3908,9 @@ export function vm_init_builtins(vm: *core.VmState)
 	_reg_builtin(vm, "delattr" as *const u8, NAT_DELATTR)
 	_reg_builtin(vm, "vars" as *const u8, NAT_VARS)
 	_reg_builtin(vm, "format" as *const u8, NAT_FORMAT)
+	local inp_src = "def input(prompt=''):\n    import sys\n    if prompt: sys.stdout.write(str(prompt))\n    ln = sys.stdin.readline()\n    if not ln: raise EOFError('EOF when reading a line')\n    return ln.rstrip('\\r\\n')\n" as *const u8
+	local inp_len: u64 = 0; while inp_src[inp_len] ~= 0 do inp_len += 1 end
+	vm_eval_in_dict(vm, inp_src, inp_len, vm.builtins)
 	_reg_builtin(vm, "dir" as *const u8, NAT_DIR)
 	_reg_builtin(vm, "ascii" as *const u8, NAT_ASCII)
 
