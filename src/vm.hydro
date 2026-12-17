@@ -8611,6 +8611,19 @@ function _call_native_kw(vm: *core.VmState, nat: *core.PyNative, cs: *CallSpec):
 		end
 		core.gc_root_restore(vm, rm)
 		return core.VAL_NONE
+	elseif id == NAT_PROPERTY then
+		local fg_v, has_fg = _cs_get_kw(vm, cs, "fget" as *const u8, 4)
+		local fs_v, has_fs = _cs_get_kw(vm, cs, "fset" as *const u8, 4)
+		local fd_v, has_fd = _cs_get_kw(vm, cs, "fdel" as *const u8, 4)
+		local pbuf: [3]u64
+		pbuf[0] = core.VAL_NONE; pbuf[1] = core.VAL_NONE; pbuf[2] = core.VAL_NONE
+		if argc >= 1 then pbuf[0] = args[0] end
+		if argc >= 2 then pbuf[1] = args[1] end
+		if argc >= 3 then pbuf[2] = args[2] end
+		if has_fg then pbuf[0] = fg_v end
+		if has_fs then pbuf[1] = fs_v end
+		if has_fd then pbuf[2] = fd_v end
+		return _call_native(vm, nat, &pbuf[0], 3, line)
 	elseif id == NAT_NOOP_INIT then
 		return core.VAL_NONE
 	elseif id == NAT_OBJ_NEW then
