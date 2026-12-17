@@ -1080,11 +1080,19 @@ function _emit_load_global(e: *A64Emit, a: u32, bx: u32)
 	local key_val = core.val_from_str(name)
 	// Try compile-time dense slot probe in compile_globals (active module dict!) for 3-cycle validated inline cache!
 	local slot: i32 = -1
+	local shadowed_uninterned = false
 	if (e.compile_globals as u64) ~= 0 then
 		local d = e.compile_globals
 		local di: u32 = 0
 		while di < d.ent_len do
-			if d.entries[di as u64].key == key_val then slot = di as i32; break end
+			local ek = d.entries[di as u64].key
+			if ek == key_val then
+				slot = di as i32
+				break
+			elseif core.val_is_str(ek) and core.str_eq(core.val_as_str(ek), name) then
+				shadowed_uninterned = true
+				break
+			end
 			di += 1
 		end
 	end
@@ -1117,7 +1125,7 @@ function _emit_load_global(e: *A64Emit, a: u32, bx: u32)
 	end
 	// Probe vm.builtins for 6-cycle version-guarded builtin inline cache (len, ord, str, range, etc.)!
 	local bslot: i32 = -1
-	if (e.compile_globals as u64) ~= 0 and (e.vm.builtins as u64) ~= 0 and e.compile_globals.hdr.aux < 0xFFFFFFFF then
+	if not shadowed_uninterned and (e.compile_globals as u64) ~= 0 and (e.vm.builtins as u64) ~= 0 and e.compile_globals.hdr.aux < 0xFFFFFFFF then
 		local bd = e.vm.builtins
 		local bi: u32 = 0
 		while bi < bd.ent_len do

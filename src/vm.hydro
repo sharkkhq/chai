@@ -3759,14 +3759,14 @@ function _reg_unbound(vm: *core.VmState, tp: *core.PyType, name: *const u8, nlen
 end
 
 function _reg_builtin(vm: *core.VmState, name_cstr: *const u8, id: u32)
-	local s = core.str_new_cstr(vm, name_cstr)
+	local s = core.str_intern_cstr(vm, name_cstr)
 	if (s as u64) == 0 then return end
 	local nv = _make_native(vm, s, id, core.VAL_NONE)
 	core.dict_set_str(vm, vm.builtins, s, nv)
 end
 
 function _reg_exc_type(vm: *core.VmState, name_cstr: *const u8, base_tp: *core.PyType, exc_kind: u32): *core.PyType
-	local s = core.str_new_cstr(vm, name_cstr)
+	local s = core.str_intern_cstr(vm, name_cstr)
 	if (s as u64) == 0 then return 0 as *core.PyType end
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, s as *core.GcHdr)
@@ -3785,7 +3785,7 @@ function _reg_exc_type(vm: *core.VmState, name_cstr: *const u8, base_tp: *core.P
 end
 
 function _reg_builtin_type(vm: *core.VmState, name_cstr: *const u8, base_tp: *core.PyType, nat_id: u32, pub: bool): *core.PyType
-	local s = core.str_new_cstr(vm, name_cstr)
+	local s = core.str_intern_cstr(vm, name_cstr)
 	if (s as u64) == 0 then return 0 as *core.PyType end
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, s as *core.GcHdr)
@@ -7713,7 +7713,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			local ent = &st.entries[i as u64]
 			if ent.key ~= core.VAL_UNBOUND then
 				local k = ent.key
-				core.set_remove(vm, st, k)
+				local _, _ = core.set_remove(vm, st, k)
 				return k
 			end
 			i += 1
@@ -7835,7 +7835,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 				local item = _iter_next(vm, it, line)
 				if item == core.VAL_STOP_ITER then break end
 				if item == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-				core.set_add(vm, sb, item)
+				local _, _ = core.set_add(vm, sb, item)
 			end
 		end
 		local ans = true
@@ -8359,7 +8359,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			if (d as u64) ~= 0 then
 				local i: u32 = 0
 				while i < d.ent_len do
-					if d.entries[i as u64].key ~= core.VAL_UNBOUND then core.set_add(vm, st, d.entries[i as u64].key) end
+					if d.entries[i as u64].key ~= core.VAL_UNBOUND then local _, _ = core.set_add(vm, st, d.entries[i as u64].key) end
 					i += 1
 				end
 			end
@@ -8369,7 +8369,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			local md = core.val_as_gc(args[0]) as *core.PyModule
 			local di: u32 = 0
 			while di < md.dict.ent_len do
-				if md.dict.entries[di as u64].key ~= core.VAL_UNBOUND then core.set_add(vm, st, md.dict.entries[di as u64].key) end
+				if md.dict.entries[di as u64].key ~= core.VAL_UNBOUND then local _, _ = core.set_add(vm, st, md.dict.entries[di as u64].key) end
 				di += 1
 			end
 		end
@@ -8381,7 +8381,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 				if (mt.dict as u64) ~= 0 then
 					local di: u32 = 0
 					while di < mt.dict.ent_len do
-						if mt.dict.entries[di as u64].key ~= core.VAL_UNBOUND then core.set_add(vm, st, mt.dict.entries[di as u64].key) end
+						if mt.dict.entries[di as u64].key ~= core.VAL_UNBOUND then local _, _ = core.set_add(vm, st, mt.dict.entries[di as u64].key) end
 						di += 1
 					end
 				end
@@ -11180,111 +11180,8 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				fr.exc_depth -= 1
 			end
 			fr.active_exc = core.core_exc_top(vm)
-		when comp.OP_MATCH_SEQ then
-			local sv = vm.stack[(base + b) as u64]
-			local sk = core.val_obj_kind(sv)
-			local ok_seq = false
-			if sk == core.GC_LIST or sk == core.GC_TUPLE or sk == core.GC_RANGE then
-				local slen: i64 = 0
-				if sk == core.GC_LIST then slen = (core.val_as_gc(sv) as *core.PyList).len as i64
-				elseif sk == core.GC_TUPLE then slen = (core.val_as_gc(sv) as *core.PyTuple).len as i64
-				else slen = (core.val_as_gc(sv) as *core.PyRange).len end
-				if (c & 0x80) ~= 0 then
-					ok_seq = slen >= ((c & 0x7F) as i64)
-				else
-					ok_seq = slen == (c as i64)
-				end
-			end
-			vm.stack[(base + a) as u64] = core.val_from_bool(ok_seq)
-		when comp.OP_MATCH_MAP then
-			vm.stack[(base + a) as u64] = core.val_from_bool(core.val_obj_kind(vm.stack[(base + b) as u64]) == core.GC_DICT)
-		when comp.OP_MATCH_CLASS then
-			local cls_v = vm.stack[(base + c) as u64]
-			local ck = core.val_obj_kind(cls_v)
-			local is_valid_cls = (ck == core.GC_TYPE)
-			if not is_valid_cls and ck == core.GC_NATIVE then
-				local nid = (core.val_as_gc(cls_v) as *core.PyNative).native_id
-				if nid == NAT_INT or nid == NAT_BOOL or nid == NAT_FLOAT or nid == NAT_STR or nid == NAT_LIST or nid == NAT_TUPLE or nid == NAT_DICT or nid == NAT_SET or nid == NAT_FROZENSET or nid == NAT_BYTES or nid == NAT_BYTEARRAY or nid == NAT_RANGE or nid == NAT_TYPE then
-					is_valid_cls = true
-				end
-			end
-			if not is_valid_cls then
-				core.vm_raise(vm, core.EXC_TYPE, "called match pattern must be a type" as *const u8, line)
-				exc_hit = true
-			else
-				vm.stack[(base + a) as u64] = core.val_from_bool(_check_isinstance(vm.stack[(base + b) as u64], cls_v, vm))
-			end
-		when comp.OP_HAS_ATTR then
-			local r = _do_get_attr(vm, vm.stack[(base + b) as u64], core.val_as_str(vm.stack[(base + c) as u64]), line)
-			if r == core.VAL_EXC then
-				if core.val_obj_kind(vm.cur_exc) == core.GC_EXC and (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind == core.EXC_ATTR then
-					vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
-					vm.stack[(base + a) as u64] = core.VAL_FALSE
-				else
-					exc_hit = true
-				end
-			else
-				vm.stack[(base + a) as u64] = core.VAL_TRUE
-			end
-		when comp.OP_MATCH_POS_ATTR then
-			local sv = vm.stack[(base + b) as u64]
-			local out_v = core.VAL_UNBOUND
-			if core.val_obj_kind(sv) == core.GC_INSTANCE then
-				local inst = core.val_as_gc(sv) as *core.PyInstance
-				core.type_ensure_cache(vm, inst.cls)
-				local ma = inst.cls.cached_match_args
-				if ma == core.VAL_UNBOUND or core.val_obj_kind(ma) ~= core.GC_TUPLE then
-					core.vm_raise(vm, core.EXC_TYPE, "class accepts 0 positional sub-patterns" as *const u8, line)
-					exc_hit = true
-				else
-					local mt = core.val_as_gc(ma) as *core.PyTuple
-					if c >= mt.len then
-						core.vm_raise(vm, core.EXC_TYPE, "too many positional sub-patterns for class" as *const u8, line)
-						exc_hit = true
-					elseif core.val_is_str(core.tuple_items(mt)[c as u64]) then
-						local av = _do_get_attr(vm, sv, core.val_as_str(core.tuple_items(mt)[c as u64]), line)
-						if av == core.VAL_EXC then
-							vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
-						else
-							out_v = av
-						end
-					end
-				end
-			elseif c == 0 then
-				out_v = sv
-			else
-				core.vm_raise(vm, core.EXC_TYPE, "type accepts at most 1 positional sub-pattern" as *const u8, line)
-				exc_hit = true
-			end
-			if not exc_hit then vm.stack[(base + a) as u64] = out_v end
-		when comp.OP_DICT_COPY_EX then
-			local src = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyDict
-			local excl = core.val_as_gc(vm.stack[(base + c) as u64]) as *core.PyTuple
-			local eitems = core.tuple_items(excl)
-			local rm = core.gc_root_mark(vm)
-			core.gc_root_push(vm, vm.stack[(base + b) as u64])
-			core.gc_root_push(vm, vm.stack[(base + c) as u64])
-			local nd = core.dict_new(vm)
-			if (nd as u64) == 0 then core.gc_root_restore(vm, rm); exc_hit = true
-			else
-				core.gc_root_push_obj(vm, nd as *core.GcHdr)
-				local di: u32 = 0
-				while di < src.ent_len do
-					local ent = &src.entries[di as u64]
-					if ent.key ~= core.VAL_UNBOUND then
-						local skip = false
-						local ei: u32 = 0
-						while ei < excl.len do
-							if core.val_key_eq(vm, ent.key, eitems[ei as u64]) then skip = true; break end
-							ei += 1
-						end
-						if not skip then core.dict_set_hashed(vm, nd, ent.key, ent.val, ent.hash) end
-					end
-					di += 1
-				end
-				core.gc_root_restore(vm, rm)
-				vm.stack[(base + a) as u64] = core.val_from_obj(nd as *core.GcHdr)
-			end
+		when comp.OP_MATCH_SEQ, comp.OP_MATCH_MAP, comp.OP_MATCH_CLASS, comp.OP_HAS_ATTR, comp.OP_MATCH_POS_ATTR, comp.OP_DICT_COPY_EX then
+			if vm_jit_slow_op(vm, &vm.stack[base as u64], co_cur, pc) ~= 0 then exc_hit = true end
 		when comp.OP_IMPORT_NAME then
 			local mname = core.val_as_str(vm.stack[(base + b) as u64])
 			local mv = _do_import_name(vm, fr, mname, c, line)
