@@ -9515,6 +9515,7 @@ function _gen_resume(vm: *core.VmState, gn: *core.PyGenerator, arg_val: u64, mod
 					vm.cur_exc = core.VAL_NONE
 					vm.status = core.STATUS_OK
 					gn.saved_regs[ya as u64] = sval
+					core.gc_barrier(vm, &gn.hdr, sval)
 					gn.pc += 1
 					is_throw = false
 					skip_send_write = true
@@ -9565,6 +9566,7 @@ function _gen_resume(vm: *core.VmState, gn: *core.PyGenerator, arg_val: u64, mod
 								if (ex.args as u64) ~= 0 and ex.args.len > 0 then sval = core.tuple_items(ex.args)[0] end
 								vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
 								gn.saved_regs[ya as u64] = sval
+								core.gc_barrier(vm, &gn.hdr, sval)
 								gn.pc += 1
 								is_throw = false
 								skip_send_write = true

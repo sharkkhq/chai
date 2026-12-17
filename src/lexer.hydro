@@ -322,7 +322,12 @@ function _lex_string(lex: *Lexer, tok: *Token, quote: u8, is_raw: bool, is_bytes
 					tok.f64_val = core.val_from_obj(bs as *core.GcHdr)
 					return true
 				end
-				local s = core.str_new_bytes(lex.vm, lex.tmp_buf as *const u8, out_len as u32)
+				local s = 0 as *core.PyStr
+				if out_len <= 64 then
+					s = core.str_intern(lex.vm, lex.tmp_buf as *const u8, out_len as u32)
+				else
+					s = core.str_new_bytes(lex.vm, lex.tmp_buf as *const u8, out_len as u32)
+				end
 				if (s as u64) == 0 then tok.kind = TOK_ERROR; return false end
 				core.gc_root_push_obj(lex.vm, s as *core.GcHdr)
 				tok.kind = TOK_STR

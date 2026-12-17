@@ -737,16 +737,112 @@ function _emit_for_iter(e: *A64Emit, pc: u32, a: u32, target_pc: u32)
 end
 
 function _emit_for_iter_u2(e: *A64Emit, a: u32, target_pc: u32)
+	// Fast inline ITER_DICT_ITMS and ITER_ENUMERATE(ITER_LIST); fallback to vm_jit_for_iter_u2!
+	_ldr64(e, 9, 20, a * 8)
+	_lsr_imm(e, 10, 9, 48)
+	_movz(e, 11, 0xFFFD, 0)
+	_cmp_rr(e, 10, 11)
+	local j_s1 = _bcond_placeholder(e, CC_NE)
+	_ubfx48(e, 9, 9) // x9 = *PyIter
+	_ldrb(e, 10, 9, offsetof(core.GcHdr, kind) as u32)
+	_cmp_imm32(e, 10, core.GC_ITER as u32)
+	local j_s2 = _bcond_placeholder(e, CC_NE)
+	_ldr32(e, 10, 9, offsetof(core.GcHdr, aux) as u32)
+
+	// Case 1: ITER_DICT_ITMS
+	_cmp_imm32(e, 10, core.ITER_DICT_ITMS)
+	local j_not_dict = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 12, 9, offsetof(core.PyIter, target) as u32)
+	_ubfx48(e, 12, 12) // x12 = *PyDict
+	_ldr32(e, 13, 12, offsetof(core.PyDict, ent_len) as u32)
+	_ldr64(e, 11, 9, offsetof(core.PyIter, index) as u32)
+	_ldr64(e, 10, 12, offsetof(core.PyDict, entries) as u32)
+	_add_imm(e, 12, 24, 5) // x12 = VAL_UNBOUND (TAG_BASE + 5)
+	local dict_loop = e.len
+	_cmp_rr(e, 11, 13)
+	local j_has_more = _bcond_placeholder(e, CC_LO)
+	_str64(e, 11, 9, offsetof(core.PyIter, index) as u32)
+	local j_dict_end = _b_placeholder(e)
+	_add_patch(e, j_dict_end, target_pc, PK_B, 0)
+	_patch_b19_here(e, j_has_more)
+	_lsl_imm(e, 15, 11, 1)
+	_add_rr(e, 14, 11, 15)
+	_lsl_imm(e, 14, 14, 3) // idx * 24 (sizeof(PyDictEntry))
+	_add_rr(e, 14, 10, 14) // x14 = &entries[idx]
+	_ldr64(e, 15, 14, offsetof(core.PyDictEntry, key) as u32)
+	_add_imm(e, 11, 11, 1)
+	_cmp_rr(e, 15, 12)
+	local rel_back = ((dict_loop as i32) - (e.len as i32)) as u32
+	_emit(e, 0x54000000 | ((rel_back & 0x7FFFF) << 5) | (CC_EQ & 15))
+	_str64(e, 11, 9, offsetof(core.PyIter, index) as u32)
+	_str64(e, 15, 20, (a + 1) * 8)
+	_ldr64(e, 15, 14, offsetof(core.PyDictEntry, val) as u32)
+	_str64(e, 15, 20, (a + 2) * 8)
+	local j_done1 = _b_placeholder(e)
+
+	// Case 2: ITER_ENUMERATE wrapping ITER_LIST
+	_patch_b19_here(e, j_not_dict)
+	_cmp_imm32(e, 10, core.ITER_ENUMERATE)
+	local j_s3 = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 10, 9, offsetof(core.PyIter, target) as u32)
+	_lsr_imm(e, 11, 10, 48)
+	_movz(e, 12, 0xFFFD, 0)
+	_cmp_rr(e, 11, 12)
+	local j_s4 = _bcond_placeholder(e, CC_NE)
+	_ubfx48(e, 10, 10) // x10 = inner *PyIter
+	_ldrb(e, 11, 10, offsetof(core.GcHdr, kind) as u32)
+	_cmp_imm32(e, 11, core.GC_ITER as u32)
+	local j_s5 = _bcond_placeholder(e, CC_NE)
+	_ldr32(e, 11, 10, offsetof(core.GcHdr, aux) as u32)
+	_cmp_imm32(e, 11, core.ITER_LIST)
+	local j_s6 = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 11, 10, offsetof(core.PyIter, index) as u32) // iidx
+	_ldr64(e, 12, 10, offsetof(core.PyIter, target) as u32)
+	_ubfx48(e, 12, 12) // x12 = *PyList
+	_ldr32(e, 13, 12, offsetof(core.PyList, len) as u32)
+	_cmp_rr(e, 11, 13)
+	local j_enum_ok = _bcond_placeholder(e, CC_LO)
+	local j_enum_end = _b_placeholder(e)
+	_add_patch(e, j_enum_end, target_pc, PK_B, 0)
+	_patch_b19_here(e, j_enum_ok)
+	_ldr64(e, 14, 9, offsetof(core.PyIter, index) as u32) // eidx
+	_sbfx48(e, 15, 14)
+	_cmp_rr(e, 14, 15)
+	local j_s7 = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 12, 12, offsetof(core.PyList, items) as u32)
+	_ldr64_idx(e, 15, 12, 11) // v = lst.items[iidx]
+	_add_imm(e, 11, 11, 1)
+	_str64(e, 11, 10, offsetof(core.PyIter, index) as u32)
+	_add_imm(e, 12, 14, 1)
+	_str64(e, 12, 9, offsetof(core.PyIter, index) as u32)
+	_ubfx48(e, 14, 14)
+	_orr_rr(e, 14, 14, 22)
+	_str64(e, 14, 20, (a + 1) * 8)
+	_str64(e, 15, 20, (a + 2) * 8)
+	local j_done2 = _b_placeholder(e)
+
+	// Slow path: call vm_jit_for_iter_u2(vm, iter_val)
+	_patch_b19_here(e, j_s1)
+	_patch_b19_here(e, j_s2)
+	_patch_b19_here(e, j_s3)
+	_patch_b19_here(e, j_s4)
+	_patch_b19_here(e, j_s5)
+	_patch_b19_here(e, j_s6)
+	_patch_b19_here(e, j_s7)
 	_mov_rr(e, 0, 19)
 	_ldr64(e, 1, 20, a * 8)
 	_call_helper(e, offsetof(core.JitHelpers, for_iter_u2) as u32)
 	_emit_check_exc(e)
 	_add_imm(e, 15, 24, 7) // VAL_STOP_ITER
 	_cmp_rr(e, 0, 15)
-	local j_stop = _bcond_placeholder(e, CC_EQ)
-	_add_patch(e, j_stop, target_pc, PK_BCON, CC_EQ)
+	local j_not_stop = _bcond_placeholder(e, CC_NE)
+	local j_stop = _b_placeholder(e)
+	_add_patch(e, j_stop, target_pc, PK_B, 0)
+	_patch_b19_here(e, j_not_stop)
 	_str64(e, 0, 20, (a + 1) * 8)
 	_str64(e, 1, 20, (a + 2) * 8)
+	_patch_b_here(e, j_done1)
+	_patch_b_here(e, j_done2)
 end
 
 function _emit_get_subscr(e: *A64Emit, a: u32, b: u32, c: u32)
@@ -2133,9 +2229,26 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 		local nbytes = (e.len as u64) * 4
 		local dst = _alloc_slab_block(vm, nbytes)
 		if (dst as u64) ~= 0 then
-			if jrt.jit_host_write_begin(vm.jit_write_fn, vm.jit_slab_ptr as *u8, vm.jit_slab_bytes) == 0 then
+			local slab_u = vm.jit_slab_ptr
+			local rel_u = (dst as u64) - slab_u
+			local pg: u64 = 4096
+			local p_ptr: *u8 = slab_u as *u8
+			local p_len: u64 = 0
+			local wb_ok: i64 = -1
+			while pg <= 65536 do
+				local mask = ~(pg - 1)
+				local off_s = rel_u & mask
+				local off_e = (rel_u + nbytes + pg - 1) & mask
+				if off_e > vm.jit_slab_bytes then off_e = vm.jit_slab_bytes end
+				p_ptr = (slab_u + off_s) as *u8
+				p_len = off_e - off_s
+				wb_ok = jrt.jit_host_write_begin(vm.jit_write_fn, p_ptr, p_len)
+				if wb_ok == 0 then break end
+				pg = pg * 4
+			end
+			if wb_ok == 0 then
 				mem.copy(dst, e.buf as *const u8, nbytes as usize)
-				if jrt.jit_host_seal(vm.jit_seal_fn, vm.jit_slab_ptr as *u8, vm.jit_slab_bytes) == 0 then
+				if jrt.jit_host_seal(vm.jit_seal_fn, p_ptr, p_len) == 0 then
 					code_ptr = dst as u64
 					co.jit_code = code_ptr
 					if e.can_self_rec ~= 0 and not has_check_local then
