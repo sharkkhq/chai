@@ -4637,6 +4637,7 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 		elseif h.kind == core.GC_NATIVE then
 			local nat = h as *core.PyNative
 			if core.str_eq_bytes(attr, "__name__" as *const u8, 8) or core.str_eq_bytes(attr, "__qualname__" as *const u8, 12) then return core.val_from_str(nat.name) end
+			if core.str_eq_bytes(attr, "__self__" as *const u8, 8) and nat.self_val ~= core.VAL_NONE then return nat.self_val end
 			if core.str_eq_bytes(attr, "__doc__" as *const u8, 7) then return core.VAL_NONE end
 			if core.str_eq_bytes(attr, "__module__" as *const u8, 10) then return core.val_from_str(core.str_intern(vm, "builtins" as *const u8, 8)) end
 			if (nat.native_id == NAT_UNBOUND_METH or nat.native_id == NAT_OBJ_SETATTR or nat.native_id == NAT_OBJ_GETATTRIB or nat.native_id == NAT_OBJ_DELATTR or nat.native_id == NAT_D_REPR or nat.native_id == NAT_D_STR or nat.native_id == NAT_OBJ_HASH or nat.native_id == NAT_MUT_INIT) and core.str_eq_bytes(attr, "__get__" as *const u8, 7) then return _make_native(vm, attr, NAT_D_GET, obj) end
@@ -8871,6 +8872,24 @@ function _call_native_kw(vm: *core.VmState, nat: *core.PyNative, cs: *CallSpec):
 	local has_kw = (cs.kw_cnt > 0) or ((cs.kw_dict as u64) ~= 0 and cs.kw_dict.count > 0)
 	if not has_kw then
 		return _call_native(vm, nat, args, argc, line)
+	end
+
+	if id >= 1196 and id <= 1198 then
+		// Native re.Pattern.{match,fullmatch,search}(string, pos=0, endpos=None) with keyword arguments
+		local tmp: [3]u64
+		tmp[0] = core.VAL_UNBOUND; tmp[1] = core.val_from_i48(0); tmp[2] = core.VAL_NONE
+		if argc >= 1 then tmp[0] = args[0] end
+		if argc >= 2 then tmp[1] = args[1] end
+		if argc >= 3 then tmp[2] = args[2] end
+		if argc > 3 then return core.vm_raise(vm, core.EXC_TYPE, "pattern method takes at most 3 arguments" as *const u8, line) end
+		local sv, hs = _cs_get_kw(vm, cs, "string" as *const u8, 6)
+		if hs then tmp[0] = sv end
+		local pv, hp = _cs_get_kw(vm, cs, "pos" as *const u8, 3)
+		if hp then tmp[1] = pv end
+		local ev, he = _cs_get_kw(vm, cs, "endpos" as *const u8, 6)
+		if he then tmp[2] = ev end
+		if tmp[0] == core.VAL_UNBOUND then return core.vm_raise(vm, core.EXC_TYPE, "missing required argument 'string'" as *const u8, line) end
+		return _call_native(vm, nat, &tmp[0], 3, line)
 	end
 
 	if id == NAT_PRINT then
