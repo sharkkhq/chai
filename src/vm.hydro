@@ -4329,6 +4329,10 @@ function _do_get_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 				if (ex.args as u64) ~= 0 and ex.args.len > 0 then return core.tuple_items(ex.args)[0] end
 				return core.VAL_NONE
 			end
+			if core.str_eq_bytes(attr, "code" as *const u8, 4) and (ex.type_name as u64) ~= 0 and core.str_eq_bytes(ex.type_name, "SystemExit" as *const u8, 10) then
+				if (ex.args as u64) ~= 0 and ex.args.len > 0 then return core.tuple_items(ex.args)[0] end
+				return core.VAL_NONE
+			end
 			if core.str_eq_bytes(attr, "__class__" as *const u8, 9) and (ex.cls as u64) ~= 0 then
 				return core.val_from_obj(ex.cls as *core.GcHdr)
 			end
