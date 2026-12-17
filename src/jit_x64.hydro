@@ -1265,10 +1265,22 @@ function _emit_call_fast_jit(e: *X64Emit, a: u32, b: u32, c: u32, is_method: boo
 	_test_rr(e, X_RAX, X_RAX)
 	local jf4 = _jcc_ph(e, CC_E)
 	_ldr64(e, X_RDX, X_R9, offsetof(core.PyCode, imm) as i32) // X_RDX = *PyCodeImm
-	_ldr16z(e, X_RCX, X_RDX, offsetof(core.PyCodeImm, arg_count) as i32)
+	_ldr16z(e, X_RCX, X_RDX, offsetof(core.PyCodeImm, arg_count) as i32) // X_RCX = fixed
 	_cmp_imm(e, X_RCX, nargs as i32)
-	local jf5 = _jcc_ph(e, CC_NE)
+	local jf5 = _jcc_ph(e, CC_B)
+	// Support default arguments (nargs < fixed): validate fn.defaults ~= 0 and (fixed - nargs) <= defaults.len!
+	local j_eq_a = _jcc_ph(e, CC_E)
+	_ldr64(e, X_R10, X_R8, offsetof(core.PyFunc, defaults) as i32)
+	_test_rr(e, X_R10, X_R10)
+	local jf_nd = _jcc_ph(e, CC_E)
+	_ldr32z(e, X_RDI, X_R10, offsetof(core.PyTuple, len) as i32)
+	_mov_rr(e, X_RSI, X_RCX); _sub_imm(e, X_RSI, nargs as i32)
+	_cmp_rr(e, X_RSI, X_RDI)
+	local jf_dl = _jcc_ph(e, CC_A)
+	_patch_rel32_here(e, j_eq_a)
 	_ldr16z(e, X_R11, X_RDX, offsetof(core.PyCodeImm, nregs) as i32) // X_R11 = callee_nregs
+	// Save fixed (X_RCX) in X_RDX (imm no longer needed!) while checking rec_depth & stack_cap
+	_mov_rr(e, X_RDX, X_RCX)
 	// Check rec_depth < max_call_depth AND stack_top + callee_nregs + 4 <= stack_cap
 	_ldr64(e, X_RSI, X_RBP, -64)
 	_ldr32z(e, X_RDI, X_RBX, offsetof(core.VmState, max_call_depth) as i32)
@@ -1289,8 +1301,38 @@ function _emit_call_fast_jit(e: *X64Emit, a: u32, b: u32, c: u32, is_method: boo
 		_str64(e, X_RCX, X_R10, (i * 8) as i32)
 		i += 1
 	end
-	// Fill child_base[nargs..callee_nregs-1] = VAL_NONE (X_R15)
+	// If nargs < fixed (X_RDX), copy missing defaults from fn.defaults[len - (fixed - nargs) .. len - 1]
 	_mov_imm32(e, X_RCX, nargs)
+	_cmp_rr(e, X_RCX, X_RDX)
+	local j_no_def = _jcc_ph(e, CC_AE)
+	_push(e, X_RDI) // save vm.stack
+	_push(e, X_RSI) // save rec_depth
+	_ldr64(e, X_RDI, X_R12, (b * 8) as i32)
+	_shl_imm(e, X_RDI, 16); _shr_imm(e, X_RDI, 16)
+	_ldr64(e, X_RDI, X_RDI, offsetof(core.PyFunc, defaults) as i32) // X_RDI = *PyTuple
+	_ldr32z(e, X_RSI, X_RDI, offsetof(core.PyTuple, len) as i32)
+	_sub_rr(e, X_RSI, X_RDX); _add_imm(e, X_RSI, nargs as i32) // X_RSI = doff
+	_add_imm(e, X_RDI, sizeof(core.PyTuple) as i32) // X_RDI = &defaults.items[0]
+	local def_lp = e.len
+	_cmp_rr(e, X_RCX, X_RDX)
+	local j_def_done = _jcc_ph(e, CC_AE)
+	// Load X_RDI[X_RSI * 8] using X_RDI + X_RSI*8 via _push/_pop-free scratch: save X_RAX? No, push X_RAX once? Better: use scale-index load!
+	// Let's keep X_RAX (fast entry) untouched by pushing X_RAX? Even simpler: push X_RAX before loop, pop after!
+	_push(e, X_RAX)
+	_mov_rr(e, X_RAX, X_RSI); _shl_imm(e, X_RAX, 3); _add_rr(e, X_RAX, X_RDI)
+	_ldr64(e, X_RAX, X_RAX, 0)
+	_str64_idx8(e, X_RAX, X_R10, X_RCX)
+	_pop(e, X_RAX)
+	_add_imm(e, X_RCX, 1)
+	_add_imm(e, X_RSI, 1)
+	_b(e, 0xE9)
+	local dback_rel = ((def_lp as i32) - ((e.len + 4) as i32)) as u32
+	_u32(e, dback_rel)
+	_patch_rel32_here(e, j_def_done)
+	_pop(e, X_RSI)
+	_pop(e, X_RDI)
+	_patch_rel32_here(e, j_no_def)
+	// Fill child_base[X_RCX..callee_nregs-1] = VAL_NONE (X_R15)
 	local fill_lp = e.len
 	_cmp_rr(e, X_RCX, X_R11)
 	local j_fill_done = _jcc_ph(e, CC_AE)
@@ -1365,7 +1407,7 @@ function _emit_call_fast_jit(e: *X64Emit, a: u32, b: u32, c: u32, is_method: boo
 
 	if is_method then _patch_rel32_here(e, j_unb) end
 	_patch_rel32_here(e, jf1); _patch_rel32_here(e, jf2)
-	_patch_rel32_here(e, jf4); _patch_rel32_here(e, jf5); _patch_rel32_here(e, jf6); _patch_rel32_here(e, jf7)
+	_patch_rel32_here(e, jf4); _patch_rel32_here(e, jf5); _patch_rel32_here(e, jf_nd); _patch_rel32_here(e, jf_dl); _patch_rel32_here(e, jf6); _patch_rel32_here(e, jf7)
 	if is_method then
 		_mov_rr(e, X_RDI, X_RBX)
 		_lea_disp(e, X_RSI, X_R12, (b * 8) as i32)

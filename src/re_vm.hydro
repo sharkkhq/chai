@@ -1393,76 +1393,28 @@ end
 // Execute compiled regex program on str/bytes.
 // mode_line: low 8 bits = mode (0=match, 1=fullmatch, 2=search), upper bits = source line
 // Returns VAL_NONE on no match, or PyTuple of (g0_s, g0_e, g1_s, g1_e, ...) in codepoint/byte indices (-1 if unset).
-export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u64, pos_cp: i64, endpos_cp: i64): u64
-	local mode = (mode_line & 0xFF) as u32
-	local line = (mode_line >> 8) as u32
-	if core.val_obj_kind(prog_v) ~= core.GC_BYTES then
-		return core.vm_raise(vm, core.EXC_TYPE, "invalid regex program" as *const u8, line)
-	end
-	local blob = core.val_as_gc(prog_v) as *core.PyBytes
-	local n_ins = _rd_u32(blob.data as *const u8, 0)
-	local ngroups = _rd_u32(blob.data as *const u8, 4)
-	local first_byte = _rd_u32(blob.data as *const u8, 16)
-	local meta = _rd_u32(blob.data as *const u8, 20)
+function _re_exec_body(vm: *core.VmState, blob_data: *const u8, s_ptr: *const u8, spans: u64, len_mode: u64): u64
+	local start_b = (spans & 0xFFFFFFFF) as u32
+	local end_b = (spans >> 32) as u32
+	local s_blen = (len_mode & 0xFFFFFFFF) as u32
+	local mode = ((len_mode >> 32) & 0xFF) as u32
+	local is_ascii = ((len_mode >> 40) & 1) ~= 0
+	local hdr = blob_data as *const u32
+	local n_ins = hdr[0]
+	local ngroups = hdr[1]
+	local first_byte = hdr[4]
+	local meta = hdr[5]
 	local anchored = meta & 1
 	local has_mask = (meta & 2) ~= 0
-	local ml_bol = (meta & 4) ~= 0
 	local nprog = (meta >> 8) & 0xFF
 	local ncut = (meta >> 16) & 0xFF
 	if nprog > MAX_AUX then nprog = MAX_AUX end
 	if ncut > MAX_AUX then ncut = MAX_AUX end
-	local mp = ((blob.data as u64) + 24) as *const u64
+	local mp = ((blob_data as u64) + 24) as *const u64
 	local mask_lo = mp[0]
 	local mask_hi = mp[1]
-	local ins = ((blob.data as u64) + HDR_SIZE) as *const u64
-	local cls_base = ((blob.data as u64) + HDR_SIZE + (n_ins as u64) * 8) as *const u8
-
-	local sv_raw = str_v
-	if core.val_obj_kind(sv_raw) == core.GC_INSTANCE then
-		local bv = (core.val_as_gc(sv_raw) as *core.PyInstance).base_val
-		if bv ~= core.VAL_UNBOUND then sv_raw = bv end
-	end
-	local s_ptr = 0 as *const u8
-	local s_blen: u32 = 0
-	local s_clen: u32 = 0
-	local is_ascii = true
-	if core.val_is_str(sv_raw) then
-		local ss = core.val_as_str(sv_raw)
-		s_ptr = ss.data as *const u8; s_blen = ss.byte_len; s_clen = ss.len
-		is_ascii = (ss.hdr.aux == core.STR_KIND_ASCII)
-	elseif core.val_obj_kind(sv_raw) == core.GC_BYTES or core.val_obj_kind(sv_raw) == core.GC_BYTEARRAY then
-		local sb = core.val_as_gc(sv_raw) as *core.PyBytes
-		s_ptr = sb.data as *const u8; s_blen = sb.len; s_clen = sb.len; is_ascii = true
-	else
-		return core.vm_raise(vm, core.EXC_TYPE, "expected string or bytes-like object" as *const u8, line)
-	end
-
-	local p0 = pos_cp
-	if p0 < 0 then p0 = 0 end
-	if p0 > (s_clen as i64) then return core.VAL_NONE end
-	local p1 = endpos_cp
-	if p1 < 0 then p1 = 0 end
-	if p1 > (s_clen as i64) then p1 = s_clen as i64 end
-	if p1 < p0 then return core.VAL_NONE end
-
-	local start_b: u32 = p0 as u32
-	local end_b: u32 = p1 as u32
-	if not is_ascii then
-		start_b = core.utf8_cp_offset(s_ptr, s_blen, p0 as u32)
-		end_b = core.utf8_cp_offset(s_ptr, s_blen, p1 as u32)
-	end
-
-	// O(1) early reject for match/fullmatch BEFORE initializing caps or entering _vm_exec_at!
-	if mode == 0 or mode == 1 then
-		if anchored ~= 0 and start_b > 0 then return core.VAL_NONE end
-		if ml_bol and start_b > 0 and s_ptr[(start_b - 1) as u64] ~= 10 then return core.VAL_NONE end
-		if has_mask then
-			if start_b >= end_b then return core.VAL_NONE end
-			if not _mask_byte_ok(mask_lo, mask_hi, s_ptr[start_b as u64]) then
-				return core.VAL_NONE
-			end
-		end
-	end
+	local ins = ((blob_data as u64) + HDR_SIZE) as *const u64
+	local cls_base = ((blob_data as u64) + HDR_SIZE + (n_ins as u64) * 8) as *const u8
 
 	local nslots = (ngroups + 1) * 2
 	if nslots > MAX_SLOTS then nslots = MAX_SLOTS end
@@ -1529,6 +1481,71 @@ export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u
 		ci += 1
 	end
 	return core.val_from_obj(tup as *core.GcHdr)
+end
+
+export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u64, pos_cp: i64, endpos_cp: i64): u64
+	local mode = (mode_line & 0xFF) as u32
+	local line = (mode_line >> 8) as u32
+	if core.val_obj_kind(prog_v) ~= core.GC_BYTES then
+		return core.vm_raise(vm, core.EXC_TYPE, "invalid regex program" as *const u8, line)
+	end
+	local blob = core.val_as_gc(prog_v) as *core.PyBytes
+	local blob_data = blob.data as *const u8
+	local meta = (blob_data as *const u32)[5]
+
+	local sv_raw = str_v
+	if core.val_obj_kind(sv_raw) == core.GC_INSTANCE then
+		local bv = (core.val_as_gc(sv_raw) as *core.PyInstance).base_val
+		if bv ~= core.VAL_UNBOUND then sv_raw = bv end
+	end
+	local s_ptr = 0 as *const u8
+	local s_blen: u32 = 0
+	local s_clen: u32 = 0
+	local is_ascii = true
+	if core.val_is_str(sv_raw) then
+		local ss = core.val_as_str(sv_raw)
+		s_ptr = ss.data as *const u8; s_blen = ss.byte_len; s_clen = ss.len
+		is_ascii = (ss.hdr.aux == core.STR_KIND_ASCII)
+	elseif core.val_obj_kind(sv_raw) == core.GC_BYTES or core.val_obj_kind(sv_raw) == core.GC_BYTEARRAY then
+		local sb = core.val_as_gc(sv_raw) as *core.PyBytes
+		s_ptr = sb.data as *const u8; s_blen = sb.len; s_clen = sb.len; is_ascii = true
+	else
+		return core.vm_raise(vm, core.EXC_TYPE, "expected string or bytes-like object" as *const u8, line)
+	end
+
+	local p0 = pos_cp
+	if p0 < 0 then p0 = 0 end
+	if p0 > (s_clen as i64) then return core.VAL_NONE end
+	local p1 = endpos_cp
+	if p1 < 0 then p1 = 0 end
+	if p1 > (s_clen as i64) then p1 = s_clen as i64 end
+	if p1 < p0 then return core.VAL_NONE end
+
+	local start_b: u32 = p0 as u32
+	local end_b: u32 = p1 as u32
+	if not is_ascii then
+		start_b = core.utf8_cp_offset(s_ptr, s_blen, p0 as u32)
+		end_b = core.utf8_cp_offset(s_ptr, s_blen, p1 as u32)
+	end
+
+	// O(1) early reject in tiny stack frame BEFORE allocating caps[256] or ReExecCtx!
+	if mode == 0 or mode == 1 then
+		if (meta & 1) ~= 0 and start_b > 0 then return core.VAL_NONE end
+		if (meta & 4) ~= 0 and start_b > 0 and s_ptr[(start_b - 1) as u64] ~= 10 then return core.VAL_NONE end
+		if (meta & 2) ~= 0 then
+			if start_b >= end_b then return core.VAL_NONE end
+			local mp = ((blob_data as u64) + 24) as *const u64
+			if not _mask_byte_ok(mp[0], mp[1], s_ptr[start_b as u64]) then
+				return core.VAL_NONE
+			end
+		end
+	end
+
+	local spans = (start_b as u64) | ((end_b as u64) << 32)
+	local af: u64 = 0
+	if is_ascii then af = 1 end
+	local len_mode = (s_blen as u64) | ((mode as u64) << 32) | (af << 40)
+	return _re_exec_body(vm, blob_data, s_ptr, spans, len_mode)
 end
 
 end

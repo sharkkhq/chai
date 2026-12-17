@@ -937,6 +937,29 @@ function _vm_call_sync(vm: *core.VmState, callee: u64, cs: *CallSpec): u64
 		local gv, ok_p = _push_func_frame_spec(vm, fn, cs)
 		if not ok_p then return core.VAL_EXC end
 		if gv ~= core.VAL_UNBOUND then return gv end
+		local co = fn.code
+		if co.jit_code > 1 and vm.fuel_limit == 0 then
+			local fr = &vm.frames[stop_depth as u64]
+			local nb = fr.base
+			vm.jit_active += 1
+			local jst, jrv = jrt.jit_invoke(co.jit_code, vm as *u8, &vm.stack[nb as u64], co.consts, 0)
+			vm.jit_active -= 1
+			local cfr = &vm.frames[stop_depth as u64]
+			if jst == 0 then
+				while cfr.exc_depth > 0 do core.core_exc_pop(vm); cfr.exc_depth -= 1 end
+				if (cfr.cells as u64) ~= 0 then _free_frame_cells(vm, cfr) end
+				vm.frame_top = stop_depth
+				vm.stack_top = cfr.base
+				return jrv
+			elseif jst < 0 then
+				cfr.pc = (0 - jst) as u32
+				if not _unwind_exception(vm, stop_depth) then return core.VAL_EXC end
+			else
+				cfr.pc = (jst - 1) as u32
+				co.deopt_count += 1
+				if co.deopt_count >= 3 then co.jit_code = 1 end
+			end
+		end
 		local rv, st = _vm_run_loop(vm, stop_depth)
 		if st ~= core.STATUS_OK then return core.VAL_EXC end
 		return rv
@@ -8702,7 +8725,8 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		if gn.state == core.GEN_CLOSED then return core.VAL_NONE end
 		if gn.state == core.GEN_CREATED then
 			gn.state = core.GEN_CLOSED
-			if (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8); gn.saved_regs = 0 as *u64 end
+			if gn.hdr.aux == 0 and (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8) end
+			gn.saved_regs = 0 as *u64
 			return core.VAL_NONE
 		end
 		// Throw GeneratorExit into suspended generator!
@@ -9314,7 +9338,8 @@ function _unwind_exception(vm: *core.VmState, stop_depth: u32): bool
 		if (fr.gen as u64) ~= 0 then
 			local gn = fr.gen
 			gn.state = core.GEN_CLOSED
-			if (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8); gn.saved_regs = 0 as *u64 end
+			if gn.hdr.aux == 0 and (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8) end
+			gn.saved_regs = 0 as *u64
 			if (gn.exc_stack as u64) ~= 0 then core.raw_free(vm, gn.exc_stack as *u8); gn.exc_stack = 0 as *u64; gn.exc_len = 0 end
 			fr.cells = 0 as **core.PyCell
 			fr.ncells = 0
@@ -9446,7 +9471,8 @@ function _gen_resume(vm: *core.VmState, gn: *core.PyGenerator, arg_val: u64, mod
 	if gn.state == core.GEN_CREATED then
 		if is_throw then
 			gn.state = core.GEN_CLOSED
-			if (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8); gn.saved_regs = 0 as *u64 end
+			if gn.hdr.aux == 0 and (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8) end
+			gn.saved_regs = 0 as *u64
 			vm.cur_exc = throw_exc
 			vm.status = core.STATUS_RUNTIME_ERR
 			core.gc_root_restore(vm, rm)
@@ -9631,7 +9657,8 @@ function _gen_resume(vm: *core.VmState, gn: *core.PyGenerator, arg_val: u64, mod
 				while cfr.exc_depth > 0 do core.core_exc_pop(vm); cfr.exc_depth -= 1 end
 				local gfl = cfr.flags
 				gn.state = core.GEN_CLOSED
-				if (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8); gn.saved_regs = 0 as *u64 end
+				if gn.hdr.aux == 0 and (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8) end
+				gn.saved_regs = 0 as *u64
 				if (gn.exc_stack as u64) ~= 0 then core.raw_free(vm, gn.exc_stack as *u8); gn.exc_stack = 0 as *u64; gn.exc_len = 0 end
 				cfr.cells = 0 as **core.PyCell; cfr.ncells = 0; cfr.gen = 0 as *core.PyGenerator
 				vm.stack_top = cfr.base
@@ -9682,12 +9709,58 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 		core.vm_raise(vm, core.EXC_TYPE, "too many positional arguments" as *const u8, line)
 		return core.VAL_EXC, false
 	end
-	if not core.core_ensure_frames(vm, vm.frame_top + 1) then return core.VAL_EXC, false end
-	local new_base = vm.stack_top
 	local nregs = imm.nregs as u32
+	// Fast path: simple generator/coroutine creation (ZERO vm.stack touch, ONE single gc_alloc with inline saved_regs, ZERO cells alloc when ncells==0!)
+	if (imm.flags & (core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE)) ~= 0 and cs.kw_cnt == 0 and (cs.kw_dict as u64) == 0 and not has_varargs and not has_varkw and kwonly == 0 and imm.ncells == 0 then
+		local missing = fixed - argc
+		if missing == 0 or ((fn.defaults as u64) ~= 0 and missing <= fn.defaults.len) then
+			local rm_g = core.gc_root_mark(vm)
+			core.gc_root_push_obj(vm, fn as *core.GcHdr)
+			local pa_i: u32 = 0
+			while pa_i < argc do core.gc_root_push(vm, cs.pos_args[pa_i as u64]); pa_i += 1 end
+			local gn = core.gc_alloc(vm, (sizeof(core.PyGenerator) as u64) + (nregs as u64) * 8, core.GC_GENERATOR) as *core.PyGenerator
+			core.gc_root_restore(vm, rm_g)
+			if (gn as u64) == 0 then return core.VAL_EXC, false end
+			gn.hdr.aux = 1
+			local sregs = 0 as *u64
+			if nregs > 0 then
+				sregs = ((gn as u64) + (sizeof(core.PyGenerator) as u64)) as *u64
+				local ai: u32 = 0
+				while ai < argc do sregs[ai as u64] = cs.pos_args[ai as u64]; ai += 1 end
+				if missing > 0 then
+					local ditems = core.tuple_items(fn.defaults)
+					local doff = fn.defaults.len - missing
+					local mi: u32 = 0
+					while mi < missing do sregs[(argc + mi) as u64] = ditems[(doff + mi) as u64]; mi += 1 end
+				end
+				local ri = fixed
+				while ri < nregs do sregs[ri as u64] = core.VAL_NONE; ri += 1 end
+			end
+			gn.func = fn
+			gn.code = co
+			gn.globals = fn.globals
+			if imm.nfree > 0 and fn.free_len >= (imm.nfree as u32) then
+				gn.cells = fn.freevars
+				gn.ncells = imm.nfree as u32
+			end
+			gn.saved_regs = sregs
+			gn.active_exc = core.VAL_NONE
+			gn.pc = 0
+			gn.nregs = nregs
+			gn.state = core.GEN_CREATED
+			gn.yield_reg = 0
+			return core.val_from_obj(gn as *core.GcHdr), true
+		end
+	end
+	if vm.frame_top >= vm.frame_cap then
+		if not core.core_ensure_frames(vm, vm.frame_top + 1) then return core.VAL_EXC, false end
+	end
+	local new_base = vm.stack_top
 	local old_stack_addr = vm.stack as u64
 	local old_stack_end = old_stack_addr + (vm.stack_cap as u64) * 8
-	if not core.core_ensure_stack(vm, new_base + nregs + 4) then return core.VAL_EXC, false end
+	if new_base + nregs + 4 > vm.stack_cap then
+		if not core.core_ensure_stack(vm, new_base + nregs + 4) then return core.VAL_EXC, false end
+	end
 	local new_stack_addr = vm.stack as u64
 	local pos_args = cs.pos_args
 	local kw_names = cs.kw_names
@@ -9890,22 +9963,18 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 		end
 	end
 
-	// 8. If generator or coroutine function, detach frame into a fresh PyGenerator object!
+	// 8. If generator or coroutine function, detach frame into a fresh PyGenerator object (single inline allocation!)
 	if (imm.flags & (core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE)) ~= 0 then
-		local gn = core.gc_alloc(vm, sizeof(core.PyGenerator) as u64, core.GC_GENERATOR) as *core.PyGenerator
+		local gn = core.gc_alloc(vm, (sizeof(core.PyGenerator) as u64) + (nregs as u64) * 8, core.GC_GENERATOR) as *core.PyGenerator
 		if (gn as u64) == 0 then
-			if (cells as u64) ~= 0 then core.raw_free(vm, cells as *u8) end
+			if (cells as u64) ~= 0 and cells ~= fn.freevars then core.raw_free(vm, cells as *u8) end
 			vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 			return core.VAL_EXC, false
 		end
+		gn.hdr.aux = 1
 		local sregs = 0 as *u64
 		if nregs > 0 then
-			sregs = core.raw_alloc(vm, (nregs as u64) * 8) as *u64
-			if (sregs as u64) == 0 then
-				if (cells as u64) ~= 0 then core.raw_free(vm, cells as *u8) end
-				vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
-				return core.VAL_EXC, false
-			end
+			sregs = ((gn as u64) + (sizeof(core.PyGenerator) as u64)) as *u64
 			mem.copy(sregs as *u8, &vm.stack[new_base as u64] as *const u8, ((nregs as u64) * 8) as usize)
 		end
 		gn.func = fn
@@ -10051,7 +10120,8 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				local gn = fr.gen
 				local gfl = fr.flags
 				gn.state = core.GEN_CLOSED
-				if (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8); gn.saved_regs = 0 as *u64 end
+				if gn.hdr.aux == 0 and (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8) end
+				gn.saved_regs = 0 as *u64
 				fr.cells = 0 as **core.PyCell; fr.ncells = 0; fr.gen = 0 as *core.PyGenerator
 				vm.stack_top = fr.base
 				vm.frame_top -= 1
@@ -10992,7 +11062,8 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				local gn = fr.gen
 				local gfl = fr.flags
 				gn.state = core.GEN_CLOSED
-				if (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8); gn.saved_regs = 0 as *u64 end
+				if gn.hdr.aux == 0 and (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8) end
+				gn.saved_regs = 0 as *u64
 				fr.cells = 0 as **core.PyCell; fr.ncells = 0; fr.gen = 0 as *core.PyGenerator
 				vm.stack_top = fr.base
 				vm.frame_top -= 1

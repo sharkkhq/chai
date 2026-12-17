@@ -2501,6 +2501,101 @@ def g_mix(n):
     for y in (30, 40): yield y
 print("S5:", sum(sum(g_mix(20)) for _ in range(30)))
 """),
+
+    ("steady_state_waves_ss1_ss5", r"""
+import gc, heapq, weakref
+from collections import deque
+
+# 1. PEP 3135 lazy __class__ + super() + nested closure super() + default-arg fast JIT calls
+class Base:
+    def f(self, x, y=10, z=20): return x + y + z
+    def g(self, x): return x * 2
+class Child(Base):
+    def f(self, x, y=10, z=20): return super().f(x, y, z) + 1
+    def nested_sup(self, x):
+        def inner(): return super(__class__, self).g(x)
+        return inner()
+    def fast_def(self, a, b=3, c=7): return a * 100 + b * 10 + c
+ch = Child()
+fd_acc = 0
+for i in range(40):
+    fd_acc += ch.fast_def(i) + ch.fast_def(i, 5) + ch.fast_def(i, 5, 9)
+print("SS1:", ch.f(1), ch.f(1, 2), ch.nested_sup(21), fd_acc)
+
+# 2. Native Generator JIT: yield, send, throw, try/except, yield from, inline saved_regs
+def g_jit(n):
+    acc = 0
+    for i in range(n):
+        try:
+            got = yield acc + i
+            if got is not None: acc += got
+        except ValueError:
+            acc += 100
+    return acc
+def g_wrap(n):
+    r = yield from g_jit(n)
+    yield r + 1000
+outs = []
+for _ in range(25):
+    g = g_jit(4)
+    v0 = next(g); v1 = g.send(10); v2 = g.throw(ValueError("boom")); v3 = next(g)
+    try: next(g)
+    except StopIteration as e: outs.append((v0, v1, v2, v3, e.value))
+print("SS2:", outs[-1], list(g_wrap(3)))
+
+# 3. Generational GC (old -> young write barriers across list, dict, set, instance, ext_slots, cell, deque, heapq, weakref)
+class Box:
+    def __init__(self):
+        self.a0 = 0; self.a1 = 1; self.a2 = 2; self.a3 = 3
+        self.a4 = 4; self.a5 = 5; self.a6 = 6; self.a7 = 7
+        self.a8 = 8; self.a9 = 9
+old_list = [None] * 4
+old_dict = {}
+old_set = set()
+old_box = Box()
+old_dq = deque(maxlen=4)
+old_hq = []
+def mk_cell():
+    v = "init"
+    def setv(x):
+        nonlocal v
+        v = x
+    def getv(): return v
+    return setv, getv
+set_c, get_c = mk_cell()
+gc.collect()  # promote all containers to OLD generation!
+for i in range(40):
+    ys = f"young_{i}" + "_" + str(i * i)
+    old_list[i % 4] = ys
+    old_list.append(ys)
+    old_dict[f"k{i % 5}"] = ys
+    old_set.add(ys)
+    old_box.a0 = ys
+    old_box.a9 = ys
+    old_dq.append(ys)
+    old_dq.appendleft(ys)
+    heapq.heappush(old_hq, ys)
+    if len(old_hq) > 5: heapq.heapreplace(old_hq, ys)
+    set_c(ys)
+    # Allocate nursery churn to force minor GCs while OLD holds YOUNG!
+    _ = [[j, f"junk_{j}"] for j in range(120)]
+gc.collect()
+print("SS3:", old_list[3], old_list[-1], old_dict["k4"], old_box.a0 == old_box.a9, get_c(), len(old_dq), len(old_hq), ("young_39_1521" in old_set))
+
+# 4. MRO & Shape cache invalidation on dynamic class mutation + weakref clearing
+class Dyn:
+    def val(self): return 1
+d = Dyn()
+r1 = [d.val() for _ in range(30)]
+Dyn.val = lambda self: 2
+r2 = [d.val() for _ in range(30)]
+class WObj: pass
+wo = WObj()
+wr = weakref.ref(wo)
+del wo
+gc.collect()
+print("SS4:", r1[-1], r2[-1], wr() is None)
+"""),
 ]
 
 

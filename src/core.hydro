@@ -1972,8 +1972,8 @@ function _gc_free_obj(vm: *VmState, h: *GcHdr)
 		end
 	elseif k == GC_GENERATOR then
 		local gn = h as *PyGenerator
-		if (gn.cells as u64) ~= 0 then raw_free(vm, gn.cells as *u8) end
-		if (gn.saved_regs as u64) ~= 0 then raw_free(vm, gn.saved_regs as *u8) end
+		if (gn.cells as u64) ~= 0 and gn.cells ~= gn.func.freevars then raw_free(vm, gn.cells as *u8) end
+		if gn.hdr.aux == 0 and (gn.saved_regs as u64) ~= 0 then raw_free(vm, gn.saved_regs as *u8) end
 		if (gn.exc_stack as u64) ~= 0 then raw_free(vm, gn.exc_stack as *u8) end
 	elseif k == GC_INSTANCE then
 		local inst = h as *PyInstance
@@ -2876,7 +2876,7 @@ export function list_push(vm: *VmState, lst: *PyList, v: u64): bool
 	end
 	lst.items[lst.len as u64] = v
 	lst.len += 1
-	gc_barrier(vm, &lst.hdr, v)
+	if (lst.hdr.flags & (GC_FLAG_OLD | GC_FLAG_REM)) == GC_FLAG_OLD then gc_barrier(vm, &lst.hdr, v) end
 	return true
 end
 
@@ -3526,8 +3526,10 @@ export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h:
 			d.ent_len += 1
 			d.count += 1
 			if d.hdr.aux < 0xFFFFFFFF then d.hdr.aux += 1 end
-			gc_barrier(vm, &d.hdr, key)
-			gc_barrier(vm, &d.hdr, val)
+			if (d.hdr.flags & (GC_FLAG_OLD | GC_FLAG_REM)) == GC_FLAG_OLD then
+				gc_barrier(vm, &d.hdr, key)
+				gc_barrier(vm, &d.hdr, val)
+			end
 			if (d.hdr.flags & DICT_FLAG_TYPE) ~= 0 then _bump_type_epoch(vm) end
 			return true
 		end
@@ -3549,7 +3551,7 @@ export function dict_set_hashed(vm: *VmState, d: *PyDict, key: u64, val: u64, h:
 				end
 				if eq then
 					ent.val = val
-					gc_barrier(vm, &d.hdr, val)
+					if (d.hdr.flags & (GC_FLAG_OLD | GC_FLAG_REM)) == GC_FLAG_OLD then gc_barrier(vm, &d.hdr, val) end
 					if (d.hdr.flags & DICT_FLAG_TYPE) ~= 0 then _bump_type_epoch(vm) end
 					return true
 				end
@@ -3769,7 +3771,7 @@ export function set_add_hashed(vm: *VmState, st: *PySet, key: u64, h: i64): bool
 			st.indices[ins_slot as u64] = ei as i32
 			st.ent_len += 1
 			st.count += 1
-			gc_barrier(vm, &st.hdr, key)
+			if (st.hdr.flags & (GC_FLAG_OLD | GC_FLAG_REM)) == GC_FLAG_OLD then gc_barrier(vm, &st.hdr, key) end
 			return true
 		end
 		if idx == DICT_DUMMY then
