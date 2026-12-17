@@ -605,8 +605,58 @@ function _emit_cmp(e: *X64Emit, op: u32, a: u32, b: u32, c: u32)
 	_str64(e, X_RAX, X_R12, (a * 8) as i32)
 	local j_done = _jmp_ph(e)
 
-	// Slow path (f64 / strings / custom dunders) via vm_jit_cmp
+	// Fast TAG_STR (0xFFFB) == / != (pointer-eq, byte_len mismatch, and 1-byte exact compare!)
 	_patch_rel32_here(e, j_not_int)
+	local has_str_fp = (op == comp.OP_CMP_EQ or op == comp.OP_CMP_NE)
+	local js_d1: u32 = 0
+	local js_d2: u32 = 0
+	local js_d3: u32 = 0
+	if has_str_fp then
+		_mov_rr(e, X_RAX, X_R8); _shr_imm(e, X_RAX, 48); _cmp_imm(e, X_RAX, (core.TAG_STR >> 48) as i32)
+		local js1 = _jcc_ph(e, CC_NE)
+		_mov_rr(e, X_RAX, X_R9); _shr_imm(e, X_RAX, 48); _cmp_imm(e, X_RAX, (core.TAG_STR >> 48) as i32)
+		local js2 = _jcc_ph(e, CC_NE)
+		// Both TAG_STR: pointer equality -> exact match!
+		_cmp_rr(e, X_R8, X_R9)
+		local js_neq_ptr = _jcc_ph(e, CC_NE)
+		local eq_off: i32 = 3 // VAL_TRUE = r15 + 3
+		if op == comp.OP_CMP_NE then eq_off = 2 end
+		_lea_disp(e, X_RAX, X_R15, eq_off)
+		_str64(e, X_RAX, X_R12, (a * 8) as i32)
+		js_d1 = _jmp_ph(e)
+		// Untag both *PyStr & compare byte_len
+		_patch_rel32_here(e, js_neq_ptr)
+		_shl_imm(e, X_R8, 16); _shr_imm(e, X_R8, 16)
+		_shl_imm(e, X_R9, 16); _shr_imm(e, X_R9, 16)
+		_ldr32z(e, X_RAX, X_R8, offsetof(core.PyStr, byte_len) as i32)
+		_ldr32z(e, X_RCX, X_R9, offsetof(core.PyStr, byte_len) as i32)
+		_cmp_rr(e, X_RAX, X_RCX)
+		local js_same_len = _jcc_ph(e, CC_E)
+		local neq_off: i32 = 2 // VAL_FALSE = r15 + 2
+		if op == comp.OP_CMP_NE then neq_off = 3 end
+		_lea_disp(e, X_RAX, X_R15, neq_off)
+		_str64(e, X_RAX, X_R12, (a * 8) as i32)
+		js_d2 = _jmp_ph(e)
+		// Same byte_len: fast-path 1-byte strings!
+		_patch_rel32_here(e, js_same_len)
+		_cmp_imm(e, X_RAX, 1)
+		local js_not_1 = _jcc_ph(e, CC_NE)
+		_ldr64(e, X_R10, X_R8, offsetof(core.PyStr, data) as i32)
+		_ldr64(e, X_R11, X_R9, offsetof(core.PyStr, data) as i32)
+		_ldrbz(e, X_RAX, X_R10, 0)
+		_ldrbz(e, X_RCX, X_R11, 0)
+		_cmp_rr(e, X_RAX, X_RCX)
+		_setcc_rax(e, icc)
+		_lea_disp(e, X_R10, X_R15, 2)
+		_or_rr(e, X_RAX, X_R10)
+		_str64(e, X_RAX, X_R12, (a * 8) as i32)
+		js_d3 = _jmp_ph(e)
+		_patch_rel32_here(e, js1)
+		_patch_rel32_here(e, js2)
+		_patch_rel32_here(e, js_not_1)
+	end
+
+	// Slow path (f64 / strings / custom dunders) via vm_jit_cmp
 	_mov_rr(e, X_RDI, X_RBX); _mov_imm32(e, X_RSI, op)
 	_ldr64(e, X_RDX, X_R12, (b * 8) as i32)
 	_ldr64(e, X_RCX, X_R12, (c * 8) as i32)
@@ -614,6 +664,11 @@ function _emit_cmp(e: *X64Emit, op: u32, a: u32, b: u32, c: u32)
 	_emit_check_exc(e)
 	_str64(e, X_RAX, X_R12, (a * 8) as i32)
 	_patch_rel32_here(e, j_done)
+	if has_str_fp then
+		_patch_rel32_here(e, js_d1)
+		_patch_rel32_here(e, js_d2)
+		_patch_rel32_here(e, js_d3)
+	end
 end
 
 function _emit_for_iter(e: *X64Emit, a: u32, target_pc: u32)

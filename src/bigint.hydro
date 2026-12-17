@@ -294,26 +294,88 @@ export function bi_mul_raw(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigI
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, a as *core.GcHdr)
 	core.gc_root_push_obj(vm, b as *core.GcHdr)
-	local out = _bi_alloc(vm, a.len + b.len, rsign)
+	// Allocate even limb count >= a.len + b.len + 1 so 64-bit u64 word passes never write past allocation
+	local out_limbs = (a.len + b.len + 2) & (~(1 as u32))
+	local out = _bi_alloc(vm, out_limbs, rsign)
 	core.gc_root_restore(vm, rm)
 	if (out as u64) == 0 then return 0 as *core.PyBigInt end
 
-	local i: u32 = 0
-	while i < a.len do
-		local av = a.limbs[i as u64] as u64
-		if av ~= 0 then
+	// 64-bit base-2^64 schoolbook multiply via mul_wide_u64 (4x fewer inner-loop products than 32-bit!)
+	// All PyBigInt.limbs pointers are 16B-aligned; odd trailing 32-bit limbs handled separately with zero OOB reads.
+	local na64 = (a.len >> 1) as u64
+	local nb64 = (b.len >> 1) as u64
+	local al = a.limbs as *const u64
+	local bl = b.limbs as *const u64
+	local ol = out.limbs as *u64
+
+	local ia: u64 = 0
+	while ia < na64 do
+		local aw = al[ia]
+		if aw ~= 0 then
+			local carry: u64 = 0
+			local jb: u64 = 0
+			while jb < nb64 do
+				local p_lo, p_hi = mul_wide_u64(bl[jb], aw)
+				local s1 = p_lo + ol[ia + jb]
+				if s1 < p_lo then p_hi += 1 end
+				local s2 = s1 + carry
+				if s2 < s1 then p_hi += 1 end
+				ol[ia + jb] = s2
+				carry = p_hi
+				jb += 1
+			end
+			ol[ia + nb64] = carry
+		end
+		ia += 1
+	end
+
+	// Odd top 32-bit limb of b (if any) * a[0..2*na64-1]
+	if (b.len & 1) ~= 0 and na64 > 0 then
+		local b_top = b.limbs[(b.len - 1) as u64] as u64
+		if b_top ~= 0 then
+			ia = 0
+			while ia < na64 do
+				local p_lo, p_hi = mul_wide_u64(al[ia], b_top)
+				local pos = ia + nb64
+				local s1 = ol[pos] + p_lo
+				if s1 < p_lo then p_hi += 1 end
+				ol[pos] = s1
+				local k = pos + 1
+				local cy = p_hi
+				while cy ~= 0 do
+					local sk = ol[k] + cy
+					ol[k] = sk
+					if sk < cy then cy = 1 else cy = 0 end
+					k += 1
+				end
+				ia += 1
+			end
+		end
+	end
+
+	// Odd top 32-bit limb of a (if any) * entire b[0..b.len-1]
+	if (a.len & 1) ~= 0 then
+		local a_top = a.limbs[(a.len - 1) as u64] as u64
+		if a_top ~= 0 then
+			local base = (a.len - 1) as u64
 			local carry: u64 = 0
 			local j: u32 = 0
 			while j < b.len do
-				local cur = (out.limbs[(i + j) as u64] as u64) + av * (b.limbs[j as u64] as u64) + carry
-				out.limbs[(i + j) as u64] = (cur & 0xFFFFFFFF) as u32
+				local cur = (out.limbs[base + (j as u64)] as u64) + a_top * (b.limbs[j as u64] as u64) + carry
+				out.limbs[base + (j as u64)] = (cur & 0xFFFFFFFF) as u32
 				carry = cur >> 32
 				j += 1
 			end
-			out.limbs[(i + b.len) as u64] += carry as u32
+			local k = base + (b.len as u64)
+			while carry ~= 0 do
+				local cur = (out.limbs[k] as u64) + carry
+				out.limbs[k] = (cur & 0xFFFFFFFF) as u32
+				carry = cur >> 32
+				k += 1
+			end
 		end
-		i += 1
 	end
+
 	_bi_trim(out)
 	return out
 end

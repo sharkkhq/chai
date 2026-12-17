@@ -595,9 +595,61 @@ function _emit_cmp(e: *A64Emit, op: u32, a: u32, b: u32, c: u32)
 	_str64(e, 11, 20, a * 8)
 	local j_fdone = _b_placeholder(e)
 
-	// Slow path: call vm_jit_cmp
+	// Fast TAG_STR (0xFFFB) == / != (pointer-eq, byte_len mismatch, and 1-byte exact compare!)
 	_patch_b19_here(e, jf1)
 	_patch_b19_here(e, jf2)
+	local has_str_fp = (op == comp.OP_CMP_EQ or op == comp.OP_CMP_NE)
+	local js_d1: u32 = 0
+	local js_d2: u32 = 0
+	local js_d3: u32 = 0
+	if has_str_fp then
+		_lsr_imm(e, 11, 9, 48)
+		_movz(e, 12, (core.TAG_STR >> 48) as u32, 0)
+		_cmp_rr(e, 11, 12)
+		local js1 = _bcond_placeholder(e, CC_NE)
+		_lsr_imm(e, 11, 10, 48)
+		_cmp_rr(e, 11, 12)
+		local js2 = _bcond_placeholder(e, CC_NE)
+		// Both TAG_STR: pointer equality -> exact match!
+		_cmp_rr(e, 9, 10)
+		local js_neq_ptr = _bcond_placeholder(e, CC_NE)
+		local eq_b: u32 = 1
+		if op == comp.OP_CMP_NE then eq_b = 0 end
+		_add_imm(e, 11, 23, eq_b)
+		_str64(e, 11, 20, a * 8)
+		js_d1 = _b_placeholder(e)
+		// Untag both *PyStr & compare byte_len
+		_patch_b19_here(e, js_neq_ptr)
+		_ubfx48(e, 9, 9)
+		_ubfx48(e, 10, 10)
+		_ldr32(e, 11, 9, offsetof(core.PyStr, byte_len) as u32)
+		_ldr32(e, 12, 10, offsetof(core.PyStr, byte_len) as u32)
+		_cmp_rr32(e, 11, 12)
+		local js_same_len = _bcond_placeholder(e, CC_EQ)
+		local neq_b: u32 = 0
+		if op == comp.OP_CMP_NE then neq_b = 1 end
+		_add_imm(e, 11, 23, neq_b)
+		_str64(e, 11, 20, a * 8)
+		js_d2 = _b_placeholder(e)
+		// Same byte_len: fast-path 1-byte strings (e.g. ch == '\n', ch == ':')!
+		_patch_b19_here(e, js_same_len)
+		_cmp_imm32(e, 11, 1)
+		local js_not_1 = _bcond_placeholder(e, CC_NE)
+		_ldr64(e, 11, 9, offsetof(core.PyStr, data) as u32)
+		_ldr64(e, 12, 10, offsetof(core.PyStr, data) as u32)
+		_ldrb(e, 11, 11, 0)
+		_ldrb(e, 12, 12, 0)
+		_cmp_rr32(e, 11, 12)
+		_cset(e, 11, icc)
+		_orr_rr(e, 11, 23, 11)
+		_str64(e, 11, 20, a * 8)
+		js_d3 = _b_placeholder(e)
+		_patch_b19_here(e, js1)
+		_patch_b19_here(e, js2)
+		_patch_b19_here(e, js_not_1)
+	end
+
+	// Slow path: call vm_jit_cmp
 	_mov_rr(e, 0, 19)
 	_movz(e, 1, op, 0)
 	_ldr64(e, 2, 20, b * 8)
@@ -607,6 +659,11 @@ function _emit_cmp(e: *A64Emit, op: u32, a: u32, b: u32, c: u32)
 	_str64(e, 0, 20, a * 8)
 	_patch_b_here(e, j_done)
 	_patch_b_here(e, j_fdone)
+	if has_str_fp then
+		_patch_b_here(e, js_d1)
+		_patch_b_here(e, js_d2)
+		_patch_b_here(e, js_d3)
+	end
 end
 
 function _emit_for_iter(e: *A64Emit, pc: u32, a: u32, target_pc: u32)

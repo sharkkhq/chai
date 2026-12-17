@@ -1346,6 +1346,10 @@ function _val_eq_vm(vm: *core.VmState, a: u64, b: u64, line: u32): (bool, bool)
 end
 
 function _val_cmp_rich(vm: *core.VmState, a: u64, b: u64, op: u32, line: u32): u64
+	// Fast path for non-float, non-instance identity equality (None, bool, i48, interned/ASCII str, type, func)
+	if (op == comp.OP_CMP_EQ or op == comp.OP_CMP_NE) and a == b and a >= core.TAG_BASE and core.val_obj_kind(a) ~= core.GC_INSTANCE then
+		return core.val_from_bool(op == comp.OP_CMP_EQ)
+	end
 	// Rich comparison returning raw dunder result (NOT coerced to bool!) for custom instances
 	if core.val_obj_kind(a) == core.GC_INSTANCE or core.val_obj_kind(b) == core.GC_INSTANCE then
 		local dn = "__lt__" as *const u8
