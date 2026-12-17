@@ -142,6 +142,7 @@ const NAT_MV_CAST:       u32 = 397
 const NAT_FORMAT:        u32 = 398
 const NAT_DICT_POPITEM:  u32 = 399
 const NAT_TYPE_CALL:     u32 = 400
+const NAT_STR_ISPRINT:   u32 = 401
 const NAT_STR_SPLITLINES: u32 = 344
 const NAT_STR_PART:      u32 = 345
 const NAT_STR_RPART:     u32 = 346
@@ -4608,6 +4609,7 @@ function _do_get_attr_builtin(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 		if core.str_eq_bytes(attr, "isupper" as *const u8, 7) then return _make_native(vm, attr, NAT_STR_ISUPPER, obj) end
 		if core.str_eq_bytes(attr, "isidentifier" as *const u8, 12) then return _make_native(vm, attr, NAT_STR_ISIDENT, obj) end
 		if core.str_eq_bytes(attr, "isascii" as *const u8, 7) then return _make_native(vm, attr, NAT_STR_ISASCII, obj) end
+		if core.str_eq_bytes(attr, "isprintable" as *const u8, 11) then return _make_native(vm, attr, NAT_STR_ISPRINT, obj) end
 		if core.str_eq_bytes(attr, "removeprefix" as *const u8, 12) then return _make_native(vm, attr, NAT_STR_REMPFX, obj) end
 		if core.str_eq_bytes(attr, "removesuffix" as *const u8, 12) then return _make_native(vm, attr, NAT_STR_REMSFX, obj) end
 		if core.str_eq_bytes(attr, "translate" as *const u8, 9) then return _make_native(vm, attr, NAT_STR_TRANSLATE, obj) end
@@ -4907,6 +4909,31 @@ function _check_isinstance(v: u64, cls_or_tup: u64, vm: *core.VmState): bool
 				local r = _vm_call_sync_2(vm, icf, cls_or_tup, v, 0)
 				if r ~= core.VAL_EXC then return core.val_truthy(r) end
 			end
+		end
+		return false
+	end
+	if core.val_obj_kind(cls_or_tup) == core.GC_INSTANCE then
+		local inst = core.val_as_gc(cls_or_tup) as *core.PyInstance
+		if core.str_eq_bytes(inst.cls.name, "UnionType" as *const u8, 9) then
+			local av, has_a = core.inst_get_attr_local(vm, inst, core.str_intern(vm, "__args__" as *const u8, 8))
+			if has_a and core.val_obj_kind(av) == core.GC_TUPLE then
+				local tup = core.val_as_gc(av) as *core.PyTuple
+				local items = core.tuple_items(tup)
+				local i: u32 = 0
+				while i < tup.len do
+					local el = items[i as u64]
+					if el == core.VAL_NONE then
+						if v == core.VAL_NONE then return true end
+					elseif _check_isinstance(v, el, vm) then return true end
+					i += 1
+				end
+			end
+			return false
+		end
+		local icf, has_ic = _lookup_dunder(vm, inst.cls, "__instancecheck__" as *const u8, 17)
+		if has_ic then
+			local r = _vm_call_sync_2(vm, icf, cls_or_tup, v, 0)
+			if r ~= core.VAL_EXC then return core.val_truthy(r) end
 		end
 		return false
 	end
@@ -8061,6 +8088,15 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 	elseif id == NAT_STR_ISASCII then
 		local s = core.val_as_str(nat.self_val)
 		return core.val_from_bool(s.hdr.aux == core.STR_KIND_ASCII)
+	elseif id == NAT_STR_ISPRINT then
+		local s = core.val_as_str(nat.self_val)
+		local i: u32 = 0
+		while i < s.byte_len do
+			local c = s.data[i as u64]
+			if c < 32 or c == 127 then return core.VAL_FALSE end
+			i += 1
+		end
+		return core.VAL_TRUE
 	elseif id == NAT_B_STRIP or id == NAT_B_LSTRIP or id == NAT_B_RSTRIP then
 		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
 		local use_chars = false
