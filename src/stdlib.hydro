@@ -135,8 +135,8 @@ const STD_TIME_TIME_NS:  u32 = 1092
 const STD_TIME_MONO_NS:  u32 = 1093
 const STD_SYS_GETREC:    u32 = 1094
 const STD_SYS_SETREC:    u32 = 1095
-const STD_SYS_EXC_INFO:  u32 = 1145
-const STD_TB_STACK:      u32 = 1146
+const STD_SYS_EXC_INFO:  u32 = 1190
+const STD_TB_STACK:      u32 = 1191
 const STD_GC_COLLECT:    u32 = 1096
 const STD_GC_ENABLED:    u32 = 1097
 const STD_WEAKREF_NEW:   u32 = 1098
@@ -2499,6 +2499,8 @@ function _load_frozen_d(vm: *core.VmState, name: *core.PyStr): u64
 		vm_m.vm_eval_in_dict(vm, py, n, m.dict)
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(m as *core.GcHdr)
+	elseif core.str_eq_bytes(name, "sysconfig" as *const u8, 9) then
+		return _exec_py_mod(vm, name, "import sys\n_VARS = {'EXT_SUFFIX': '.cpython-312-aarch64-linux-gnu.so', 'SOABI': 'cpython-312-aarch64-linux-gnu', 'Py_DEBUG': 0, 'Py_GIL_DISABLED': 0, 'WITH_PYMALLOC': 1, 'py_version_short': '3.12', 'py_version_nodot': '312', 'base': '/usr', 'installed_base': '/usr'}\ndef get_config_vars(*args):\n    if not args: return dict(_VARS)\n    return [_VARS.get(a) for a in args]\ndef get_config_var(name): return _VARS.get(name)\ndef get_platform(): return 'linux-aarch64'\ndef get_python_version(): return '3.12'\ndef get_paths(scheme=None, vars=None, expand=True): return {'stdlib': '/usr/lib64/python3.12', 'platstdlib': '/usr/lib64/python3.12', 'purelib': '/usr/lib/python3.12/site-packages', 'platlib': '/usr/lib64/python3.12/site-packages', 'include': '/usr/include/python3.12', 'scripts': '/usr/bin', 'data': '/usr'}\ndef get_path(name, scheme=None, vars=None, expand=True): return get_paths().get(name, '/usr')\n" as *const u8)
 	elseif core.str_eq_bytes(name, "socketserver" as *const u8, 12) then
 		return _exec_py_mod(vm, name, "class BaseServer:\n    def __init__(self, server_address, RequestHandlerClass): self.server_address = server_address; self.RequestHandlerClass = RequestHandlerClass\n    def server_close(self): pass\nclass TCPServer(BaseServer): pass\nclass UDPServer(BaseServer): pass\nclass ThreadingMixIn: pass\nclass ForkingMixIn: pass\nclass ThreadingTCPServer(ThreadingMixIn, TCPServer): pass\nclass BaseRequestHandler:\n    def __init__(self, request, client_address, server): self.request = request; self.client_address = client_address; self.server = server\nclass StreamRequestHandler(BaseRequestHandler): pass\n" as *const u8)
 	elseif core.str_eq_bytes(name, "__future__" as *const u8, 10) then

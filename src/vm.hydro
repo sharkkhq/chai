@@ -6809,7 +6809,7 @@ end
 
 function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: u32, line: u32): u64
 	local id = nat.native_id
-	if id >= NAT_EXEC and id <= NAT_MV_TOLIST or id == NAT_CONTAINS or id == NAT_DICT_SETDEF or id == NAT_MV_CAST or id == NAT_FORMAT or id == NAT_DICT_POPITEM or id == NAT_TYPE_CALL or id == core.NAT_CPY_CFUNC or (id >= NAT_UNBOUND_METH and id <= NAT_STR_ISIDENT) then
+	if id >= NAT_EXEC and id <= NAT_MV_TOLIST or id == NAT_CONTAINS or id == NAT_DICT_SETDEF or id == NAT_MV_CAST or id == NAT_FORMAT or id == NAT_DICT_POPITEM or id == core.NAT_CPY_CFUNC or (id >= NAT_UNBOUND_METH and id <= NAT_STR_ISIDENT) then
 		return _call_native_ext(vm, nat, args, argc, line)
 	end
 	if id >= NAT_STR_SPLITLINES and id <= NAT_STR_EXPANDTABS then
@@ -8587,6 +8587,10 @@ function _call_native_kw(vm: *core.VmState, nat: *core.PyNative, cs: *CallSpec):
 		end
 		core.gc_root_restore(vm, rm)
 		return core.VAL_NONE
+	elseif id == NAT_NOOP_INIT then
+		return core.VAL_NONE
+	elseif id == NAT_OBJ_NEW then
+		return _call_native(vm, nat, args, 1, line)
 	elseif id == NAT_TYPE_CALL then
 		if argc < 1 or core.val_obj_kind(args[0]) ~= core.GC_TYPE then
 			return core.vm_raise(vm, core.EXC_TYPE, "type.__call__() requires a class as first argument" as *const u8, line)
