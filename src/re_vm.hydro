@@ -1035,13 +1035,14 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 			local a = ((w >> 16) & 0xFFFF) as u32
 			local b = (w >> 32) as u32
 
-			if op == OP_MATCH then
+			match op
+			when OP_MATCH then
 				if not require_full or sp == end_sp then
 					if bt_heap then core.raw_free(vm, bt as *u8) end
 					return true
 				end
 				fail = true
-			elseif op == OP_LIT then
+			when OP_LIT then
 				if sp < end_sp then
 					local cp, nb = _decode_at(s, end_sp, sp, is_ascii)
 					local eq = (cp == b)
@@ -1050,17 +1051,17 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 					end
 					if eq then sp += nb; pc += 1 else fail = true end
 				else fail = true end
-			elseif op == OP_ANY then
+			when OP_ANY then
 				if sp < end_sp then
 					local cp, nb = _decode_at(s, end_sp, sp, is_ascii)
 					if (fl & (RE_DOTALL as u8)) ~= 0 or cp ~= 10 then sp += nb; pc += 1 else fail = true end
 				else fail = true end
-			elseif op == OP_CLS then
+			when OP_CLS then
 				if sp < end_sp then
 					local cp, nb = _decode_at(s, end_sp, sp, is_ascii)
 					if _match_cls(cls_base, b, cp) then sp += nb; pc += 1 else fail = true end
 				else fail = true end
-			elseif op == OP_SHORT then
+			when OP_SHORT then
 				if sp < end_sp then
 					local cp, nb = _decode_at(s, end_sp, sp, is_ascii)
 					local hit = false
@@ -1072,7 +1073,7 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 					elseif a == 5 then hit = not _is_space_cp(cp) end
 					if hit then sp += nb; pc += 1 else fail = true end
 				else fail = true end
-			elseif op == OP_ANCHOR then
+			when OP_ANCHOR then
 				local ok = false
 				if a == 0 then // '^'
 					ok = (sp == 0) or (((fl & (RE_MULTILINE as u8)) ~= 0) and sp > 0 and s[(sp - 1) as u64] == 10)
@@ -1096,9 +1097,9 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 					if a == 4 then ok = (lw ~= rw) else ok = (lw == rw) end
 				end
 				if ok then pc += 1 else fail = true end
-			elseif op == OP_JMP then
+			when OP_JMP then
 				pc = b
-			elseif op == OP_SPLIT then
+			when OP_SPLIT then
 				if bt_top >= bt_cap then
 					local ncap = bt_cap * 2
 					if ncap > 65536 then fail = true
@@ -1124,7 +1125,7 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 						bt_top += 1; pc = b
 					end
 				end
-			elseif op == OP_SAVE then
+			when OP_SAVE then
 				if a < nslots then
 					if bt_top >= bt_cap then
 						local ncap = bt_cap * 2
@@ -1146,7 +1147,7 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 					caps[a as u64] = sp
 				end
 				pc += 1
-			elseif op == OP_PROGRESS then
+			when OP_PROGRESS then
 				if a < MAX_AUX then
 					if prog_sp[a as u64] == sp then
 						fail = true
@@ -1161,10 +1162,10 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 						pc += 1
 					end
 				else pc += 1 end
-			elseif op == OP_MARK then
+			when OP_MARK then
 				if a < MAX_AUX then cut_sp[a as u64] = bt_top end
 				pc += 1
-			elseif op == OP_CUT then
+			when OP_CUT then
 				if a < MAX_AUX and cut_sp[a as u64] <= bt_top then
 					// Discard choice points down to cut_sp[a] while keeping capture undo frames?
 					// Simply drop choice points above cut_sp[a] by popping only kind==0 or keeping caps intact!
@@ -1179,7 +1180,7 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 					bt_top = dst
 				end
 				pc += 1
-			elseif op == OP_ASSERT then
+			when OP_ASSERT then
 				local ci: u32 = 0
 				while ci < nslots do sub_caps[ci as u64] = caps[ci as u64]; ci += 1 end
 				local sub_ctx = ctx[0]
@@ -1191,7 +1192,7 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 					end
 					pc = b
 				else fail = true end
-			elseif op == OP_LOOKBEHIND then
+			when OP_LOOKBEHIND then
 				local fw = b >> 16
 				local after_pc = b & 0xFFFF
 				local hit = false
@@ -1203,7 +1204,7 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 					hit = _vm_exec_at(&sub_ctx, sp - fw, pc + 1, &sub_caps[0])
 				end
 				if (a == 0 and hit) or (a == 1 and not hit) then pc = after_pc else fail = true end
-			elseif op == OP_BACKREF then
+			when OP_BACKREF then
 				local gs = a * 2
 				if gs + 1 < nslots and caps[gs as u64] ~= 0xFFFFFFFF and caps[(gs + 1) as u64] ~= 0xFFFFFFFF then
 					local r0 = caps[gs as u64]

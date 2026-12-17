@@ -5163,7 +5163,8 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		return core.val_from_obj(h)
 	end
 
-	if id == NAT_PRINT then
+	match id
+	when NAT_PRINT then
 		local sp: [1]u8
 		sp[0] = 32
 		local nl: [1]u8
@@ -5179,7 +5180,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		core.vm_write_out(vm, &nl[0] as *const u8, 1)
 		return core.VAL_NONE
 
-	elseif id == NAT_RANGE then
+	when NAT_RANGE then
 		local start: i64 = 0
 		local stop: i64 = 0
 		local step: i64 = 1
@@ -5209,7 +5210,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		if (r as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_obj(r as *core.GcHdr)
 
-	elseif id == NAT_INT then
+	when NAT_INT then
 		if argc == 0 then return core.val_from_i48(0) end
 		local v = args[0]
 		if argc == 2 then
@@ -5256,7 +5257,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		return core.vm_raise(vm, core.EXC_TYPE, "int() argument must be a string or a number" as *const u8, line)
 
-	elseif id == NAT_FLOAT then
+	when NAT_FLOAT then
 		if argc == 0 then return core.VAL_POS_ZERO end
 		local v = args[0]
 		if core.val_is_float(v) then return v end
@@ -5278,7 +5279,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		return core.vm_raise(vm, core.EXC_TYPE, "float() argument must be a string or a real number" as *const u8, line)
 
-	elseif id == NAT_STR then
+	when NAT_STR then
 		if argc == 0 then return core.val_from_str(vm.empty_str) end
 		if argc >= 2 then
 			local bk = core.val_obj_kind(args[0])
@@ -5293,19 +5294,19 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		if (s as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(s)
 
-	elseif id == NAT_REPR then
+	when NAT_REPR then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "repr() takes exactly one argument" as *const u8, line) end
 		local s = val_to_str(vm, args[0], true)
 		if (s as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(s)
 
-	elseif id == NAT_BOOL then
+	when NAT_BOOL then
 		if argc == 0 then return core.VAL_FALSE end
 		local tr, ok = _val_truthy_vm(vm, args[0], line)
 		if not ok then return core.VAL_EXC end
 		return core.val_from_bool(tr)
 
-	elseif id == NAT_LIST then
+	when NAT_LIST then
 		local lst = core.list_new(vm, 0)
 		if (lst as u64) == 0 then return core.VAL_EXC end
 		if argc == 0 then return core.val_from_obj(lst as *core.GcHdr) end
@@ -5323,7 +5324,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(lst as *core.GcHdr)
 
-	elseif id == NAT_TUPLE then
+	when NAT_TUPLE then
 		if argc == 0 then return core.val_from_obj(vm.empty_tuple as *core.GcHdr) end
 		local rm = core.gc_root_mark(vm)
 		local lst = core.list_new(vm, 4)
@@ -5346,7 +5347,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		return core.val_from_obj(tup as *core.GcHdr)
 
-	elseif id == NAT_DICT then
+	when NAT_DICT then
 		local d = core.dict_new(vm)
 		if (d as u64) == 0 then return core.VAL_EXC end
 		if argc == 1 then
@@ -5412,7 +5413,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		return core.val_from_obj(d as *core.GcHdr)
 
-	elseif id == NAT_ABS then
+	when NAT_ABS then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "abs() takes exactly one argument" as *const u8, line) end
 		local v = args[0]
 		if core.val_obj_kind(v) == core.GC_COMPLEX then
@@ -5445,7 +5446,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		return core.vm_raise(vm, core.EXC_TYPE, "bad operand type for abs()" as *const u8, line)
 
-	elseif id == NAT_MIN or id == NAT_MAX then
+	when NAT_MIN, NAT_MAX then
 		if argc == 0 then return core.vm_raise(vm, core.EXC_TYPE, "min/max expected at least 1 argument" as *const u8, line) end
 		local cmp_op: u32 = comp.OP_CMP_LT
 		if id == NAT_MAX then cmp_op = comp.OP_CMP_GT end
@@ -5478,7 +5479,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		return best
 
-	elseif id == NAT_SUM then
+	when NAT_SUM then
 		if argc < 1 or argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "sum() takes 1 or 2 arguments" as *const u8, line) end
 		local acc = core.val_from_i48(0)
 		if argc == 2 then acc = args[1] end
@@ -5496,7 +5497,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		core.gc_root_restore(vm, rm)
 		return acc
 
-	elseif id == NAT_TYPE then
+	when NAT_TYPE then
 		if argc == 3 then
 			// Dynamic type creation: type(name, bases, dict)
 			if not core.val_is_str(args[0]) or core.val_obj_kind(args[1]) ~= core.GC_TUPLE or core.val_obj_kind(args[2]) ~= core.GC_DICT then
@@ -5544,15 +5545,15 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "type() takes 1 or 3 arguments" as *const u8, line) end
 		return core.val_from_obj(_val_type(vm, args[0]) as *core.GcHdr)
 
-	elseif id == NAT_ISINSTANCE then
+	when NAT_ISINSTANCE then
 		if argc ~= 2 then return core.vm_raise(vm, core.EXC_TYPE, "isinstance() takes 2 arguments" as *const u8, line) end
 		return core.val_from_bool(_check_isinstance(args[0], args[1], vm))
 
-	elseif id == NAT_ISSUBCLASS then
+	when NAT_ISSUBCLASS then
 		if argc ~= 2 then return core.vm_raise(vm, core.EXC_TYPE, "issubclass() takes 2 arguments" as *const u8, line) end
 		return core.val_from_bool(_check_issubclass(args[0], args[1]))
 
-	elseif id == NAT_CHR then
+	when NAT_CHR then
 		if argc ~= 1 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "chr() expected int" as *const u8, line) end
 		local c = core.val_as_i64(args[0])
 		if c < 0 or c > 0x10FFFF then return core.vm_raise(vm, core.EXC_VALUE, "chr() arg not in range(0x110000)" as *const u8, line) end
@@ -5562,7 +5563,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		if (s as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(s)
 
-	elseif id == NAT_HEX or id == NAT_BIN or id == NAT_OCT then
+	when NAT_HEX, NAT_BIN, NAT_OCT then
 		if argc ~= 1 or not core.val_is_any_int(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "expected integer" as *const u8, line) end
 		if core.val_is_bigint(args[0]) then
 			local base: u32 = 16
@@ -5598,11 +5599,11 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		if (s as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(s)
 
-	elseif id == NAT_ID then
+	when NAT_ID then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "id() takes 1 argument" as *const u8, line) end
 		return core.val_from_i48((args[0] & core.PTR_MASK) as i64)
 
-	elseif id == NAT_HASH then
+	when NAT_HASH then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "hash() takes 1 argument" as *const u8, line) end
 		if core.val_obj_kind(args[0]) == core.GC_INSTANCE then
 			local inst = core.val_as_gc(args[0]) as *core.PyInstance
@@ -5628,7 +5629,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		return out
 
-	elseif id == NAT_ENUMERATE then
+	when NAT_ENUMERATE then
 		if argc < 1 or argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "enumerate() takes 1 or 2 arguments" as *const u8, line) end
 		local start: i64 = 0
 		if argc == 2 then
@@ -5647,7 +5648,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		it.index = start
 		return core.val_from_obj(it as *core.GcHdr)
 
-	elseif id == NAT_ZIP then
+	when NAT_ZIP then
 		local rm = core.gc_root_mark(vm)
 		local tup = core.tuple_new(vm, argc)
 		if (tup as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
@@ -5667,7 +5668,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		it.target = core.val_from_obj(tup as *core.GcHdr)
 		return core.val_from_obj(it as *core.GcHdr)
 
-	elseif id == NAT_REVERSED then
+	when NAT_REVERSED then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "reversed() takes 1 argument" as *const u8, line) end
 		local v = args[0]
 		local rm = core.gc_root_mark(vm)
@@ -5767,7 +5768,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		return core.vm_raise(vm, core.EXC_TYPE, "object is not reversible" as *const u8, line)
 
-	elseif id == NAT_SORTED then
+	when NAT_SORTED then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "sorted() takes 1 argument in M0" as *const u8, line) end
 		local rm = core.gc_root_mark(vm)
 		local lst = core.list_new(vm, 4)
@@ -5786,7 +5787,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(lst as *core.GcHdr)
 
-	elseif id == NAT_ANY or id == NAT_ALL then
+	when NAT_ANY, NAT_ALL then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "any/all() takes 1 argument" as *const u8, line) end
 		local it = _make_iter(vm, args[0], line)
 		if it == core.VAL_EXC then return core.VAL_EXC end
@@ -5804,7 +5805,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		if id == NAT_ANY then return core.VAL_FALSE end
 		return core.VAL_TRUE
 
-	elseif id == NAT_POW then
+	when NAT_POW then
 		if argc == 2 then return _do_binop(vm, comp.OP_POW, args[0], args[1], line) end
 		if argc == 3 and core.val_is_any_int(args[0]) and core.val_is_any_int(args[1]) and core.val_is_any_int(args[2]) then
 			if core.val_is_bigint(args[0]) or core.val_is_bigint(args[1]) or core.val_is_bigint(args[2]) or (core.val_is_int_or_bool(args[1]) and core.val_as_i64(args[1]) < 0) then
@@ -5885,7 +5886,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		return core.vm_raise(vm, core.EXC_TYPE, "pow() expected 2 or 3 arguments" as *const u8, line)
 
-	elseif id == NAT_DIVMOD then
+	when NAT_DIVMOD then
 		if argc ~= 2 then return core.vm_raise(vm, core.EXC_TYPE, "divmod() takes 2 arguments" as *const u8, line) end
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, args[0])
@@ -5903,7 +5904,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		items[0] = q; items[1] = r
 		return core.val_from_obj(tup as *core.GcHdr)
 
-	elseif id == NAT_ROUND then
+	when NAT_ROUND then
 		if argc < 1 or argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "round() takes 1 or 2 arguments" as *const u8, line) end
 		local v = args[0]
 		local has_nd = (argc == 2 and args[1] ~= core.VAL_NONE)
@@ -5971,7 +5972,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		return core.vm_raise(vm, core.EXC_TYPE, "round() unsupported type" as *const u8, line)
 
-	elseif id == NAT_CALLABLE then
+	when NAT_CALLABLE then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "callable() takes 1 argument" as *const u8, line) end
 		local k = core.val_obj_kind(args[0])
 		if k == core.GC_FUNC or k == core.GC_NATIVE or k == core.GC_TYPE or k == core.GC_BOUND_METHOD or k == core.GC_STATICMETHOD then return core.VAL_TRUE end
@@ -5981,11 +5982,11 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		return core.VAL_FALSE
 
-	elseif id == NAT_ITER then
+	when NAT_ITER then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "iter() takes 1 argument" as *const u8, line) end
 		return _make_iter(vm, args[0], line)
 
-	elseif id == NAT_NEXT then
+	when NAT_NEXT then
 		if argc < 1 or argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "next() takes 1 or 2 arguments" as *const u8, line) end
 		if argc == 1 and core.val_obj_kind(args[0]) == core.GC_GENERATOR then
 			local gn = core.val_as_gc(args[0]) as *core.PyGenerator
@@ -6001,7 +6002,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		return v
 
-	elseif id == NAT_SET or id == NAT_FROZENSET then
+	when NAT_SET, NAT_FROZENSET then
 		if argc > 1 then return core.vm_raise(vm, core.EXC_TYPE, "set expected at most 1 argument" as *const u8, line) end
 		local rm = core.gc_root_mark(vm)
 		local st = core.set_new(vm, id == NAT_FROZENSET)
@@ -6023,7 +6024,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(st as *core.GcHdr)
 
-	elseif id == NAT_BYTES or id == NAT_BYTEARRAY then
+	when NAT_BYTES, NAT_BYTEARRAY then
 		local is_mut = (id == NAT_BYTEARRAY)
 		if argc == 0 then
 			local nb = core.bytes_new(vm, 0 as *const u8, 0, is_mut)
@@ -6079,12 +6080,15 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(nb as *core.GcHdr)
 
-	// ---- Bound List Methods ----
-	elseif id == NAT_LST_APPEND then
+	end
+
+	// ---- Bound List & Dict Methods (200..227) ----
+	match id
+	when NAT_LST_APPEND then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "list.append() takes 1 argument" as *const u8, line) end
 		if not core.list_push(vm, core.val_as_gc(nat.self_val) as *core.PyList, args[0]) then return core.VAL_EXC end
 		return core.VAL_NONE
-	elseif id == NAT_LST_POP then
+	when NAT_LST_POP then
 		local lst = core.val_as_gc(nat.self_val) as *core.PyList
 		if lst.len == 0 then return core.vm_raise(vm, core.EXC_INDEX, "pop from empty list" as *const u8, line) end
 		local idx: i64 = (lst.len as i64) - 1
@@ -6102,7 +6106,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		lst.len -= 1
 		return res
-	elseif id == NAT_LST_EXTEND then
+	when NAT_LST_EXTEND then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "list.extend() takes 1 argument" as *const u8, line) end
 		local lst = core.val_as_gc(nat.self_val) as *core.PyList
 		local rm = core.gc_root_mark(vm)
@@ -6118,7 +6122,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		core.gc_root_restore(vm, rm)
 		return core.VAL_NONE
-	elseif id == NAT_LST_INSERT then
+	when NAT_LST_INSERT then
 		if argc ~= 2 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "list.insert() requires (int, obj)" as *const u8, line) end
 		local lst = core.val_as_gc(nat.self_val) as *core.PyList
 		local idx = core.val_as_i64(args[0])
@@ -6133,10 +6137,10 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		lst.items[idx as u64] = args[1]
 		return core.VAL_NONE
-	elseif id == NAT_LST_CLEAR then
+	when NAT_LST_CLEAR then
 		(core.val_as_gc(nat.self_val) as *core.PyList).len = 0
 		return core.VAL_NONE
-	elseif id == NAT_LST_COPY then
+	when NAT_LST_COPY then
 		local lst = core.val_as_gc(nat.self_val) as *core.PyList
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, nat.self_val)
@@ -6146,7 +6150,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		if lst.len > 0 then mem.copy(nl.items as *u8, lst.items as *const u8, ((lst.len as u64) * 8) as usize) end
 		nl.len = lst.len
 		return core.val_from_obj(nl as *core.GcHdr)
-	elseif id == NAT_LST_REVERSE then
+	when NAT_LST_REVERSE then
 		local lst = core.val_as_gc(nat.self_val) as *core.PyList
 		if lst.len > 1 then
 			local l: u32 = 0
@@ -6160,10 +6164,10 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			end
 		end
 		return core.VAL_NONE
-	elseif id == NAT_LST_SORT then
+	when NAT_LST_SORT then
 		if not _sort_list_inplace(vm, core.val_as_gc(nat.self_val) as *core.PyList, line) then return core.VAL_EXC end
 		return core.VAL_NONE
-	elseif id == NAT_LST_INDEX or id == NAT_LST_COUNT then
+	when NAT_LST_INDEX, NAT_LST_COUNT then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "method takes 1 argument" as *const u8, line) end
 		local lst = core.val_as_gc(nat.self_val) as *core.PyList
 		local cnt: i64 = 0
@@ -6179,14 +6183,14 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		return core.val_from_i48(cnt)
 
 	// ---- Bound Dict Methods ----
-	elseif id == NAT_DICT_GET then
+	when NAT_DICT_GET then
 		if argc < 1 or argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "dict.get() takes 1 or 2 arguments" as *const u8, line) end
 		local d = core.val_as_gc(nat.self_val) as *core.PyDict
 		local v, found = core.dict_get(vm, d, args[0])
 		if found then return v end
 		if argc == 2 then return args[1] end
 		return core.VAL_NONE
-	elseif id == NAT_DICT_KEYS or id == NAT_DICT_VALUES or id == NAT_DICT_ITEMS then
+	when NAT_DICT_KEYS, NAT_DICT_VALUES, NAT_DICT_ITEMS then
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, nat.self_val)
 		local it = core.gc_alloc(vm, sizeof(core.PyIter) as u64, core.GC_ITER) as *core.PyIter
@@ -6198,7 +6202,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		it.target = nat.self_val
 		it.index = 0
 		return core.val_from_obj(it as *core.GcHdr)
-	elseif id == NAT_DICT_POP then
+	when NAT_DICT_POP then
 		if argc < 1 or argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "dict.pop() takes 1 or 2 arguments" as *const u8, line) end
 		local d = core.val_as_gc(nat.self_val) as *core.PyDict
 		local v, found = core.dict_get(vm, d, args[0])
@@ -6208,7 +6212,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		if argc == 2 then return args[1] end
 		return core.vm_raise(vm, core.EXC_KEY, "key not found" as *const u8, line)
-	elseif id == NAT_DICT_CLEAR then
+	when NAT_DICT_CLEAR then
 		local d = core.val_as_gc(nat.self_val) as *core.PyDict
 		d.count = 0
 		d.ent_len = 0
@@ -6216,7 +6220,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		local i: u32 = 0
 		while i < d.idx_cap do d.indices[i as u64] = -1; i += 1 end
 		return core.VAL_NONE
-	elseif id == NAT_DICT_COPY then
+	when NAT_DICT_COPY then
 		local src = core.val_as_gc(nat.self_val) as *core.PyDict
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, nat.self_val)
@@ -6233,7 +6237,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(nd as *core.GcHdr)
-	elseif id == NAT_DICT_UPDATE then
+	when NAT_DICT_UPDATE then
 		if argc > 1 then return core.vm_raise(vm, core.EXC_TYPE, "update expected at most 1 argument" as *const u8, line) end
 		if argc == 0 then return core.VAL_NONE end
 		local dst = core.val_as_gc(nat.self_val) as *core.PyDict
@@ -6298,12 +6302,13 @@ end
 
 function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: u32, line: u32): u64
 	local id = nat.native_id
-	if id == NAT_GLOBALS then
+	match id
+	when NAT_GLOBALS then
 		if vm.frame_top > 0 then
 			return core.val_from_obj(vm.frames[(vm.frame_top - 1) as u64].globals as *core.GcHdr)
 		end
 		return core.val_from_obj(vm.globals as *core.GcHdr)
-	elseif id == NAT_LOCALS then
+	when NAT_LOCALS then
 		if vm.frame_top == 0 then return core.val_from_obj(vm.globals as *core.GcHdr) end
 		local fr = &vm.frames[(vm.frame_top - 1) as u64]
 		if (fr.locals as u64) ~= 0 then return core.val_from_obj(fr.locals as *core.GcHdr) end
@@ -6324,7 +6329,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(d as *core.GcHdr)
-	elseif id == NAT_COMPILE then
+	when NAT_COMPILE then
 		if argc < 3 or not core.val_is_str(args[2]) then
 			return core.vm_raise(vm, core.EXC_TYPE, "compile() requires (str|AST, str, str)" as *const u8, line)
 		end
@@ -6353,7 +6358,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		end
 		if (co as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_internal(co as *core.GcHdr)
-	elseif id == NAT_EXEC or id == NAT_EVAL then
+	when NAT_EXEC, NAT_EVAL then
 		if argc < 1 or argc > 3 then return core.vm_raise(vm, core.EXC_TYPE, "exec/eval takes 1 to 3 arguments" as *const u8, line) end
 		local target_g = vm.globals
 		if vm.frame_top > 0 then target_g = vm.frames[(vm.frame_top - 1) as u64].globals end
@@ -6425,7 +6430,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		if st ~= core.STATUS_OK then return core.VAL_EXC end
 		if id == NAT_EXEC then return core.VAL_NONE end
 		return rv
-	elseif id == NAT_MEMVIEW then
+	when NAT_MEMVIEW then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "memoryview() takes 1 argument" as *const u8, line) end
 		local k = core.val_obj_kind(args[0])
 		if k == core.GC_MEMVIEW then return args[0] end
@@ -6440,13 +6445,13 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		if (mv as u64) == 0 then return core.VAL_EXC end
 		mv.target = args[0]; mv.offset = 0; mv.len = bs.len
 		return core.val_from_obj(mv as *core.GcHdr)
-	elseif id == NAT_MV_TOBYTES then
+	when NAT_MV_TOBYTES then
 		local mv = core.val_as_gc(nat.self_val) as *core.PyMemView
 		local bs = core.val_as_gc(mv.target) as *core.PyBytes
 		local nb = core.bytes_new(vm, ((bs.data as u64) + (mv.offset as u64)) as *const u8, mv.len, false)
 		if (nb as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_obj(nb as *core.GcHdr)
-	elseif id == NAT_MV_TOLIST then
+	when NAT_MV_TOLIST then
 		local mv = core.val_as_gc(nat.self_val) as *core.PyMemView
 		local bs = core.val_as_gc(mv.target) as *core.PyBytes
 		local lst = core.list_new(vm, mv.len)
@@ -6455,7 +6460,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		while i < mv.len do lst.items[i as u64] = core.val_from_i48(bs.data[(mv.offset + i) as u64] as i64); i += 1 end
 		lst.len = mv.len
 		return core.val_from_obj(lst as *core.GcHdr)
-	elseif id == NAT_MUT_INIT then
+	when NAT_MUT_INIT then
 		// list.__init__(self, iterable=()), dict.__init__(self, ...), set.__init__(self, iterable=()) on subclasses!
 		if argc >= 1 and core.val_obj_kind(args[0]) == core.GC_INSTANCE then
 			local inst = core.val_as_gc(args[0]) as *core.PyInstance
@@ -6471,7 +6476,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 			end
 		end
 		return core.VAL_NONE
-	elseif id == NAT_FUNC_NEW then
+	when NAT_FUNC_NEW then
 		// types.FunctionType(code, globals[, name[, argdefs[, closure]]])
 		if argc < 2 or argc > 5 then return core.vm_raise(vm, core.EXC_TYPE, "function() takes 2 to 5 arguments" as *const u8, line) end
 		if (args[0] & core.TAG_MASK) ~= core.TAG_INTERNAL or core.val_as_gc(args[0]).kind ~= core.GC_CODE then
@@ -6507,9 +6512,9 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(nfn as *core.GcHdr)
-	elseif id == NAT_MV_CAST then
+	when NAT_MV_CAST then
 		return nat.self_val
-	elseif id == NAT_FORMAT then
+	when NAT_FORMAT then
 		if argc < 1 or argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "format() takes 1 or 2 arguments" as *const u8, line) end
 		if argc == 1 then
 			local s = val_to_str(vm, args[0], false)
@@ -6521,7 +6526,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		local s = _format_with_spec(vm, args[0], sp.data as *const u8, sp.byte_len, line)
 		if (s as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(s)
-	elseif id == NAT_DICT_POPITEM then
+	when NAT_DICT_POPITEM then
 		if argc ~= 0 then return core.vm_raise(vm, core.EXC_TYPE, "popitem() takes no arguments" as *const u8, line) end
 		local d = core.val_as_gc(nat.self_val) as *core.PyDict
 		local idx: i64 = (d.ent_len as i64) - 1
@@ -6540,12 +6545,12 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 			idx -= 1
 		end
 		return core.vm_raise(vm, core.EXC_KEY, "popitem(): dictionary is empty" as *const u8, line)
-	elseif id == NAT_CONTAINS then
+	when NAT_CONTAINS then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "__contains__() takes 1 argument" as *const u8, line) end
 		local hit, ok = _val_contains(vm, args[0], nat.self_val, line)
 		if not ok then return core.VAL_EXC end
 		return core.val_from_bool(hit)
-	elseif id == NAT_DICT_SETDEF then
+	when NAT_DICT_SETDEF then
 		if argc < 1 or argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "setdefault() takes 1 or 2 arguments" as *const u8, line) end
 		local d = core.val_as_gc(nat.self_val) as *core.PyDict
 		local v, found = core.dict_get(vm, d, args[0])
@@ -6554,12 +6559,12 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		if argc == 2 then dv = args[1] end
 		if not core.dict_set(vm, d, args[0], dv) then return core.VAL_EXC end
 		return dv
-	elseif id == core.NAT_CPY_CFUNC then
+	when core.NAT_CPY_CFUNC then
 		if vm.cpy_load_fn == 0 then return core.vm_raise(vm, core.EXC_RUNTIME, "C-API runtime not enabled" as *const u8, line) end
 		local ca: core.CpyCallArgs
 		ca.self_val = nat.self_val; ca.args = args; ca.argc = argc; ca.line = line
 		return rt.call3(vm.cpy_load_fn, vm as u64, 1, (&ca) as u64)
-	elseif id == NAT_UNBOUND_METH then
+	when NAT_UNBOUND_METH then
 		if argc < 1 then return core.vm_raise(vm, core.EXC_TYPE, "descriptor requires an object argument" as *const u8, line) end
 		local recv = args[0]
 		if core.val_obj_kind(recv) == core.GC_INSTANCE then
@@ -6574,7 +6579,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		cs.kw_names = 0 as *u64; cs.kw_vals = 0 as *u64; cs.kw_dict = 0 as *core.PyDict; cs.kw_cnt = 0
 		cs.ret_reg = 0; cs.line = line
 		return _vm_call_sync(vm, bound, &cs)
-	elseif id == NAT_INT_BITLEN then
+	when NAT_INT_BITLEN then
 		local v = nat.self_val
 		if core.val_is_int_or_bool(v) then
 			local iv = core.val_as_i64(v)
@@ -6592,7 +6597,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 			return core.val_from_i48(bl)
 		end
 		return core.val_from_i48(0)
-	elseif id == NAT_INT_FROMBYTES then
+	when NAT_INT_FROMBYTES then
 		if argc < 1 then return core.vm_raise(vm, core.EXC_TYPE, "from_bytes() requires bytes" as *const u8, line) end
 		local bk = core.val_obj_kind(args[0])
 		if bk ~= core.GC_BYTES and bk ~= core.GC_BYTEARRAY then
@@ -6639,7 +6644,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		end
 		core.gc_root_restore(vm, rm)
 		return bi.bi_to_val(acc_b)
-	elseif id == NAT_INT_TOBYTES then
+	when NAT_INT_TOBYTES then
 		local length: u32 = 1
 		if argc >= 1 and core.val_is_int_or_bool(args[0]) then
 			local l = core.val_as_i64(args[0])
@@ -6660,7 +6665,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 			i += 1
 		end
 		return core.val_from_obj(nb as *core.GcHdr)
-	elseif id == NAT_B_MAKETRANS then
+	when NAT_B_MAKETRANS then
 		if argc ~= 2 or core.val_obj_kind(args[0]) ~= core.GC_BYTES or core.val_obj_kind(args[1]) ~= core.GC_BYTES then
 			return core.vm_raise(vm, core.EXC_TYPE, "maketrans() requires two bytes arguments" as *const u8, line)
 		end
@@ -6674,7 +6679,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		i = 0
 		while i < f.len do nb.data[f.data[i as u64] as u64] = t.data[i as u64]; i += 1 end
 		return core.val_from_obj(nb as *core.GcHdr)
-	elseif id == NAT_B_TRANSLATE then
+	when NAT_B_TRANSLATE then
 		if argc < 1 then return core.vm_raise(vm, core.EXC_TYPE, "translate() takes at least 1 argument" as *const u8, line) end
 		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
 		local tbl = 0 as *core.PyBytes
@@ -6707,7 +6712,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		core.raw_free(vm, out)
 		if (res as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_obj(res as *core.GcHdr)
-	elseif id == NAT_STR_RSPLIT then
+	when NAT_STR_RSPLIT then
 		local s = core.val_as_str(nat.self_val)
 		local maxsp: i64 = -1
 		if argc >= 2 and core.val_is_int_or_bool(args[1]) then maxsp = core.val_as_i64(args[1]) end
@@ -6770,29 +6775,29 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(lst as *core.GcHdr)
-	elseif id == NAT_NOOP_INIT then
+	when NAT_NOOP_INIT then
 		return core.VAL_NONE
-	elseif id == NAT_D_GETITEM then
+	when NAT_D_GETITEM then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "__getitem__() takes 1 argument" as *const u8, line) end
 		return _do_get_subscr(vm, nat.self_val, args[0], line)
-	elseif id == NAT_D_SETITEM then
+	when NAT_D_SETITEM then
 		if argc ~= 2 then return core.vm_raise(vm, core.EXC_TYPE, "__setitem__() takes 2 arguments" as *const u8, line) end
 		if not _do_set_subscr(vm, nat.self_val, args[0], args[1], line) then return core.VAL_EXC end
 		return core.VAL_NONE
-	elseif id == NAT_D_LEN then
+	when NAT_D_LEN then
 		local a0: [1]u64; a0[0] = nat.self_val
 		local ln: core.PyNative; ln.native_id = NAT_LEN; ln.self_val = core.VAL_NONE
 		return _call_native(vm, &ln, &a0[0], 1, line)
-	elseif id == NAT_D_ITER then
+	when NAT_D_ITER then
 		return _make_iter(vm, nat.self_val, line)
-	elseif id == NAT_D_GET then
+	when NAT_D_GET then
 		if argc < 1 then return core.vm_raise(vm, core.EXC_TYPE, "__get__() takes 1 or 2 arguments" as *const u8, line) end
 		local obj = args[0]
 		if obj == core.VAL_NONE then obj = core.VAL_UNBOUND end
 		local owner = _val_type(vm, args[0])
 		if argc >= 2 and core.val_obj_kind(args[1]) == core.GC_TYPE then owner = core.val_as_gc(args[1]) as *core.PyType end
 		return _bind_descr_get(vm, nat.self_val, obj, owner, line)
-	elseif id == NAT_IMPORT then
+	when NAT_IMPORT then
 		if argc < 1 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "__import__() name must be str" as *const u8, line) end
 		local nm = core.val_as_str(args[0])
 		local lvl: u32 = 0
@@ -6809,7 +6814,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 			return _do_import_name(vm, fr, nm, lvl, line)
 		end
 		return _import_single(vm, nm, line)
-	elseif id == NAT_D_REPR or id == NAT_D_STR then
+	when NAT_D_REPR, NAT_D_STR then
 		if argc < 1 then return core.vm_raise(vm, core.EXC_TYPE, "__repr__/__str__() takes 1 argument" as *const u8, line) end
 		local target = args[0]
 		if core.val_obj_kind(target) == core.GC_INSTANCE then
@@ -6829,12 +6834,12 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		local ps = val_to_str(vm, target, id == NAT_D_REPR)
 		if (ps as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(ps)
-	elseif id == NAT_OBJ_HASH then
+	when NAT_OBJ_HASH then
 		if argc < 1 then return core.vm_raise(vm, core.EXC_TYPE, "object.__hash__() takes 1 argument" as *const u8, line) end
 		local h = ((args[0] & core.PTR_MASK) >> 4) as i64
 		if h == -1 then h = -2 end
 		return core.val_from_i48(h)
-	elseif id == NAT_LST_REMOVE then
+	when NAT_LST_REMOVE then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "list.remove() takes 1 argument" as *const u8, line) end
 		local lst = core.val_as_gc(nat.self_val) as *core.PyList
 		local i: u32 = 0
@@ -6850,7 +6855,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 			i += 1
 		end
 		return core.vm_raise(vm, core.EXC_VALUE, "list.remove(x): x not in list" as *const u8, line)
-	elseif id == NAT_STR_ISIDENT then
+	when NAT_STR_ISIDENT then
 		local s = core.val_as_str(nat.self_val)
 		if s.byte_len == 0 then return core.VAL_FALSE end
 		local c0 = s.data[0]
@@ -6916,7 +6921,8 @@ function _call_native_str_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64
 	end
 
 	local s = core.val_as_str(nat.self_val)
-	if id == NAT_STR_TRANSLATE then
+	match id
+	when NAT_STR_TRANSLATE then
 		if argc ~= 1 or core.val_obj_kind(args[0]) ~= core.GC_DICT then return core.vm_raise(vm, core.EXC_TYPE, "translate() requires a mapping" as *const u8, line) end
 		local tbl = core.val_as_gc(args[0]) as *core.PyDict
 		local sb: StrBuf; _sb_init(&sb, vm)
@@ -6941,7 +6947,7 @@ function _call_native_str_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local ns = _sb_finish(&sb)
 		if (ns as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(ns)
-	elseif id == NAT_STR_SPLITLINES then
+	when NAT_STR_SPLITLINES then
 		local keep = false
 		if argc >= 1 then local tr, ok = _val_truthy_vm(vm, args[0], line); if not ok then return core.VAL_EXC end; keep = tr end
 		local rm = core.gc_root_mark(vm)
@@ -6964,7 +6970,7 @@ function _call_native_str_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(lst as *core.GcHdr)
-	elseif id == NAT_STR_PART or id == NAT_STR_RPART then
+	when NAT_STR_PART, NAT_STR_RPART then
 		if argc ~= 1 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "partition() separator must be str" as *const u8, line) end
 		local sep = core.val_as_str(args[0])
 		if sep.byte_len == 0 then return core.vm_raise(vm, core.EXC_VALUE, "empty separator" as *const u8, line) end
@@ -7004,7 +7010,7 @@ function _call_native_str_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(tup as *core.GcHdr)
-	elseif id == NAT_STR_CAP or id == NAT_STR_TITLE or id == NAT_STR_SWAPCASE then
+	when NAT_STR_CAP, NAT_STR_TITLE, NAT_STR_SWAPCASE then
 		local sb: StrBuf; _sb_init(&sb, vm)
 		local prev_alpha = false
 		local i: u32 = 0
@@ -7025,7 +7031,7 @@ function _call_native_str_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local ns = _sb_finish(&sb)
 		if (ns as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(ns)
-	elseif id == NAT_STR_ZFILL or id == NAT_STR_JUST or id == NAT_STR_RJUST or id == NAT_STR_CENTER then
+	when NAT_STR_ZFILL, NAT_STR_JUST, NAT_STR_RJUST, NAT_STR_CENTER then
 		if argc < 1 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "width must be int" as *const u8, line) end
 		local w = core.val_as_i64(args[0])
 		if w <= (s.len as i64) then return nat.self_val end
@@ -7055,7 +7061,7 @@ function _call_native_str_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local ns = _sb_finish(&sb)
 		if (ns as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(ns)
-	elseif id == NAT_STR_ISSPACE or id == NAT_STR_ISALNUM or id == NAT_STR_ISLOWER or id == NAT_STR_ISUPPER then
+	when NAT_STR_ISSPACE, NAT_STR_ISALNUM, NAT_STR_ISLOWER, NAT_STR_ISUPPER then
 		if s.byte_len == 0 then return core.VAL_FALSE end
 		local has_cased = false
 		local i: u32 = 0
@@ -7076,7 +7082,7 @@ function _call_native_str_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		if id == NAT_STR_ISLOWER or id == NAT_STR_ISUPPER then return core.val_from_bool(has_cased) end
 		return core.VAL_TRUE
-	elseif id == NAT_STR_REMPFX or id == NAT_STR_REMSFX then
+	when NAT_STR_REMPFX, NAT_STR_REMSFX then
 		if argc ~= 1 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "argument must be str" as *const u8, line) end
 		local p = core.val_as_str(args[0])
 		if p.byte_len == 0 or p.byte_len > s.byte_len then return nat.self_val end
@@ -7095,7 +7101,7 @@ function _call_native_str_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			end
 		end
 		return nat.self_val
-	elseif id == NAT_STR_EXPANDTABS then
+	when NAT_STR_EXPANDTABS then
 		local ts: u32 = 8
 		if argc >= 1 and core.val_is_int_or_bool(args[0]) then
 			local v = core.val_as_i64(args[0]); if v <= 0 then ts = 0 else ts = v as u32 end
@@ -7132,7 +7138,8 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		return _call_native_str_ext(vm, nat, args, argc, line)
 	end
 	// ---- Bound String Methods ----
-	if id == NAT_STR_UPPER or id == NAT_STR_LOWER then
+	match id
+	when NAT_STR_UPPER, NAT_STR_LOWER then
 		local s = core.val_as_str(nat.self_val)
 		if s.byte_len == 0 then return nat.self_val end
 		local rm = core.gc_root_mark(vm)
@@ -7157,7 +7164,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			end
 		end
 		return core.val_from_str(ns)
-	elseif id == NAT_STR_STRIP or id == NAT_STR_LSTRIP or id == NAT_STR_RSTRIP then
+	when NAT_STR_STRIP, NAT_STR_LSTRIP, NAT_STR_RSTRIP then
 		local s = core.val_as_str(nat.self_val)
 		local chars = 0 as *core.PyStr
 		if argc >= 1 and args[0] ~= core.VAL_NONE then
@@ -7195,7 +7202,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local ns = core.str_new_bytes(vm, ((s.data as u64) + (lo as u64)) as *const u8, hi - lo)
 		if (ns as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(ns)
-	elseif id == NAT_STR_SPLIT then
+	when NAT_STR_SPLIT then
 		local s = core.val_as_str(nat.self_val)
 		local is_ascii = (s.hdr.aux == core.STR_KIND_ASCII)
 		local maxsp: i64 = -1
@@ -7283,7 +7290,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(lst as *core.GcHdr)
-	elseif id == NAT_STR_JOIN then
+	when NAT_STR_JOIN then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "str.join() takes 1 argument" as *const u8, line) end
 		local sep = core.val_as_str(nat.self_val)
 		local ak = core.val_obj_kind(args[0])
@@ -7356,7 +7363,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		core.gc_root_restore(vm, rm)
 		if (ns as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(ns)
-	elseif id == NAT_STR_REPLACE then
+	when NAT_STR_REPLACE then
 		local old_s, ok0 = _extract_str(args[0])
 		local new_s, ok1 = _extract_str(args[1])
 		if argc < 2 or not ok0 or not ok1 then
@@ -7411,7 +7418,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local ns = _sb_finish(&sb)
 		if (ns as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(ns)
-	elseif id == NAT_STR_STARTSWITH or id == NAT_STR_ENDSWITH then
+	when NAT_STR_STARTSWITH, NAT_STR_ENDSWITH then
 		if argc < 1 or argc > 3 then return core.vm_raise(vm, core.EXC_TYPE, "startswith/endswith takes 1 to 3 arguments" as *const u8, line) end
 		local s = core.val_as_str(nat.self_val)
 		local st_cp: i64 = 0
@@ -7457,7 +7464,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local off = st_b as u64
 		if id == NAT_STR_ENDSWITH then off = (en_b - p.byte_len) as u64 end
 		return core.val_from_bool(mem.eq(((s.data as u64) + off) as *const u8, p.data as *const u8, p.byte_len as usize))
-	elseif id == NAT_STR_FIND or id == NAT_STR_RFIND or id == NAT_STR_INDEX or id == NAT_STR_RINDEX or id == NAT_STR_COUNT then
+	when NAT_STR_FIND, NAT_STR_RFIND, NAT_STR_INDEX, NAT_STR_RINDEX, NAT_STR_COUNT then
 		if argc < 1 or argc > 3 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "expected str" as *const u8, line) end
 		local s = core.val_as_str(nat.self_val)
 		local sub = core.val_as_str(args[0])
@@ -7523,7 +7530,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		if id == NAT_STR_FIND then return core.val_from_i48(-1) end
 		if id == NAT_STR_INDEX then return core.vm_raise(vm, core.EXC_VALUE, "substring not found" as *const u8, line) end
 		return core.val_from_i48(cnt)
-	elseif id == NAT_STR_ISDIGIT or id == NAT_STR_ISALPHA then
+	when NAT_STR_ISDIGIT, NAT_STR_ISALPHA then
 		local s = core.val_as_str(nat.self_val)
 		if s.byte_len == 0 then return core.VAL_FALSE end
 		local i: u32 = 0
@@ -7537,7 +7544,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			i += 1
 		end
 		return core.VAL_TRUE
-	elseif id == NAT_STR_ENCODE then
+	when NAT_STR_ENCODE then
 		local s = core.val_as_str(nat.self_val)
 		local is_ascii_enc = false
 		if argc >= 1 and core.val_is_str(args[0]) then
@@ -7582,7 +7589,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local nb = core.bytes_new(vm, s.data as *const u8, s.byte_len, false)
 		if (nb as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_obj(nb as *core.GcHdr)
-	elseif id == NAT_STR_FORMAT then
+	when NAT_STR_FORMAT then
 		// Delegate to unified _call_native_kw str.format implementation
 		local cs_pos: CallSpec
 		cs_pos.pos_args = args
@@ -7594,7 +7601,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		cs_pos.ret_reg = 0
 		cs_pos.line = line
 		return _str_format_impl(vm, core.val_as_str(nat.self_val), &cs_pos)
-	elseif id == NAT_TUP_COUNT or id == NAT_TUP_INDEX then
+	when NAT_TUP_COUNT, NAT_TUP_INDEX then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "method takes 1 argument" as *const u8, line) end
 		local tup = core.val_as_gc(nat.self_val) as *core.PyTuple
 		local items = core.tuple_items(tup)
@@ -7611,13 +7618,13 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		return core.val_from_i48(cnt)
 
 	// ---- Bound Set / Frozenset Methods ----
-	elseif id == NAT_SET_ADD then
+	when NAT_SET_ADD then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "set.add() takes 1 argument" as *const u8, line) end
 		local ok_a, h_ok = core.set_add(vm, core.val_as_gc(nat.self_val) as *core.PySet, args[0])
 		if not h_ok then return core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line) end
 		if not ok_a then return core.VAL_EXC end
 		return core.VAL_NONE
-	elseif id == NAT_SET_REMOVE or id == NAT_SET_DISCARD then
+	when NAT_SET_REMOVE, NAT_SET_DISCARD then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "method takes 1 argument" as *const u8, line) end
 		local removed, h_ok = core.set_remove(vm, core.val_as_gc(nat.self_val) as *core.PySet, args[0])
 		if not h_ok then return core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line) end
@@ -7626,7 +7633,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			return core.vm_raise_str(vm, core.EXC_KEY, ks, line)
 		end
 		return core.VAL_NONE
-	elseif id == NAT_SET_POP then
+	when NAT_SET_POP then
 		local st = core.val_as_gc(nat.self_val) as *core.PySet
 		if st.count == 0 then return core.vm_raise(vm, core.EXC_KEY, "pop from an empty set" as *const u8, line) end
 		local i: u32 = 0
@@ -7640,13 +7647,13 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			i += 1
 		end
 		return core.vm_raise(vm, core.EXC_KEY, "pop from an empty set" as *const u8, line)
-	elseif id == NAT_SET_CLEAR then
+	when NAT_SET_CLEAR then
 		local st = core.val_as_gc(nat.self_val) as *core.PySet
 		st.count = 0; st.ent_len = 0
 		local i: u32 = 0
 		while i < st.idx_cap do st.indices[i as u64] = -1; i += 1 end
 		return core.VAL_NONE
-	elseif id == NAT_SET_COPY then
+	when NAT_SET_COPY then
 		local src = core.val_as_gc(nat.self_val) as *core.PySet
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, nat.self_val)
@@ -7661,7 +7668,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(ns as *core.GcHdr)
-	elseif id == NAT_SET_UPDATE then
+	when NAT_SET_UPDATE then
 		local dst = core.val_as_gc(nat.self_val) as *core.PySet
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, nat.self_val)
@@ -7684,7 +7691,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		core.gc_root_restore(vm, rm)
 		return core.VAL_NONE
-	elseif id == NAT_SET_UNION or id == NAT_SET_INTER or id == NAT_SET_DIFF or id == NAT_SET_SYMDIFF then
+	when NAT_SET_UNION, NAT_SET_INTER, NAT_SET_DIFF, NAT_SET_SYMDIFF then
 		if id == NAT_SET_SYMDIFF and argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "symmetric_difference() takes 1 argument" as *const u8, line) end
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, nat.self_val)
@@ -7736,7 +7743,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		core.gc_root_restore(vm, rm)
 		return acc
-	elseif id == NAT_SET_ISSUB or id == NAT_SET_ISSUP or id == NAT_SET_ISDISJ then
+	when NAT_SET_ISSUB, NAT_SET_ISSUP, NAT_SET_ISDISJ then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "method takes 1 argument" as *const u8, line) end
 		local sa = core.val_as_gc(nat.self_val) as *core.PySet
 		local rm = core.gc_root_mark(vm)
@@ -7792,12 +7799,12 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		return core.val_from_bool(ans)
 
 	// ---- Bound Bytes / ByteArray Methods ----
-	elseif id == NAT_B_DECODE then
+	when NAT_B_DECODE then
 		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
 		local s = core.str_new_bytes(vm, bs.data as *const u8, bs.len)
 		if (s as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(s)
-	elseif id == NAT_B_HEX then
+	when NAT_B_HEX then
 		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
 		local sb: StrBuf
 		_sb_init(&sb, vm)
@@ -7813,7 +7820,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local s = _sb_finish(&sb)
 		if (s as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(s)
-	elseif id == NAT_B_UPPER or id == NAT_B_LOWER then
+	when NAT_B_UPPER, NAT_B_LOWER then
 		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
 		local nb = core.bytes_new(vm, bs.data as *const u8, bs.len, bs.hdr.kind == core.GC_BYTEARRAY)
 		if (nb as u64) == 0 then return core.VAL_EXC end
@@ -7825,7 +7832,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			i += 1
 		end
 		return core.val_from_obj(nb as *core.GcHdr)
-	elseif id == NAT_B_STARTSWITH or id == NAT_B_ENDSWITH then
+	when NAT_B_STARTSWITH, NAT_B_ENDSWITH then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "expected bytes" as *const u8, line) end
 		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
 		if core.val_obj_kind(args[0]) == core.GC_TUPLE then
@@ -7852,7 +7859,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local off: u64 = 0
 		if id == NAT_B_ENDSWITH then off = (bs.len - p.len) as u64 end
 		return core.val_from_bool(mem.eq(((bs.data as u64) + off) as *const u8, p.data as *const u8, p.len as usize))
-	elseif id == NAT_B_FIND or id == NAT_B_RFIND then
+	when NAT_B_FIND, NAT_B_RFIND then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "find() takes 1 argument" as *const u8, line) end
 		local pk = core.val_obj_kind(args[0])
 		if pk ~= core.GC_BYTES and pk ~= core.GC_BYTEARRAY then return core.vm_raise(vm, core.EXC_TYPE, "expected bytes-like object" as *const u8, line) end
@@ -7881,7 +7888,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			end
 		end
 		return core.val_from_i48(-1)
-	elseif id == NAT_B_SPLIT or id == NAT_B_RSPLIT then
+	when NAT_B_SPLIT, NAT_B_RSPLIT then
 		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
 		local is_mut = (bs.hdr.kind == core.GC_BYTEARRAY)
 		local maxsplit: i64 = -1
@@ -7989,7 +7996,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(lst as *core.GcHdr)
-	elseif id == NAT_B_JOIN then
+	when NAT_B_JOIN then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "join() takes 1 argument" as *const u8, line) end
 		local sep = core.val_as_gc(nat.self_val) as *core.PyBytes
 		local rm = core.gc_root_mark(vm)
@@ -8016,13 +8023,13 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		core.gc_root_restore(vm, rm)
 		if (nb as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_obj(nb as *core.GcHdr)
-	elseif id == NAT_BA_APPEND then
+	when NAT_BA_APPEND then
 		if argc ~= 1 or not core.val_is_int_or_bool(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "an integer is required" as *const u8, line) end
 		local iv = core.val_as_i64(args[0])
 		if iv < 0 or iv > 255 then return core.vm_raise(vm, core.EXC_VALUE, "byte must be in range(0, 256)" as *const u8, line) end
 		if not core.bytes_push(vm, core.val_as_gc(nat.self_val) as *core.PyBytes, iv as u8) then return core.VAL_EXC end
 		return core.VAL_NONE
-	elseif id == NAT_BA_EXTEND then
+	when NAT_BA_EXTEND then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "extend() takes 1 argument" as *const u8, line) end
 		local ba = core.val_as_gc(nat.self_val) as *core.PyBytes
 		if args[0] == nat.self_val then
@@ -8051,7 +8058,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		core.gc_root_restore(vm, rm)
 		return core.VAL_NONE
-	elseif id == NAT_BA_POP then
+	when NAT_BA_POP then
 		local ba = core.val_as_gc(nat.self_val) as *core.PyBytes
 		if ba.len == 0 then return core.vm_raise(vm, core.EXC_INDEX, "pop from empty bytearray" as *const u8, line) end
 		local idx: i64 = (ba.len as i64) - 1
@@ -8066,10 +8073,12 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		while j + 1 < ba.len do ba.data[j as u64] = ba.data[(j + 1) as u64]; j += 1 end
 		ba.len -= 1
 		return core.val_from_i48(res as i64)
-	elseif id == NAT_BA_CLEAR then
+	when NAT_BA_CLEAR then
 		(core.val_as_gc(nat.self_val) as *core.PyBytes).len = 0
 		return core.VAL_NONE
-	elseif id == NAT_PROPERTY then
+	end
+	match id
+	when NAT_PROPERTY then
 		local rm = core.gc_root_mark(vm)
 		local fget = core.VAL_NONE
 		local fset = core.VAL_NONE
@@ -8085,7 +8094,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		pr.fget = fget; pr.fset = fset; pr.fdel = fdel
 		return core.val_from_obj(h)
 
-	elseif id == NAT_PROP_GETTER or id == NAT_PROP_SETTER or id == NAT_PROP_DELETER then
+	when NAT_PROP_GETTER, NAT_PROP_SETTER, NAT_PROP_DELETER then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "property decorator takes 1 argument" as *const u8, line) end
 		local old_p = core.val_as_gc(nat.self_val) as *core.PyProperty
 		local rm = core.gc_root_mark(vm)
@@ -8100,7 +8109,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		else np.fdel = args[0] end
 		return core.val_from_obj(h)
 
-	elseif id == NAT_CLASSMETHOD or id == NAT_STATICMETHOD then
+	when NAT_CLASSMETHOD, NAT_STATICMETHOD then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "descriptor takes 1 argument" as *const u8, line) end
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, args[0])
@@ -8112,7 +8121,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		(h as *core.PyWrapDesc).func = args[0]
 		return core.val_from_obj(h)
 
-	elseif id == NAT_SUPER then
+	when NAT_SUPER then
 		local typ = 0 as *core.PyType
 		local obj = core.VAL_NONE
 		local obj_type = 0 as *core.PyType
@@ -8172,7 +8181,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		sp.typ = typ; sp.obj = obj; sp.obj_type = obj_type
 		return core.val_from_obj(h)
 
-	elseif id == NAT_GETATTR then
+	when NAT_GETATTR then
 		if argc < 2 or argc > 3 or not core.val_is_str(args[1]) then
 			return core.vm_raise(vm, core.EXC_TYPE, "getattr() requires (object, str[, default])" as *const u8, line)
 		end
@@ -8183,14 +8192,14 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		return r
 
-	elseif id == NAT_SETATTR then
+	when NAT_SETATTR then
 		if argc ~= 3 or not core.val_is_str(args[1]) then
 			return core.vm_raise(vm, core.EXC_TYPE, "setattr() requires (object, str, value)" as *const u8, line)
 		end
 		if not _do_set_attr(vm, args[0], core.val_as_str(args[1]), args[2], line) then return core.VAL_EXC end
 		return core.VAL_NONE
 
-	elseif id == NAT_HASATTR then
+	when NAT_HASATTR then
 		if argc ~= 2 or not core.val_is_str(args[1]) then
 			return core.vm_raise(vm, core.EXC_TYPE, "hasattr() requires (object, str)" as *const u8, line)
 		end
@@ -8204,14 +8213,14 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		return core.VAL_TRUE
 
-	elseif id == NAT_DELATTR then
+	when NAT_DELATTR then
 		if argc ~= 2 or not core.val_is_str(args[1]) then
 			return core.vm_raise(vm, core.EXC_TYPE, "delattr() requires (object, str)" as *const u8, line)
 		end
 		if not _do_del_attr(vm, args[0], core.val_as_str(args[1]), line) then return core.VAL_EXC end
 		return core.VAL_NONE
 
-	elseif id == NAT_VARS then
+	when NAT_VARS then
 		if argc == 0 then
 			if vm.frame_top == 0 then return core.val_from_obj(vm.globals as *core.GcHdr) end
 			local fr = &vm.frames[(vm.frame_top - 1) as u64]
@@ -8244,7 +8253,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		return core.vm_raise(vm, core.EXC_TYPE, "vars() argument must have __dict__ attribute" as *const u8, line)
 
-	elseif id == NAT_DIR then
+	when NAT_DIR then
 		if argc > 1 then return core.vm_raise(vm, core.EXC_TYPE, "dir() takes at most 1 argument" as *const u8, line) end
 		if argc == 0 then
 			// dir() with 0 args -> sorted keys of current scope (locals/globals)
@@ -8319,22 +8328,22 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(lst as *core.GcHdr)
 
-	elseif id == NAT_OBJ_GETATTRIB then
+	when NAT_OBJ_GETATTRIB then
 		if argc ~= 2 or not core.val_is_str(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "object.__getattribute__() requires (self, str)" as *const u8, line) end
 		return _do_get_attr_default(vm, args[0], core.val_as_str(args[1]), line, true)
-	elseif id == NAT_OBJ_SETATTR then
+	when NAT_OBJ_SETATTR then
 		if argc ~= 3 or not core.val_is_str(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "object.__setattr__() requires (self, str, val)" as *const u8, line) end
 		if not _do_set_attr_default(vm, args[0], core.val_as_str(args[1]), args[2], line, true) then return core.VAL_EXC end
 		return core.VAL_NONE
-	elseif id == NAT_OBJ_DELATTR then
+	when NAT_OBJ_DELATTR then
 		if argc ~= 2 or not core.val_is_str(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "object.__delattr__() requires (self, str)" as *const u8, line) end
 		if not _do_del_attr_default(vm, args[0], core.val_as_str(args[1]), line, true) then return core.VAL_EXC end
 		return core.VAL_NONE
-	elseif id == NAT_GEN_ITER then
+	when NAT_GEN_ITER then
 		return nat.self_val
-	elseif id == NAT_GEN_NEXT then
+	when NAT_GEN_NEXT then
 		return _gen_resume(vm, core.val_as_gc(nat.self_val) as *core.PyGenerator, core.VAL_NONE, 0, line)
-	elseif id == NAT_SLICE then
+	when NAT_SLICE then
 		if argc < 1 or argc > 3 then return core.vm_raise(vm, core.EXC_TYPE, "slice() takes 1 to 3 arguments" as *const u8, line) end
 		local st = core.VAL_NONE
 		local sp = args[0]
@@ -8348,7 +8357,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		if (sl as u64) == 0 then return core.VAL_EXC end
 		sl.start = st; sl.stop = sp; sl.step = step
 		return core.val_from_obj(sl as *core.GcHdr)
-	elseif id == NAT_B_ISASCII then
+	when NAT_B_ISASCII then
 		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
 		local i: u32 = 0
 		while i < bs.len do
@@ -8356,10 +8365,10 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			i += 1
 		end
 		return core.VAL_TRUE
-	elseif id == NAT_STR_ISASCII then
+	when NAT_STR_ISASCII then
 		local s = core.val_as_str(nat.self_val)
 		return core.val_from_bool(s.hdr.aux == core.STR_KIND_ASCII)
-	elseif id == NAT_STR_ISPRINT then
+	when NAT_STR_ISPRINT then
 		local s = core.val_as_str(nat.self_val)
 		local i: u32 = 0
 		while i < s.byte_len do
@@ -8368,7 +8377,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			i += 1
 		end
 		return core.VAL_TRUE
-	elseif id == NAT_B_STRIP or id == NAT_B_LSTRIP or id == NAT_B_RSTRIP then
+	when NAT_B_STRIP, NAT_B_LSTRIP, NAT_B_RSTRIP then
 		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
 		local use_chars = false
 		local cptr = 0 as *const u8
@@ -8415,7 +8424,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		core.gc_root_restore(vm, rm)
 		if (nb as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_obj(nb as *core.GcHdr)
-	elseif id == NAT_MODULE then
+	when NAT_MODULE then
 		local mname = vm.empty_str
 		if argc >= 1 then
 			local ms, okm = _extract_str(args[0])
@@ -8440,11 +8449,11 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		core.dict_set_str(vm, md.dict, core.str_intern(vm, "__spec__" as *const u8, 8), core.VAL_NONE)
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(mh)
-	elseif id == NAT_TYPE_PREPARE then
+	when NAT_TYPE_PREPARE then
 		local d = core.dict_new(vm)
 		if (d as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_obj(d as *core.GcHdr)
-	elseif id == NAT_D_ADD then
+	when NAT_D_ADD then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "__add__() takes 1 argument" as *const u8, line) end
 		if core.val_is_str(nat.self_val) then
 			local rs, okr = _extract_str(args[0])
@@ -8456,13 +8465,13 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			return core.VAL_NOT_IMPL
 		end
 		return _do_binop(vm, comp.OP_ADD, nat.self_val, args[0], line)
-	elseif id == NAT_D_MOD then
+	when NAT_D_MOD then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "__mod__() takes 1 argument" as *const u8, line) end
 		return _do_binop(vm, comp.OP_MOD, nat.self_val, args[0], line)
-	elseif id == NAT_D_MUL then
+	when NAT_D_MUL then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "__mul__() takes 1 argument" as *const u8, line) end
 		return _do_binop(vm, comp.OP_MUL, nat.self_val, args[0], line)
-	elseif id == NAT_OPEN then
+	when NAT_OPEN then
 		local io_m = _import_single(vm, core.str_intern(vm, "io" as *const u8, 2), line)
 		if io_m == core.VAL_EXC then return core.VAL_EXC end
 		local open_fn = _do_get_attr(vm, io_m, core.str_intern(vm, "open" as *const u8, 4), line)
@@ -8472,7 +8481,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		cs.kw_names = 0 as *u64; cs.kw_vals = 0 as *u64; cs.kw_dict = 0 as *core.PyDict; cs.kw_cnt = 0
 		cs.ret_reg = 0; cs.line = line
 		return _vm_call_sync(vm, open_fn, &cs)
-	elseif id == NAT_OBJ_NEW then
+	when NAT_OBJ_NEW then
 		if argc < 1 or core.val_obj_kind(args[0]) ~= core.GC_TYPE then
 			return core.vm_raise(vm, core.EXC_TYPE, "object.__new__(X): X is not a type object" as *const u8, line)
 		end
@@ -8507,7 +8516,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(inst as *core.GcHdr)
-	elseif id == NAT_TYPE_CALL then
+	when NAT_TYPE_CALL then
 		if argc < 1 or core.val_obj_kind(args[0]) ~= core.GC_TYPE then
 			return core.vm_raise(vm, core.EXC_TYPE, "type.__call__() requires a class as first argument" as *const u8, line)
 		end
@@ -8518,7 +8527,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		ncs.kw_names = 0 as *u64; ncs.kw_vals = 0 as *u64; ncs.kw_dict = 0 as *core.PyDict; ncs.kw_cnt = 0
 		ncs.ret_reg = 0; ncs.line = line
 		return _instantiate_type(vm, cls_tp, &ncs)
-	elseif id == NAT_TYPE_NEW then
+	when NAT_TYPE_NEW then
 		// type.__new__(mcls, name, bases, namespace)
 		if argc ~= 4 or core.val_obj_kind(args[0]) ~= core.GC_TYPE or not core.val_is_str(args[1]) or core.val_obj_kind(args[2]) ~= core.GC_TUPLE or core.val_obj_kind(args[3]) ~= core.GC_DICT then
 			return core.vm_raise(vm, core.EXC_TYPE, "type.__new__() takes (mcls, str, tuple, dict)" as *const u8, line)
@@ -8534,7 +8543,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		if (ntp as u64) == 0 then return core.vm_raise(vm, core.EXC_TYPE, "Cannot create a consistent method resolution order (MRO)" as *const u8, line) end
 		ntp.metaclass = mcls
 		return core.val_from_obj(ntp as *core.GcHdr)
-	elseif id == NAT_DICT_FROMKEYS then
+	when NAT_DICT_FROMKEYS then
 		if argc < 1 or argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "fromkeys() takes 1 or 2 arguments" as *const u8, line) end
 		local fv = core.VAL_NONE
 		if argc == 2 then fv = args[1] end
@@ -8554,7 +8563,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		end
 		core.gc_root_restore(vm, rm)
 		return core.val_from_obj(d as *core.GcHdr)
-	elseif id == NAT_BYTES_FROMHEX then
+	when NAT_BYTES_FROMHEX then
 		if argc ~= 1 or not core.val_is_str(args[0]) then return core.vm_raise(vm, core.EXC_TYPE, "fromhex() argument must be str" as *const u8, line) end
 		local s = core.val_as_str(args[0])
 		local buf = core.raw_alloc(vm, (s.byte_len as u64) / 2 + 2)
@@ -8577,7 +8586,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		core.raw_free(vm, buf)
 		if (bs as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_obj(bs as *core.GcHdr)
-	elseif id == NAT_COMPLEX then
+	when NAT_COMPLEX then
 		if argc > 2 then return core.vm_raise(vm, core.EXC_TYPE, "complex() takes at most 2 arguments" as *const u8, line) end
 		local rr: u64 = 0
 		local ri: u64 = 0
@@ -8602,15 +8611,15 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		local z = core.complex_new(vm, rr, ri)
 		if (z as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_obj(z as *core.GcHdr)
-	elseif id == NAT_COMPLEX_CONJ then
+	when NAT_COMPLEX_CONJ then
 		local z = core.val_as_gc(nat.self_val) as *core.PyComplex
 		local nz = core.complex_new(vm, z.real, z.imag ^ 0x8000000000000000)
 		if (nz as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_obj(nz as *core.GcHdr)
-	elseif id == NAT_GEN_SEND then
+	when NAT_GEN_SEND then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "send() takes exactly 1 argument" as *const u8, line) end
 		return _gen_resume(vm, core.val_as_gc(nat.self_val) as *core.PyGenerator, args[0], 0, line)
-	elseif id == NAT_GEN_THROW then
+	when NAT_GEN_THROW then
 		if argc < 1 or argc > 3 then return core.vm_raise(vm, core.EXC_TYPE, "throw() takes 1 to 3 arguments" as *const u8, line) end
 		local exc_v = args[0]
 		if core.val_obj_kind(exc_v) == core.GC_TYPE then
@@ -8639,7 +8648,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			return core.vm_raise(vm, core.EXC_TYPE, "exceptions must derive from BaseException" as *const u8, line)
 		end
 		return _gen_resume(vm, core.val_as_gc(nat.self_val) as *core.PyGenerator, exc_v, 2, line)
-	elseif id == NAT_GEN_CLOSE then
+	when NAT_GEN_CLOSE then
 		local gn = core.val_as_gc(nat.self_val) as *core.PyGenerator
 		if gn.state == core.GEN_CLOSED then return core.VAL_NONE end
 		if gn.state == core.GEN_CREATED then
@@ -8672,13 +8681,13 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 			end
 		end
 		return core.VAL_EXC
-	elseif id == NAT_ASCII then
+	when NAT_ASCII then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "ascii() takes 1 argument" as *const u8, line) end
 		local s = _val_to_ascii(vm, args[0])
 		if (s as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(s)
 
-	elseif id == NAT_BA_COPY then
+	when NAT_BA_COPY then
 		local ba = core.val_as_gc(nat.self_val) as *core.PyBytes
 		local nb = core.bytes_new(vm, ba.data as *const u8, ba.len, true)
 		if (nb as u64) == 0 then return core.VAL_EXC end
@@ -9939,27 +9948,28 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 		local base = fr.base
 		local exc_hit = false
 
-		if op == comp.OP_NOP then
-		elseif op == comp.OP_MOVE then
+		match op
+		when comp.OP_NOP then
+		when comp.OP_MOVE then
 			vm.stack[(base + a) as u64] = vm.stack[(base + b) as u64]
-		elseif op == comp.OP_LOAD_K then
+		when comp.OP_LOAD_K then
 			vm.stack[(base + a) as u64] = co_cur.consts[bx as u64]
-		elseif op == comp.OP_LOAD_NONE then
+		when comp.OP_LOAD_NONE then
 			vm.stack[(base + a) as u64] = core.VAL_NONE
-		elseif op == comp.OP_LOAD_ELLIPSIS then
+		when comp.OP_LOAD_ELLIPSIS then
 			vm.stack[(base + a) as u64] = core.VAL_ELLIPSIS
-		elseif op == comp.OP_LOAD_BOOL then
+		when comp.OP_LOAD_BOOL then
 			vm.stack[(base + a) as u64] = core.val_from_bool(b ~= 0)
-		elseif op == comp.OP_LOAD_INT then
+		when comp.OP_LOAD_INT then
 			vm.stack[(base + a) as u64] = core.val_from_i48(sbx as i64)
-		elseif op == comp.OP_LOAD_UNBOUND then
+		when comp.OP_LOAD_UNBOUND then
 			vm.stack[(base + a) as u64] = core.VAL_UNBOUND
-		elseif op == comp.OP_CHECK_LOCAL then
+		when comp.OP_CHECK_LOCAL then
 			if vm.stack[(base + a) as u64] == core.VAL_UNBOUND then
 				core.vm_raise(vm, core.EXC_UNBOUND_LOCAL, "local variable referenced before assignment" as *const u8, line)
 				exc_hit = true
 			end
-		elseif op == comp.OP_LOAD_GLOBAL then
+		when comp.OP_LOAD_GLOBAL then
 			local nm = co_cur.names[bx as u64]
 			local v, found = core.dict_get_str(vm, fr.globals, nm)
 			if not found then
@@ -9973,18 +9983,18 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			else
 				vm.stack[(base + a) as u64] = v
 			end
-		elseif op == comp.OP_STORE_GLOBAL then
+		when comp.OP_STORE_GLOBAL then
 			local nm = co_cur.names[bx as u64]
 			if not core.dict_set_str(vm, fr.globals, nm, vm.stack[(base + a) as u64]) then
 				exc_hit = true
 			end
-		elseif op == comp.OP_DEL_GLOBAL then
+		when comp.OP_DEL_GLOBAL then
 			local nm = co_cur.names[bx as u64]
 			if not core.dict_del(vm, fr.globals, core.val_from_str(nm)) and a == 0 then
 				core.vm_raise_str(vm, core.EXC_NAME, nm, line)
 				exc_hit = true
 			end
-		elseif op == comp.OP_LOAD_NAME then
+		when comp.OP_LOAD_NAME then
 			local nm = co_cur.names[bx as u64]
 			local v = core.VAL_NONE
 			local found = false
@@ -10006,14 +10016,14 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			else
 				vm.stack[(base + a) as u64] = v
 			end
-		elseif op == comp.OP_STORE_NAME then
+		when comp.OP_STORE_NAME then
 			local nm = co_cur.names[bx as u64]
 			local target_d = fr.globals
 			if (fr.locals as u64) ~= 0 then target_d = fr.locals end
 			if not core.dict_set_str(vm, target_d, nm, vm.stack[(base + a) as u64]) then
 				exc_hit = true
 			end
-		elseif op == comp.OP_DEL_NAME then
+		when comp.OP_DEL_NAME then
 			local nm = co_cur.names[bx as u64]
 			local target_d = fr.globals
 			if (fr.locals as u64) ~= 0 then target_d = fr.locals end
@@ -10021,7 +10031,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				core.vm_raise_str(vm, core.EXC_NAME, nm, line)
 				exc_hit = true
 			end
-		elseif op == comp.OP_LOAD_DEREF then
+		when comp.OP_LOAD_DEREF then
 			local cell = fr.cells[b as u64]
 			if cell.val == core.VAL_UNBOUND then
 				core.vm_raise(vm, core.EXC_UNBOUND_LOCAL, "free variable referenced before assignment" as *const u8, line)
@@ -10029,14 +10039,14 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			else
 				vm.stack[(base + a) as u64] = cell.val
 			end
-		elseif op == comp.OP_STORE_DEREF then
+		when comp.OP_STORE_DEREF then
 			fr.cells[b as u64].val = vm.stack[(base + a) as u64]
-		elseif op == comp.OP_DEL_DEREF then
+		when comp.OP_DEL_DEREF then
 			fr.cells[b as u64].val = core.VAL_UNBOUND
-		elseif op >= comp.OP_ADD and op <= comp.OP_BITOR then
+		when comp.OP_ADD, comp.OP_SUB, comp.OP_MUL, comp.OP_TRUEDIV, comp.OP_FLOORDIV, comp.OP_MOD, comp.OP_POW, comp.OP_LSHIFT, comp.OP_RSHIFT, comp.OP_BITAND, comp.OP_BITXOR, comp.OP_BITOR then
 			local r = _do_binop(vm, op, vm.stack[(base + b) as u64], vm.stack[(base + c) as u64], line)
 			if r == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = r end
-		elseif op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR then
+		when comp.OP_INPLACE_ADD, comp.OP_INPLACE_SUB, comp.OP_INPLACE_MUL, comp.OP_INPLACE_TDIV, comp.OP_INPLACE_FDIV, comp.OP_INPLACE_MOD, comp.OP_INPLACE_POW, comp.OP_INPLACE_LSH, comp.OP_INPLACE_RSH, comp.OP_INPLACE_AND, comp.OP_INPLACE_XOR, comp.OP_INPLACE_OR then
 			local lhs = vm.stack[(base + b) as u64]
 			local rhs = vm.stack[(base + c) as u64]
 			local handled = false
@@ -10070,7 +10080,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				local r = _do_binop(vm, bin_op, lhs, rhs, line)
 				if r == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = r end
 			end
-		elseif op == comp.OP_UNARY_POS then
+		when comp.OP_UNARY_POS then
 			local v = vm.stack[(base + b) as u64]
 			if core.val_is_bigint(v) then vm.stack[(base + a) as u64] = v
 			elseif core.val_is_int_or_bool(v) then vm.stack[(base + a) as u64] = core.val_from_i48(core.val_as_i64(v))
@@ -10082,7 +10092,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 					if r == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = r end
 				else core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary +" as *const u8, line); exc_hit = true end
 			else core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary +" as *const u8, line); exc_hit = true end
-		elseif op == comp.OP_UNARY_NEG then
+		when comp.OP_UNARY_NEG then
 			local v = vm.stack[(base + b) as u64]
 			if core.val_is_bigint(v) then
 				local old = core.val_as_bigint(v)
@@ -10106,7 +10116,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			else
 				core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary -" as *const u8, line); exc_hit = true
 			end
-		elseif op == comp.OP_UNARY_INV then
+		when comp.OP_UNARY_INV then
 			local v = vm.stack[(base + b) as u64]
 			if core.val_is_bigint(v) then
 				local one = bi.bi_from_u64_signed(vm, 1, 1)
@@ -10127,24 +10137,24 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			else
 				core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary ~" as *const u8, line); exc_hit = true
 			end
-		elseif op == comp.OP_UNARY_NOT then
+		when comp.OP_UNARY_NOT then
 			local tr, ok = _val_truthy_vm(vm, vm.stack[(base + b) as u64], line)
 			if not ok then exc_hit = true else vm.stack[(base + a) as u64] = core.val_from_bool(not tr) end
-		elseif op >= comp.OP_CMP_LT and op <= comp.OP_CMP_NE then
+		when comp.OP_CMP_LT, comp.OP_CMP_LE, comp.OP_CMP_GT, comp.OP_CMP_GE, comp.OP_CMP_EQ, comp.OP_CMP_NE then
 			local r = _val_cmp_rich(vm, vm.stack[(base + b) as u64], vm.stack[(base + c) as u64], op, line)
 			if r == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = r end
-		elseif op == comp.OP_CMP_IN or op == comp.OP_CMP_NOT_IN then
+		when comp.OP_CMP_IN, comp.OP_CMP_NOT_IN then
 			local found, ok = _val_contains(vm, vm.stack[(base + b) as u64], vm.stack[(base + c) as u64], line)
 			if not ok then exc_hit = true
 			else
 				if op == comp.OP_CMP_NOT_IN then found = not found end
 				vm.stack[(base + a) as u64] = core.val_from_bool(found)
 			end
-		elseif op == comp.OP_CMP_IS then
+		when comp.OP_CMP_IS then
 			vm.stack[(base + a) as u64] = core.val_from_bool(vm.stack[(base + b) as u64] == vm.stack[(base + c) as u64])
-		elseif op == comp.OP_CMP_IS_NOT then
+		when comp.OP_CMP_IS_NOT then
 			vm.stack[(base + a) as u64] = core.val_from_bool(vm.stack[(base + b) as u64] ~= vm.stack[(base + c) as u64])
-		elseif op == comp.OP_JMP then
+		when comp.OP_JMP then
 			local tgt_pc = ((fr.pc as i32) + sj) as u32
 			fr.pc = tgt_pc
 			if sj < 0 and vm.jit_compile_fn ~= 0 and vm.fuel_limit == 0 and (fr.gen as u64) == 0 and (fr.locals as u64) == 0 and co_cur.jit_code ~= 1 then
@@ -10164,24 +10174,24 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 					exc_hit = true
 				end
 			end
-		elseif op == comp.OP_JMP_FALSE then
+		when comp.OP_JMP_FALSE then
 			local tr, ok = _val_truthy_vm(vm, vm.stack[(base + a) as u64], line)
 			if not ok then exc_hit = true
 			elseif not tr then
 				local cfr = &vm.frames[(vm.frame_top - 1) as u64]
 				cfr.pc = ((cfr.pc as i32) + sbx) as u32
 			end
-		elseif op == comp.OP_JMP_TRUE then
+		when comp.OP_JMP_TRUE then
 			local tr, ok = _val_truthy_vm(vm, vm.stack[(base + a) as u64], line)
 			if not ok then exc_hit = true
 			elseif tr then
 				local cfr = &vm.frames[(vm.frame_top - 1) as u64]
 				cfr.pc = ((cfr.pc as i32) + sbx) as u32
 			end
-		elseif op == comp.OP_GET_ITER then
+		when comp.OP_GET_ITER then
 			local it = _make_iter(vm, vm.stack[(base + b) as u64], line)
 			if it == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = it end
-		elseif op == comp.OP_FOR_ITER then
+		when comp.OP_FOR_ITER then
 			local nv = _iter_next(vm, vm.stack[(base + a) as u64], line)
 			if nv == core.VAL_EXC then
 				exc_hit = true
@@ -10191,7 +10201,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			else
 				vm.stack[(base + a + 1) as u64] = nv
 			end
-		elseif op == comp.OP_FOR_ITER_U2 then
+		when comp.OP_FOR_ITER_U2 then
 			local v0, v1 = vm_jit_for_iter_u2(vm, vm.stack[(base + a) as u64])
 			if v0 == core.VAL_EXC then
 				exc_hit = true
@@ -10202,7 +10212,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				vm.stack[(base + a + 1) as u64] = v0
 				vm.stack[(base + a + 2) as u64] = v1
 			end
-		elseif op == comp.OP_BUILD_LIST then
+		when comp.OP_BUILD_LIST then
 			local lst = core.list_new(vm, c)
 			if (lst as u64) == 0 then exc_hit = true
 			else
@@ -10211,7 +10221,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				lst.len = c
 				vm.stack[(base + a) as u64] = core.val_from_obj(lst as *core.GcHdr)
 			end
-		elseif op == comp.OP_BUILD_TUPLE then
+		when comp.OP_BUILD_TUPLE then
 			local tup = core.tuple_new(vm, c)
 			if (tup as u64) == 0 then exc_hit = true
 			else
@@ -10220,7 +10230,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				while i < c do items[i as u64] = vm.stack[(base + b + i) as u64]; i += 1 end
 				vm.stack[(base + a) as u64] = core.val_from_obj(tup as *core.GcHdr)
 			end
-		elseif op == comp.OP_BUILD_DICT then
+		when comp.OP_BUILD_DICT then
 			local d = core.dict_new(vm)
 			if (d as u64) == 0 then exc_hit = true
 			else
@@ -10242,10 +10252,10 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				core.gc_root_restore(vm, rm)
 				if not exc_hit then vm.stack[(base + a) as u64] = core.val_from_obj(d as *core.GcHdr) end
 			end
-		elseif op == comp.OP_LIST_APPEND then
+		when comp.OP_LIST_APPEND then
 			local lst = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyList
 			if not core.list_push(vm, lst, vm.stack[(base + b) as u64]) then exc_hit = true end
-		elseif op == comp.OP_BUILD_SET then
+		when comp.OP_BUILD_SET then
 			local st = core.set_new(vm, false)
 			if (st as u64) == 0 then exc_hit = true
 			else
@@ -10261,19 +10271,19 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				core.gc_root_restore(vm, rm)
 				if not exc_hit then vm.stack[(base + a) as u64] = core.val_from_obj(st as *core.GcHdr) end
 			end
-		elseif op == comp.OP_SET_ADD then
+		when comp.OP_SET_ADD then
 			local st = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PySet
 			local ok_a, h_ok = core.set_add(vm, st, vm.stack[(base + b) as u64])
 			if not h_ok then core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line); exc_hit = true
 			elseif not ok_a then exc_hit = true end
-		elseif op == comp.OP_DICT_SET then
+		when comp.OP_DICT_SET then
 			local d = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyDict
 			local kv = vm.stack[(base + b) as u64]
 			local vv = vm.stack[(base + c) as u64]
 			local hk, hok = core.val_hash(vm, kv)
 			if not hok then core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line); exc_hit = true
 			elseif not core.dict_set_hashed(vm, d, kv, vv, hk) then exc_hit = true end
-		elseif op == comp.OP_FORMAT_VAL then
+		when comp.OP_FORMAT_VAL then
 			local val = vm.stack[(base + b) as u64]
 			local spec_v = vm.stack[(base + c) as u64]
 			local out_s = 0 as *core.PyStr
@@ -10288,20 +10298,20 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				out_s = val_to_str(vm, val, false)
 			end
 			if (out_s as u64) == 0 then exc_hit = true else vm.stack[(base + a) as u64] = core.val_from_str(out_s) end
-		elseif op == comp.OP_STR_JOIN then
+		when comp.OP_STR_JOIN then
 			local res = _do_str_join(vm, base, b, c)
 			if (res as u64) == 0 then exc_hit = true else vm.stack[(base + a) as u64] = core.val_from_str(res) end
-		elseif op == comp.OP_BUILD_SLICE then
+		when comp.OP_BUILD_SLICE then
 			local sl = core.slice_new(vm, vm.stack[(base + b) as u64], vm.stack[(base + b + 1) as u64], vm.stack[(base + b + 2) as u64])
 			if (sl as u64) == 0 then exc_hit = true else vm.stack[(base + a) as u64] = core.val_from_obj(sl as *core.GcHdr) end
-		elseif op == comp.OP_GET_SUBSCR then
+		when comp.OP_GET_SUBSCR then
 			local r = _do_get_subscr(vm, vm.stack[(base + b) as u64], vm.stack[(base + c) as u64], line)
 			if r == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = r end
-		elseif op == comp.OP_SET_SUBSCR then
+		when comp.OP_SET_SUBSCR then
 			if not _do_set_subscr(vm, vm.stack[(base + a) as u64], vm.stack[(base + b) as u64], vm.stack[(base + c) as u64], line) then
 				exc_hit = true
 			end
-		elseif op == comp.OP_DEL_SUBSCR then
+		when comp.OP_DEL_SUBSCR then
 			local obj = vm.stack[(base + a) as u64]
 			local idx = vm.stack[(base + b) as u64]
 			if core.val_obj_kind(obj) == core.GC_LIST then
@@ -10357,7 +10367,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			else
 				core.vm_raise(vm, core.EXC_TYPE, "object does not support item deletion" as *const u8, line); exc_hit = true
 			end
-		elseif op == comp.OP_GET_ATTR then
+		when comp.OP_GET_ATTR then
 			local attr_v = vm.stack[(base + c) as u64]
 			if not core.val_is_str(attr_v) then
 				core.vm_raise(vm, core.EXC_TYPE, "attribute name must be string" as *const u8, line)
@@ -10366,7 +10376,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				local r = _do_get_attr(vm, vm.stack[(base + b) as u64], core.val_as_str(attr_v), line)
 				if r == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = r end
 			end
-		elseif op == comp.OP_LOAD_METHOD then
+		when comp.OP_LOAD_METHOD then
 			local m_v, s_v = vm_jit_load_method(vm, vm.stack[(base + b) as u64], vm.stack[(base + c) as u64])
 			if m_v == core.VAL_EXC then
 				exc_hit = true
@@ -10374,10 +10384,10 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				vm.stack[(base + a) as u64] = m_v
 				vm.stack[(base + a + 1) as u64] = s_v
 			end
-		elseif op == comp.OP_CALL_METHOD then
+		when comp.OP_CALL_METHOD then
 			local r = vm_jit_call_method(vm, &vm.stack[(base + b) as u64], c)
 			if r == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = r end
-		elseif op == comp.OP_SET_ATTR then
+		when comp.OP_SET_ATTR then
 			local attr_v = vm.stack[(base + c) as u64]
 			if not core.val_is_str(attr_v) then
 				core.vm_raise(vm, core.EXC_TYPE, "attribute name must be string" as *const u8, line)
@@ -10385,7 +10395,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			elseif not _do_set_attr(vm, vm.stack[(base + a) as u64], core.val_as_str(attr_v), vm.stack[(base + b) as u64], line) then
 				exc_hit = true
 			end
-		elseif op == comp.OP_DEL_ATTR then
+		when comp.OP_DEL_ATTR then
 			local attr_v = vm.stack[(base + b) as u64]
 			if not core.val_is_str(attr_v) then
 				core.vm_raise(vm, core.EXC_TYPE, "attribute name must be string" as *const u8, line)
@@ -10393,7 +10403,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			elseif not _do_del_attr(vm, vm.stack[(base + a) as u64], core.val_as_str(attr_v), line) then
 				exc_hit = true
 			end
-		elseif op == comp.OP_UNPACK_SEQ then
+		when comp.OP_UNPACK_SEQ then
 			local src_v = vm.stack[(base + b) as u64]
 			local sk = core.val_obj_kind(src_v)
 			if sk == core.GC_TUPLE then
@@ -10448,7 +10458,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 					core.gc_root_restore(vm, rm)
 				end
 			end
-		elseif op == comp.OP_MAKE_FUNC then
+		when comp.OP_MAKE_FUNC then
 			local code_v = vm.stack[(base + b) as u64]
 			if (code_v & core.TAG_MASK) ~= core.TAG_INTERNAL or core.val_as_gc(code_v).kind ~= core.GC_CODE then
 				core.vm_raise(vm, core.EXC_RUNTIME, "invalid code object in MAKE_FUNC" as *const u8, line)
@@ -10493,7 +10503,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				if not exc_hit then vm.stack[(base + a) as u64] = core.val_from_obj(nfn as *core.GcHdr) end
 			end
 			end
-		elseif op == comp.OP_CALL then
+		when comp.OP_CALL then
 			local callee = vm.stack[(base + b) as u64]
 			local ck = core.val_obj_kind(callee)
 			if ck == core.GC_FUNC then
@@ -10511,7 +10521,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				local res = _vm_call_sync(vm, callee, &cs)
 				if res == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = res end
 			end
-		elseif op == comp.OP_CALL_KW then
+		when comp.OP_CALL_KW then
 			local callee = vm.stack[(base + b) as u64]
 			local kwtup = core.val_as_gc(vm.stack[(base + b + c + 1) as u64]) as *core.PyTuple
 			local kw_cnt = kwtup.len
@@ -10534,7 +10544,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				local res = _vm_call_sync(vm, callee, &cs)
 				if res == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = res end
 			end
-		elseif op == comp.OP_CALL_EX then
+		when comp.OP_CALL_EX then
 			local callee = vm.stack[(base + b) as u64]
 			local pos_lst = core.val_as_gc(vm.stack[(base + b + 1) as u64]) as *core.PyList
 			local kw_d = core.val_as_gc(vm.stack[(base + b + 2) as u64]) as *core.PyDict
@@ -10556,14 +10566,14 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				local res = _vm_call_sync(vm, callee, &cs)
 				if res == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = res end
 			end
-		elseif op == comp.OP_BUILD_CLASS then
+		when comp.OP_BUILD_CLASS then
 			local body_fn = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyFunc
 			local cname = core.val_as_str(vm.stack[(base + b + 1) as u64])
 			local bases_raw = core.val_as_gc(vm.stack[(base + b + 2) as u64]) as *core.PyTuple
 			local kw_val = vm.stack[(base + b + 3) as u64]
 			local res_tp = _do_build_class(vm, body_fn, cname, bases_raw, kw_val, line)
 			if res_tp == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = res_tp end
-		elseif op == comp.OP_WITH_ENTER then
+		when comp.OP_WITH_ENTER then
 			// Look up __enter__ and __exit__ strictly on type(ctx).__mro__ AND bind descriptors!
 			local ctx = vm.stack[(base + b) as u64]
 			if core.val_obj_kind(ctx) ~= core.GC_INSTANCE then
@@ -10594,7 +10604,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 					end
 				end
 			end
-		elseif op == comp.OP_WITH_EXIT then
+		when comp.OP_WITH_EXIT then
 			local exit_fn = vm.stack[(base + b + 1) as u64]
 			// Single-exit guard: clear exit_fn slot BEFORE calling so if __exit__ raises on return/break/continue,
 			// the enclosing with handler will NOT invoke __exit__ a second time!
@@ -10626,7 +10636,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				local res = _vm_call_sync(vm, exit_fn, &cs)
 				if res == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = res end
 			end
-		elseif op == comp.OP_LIST_EXTEND then
+		when comp.OP_LIST_EXTEND then
 			local lst = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyList
 			local it = _make_iter(vm, vm.stack[(base + b) as u64], line)
 			if it == core.VAL_EXC then
@@ -10642,7 +10652,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				end
 				core.gc_root_restore(vm, rm)
 			end
-		elseif op == comp.OP_DICT_MERGE then
+		when comp.OP_DICT_MERGE then
 			local dst = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyDict
 			local src_v = vm.stack[(base + b) as u64]
 			if core.val_obj_kind(src_v) ~= core.GC_DICT then
@@ -10672,10 +10682,10 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				end
 				core.gc_root_restore(vm, rm)
 			end
-		elseif op == comp.OP_SET_KWDEFS then
+		when comp.OP_SET_KWDEFS then
 			local fn_o = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyFunc
 			fn_o.kwdefaults = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyDict
-		elseif op == comp.OP_YIELD_VAL then
+		when comp.OP_YIELD_VAL then
 			if (fr.gen as u64) == 0 then
 				core.vm_raise(vm, core.EXC_RUNTIME, "yield outside generator" as *const u8, line)
 				exc_hit = true
@@ -10685,7 +10695,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				ret_val = yv
 				break
 			end
-		elseif op == comp.OP_YIELD_FROM then
+		when comp.OP_YIELD_FROM then
 			if (fr.gen as u64) == 0 then
 				core.vm_raise(vm, core.EXC_RUNTIME, "yield from outside generator" as *const u8, line)
 				exc_hit = true
@@ -10762,7 +10772,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 					end
 				end
 			end
-		elseif op == comp.OP_GET_AWAITABLE then
+		when comp.OP_GET_AWAITABLE then
 			local av = vm.stack[(base + b) as u64]
 			local ak = core.val_obj_kind(av)
 			if ak == core.GC_GENERATOR then
@@ -10781,7 +10791,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				core.vm_raise(vm, core.EXC_TYPE, "object can't be used in 'await' expression" as *const u8, line)
 				exc_hit = true
 			end
-		elseif op == comp.OP_RETURN then
+		when comp.OP_RETURN then
 			local rv = vm.stack[(base + a) as u64]
 			while fr.exc_depth > 0 do
 				core.core_exc_pop(vm)
@@ -10809,7 +10819,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			end
 			local pfr = &vm.frames[(vm.frame_top - 1) as u64]
 			vm.stack[(pfr.base + rreg) as u64] = rv
-		elseif op == comp.OP_RAISE or op == comp.OP_RAISE_FROM then
+		when comp.OP_RAISE, comp.OP_RAISE_FROM then
 			if op == comp.OP_RAISE and b == 1 then
 				local top_exc = core.core_exc_top(vm)
 				if top_exc ~= core.VAL_NONE then
@@ -10860,7 +10870,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				end
 				exc_hit = true
 			end
-		elseif op == comp.OP_ASSERT then
+		when comp.OP_ASSERT then
 			local tr, ok = _val_truthy_vm(vm, vm.stack[(base + a) as u64], line)
 			if not ok then exc_hit = true
 			elseif not tr then
@@ -10872,7 +10882,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				end
 				exc_hit = true
 			end
-		elseif op == comp.OP_EXC_MATCH then
+		when comp.OP_EXC_MATCH then
 			local ev = vm.stack[(base + b) as u64]
 			local tv = vm.stack[(base + c) as u64]
 			local matched = false
@@ -10901,13 +10911,13 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			else
 				vm.stack[(base + a) as u64] = core.val_from_bool(matched)
 			end
-		elseif op == comp.OP_POP_EXCEPT then
+		when comp.OP_POP_EXCEPT then
 			if fr.exc_depth > 0 then
 				core.core_exc_pop(vm)
 				fr.exc_depth -= 1
 			end
 			fr.active_exc = core.core_exc_top(vm)
-		elseif op == comp.OP_MATCH_SEQ then
+		when comp.OP_MATCH_SEQ then
 			local sv = vm.stack[(base + b) as u64]
 			local sk = core.val_obj_kind(sv)
 			local ok_seq = false
@@ -10923,9 +10933,9 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				end
 			end
 			vm.stack[(base + a) as u64] = core.val_from_bool(ok_seq)
-		elseif op == comp.OP_MATCH_MAP then
+		when comp.OP_MATCH_MAP then
 			vm.stack[(base + a) as u64] = core.val_from_bool(core.val_obj_kind(vm.stack[(base + b) as u64]) == core.GC_DICT)
-		elseif op == comp.OP_MATCH_CLASS then
+		when comp.OP_MATCH_CLASS then
 			local cls_v = vm.stack[(base + c) as u64]
 			local ck = core.val_obj_kind(cls_v)
 			local is_valid_cls = (ck == core.GC_TYPE)
@@ -10941,7 +10951,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			else
 				vm.stack[(base + a) as u64] = core.val_from_bool(_check_isinstance(vm.stack[(base + b) as u64], cls_v, vm))
 			end
-		elseif op == comp.OP_HAS_ATTR then
+		when comp.OP_HAS_ATTR then
 			local r = _do_get_attr(vm, vm.stack[(base + b) as u64], core.val_as_str(vm.stack[(base + c) as u64]), line)
 			if r == core.VAL_EXC then
 				if core.val_obj_kind(vm.cur_exc) == core.GC_EXC and (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind == core.EXC_ATTR then
@@ -10953,7 +10963,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			else
 				vm.stack[(base + a) as u64] = core.VAL_TRUE
 			end
-		elseif op == comp.OP_MATCH_POS_ATTR then
+		when comp.OP_MATCH_POS_ATTR then
 			local sv = vm.stack[(base + b) as u64]
 			local out_v = core.VAL_UNBOUND
 			if core.val_obj_kind(sv) == core.GC_INSTANCE then
@@ -10984,7 +10994,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				exc_hit = true
 			end
 			if not exc_hit then vm.stack[(base + a) as u64] = out_v end
-		elseif op == comp.OP_DICT_COPY_EX then
+		when comp.OP_DICT_COPY_EX then
 			local src = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyDict
 			local excl = core.val_as_gc(vm.stack[(base + c) as u64]) as *core.PyTuple
 			local eitems = core.tuple_items(excl)
@@ -11012,19 +11022,19 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				core.gc_root_restore(vm, rm)
 				vm.stack[(base + a) as u64] = core.val_from_obj(nd as *core.GcHdr)
 			end
-		elseif op == comp.OP_IMPORT_NAME then
+		when comp.OP_IMPORT_NAME then
 			local mname = core.val_as_str(vm.stack[(base + b) as u64])
 			local mv = _do_import_name(vm, fr, mname, c, line)
 			if mv == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = mv end
-		elseif op == comp.OP_IMPORT_FROM then
+		when comp.OP_IMPORT_FROM then
 			local aname = core.val_as_str(vm.stack[(base + c) as u64])
 			local av = _do_import_from(vm, vm.stack[(base + b) as u64], aname, line)
 			if av == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = av end
-		elseif op == comp.OP_IMPORT_STAR then
+		when comp.OP_IMPORT_STAR then
 			if not _do_import_star(vm, fr, vm.stack[(base + a) as u64], line) then exc_hit = true end
-		elseif op == comp.OP_UNPACK_EX then
+		when comp.OP_UNPACK_EX then
 			if not _do_unpack_ex(vm, base, a, b, c, line) then exc_hit = true end
-		elseif op == comp.OP_LIST_TO_TUPLE then
+		when comp.OP_LIST_TO_TUPLE then
 			local lst = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyList
 			local tup = core.tuple_new(vm, lst.len)
 			if (tup as u64) == 0 then exc_hit = true
@@ -11032,20 +11042,20 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				if lst.len > 0 then mem.copy(core.tuple_items(tup) as *u8, lst.items as *const u8, ((lst.len as u64) * 8) as usize) end
 				vm.stack[(base + a) as u64] = core.val_from_obj(tup as *core.GcHdr)
 			end
-		elseif op == comp.OP_SET_UPDATE then
+		when comp.OP_SET_UPDATE then
 			if not _do_set_update(vm, vm.stack[(base + a) as u64], vm.stack[(base + b) as u64], line) then exc_hit = true end
-		elseif op == comp.OP_DICT_UPDATE then
+		when comp.OP_DICT_UPDATE then
 			if not _do_dict_update(vm, vm.stack[(base + a) as u64], vm.stack[(base + b) as u64], line) then exc_hit = true end
-		elseif op == comp.OP_MATMUL or op == comp.OP_INPLACE_MATMUL then
+		when comp.OP_MATMUL, comp.OP_INPLACE_MATMUL then
 			local mr = _do_matmul(vm, op == comp.OP_INPLACE_MATMUL, vm.stack[(base + b) as u64], vm.stack[(base + c) as u64], line)
 			if mr == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = mr end
-		elseif op == comp.OP_GET_AITER then
+		when comp.OP_GET_AITER then
 			local ai = _do_async_op(vm, 0, vm.stack[(base + b) as u64], line)
 			if ai == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = ai end
-		elseif op == comp.OP_GET_ANEXT then
+		when comp.OP_GET_ANEXT then
 			local an = _do_async_op(vm, 1, vm.stack[(base + b) as u64], line)
 			if an == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = an end
-		elseif op == comp.OP_AWITH_ENTER then
+		when comp.OP_AWITH_ENTER then
 			local ae, ax = _do_awith_enter(vm, vm.stack[(base + b) as u64], line)
 			if ae == core.VAL_EXC then exc_hit = true else vm.stack[(base + a) as u64] = ae; vm.stack[(base + c) as u64] = ax end
 		end

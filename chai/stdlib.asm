@@ -24180,7 +24180,7 @@ end
 // @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=11194000a3120ffa9487a8db5b1454dddfd4a96bc507eb712fdac77e6ee67187
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=737723091d1626f6b67828db9ca6d0984c6e4ac778531ec3e18d15be1198b827
 // @hydro-input kind=hydro path=parser.hydro ver=1.0.0 blake3=e1fcfc936e495d890634845bf0da710620859f1f7375b78eb74e3afc61343a9b
-// @hydro-input kind=hydro path=re_vm.hydro ver=1.0.0 blake3=70bcc0ee5824084a20874430f15643904116d3e484860cc18d2e60f7c35da9af
+// @hydro-input kind=hydro path=re_vm.hydro ver=1.0.0 blake3=c229e4daddffdfabb77fa9d75c7f2b33edb9b4a70c5ce49ec261f8e1622a1bbe
 // @hydro-input kind=asm path=std/compress/bzip2.asm ver=1.0.0 blake3=8cc42106a0ca418e4cf58f4bca59ae88ab19606a59d43946e9f9353674f1aa6a
 // @hydro-input kind=asm path=std/compress/deflate.asm ver=1.0.0 blake3=16c935687b53547d24bfe4bc9b273b8ec3a05d8821a9e9f5df9da35b25ba85af
 // @hydro-input kind=asm path=std/compress/gzip.asm ver=1.0.0 blake3=b462ee6eb53c7c8de750a007a5f2865eb1015e5b783234ab4ac66d02f1e29751
@@ -24194,5 +24194,5 @@ end
 // @hydro-input kind=asm path=std/mem.asm ver=1.0.0 blake3=fd1f6813a4ebc53f61a3d3b344443c6f9a4699fafd712cd1757ffbb641b735e3
 // @hydro-input kind=asm path=std/unicode.asm ver=1.0.0 blake3=4d080e869c88b7bae7d0611c764a73d47c329d6d0ffd6d0c6d7739f5c36ab736
 // @hydro-input kind=hydro path=stdlib.hydro ver=1.0.0 blake3=24c522707d21a0ae0ab968f5efcfae821405ec59dd5ed1105fa8b0c9801c1369
-// @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=7f72d472485960409a010e323486b3ff317eef2cecacac246c8febf4b32b6940
+// @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=667c8df8f610ee2c0ca98427aa8bd4da59197d11d8f0483ab073191a4c239942
 // @hydro-provenance-end
