@@ -65,7 +65,7 @@ chai/comp.asm: src/comp.hydro chai/core.asm chai/bigint.asm chai/parser.asm
 chai/cbc.asm: src/cbc.hydro chai/core.asm chai/bigint.asm chai/comp.asm
 	$(HYDRO) compile -t portable $< -o $@
 
-chai/vm.asm: src/vm.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai/jit_rt.asm chai/lexer.asm chai/comp.asm
+chai/vm.asm: src/vm.hydro chai/core.asm chai/bigint.asm chai/rt.asm chai/jit_rt.asm chai/lexer.asm chai/comp.asm chai/cbc.asm
 	$(HYDRO) compile -t portable $< -o $@
 
 chai/re_vm.asm: src/re_vm.hydro chai/core.asm

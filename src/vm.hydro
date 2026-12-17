@@ -11,6 +11,7 @@ import "chai/rt.asm" as rt
 import "chai/jit_rt.asm" as jrt
 import "lexer.hydro" as lex
 import "comp.hydro" as comp
+import "cbc.hydro" as cbc
 import "std/mem.asm" as mem
 import "std/fmt_float.asm" as fmtf
 
@@ -11173,6 +11174,130 @@ export function vm_exec_code_in_dict(vm: *core.VmState, co: *core.PyCode, mod_di
 	return st
 end
 
+const CBC_CACHE_MAGIC: u64 = 0x3243424349414843 // "CHAICBC2"
+
+function _sys_dont_write_bc(vm: *core.VmState): bool
+	local sys_v, has_sys = core.dict_get_str(vm, vm.modules, core.str_intern(vm, "sys" as *const u8, 3))
+	if not has_sys or core.val_obj_kind(sys_v) ~= core.GC_MODULE then return false end
+	local sm = core.val_as_gc(sys_v) as *core.PyModule
+	local dw, has_dw = core.dict_get_str(vm, sm.dict, core.str_intern(vm, "dont_write_bytecode" as *const u8, 19))
+	if not has_dw then return false end
+	return dw == core.VAL_TRUE or (core.val_is_int(dw) and core.val_as_i64(dw) ~= 0)
+end
+
+// Content-hashed __pycache__/<stem>.chai-02.cbc bytecode cache for .py file imports.
+// Validates exact SipHash-1-3 of source bytes + length (zero stale-cache bugs even on sub-second edits),
+// writes atomically via .tmp + rename, and degrades cleanly on read-only FS or embedded targets.
+function _vm_eval_cached_file(vm: *core.VmState, fpath: *core.PyStr, src: *const u8, len: u64, mod_dict: *core.PyDict): i32
+	if (fpath as u64) == 0 or fpath.byte_len < 4 or vm.read_file_fn == 0 then
+		return vm_eval_in_dict(vm, src, len, mod_dict)
+	end
+	local fl = fpath.byte_len as u64
+	if fpath.data[fl - 3] ~= 46 or fpath.data[fl - 2] ~= 112 or fpath.data[fl - 1] ~= 121 then
+		return vm_eval_in_dict(vm, src, len, mod_dict)
+	end
+
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, fpath as *core.GcHdr)
+	core.gc_root_push_obj(vm, mod_dict as *core.GcHdr)
+
+	local src_hash = core.siphash13(CBC_CACHE_MAGIC, len, src, len)
+
+	// Split fpath into <dir_prefix> and <stem> (without ".py")
+	local slash: i64 = -1
+	local i: u64 = 0
+	while i < fl do
+		if fpath.data[i] == 47 then slash = i as i64 end
+		i += 1
+	end
+	local stem_off: u64 = 0
+	if slash >= 0 then stem_off = (slash + 1) as u64 end
+	local stem_len = (fl - 3) - stem_off
+
+	local sb_dir: StrBuf
+	_sb_init(&sb_dir, vm)
+	if slash >= 0 then
+		_sb_append(&sb_dir, fpath.data as *const u8, (slash + 1) as u64)
+	end
+	_sb_cstr(&sb_dir, "__pycache__" as *const u8)
+	_sb_push(&sb_dir, 0)
+
+	local sb_cbc: StrBuf
+	_sb_init(&sb_cbc, vm)
+	_sb_append(&sb_cbc, sb_dir.ptr as *const u8, sb_dir.len - 1)
+	_sb_push(&sb_cbc, 47)
+	_sb_append(&sb_cbc, ((fpath.data as u64) + stem_off) as *const u8, stem_len)
+	_sb_cstr(&sb_cbc, ".chai-02.cbc" as *const u8)
+	_sb_push(&sb_cbc, 0)
+
+	// 1. Try loading verified cached CBC2 bytecode
+	local co = 0 as *core.PyCode
+	local cbuf_u, clen_u = rt.call3_ret2(vm.read_file_fn, vm as u64, sb_cbc.ptr as u64, sb_cbc.len - 1)
+	local clen = clen_u as i64
+	if clen >= 24 and cbuf_u ~= 0 then
+		local hdr = cbuf_u as *const u64
+		if hdr[0] == CBC_CACHE_MAGIC and hdr[1] == src_hash then
+			co = cbc.cbc_decode(vm, (cbuf_u + 16) as *const u8, (clen - 16) as u64)
+		end
+		core.raw_free(vm, cbuf_u as *u8)
+		if vm.status == core.STATUS_OOM or vm.status == core.STATUS_FUEL then
+			_sb_free(&sb_dir); _sb_free(&sb_cbc)
+			core.gc_root_restore(vm, rm)
+			return vm.status
+		end
+	elseif cbuf_u ~= 0 then
+		core.raw_free(vm, cbuf_u as *u8)
+	end
+
+	// 2. Cache miss -> compile from source and best-effort write atomic cache file
+	if (co as u64) == 0 then
+		co = comp.compile_source(vm, src, len)
+		if (co as u64) == 0 then
+			_sb_free(&sb_dir); _sb_free(&sb_cbc)
+			core.gc_root_restore(vm, rm)
+			if vm.status == core.STATUS_OK then vm.status = core.STATUS_SYNTAX_ERR end
+			return vm.status
+		end
+		core.gc_root_push_obj(vm, co as *core.GcHdr)
+		if vm.write_file_fn ~= 0 and vm.host_ops_fn ~= 0 and not _sys_dont_write_bc(vm) then
+			local bs = cbc.cbc_encode(vm, co)
+			if (bs as u64) ~= 0 then
+				local out_sz = 16 + (bs.len as u64)
+				local obuf = core.raw_alloc(vm, out_sz)
+				if (obuf as u64) ~= 0 then
+					local oh = obuf as *u64
+					oh[0] = CBC_CACHE_MAGIC
+					oh[1] = src_hash
+					if bs.len > 0 then mem.copy(((obuf as u64) + 16) as *u8, bs.data as *const u8, bs.len as usize) end
+					local ha: core.HostArgs
+					ha.a0 = sb_dir.ptr as u64; ha.a1 = 493; ha.a2 = 0; ha.a3 = 0
+					local _ = rt.call3(vm.host_ops_fn, vm.host_ctx, core.HOP_MKDIR, &ha as u64)
+					local sb_tmp: StrBuf
+					_sb_init(&sb_tmp, vm)
+					_sb_append(&sb_tmp, sb_cbc.ptr as *const u8, sb_cbc.len - 1)
+					_sb_cstr(&sb_tmp, ".tmp" as *const u8)
+					_sb_push(&sb_tmp, 0)
+					local wrc = rt.call3(vm.write_file_fn, sb_tmp.ptr as u64, obuf as u64, out_sz) as i64
+					if wrc >= 0 then
+						ha.a0 = sb_tmp.ptr as u64; ha.a1 = sb_cbc.ptr as u64; ha.a2 = 0; ha.a3 = 0
+						local _ = rt.call3(vm.host_ops_fn, vm.host_ctx, core.HOP_RENAME, &ha as u64)
+					end
+					_sb_free(&sb_tmp)
+					core.raw_free(vm, obuf)
+				end
+			end
+		end
+	else
+		core.gc_root_push_obj(vm, co as *core.GcHdr)
+	end
+
+	_sb_free(&sb_dir)
+	_sb_free(&sb_cbc)
+	local st = vm_exec_code_in_dict(vm, co, mod_dict)
+	core.gc_root_restore(vm, rm)
+	return st
+end
+
 export function vm_eval_in_dict(vm: *core.VmState, src: *const u8, len: u64, mod_dict: *core.PyDict): i32
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, mod_dict as *core.GcHdr)
@@ -11267,7 +11392,7 @@ function _try_load_file_module(vm: *core.VmState, mod_name: *core.PyStr, line: u
 					end
 					// Register in sys.modules BEFORE executing (supports circular imports!)
 					core.dict_set_str(vm, vm.modules, mod_name, mv)
-					local st = vm_eval_in_dict(vm, buf_u as *const u8, flen as u64, m.dict)
+					local st = _vm_eval_cached_file(vm, fpath_s, buf_u as *const u8, flen as u64, m.dict)
 					core.raw_free(vm, buf_u as *u8)
 					core.gc_root_restore(vm, rm)
 					if st ~= core.STATUS_OK then

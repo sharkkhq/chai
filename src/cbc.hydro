@@ -10,8 +10,9 @@ import "comp.hydro" as comp
 import "std/mem.asm" as mem
 
 const CBC_MAGIC:   u32 = 0x31434243 // "CBC1" little-endian
-const CBC_VERSION: u32 = 1
+const CBC_VERSION: u32 = 2
 const CBC_MAX_DEP: u32 = 64
+const CBC_STR_NULL: u32 = 0xFFFFFFFF
 
 // Constant tags
 const CK_NONE:     u8 = 0
@@ -50,6 +51,7 @@ region text
 
 function _cw_reserve(w: *CbcWriter, need: u64): bool
 	if w.err ~= 0 then return false end
+	if need > 0x7FFFFFFF or w.len > 0x7FFFFFFF - need then w.err = 1; return false end
 	if w.len + need <= w.cap then return true end
 	local nc = w.cap * 2
 	if nc < 256 then nc = 256 end
@@ -91,7 +93,8 @@ function _cw_u64(w: *CbcWriter, v: u64)
 end
 
 function _cw_str(w: *CbcWriter, s: *core.PyStr)
-	if (s as u64) == 0 then _cw_u32(w, 0); return end
+	if (s as u64) == 0 then _cw_u32(w, CBC_STR_NULL); return end
+	if s.byte_len == CBC_STR_NULL then w.err = 1; return end
 	_cw_u32(w, s.byte_len)
 	if s.byte_len > 0 and _cw_reserve(w, s.byte_len as u64) then
 		mem.copy(((w.ptr as u64) + w.len) as *u8, s.data as *const u8, s.byte_len as usize)
@@ -99,7 +102,7 @@ function _cw_str(w: *CbcWriter, s: *core.PyStr)
 	end
 end
 
-function _cw_val(w: *CbcWriter, v: u64, dep: u32)
+function _cw_val(w: *CbcWriter, v: u64, dep: u32, allow_code: bool)
 	if w.err ~= 0 or dep >= CBC_MAX_DEP then w.err = 1; return end
 	if v == core.VAL_NONE then _cw_u8(w, CK_NONE)
 	elseif v == core.VAL_FALSE then _cw_u8(w, CK_FALSE)
@@ -116,6 +119,7 @@ function _cw_val(w: *CbcWriter, v: u64, dep: u32)
 		local i: u32 = 0
 		while i < b.len do _cw_u32(w, b.limbs[i as u64]); i += 1 end
 	elseif (v & core.TAG_MASK) == core.TAG_INTERNAL and core.val_as_gc(v).kind == core.GC_CODE then
+		if not allow_code then w.err = 1; return end
 		_cw_u8(w, CK_CODE)
 		_cw_code(w, core.val_as_gc(v) as *core.PyCode, dep + 1)
 	elseif core.val_obj_kind(v) == core.GC_BYTES then
@@ -132,7 +136,7 @@ function _cw_val(w: *CbcWriter, v: u64, dep: u32)
 		_cw_u8(w, CK_TUPLE)
 		_cw_u32(w, tup.len)
 		local i: u32 = 0
-		while i < tup.len do _cw_val(w, items[i as u64], dep + 1); i += 1 end
+		while i < tup.len do _cw_val(w, items[i as u64], dep + 1, false); i += 1 end
 	elseif core.val_obj_kind(v) == core.GC_COMPLEX then
 		local z = core.val_as_gc(v) as *core.PyComplex
 		_cw_u8(w, CK_COMPLEX)
@@ -141,9 +145,9 @@ function _cw_val(w: *CbcWriter, v: u64, dep: u32)
 	elseif core.val_obj_kind(v) == core.GC_SLICE then
 		local sl = core.val_as_gc(v) as *core.PySlice
 		_cw_u8(w, CK_SLICE)
-		_cw_val(w, sl.start, dep + 1)
-		_cw_val(w, sl.stop, dep + 1)
-		_cw_val(w, sl.step, dep + 1)
+		_cw_val(w, sl.start, dep + 1, false)
+		_cw_val(w, sl.stop, dep + 1, false)
+		_cw_val(w, sl.step, dep + 1, false)
 	else
 		w.err = 1
 	end
@@ -160,15 +164,20 @@ function _cw_code(w: *CbcWriter, co: *core.PyCode, dep: u32)
 	_cw_u16(w, imm.nregs)
 	_cw_u16(w, imm.ncells)
 	_cw_u16(w, imm.nfree)
-	_cw_u32(w, imm.flags)
+	_cw_u32(w, imm.flags & (~core.CODE_FLAG_IMM_RO))
 	_cw_u32(w, imm.cls_cell_idx)
 	_cw_u32(w, imm.code_len)
-	local i: u32 = 0
-	while i < imm.code_len do _cw_u32(w, imm.code[i as u64]); i += 1 end
-	i = 0
-	while i < imm.code_len do _cw_u32(w, imm.lines[i as u64]); i += 1 end
+	if imm.code_len > 0 then
+		local cbytes = (imm.code_len as u64) * 4
+		if _cw_reserve(w, cbytes * 2) then
+			mem.copy(((w.ptr as u64) + w.len) as *u8, imm.code as *const u8, cbytes as usize)
+			w.len += cbytes
+			mem.copy(((w.ptr as u64) + w.len) as *u8, imm.lines as *const u8, cbytes as usize)
+			w.len += cbytes
+		end
+	end
 	_cw_u32(w, imm.handler_len)
-	i = 0
+	local i: u32 = 0
 	while i < imm.handler_len do
 		local h = &imm.handlers[i as u64]
 		_cw_u32(w, h.start_pc); _cw_u32(w, h.end_pc); _cw_u32(w, h.target_pc); _cw_u32(w, h.flags_reg)
@@ -176,7 +185,7 @@ function _cw_code(w: *CbcWriter, co: *core.PyCode, dep: u32)
 	end
 	_cw_u32(w, co.const_len)
 	i = 0
-	while i < co.const_len do _cw_val(w, co.consts[i as u64], dep + 1); i += 1 end
+	while i < co.const_len do _cw_val(w, co.consts[i as u64], dep, true); i += 1 end
 	_cw_u32(w, co.name_len)
 	i = 0
 	while i < co.name_len do _cw_str(w, co.names[i as u64]); i += 1 end
@@ -194,7 +203,7 @@ export function cbc_encode(vm: *core.VmState, co: *core.PyCode): *core.PyBytes
 	_cw_u32(&w, CBC_MAGIC)
 	_cw_u32(&w, CBC_VERSION)
 	_cw_code(&w, co, 0)
-	if w.err ~= 0 then
+	if w.err ~= 0 or w.len > 0x7FFFFFFF then
 		if (w.ptr as u64) ~= 0 then core.raw_free(vm, w.ptr) end
 		return 0 as *core.PyBytes
 	end
@@ -235,16 +244,28 @@ function _cr_u64(r: *CbcReader): u64
 	return lo | (hi << 32)
 end
 
-function _cr_str(r: *CbcReader, intern: bool): *core.PyStr
+// intern_mode: 0=no intern, 1=always intern, 2=intern if len <= 64 (preserves AttrIC/kwarg pointer equality!)
+function _cr_str(r: *CbcReader, intern_mode: u32, allow_null: bool): *core.PyStr
 	local n = _cr_u32(r)
-	if r.err ~= 0 or (n as u64) > r.len - r.pos then r.err = 1; return 0 as *core.PyStr end
+	if r.err ~= 0 then return 0 as *core.PyStr end
+	if n == CBC_STR_NULL then
+		if allow_null then return 0 as *core.PyStr end
+		r.err = 1; return 0 as *core.PyStr
+	end
+	if (n as u64) > r.len - r.pos then r.err = 1; return 0 as *core.PyStr end
 	local p = ((r.ptr as u64) + r.pos) as *const u8
 	r.pos += n as u64
-	if intern then return core.str_intern(r.vm, p, n) end
-	return core.str_new_bytes(r.vm, p, n)
+	local s = 0 as *core.PyStr
+	if intern_mode == 1 or (intern_mode == 2 and n <= 64) then
+		s = core.str_intern(r.vm, p, n)
+	else
+		s = core.str_new_bytes(r.vm, p, n)
+	end
+	if (s as u64) == 0 then r.err = 1 end
+	return s
 end
 
-function _cr_val(r: *CbcReader, dep: u32): u64
+function _cr_val(r: *CbcReader, dep: u32, allow_code: bool): u64
 	if r.err ~= 0 or dep >= CBC_MAX_DEP then r.err = 1; return core.VAL_NONE end
 	local tag = _cr_u8(r)
 	if r.err ~= 0 then return core.VAL_NONE end
@@ -259,7 +280,7 @@ function _cr_val(r: *CbcReader, dep: u32): u64
 	elseif tag == CK_FLOAT then
 		return core.val_from_f64_bits(_cr_u64(r))
 	elseif tag == CK_STR then
-		local s = _cr_str(r, false)
+		local s = _cr_str(r, 2, false)
 		if (s as u64) == 0 then r.err = 1; return core.VAL_NONE end
 		return core.val_from_str(s)
 	elseif tag == CK_BYTES then
@@ -280,34 +301,35 @@ function _cr_val(r: *CbcReader, dep: u32): u64
 		local items = core.tuple_items(tup)
 		local i: u32 = 0
 		while i < n do
-			items[i as u64] = _cr_val(r, dep + 1)
+			items[i as u64] = _cr_val(r, dep + 1, false)
 			if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return core.VAL_NONE end
 			i += 1
 		end
 		core.gc_root_restore(r.vm, rm)
 		return core.val_from_obj(tup as *core.GcHdr)
 	elseif tag == CK_CODE then
+		if not allow_code then r.err = 1; return core.VAL_NONE end
 		local co = _cr_code(r, dep + 1)
 		if (co as u64) == 0 then r.err = 1; return core.VAL_NONE end
 		return core.val_from_internal(co as *core.GcHdr)
 	elseif tag == CK_BIGINT then
 		local sign = _cr_u32(r) as i32
 		local n = _cr_u32(r)
-		if r.err ~= 0 or (n as u64) * 4 > r.len - r.pos then r.err = 1; return core.VAL_NONE end
-		if sign < -1 or sign > 1 then r.err = 1; return core.VAL_NONE end
-		if n == 0 and sign ~= 0 then r.err = 1; return core.VAL_NONE end
-		if n > 0 and sign == 0 then r.err = 1; return core.VAL_NONE end
+		if r.err ~= 0 or n < 2 or (n as u64) * 4 > r.len - r.pos then r.err = 1; return core.VAL_NONE end
+		if sign ~= -1 and sign ~= 1 then r.err = 1; return core.VAL_NONE end
+		local rm = core.gc_root_mark(r.vm)
 		local b = core.gc_alloc(r.vm, sizeof(core.PyBigInt) as u64, core.GC_BIGINT) as *core.PyBigInt
-		if (b as u64) == 0 then r.err = 1; return core.VAL_NONE end
+		if (b as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return core.VAL_NONE end
+		core.gc_root_push_obj(r.vm, b as *core.GcHdr)
 		b.sign = sign; b.len = n
-		if n > 0 then
-			b.limbs = core.raw_alloc(r.vm, (n as u64) * 4) as *u32
-			if (b.limbs as u64) == 0 then r.err = 1; return core.VAL_NONE end
-			local i: u32 = 0
-			while i < n do b.limbs[i as u64] = _cr_u32(r); i += 1 end
-			if b.limbs[(n - 1) as u64] == 0 then r.err = 1; return core.VAL_NONE end
-		end
-		return bi.bi_to_val(b)
+		b.limbs = core.raw_alloc(r.vm, (n as u64) * 4) as *u32
+		if (b.limbs as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return core.VAL_NONE end
+		local i: u32 = 0
+		while i < n do b.limbs[i as u64] = _cr_u32(r); i += 1 end
+		if b.limbs[(n - 1) as u64] == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return core.VAL_NONE end
+		local res = bi.bi_to_val(b)
+		core.gc_root_restore(r.vm, rm)
+		return res
 	elseif tag == CK_COMPLEX then
 		local rr = _cr_u64(r)
 		local ri = _cr_u64(r)
@@ -317,13 +339,13 @@ function _cr_val(r: *CbcReader, dep: u32): u64
 		return core.val_from_obj(z as *core.GcHdr)
 	elseif tag == CK_SLICE then
 		local rm = core.gc_root_mark(r.vm)
-		local v0 = _cr_val(r, dep + 1)
+		local v0 = _cr_val(r, dep + 1, false)
 		if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return core.VAL_NONE end
 		core.gc_root_push(r.vm, v0)
-		local v1 = _cr_val(r, dep + 1)
+		local v1 = _cr_val(r, dep + 1, false)
 		if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return core.VAL_NONE end
 		core.gc_root_push(r.vm, v1)
-		local v2 = _cr_val(r, dep + 1)
+		local v2 = _cr_val(r, dep + 1, false)
 		if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return core.VAL_NONE end
 		core.gc_root_push(r.vm, v2)
 		local sl = core.slice_new(r.vm, v0, v1, v2)
@@ -335,25 +357,74 @@ function _cr_val(r: *CbcReader, dep: u32): u64
 	return core.VAL_NONE
 end
 
-export function cbc_verify_code(co: *core.PyCode, dep: u32): bool
+function _verify_no_code_in_val(v: u64, dep: u32): bool
+	if dep >= CBC_MAX_DEP then return false end
+	if (v & core.TAG_MASK) == core.TAG_INTERNAL then return false end
+	local k = core.val_obj_kind(v)
+	if k == core.GC_TUPLE then
+		local tup = core.val_as_gc(v) as *core.PyTuple
+		local items = core.tuple_items(tup)
+		local i: u32 = 0
+		while i < tup.len do
+			if not _verify_no_code_in_val(items[i as u64], dep + 1) then return false end
+			i += 1
+		end
+	elseif k == core.GC_SLICE then
+		local sl = core.val_as_gc(v) as *core.PySlice
+		if not _verify_no_code_in_val(sl.start, dep + 1) then return false end
+		if not _verify_no_code_in_val(sl.stop, dep + 1) then return false end
+		if not _verify_no_code_in_val(sl.step, dep + 1) then return false end
+	end
+	return true
+end
+
+function _verify_code_rec(co: *core.PyCode, dep: u32, parent_cells: u32): bool
 	if (co as u64) == 0 or (co.imm as u64) == 0 or dep >= CBC_MAX_DEP then return false end
+	if (co.name as u64) == 0 or (co.filename as u64) == 0 then return false end
 	local imm = co.imm
 	local nregs = imm.nregs as u32
 	if nregs == 0 or nregs > 255 then return false end
-	if imm.code_len == 0 then return false end
+	if imm.code_len == 0 or imm.code_len > 0x1FFFFFFF then return false end
+	if (imm.code as u64) == 0 or (imm.lines as u64) == 0 then return false end
+	if (imm.flags & core.CODE_FLAG_IMM_RO) ~= 0 then return false end
+	if imm.handler_len > 0 and (imm.handlers as u64) == 0 then return false end
+	if co.const_len > 0 and (co.consts as u64) == 0 then return false end
+	if co.name_len > 0 and (co.names as u64) == 0 then return false end
+	if co.varname_len > nregs then return false end
+	if co.varname_len > 0 and (co.varnames as u64) == 0 then return false end
 	if imm.posonly_cnt > imm.arg_count then return false end
 	local param_slots = (imm.arg_count as u32) + (imm.kwonly_cnt as u32)
 	if (imm.flags & core.CODE_FLAG_VARARGS) ~= 0 then param_slots += 1 end
 	if (imm.flags & core.CODE_FLAG_VARKEYWORDS) ~= 0 then param_slots += 1 end
 	if param_slots > nregs then return false end
+	if dep == 0 and imm.nfree ~= 0 then return false end
 	local total_cells = (imm.ncells as u32) + (imm.nfree as u32)
 	if imm.cls_cell_idx ~= 0xFFFF and imm.cls_cell_idx ~= 0xFFFFFFFF and imm.cls_cell_idx >= total_cells then return false end
-	if co.cell_map_len > (imm.ncells as u32) then return false end
-	local cmi: u32 = 0
-	while cmi < co.cell_map_len do
-		local cs = co.cell_slots[cmi as u64]
-		if cs ~= 0xFFFF and (cs as u32) >= nregs then return false end
-		cmi += 1
+	if total_cells > 0 then
+		if co.cell_map_len ~= total_cells or (co.cell_slots as u64) == 0 then return false end
+		local cmi: u32 = 0
+		while cmi < (imm.ncells as u32) do
+			local cs = co.cell_slots[cmi as u64]
+			if cs ~= 0xFFFF and (cs as u32) >= nregs then return false end
+			cmi += 1
+		end
+		while cmi < total_cells do
+			local cs = co.cell_slots[cmi as u64]
+			if cs == 0xFFFF or (cs as u32) >= parent_cells then return false end
+			cmi += 1
+		end
+	elseif co.cell_map_len ~= 0 then
+		return false
+	end
+	local ni: u32 = 0
+	while ni < co.name_len do
+		if (co.names[ni as u64] as u64) == 0 then return false end
+		ni += 1
+	end
+	local pi: u32 = 0
+	while pi < param_slots and pi < co.varname_len do
+		if (co.varnames[pi as u64] as u64) == 0 then return false end
+		pi += 1
 	end
 	// Verify all exception handlers
 	local hi: u32 = 0
@@ -372,26 +443,33 @@ export function cbc_verify_code(co: *core.PyCode, dep: u32): bool
 		local b = (ins >> 16) & 0xFF
 		local c = (ins >> 24) & 0xFF
 		local bx = (ins >> 16) & 0xFFFF
-		local sbx = (ins as i32) >> 16
-		local sj = (ins as i32) >> 8
-		if op > comp.OP_AWITH_ENTER then return false end
+		local sbx = ((ins as i32) >> 16) as i64
+		local sj = ((ins as i32) >> 8) as i64
+		if op == comp.OP_EXT or op > comp.OP_CALL_METHOD then return false end
 		if op == comp.OP_NOP or op == comp.OP_POP_EXCEPT then
 			// No operands
 		elseif op == comp.OP_JMP then
-			local tgt = (pc as i32) + 1 + sj
-			if tgt < 0 or (tgt as u32) > imm.code_len then return false end
-		elseif op == comp.OP_JMP_FALSE or op == comp.OP_JMP_TRUE or op == comp.OP_FOR_ITER then
+			local tgt = (pc as i64) + 1 + sj
+			if tgt < 0 or tgt > (imm.code_len as i64) then return false end
+		elseif op == comp.OP_JMP_FALSE or op == comp.OP_JMP_TRUE or op == comp.OP_FOR_ITER or op == comp.OP_FOR_ITER_U2 then
 			if a >= nregs then return false end
 			if op == comp.OP_FOR_ITER and a + 1 >= nregs then return false end
-			local tgt = (pc as i32) + 1 + sbx
-			if tgt < 0 or (tgt as u32) > imm.code_len then return false end
+			if op == comp.OP_FOR_ITER_U2 and a + 2 >= nregs then return false end
+			local tgt = (pc as i64) + 1 + sbx
+			if tgt < 0 or tgt > (imm.code_len as i64) then return false end
 		elseif op == comp.OP_LOAD_K then
 			if a >= nregs or bx >= co.const_len then return false end
-		elseif op == comp.OP_LOAD_GLOBAL or op == comp.OP_STORE_GLOBAL or op == comp.OP_DEL_GLOBAL or op == comp.OP_LOAD_NAME or op == comp.OP_STORE_NAME or op == comp.OP_DEL_NAME then
+		elseif op == comp.OP_LOAD_GLOBAL or op == comp.OP_STORE_GLOBAL or op == comp.OP_LOAD_NAME or op == comp.OP_STORE_NAME then
 			if a >= nregs or bx >= co.name_len then return false end
-		elseif op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF or op == comp.OP_DEL_DEREF then
+		elseif op == comp.OP_DEL_GLOBAL then
+			if a > 1 or bx >= co.name_len then return false end
+		elseif op == comp.OP_DEL_NAME then
+			if bx >= co.name_len then return false end
+		elseif op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF then
 			if a >= nregs or b >= total_cells then return false end
-		elseif op == comp.OP_LOAD_INT or op == comp.OP_LOAD_NONE or op == comp.OP_LOAD_BOOL or op == comp.OP_LOAD_ELLIPSIS or op == comp.OP_RETURN or op == comp.OP_CHECK_LOCAL or op == comp.OP_IMPORT_STAR then
+		elseif op == comp.OP_DEL_DEREF then
+			if b >= total_cells then return false end
+		elseif op == comp.OP_LOAD_INT or op == comp.OP_LOAD_NONE or op == comp.OP_LOAD_BOOL or op == comp.OP_LOAD_UNBOUND or op == comp.OP_LOAD_ELLIPSIS or op == comp.OP_RETURN or op == comp.OP_CHECK_LOCAL or op == comp.OP_IMPORT_STAR then
 			if a >= nregs then return false end
 		elseif op == comp.OP_RAISE then
 			if b ~= 1 and a >= nregs then return false end
@@ -399,8 +477,10 @@ export function cbc_verify_code(co: *core.PyCode, dep: u32): bool
 			if a >= nregs or (c ~= 0 and b >= nregs) then return false end
 		elseif op == comp.OP_CALL then
 			if a >= nregs or b + c >= nregs then return false end
-		elseif op == comp.OP_CALL_KW then
+		elseif op == comp.OP_CALL_KW or op == comp.OP_CALL_METHOD then
 			if a >= nregs or b + c + 1 >= nregs then return false end
+		elseif op == comp.OP_LOAD_METHOD then
+			if a + 1 >= nregs or b >= nregs or c >= nregs then return false end
 		elseif op == comp.OP_CALL_EX or op == comp.OP_BUILD_SLICE then
 			if a >= nregs or b + 2 >= nregs then return false end
 		elseif op == comp.OP_BUILD_CLASS then
@@ -413,28 +493,32 @@ export function cbc_verify_code(co: *core.PyCode, dep: u32): bool
 			if b >= nregs or (c > 0 and a + c - 1 >= nregs) then return false end
 		elseif op == comp.OP_UNPACK_EX then
 			if a + 1 + b + c >= nregs then return false end
-		elseif op == comp.OP_LIST_TO_TUPLE or op == comp.OP_SET_UPDATE or op == comp.OP_DICT_UPDATE or op == comp.OP_GET_AITER or op == comp.OP_GET_ANEXT then
-			if a >= nregs or b >= nregs then return false end
 		elseif op == comp.OP_WITH_EXIT then
 			if a >= nregs or b + 1 >= nregs or (c ~= 255 and c >= nregs) then return false end
-		elseif op == comp.OP_MOVE or op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_NOT or op == comp.OP_UNARY_INV or op == comp.OP_GET_ITER or op == comp.OP_LIST_APPEND or op == comp.OP_LIST_EXTEND or op == comp.OP_SET_ADD or op == comp.OP_DICT_MERGE or op == comp.OP_SET_KWDEFS or op == comp.OP_YIELD_VAL or op == comp.OP_GET_AWAITABLE or op == comp.OP_MATCH_SEQ or op == comp.OP_MATCH_MAP or op == comp.OP_MATCH_POS_ATTR or op == comp.OP_IMPORT_NAME or op == comp.OP_RAISE_FROM then
+		elseif op == comp.OP_MOVE or op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_NOT or op == comp.OP_UNARY_INV or op == comp.OP_GET_ITER or op == comp.OP_LIST_APPEND or op == comp.OP_LIST_EXTEND or op == comp.OP_LIST_TO_TUPLE or op == comp.OP_SET_ADD or op == comp.OP_SET_UPDATE or op == comp.OP_DICT_MERGE or op == comp.OP_DICT_UPDATE or op == comp.OP_SET_KWDEFS or op == comp.OP_DEL_SUBSCR or op == comp.OP_DEL_ATTR or op == comp.OP_YIELD_VAL or op == comp.OP_GET_AWAITABLE or op == comp.OP_GET_AITER or op == comp.OP_GET_ANEXT or op == comp.OP_MATCH_SEQ or op == comp.OP_MATCH_MAP or op == comp.OP_MATCH_POS_ATTR or op == comp.OP_IMPORT_NAME or op == comp.OP_RAISE_FROM then
 			if a >= nregs or b >= nregs then return false end
 		else
-			// All remaining 3-register ops (binops, inplace ops, cmps, subscr, attr, make_func, dict_set, format_val, exc_match, with_enter, match_class, has_attr, dict_copy_ex, yield_from, import_from)
+			// Remaining 3-register ops (binops, inplace ops, cmps, subscr, attr, make_func, dict_set, format_val, exc_match, with_enter, awith_enter, match_class, has_attr, dict_copy_ex, yield_from, import_from)
 			if a >= nregs or b >= nregs or c >= nregs then return false end
 		end
 		pc += 1
 	end
-	// Recursively verify nested code constants
+	// Recursively verify nested code constants & ensure no GC_CODE hides inside tuples/slices
 	local ci: u32 = 0
 	while ci < co.const_len do
 		local cv = co.consts[ci as u64]
 		if (cv & core.TAG_MASK) == core.TAG_INTERNAL and core.val_as_gc(cv).kind == core.GC_CODE then
-			if not cbc_verify_code(core.val_as_gc(cv) as *core.PyCode, dep + 1) then return false end
+			if not _verify_code_rec(core.val_as_gc(cv) as *core.PyCode, dep + 1, total_cells) then return false end
+		elseif not _verify_no_code_in_val(cv, 0) then
+			return false
 		end
 		ci += 1
 	end
 	return true
+end
+
+export function cbc_verify_code(co: *core.PyCode, dep: u32): bool
+	return _verify_code_rec(co, dep, 0)
 end
 
 function _cr_code(r: *CbcReader, dep: u32): *core.PyCode
@@ -446,8 +530,9 @@ function _cr_code(r: *CbcReader, dep: u32): *core.PyCode
 	local imm = core.raw_alloc_zero(r.vm, sizeof(core.PyCodeImm) as u64) as *core.PyCodeImm
 	if (imm as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
 	co.imm = imm
-	co.name = _cr_str(r, true)
-	co.filename = _cr_str(r, true)
+	co.name = _cr_str(r, 1, false)
+	co.filename = _cr_str(r, 1, false)
+	if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
 	imm.arg_count = _cr_u16(r)
 	imm.posonly_cnt = _cr_u16(r)
 	imm.kwonly_cnt = _cr_u16(r)
@@ -459,13 +544,14 @@ function _cr_code(r: *CbcReader, dep: u32): *core.PyCode
 	imm.code_len = _cr_u32(r)
 	if r.err ~= 0 or (imm.code_len as u64) * 8 > r.len - r.pos then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
 	if imm.code_len > 0 then
-		imm.code = core.raw_alloc(r.vm, (imm.code_len as u64) * 4) as *u32
-		imm.lines = core.raw_alloc(r.vm, (imm.code_len as u64) * 4) as *u32
+		local cbytes = (imm.code_len as u64) * 4
+		imm.code = core.raw_alloc(r.vm, cbytes) as *u32
+		imm.lines = core.raw_alloc(r.vm, cbytes) as *u32
 		if (imm.code as u64) == 0 or (imm.lines as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
-		local i: u32 = 0
-		while i < imm.code_len do imm.code[i as u64] = _cr_u32(r); i += 1 end
-		i = 0
-		while i < imm.code_len do imm.lines[i as u64] = _cr_u32(r); i += 1 end
+		mem.copy(imm.code as *u8, ((r.ptr as u64) + r.pos) as *const u8, cbytes as usize)
+		r.pos += cbytes
+		mem.copy(imm.lines as *u8, ((r.ptr as u64) + r.pos) as *const u8, cbytes as usize)
+		r.pos += cbytes
 	end
 	imm.handler_len = _cr_u32(r)
 	if r.err ~= 0 or (imm.handler_len as u64) * 16 > r.len - r.pos then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
@@ -488,7 +574,7 @@ function _cr_code(r: *CbcReader, dep: u32): *core.PyCode
 		if (co.consts as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
 		local i: u32 = 0
 		while i < co.const_len do
-			co.consts[i as u64] = _cr_val(r, dep + 1)
+			co.consts[i as u64] = _cr_val(r, dep, true)
 			if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
 			i += 1
 		end
@@ -500,7 +586,7 @@ function _cr_code(r: *CbcReader, dep: u32): *core.PyCode
 		if (co.names as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
 		local i: u32 = 0
 		while i < co.name_len do
-			co.names[i as u64] = _cr_str(r, true)
+			co.names[i as u64] = _cr_str(r, 1, false)
 			if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
 			i += 1
 		end
@@ -512,7 +598,7 @@ function _cr_code(r: *CbcReader, dep: u32): *core.PyCode
 		if (co.varnames as u64) == 0 then r.err = 1; core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
 		local i: u32 = 0
 		while i < co.varname_len do
-			co.varnames[i as u64] = _cr_str(r, true)
+			co.varnames[i as u64] = _cr_str(r, 1, true)
 			if r.err ~= 0 then core.gc_root_restore(r.vm, rm); return 0 as *core.PyCode end
 			i += 1
 		end

@@ -2151,7 +2151,10 @@ export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: 
 		core.gc_root_push_obj(vm, co as *core.GcHdr)
 		local bs = cbc.cbc_encode(vm, co)
 		core.gc_root_restore(vm, rm)
-		if (bs as u64) == 0 then return core.vm_raise(vm, core.EXC_VALUE, "failed to encode CBC1 bytecode" as *const u8, line) end
+		if (bs as u64) == 0 then
+			if vm.status == core.STATUS_OOM or vm.status == core.STATUS_FUEL then return core.VAL_EXC end
+			return core.vm_raise(vm, core.EXC_VALUE, "failed to encode CBC1 bytecode" as *const u8, line)
+		end
 		return core.val_from_obj(bs as *core.GcHdr)
 	elseif id == STD_CBC_EXEC then
 		if argc < 1 or argc > 2 or core.val_obj_kind(args[0]) ~= core.GC_BYTES then
@@ -2163,11 +2166,18 @@ export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: 
 			if core.val_obj_kind(args[1]) ~= core.GC_DICT then return core.vm_raise(vm, core.EXC_TYPE, "globals must be a dict" as *const u8, line) end
 			ns = core.val_as_gc(args[1]) as *core.PyDict
 		end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, args[0])
+		core.gc_root_push_obj(vm, ns as *core.GcHdr)
 		local co = cbc.cbc_decode(vm, bs.data as *const u8, bs.len as u64)
 		if (co as u64) == 0 then
+			core.gc_root_restore(vm, rm)
+			if vm.status == core.STATUS_OOM or vm.status == core.STATUS_FUEL then return core.VAL_EXC end
 			return core.vm_raise(vm, core.EXC_VALUE, "invalid or corrupt CBC1 bytecode" as *const u8, line)
 		end
+		core.gc_root_push_obj(vm, co as *core.GcHdr)
 		local st = vm_m.vm_exec_code_in_dict(vm, co, ns)
+		core.gc_root_restore(vm, rm)
 		if st ~= core.STATUS_OK then return core.VAL_EXC end
 		return core.VAL_NONE
 	elseif id == STD_FS_READ then
