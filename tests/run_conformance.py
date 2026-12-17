@@ -2435,6 +2435,72 @@ ys.append(g.send(30))
 for x in g: ys.append(x)
 print("P11:", ys)
 """),
+
+    ("silicon_waves_s1_s5_invariants", r"""
+import gc, heapq, io, base64, binascii, functools, re
+from collections import deque
+
+# 1. Wave S1: 36-attr PyInstance ext_slots (0->8->16->32), match, vars, __dict__, cross-module fast-JIT
+class Huge:
+    __match_args__ = ("a0", "a10", "a25", "a35")
+    def __init__(self, base):
+        self.a0 = base; self.a1 = base+1; self.a2 = base+2; self.a3 = base+3
+        self.a4 = base+4; self.a5 = base+5; self.a6 = base+6; self.a7 = base+7
+        self.a8 = base+8; self.a9 = base+9; self.a10 = base+10; self.a11 = base+11
+        self.a12 = base+12; self.a13 = base+13; self.a14 = base+14; self.a15 = base+15
+        self.a16 = base+16; self.a17 = base+17; self.a18 = base+18; self.a19 = base+19
+        self.a20 = base+20; self.a21 = base+21; self.a22 = base+22; self.a23 = base+23
+        self.a24 = base+24; self.a25 = base+25; self.a26 = base+26; self.a27 = base+27
+        self.a28 = base+28; self.a29 = base+29; self.a30 = base+30; self.a31 = base+31
+        self.a32 = base+32; self.a33 = base+33; self.a34 = base+34; self.a35 = base+35
+    def read_mix(self): return self.a0 + self.a7 + self.a8 + self.a16 + self.a25 + self.a35
+    def bump_mix(self, k): self.a0 += k; self.a8 += k; self.a20 += k; self.a35 += k
+
+def m_huge(h):
+    match h:
+        case Huge(x, y, z, w): return (x, y, z, w)
+hs = [Huge(i) for i in range(30)]
+gc.collect()
+for h in hs: h.bump_mix(10)
+h0 = Huge(1)
+d0 = vars(h0)
+h1 = Huge(2); h1.__dict__ = {"z": 42}; gc.collect()
+m1 = {"M1_VAL": 1000}
+exec("def mk(x): return (globals()['M1_VAL'], (lambda y: M1_VAL + x + y)(5))\n", m1)
+m2 = {"mk": m1["mk"], "M1_VAL": -999}
+exec("def run_x():\n  r = None\n  for i in range(30): r = mk(i)\n  return r\n", m2)
+print("S1:", hs[-1].read_mix(), m_huge(hs[-1]), len(d0), d0["a0"], d0["a35"], h1.z, m2["run_x"]())
+
+# 2. Wave S3: native heapq, O(1) deque, StringIO/BytesIO, base64/binascii codec+crc32, true O(1) lru_cache
+hq = []
+for v in [(5, "e"), (1, "a"), (3, "c"), (1, "aa"), (2, "b")]: heapq.heappush(hq, v)
+hp = [heapq.heappop(hq) for _ in range(len(hq))]
+dq = deque([1, 2, 3, 4, 5], maxlen=3); dq.append(6); dq.appendleft(0)
+sio = io.StringIO("hello world"); sio.write("HELLO"); sio.seek(6); sio.write("CHAI!"); sio.truncate(11)
+bio = io.BytesIO(b"abcdef"); bio.seek(2); bio.write(b"XY"); bio.seek(8); bio.write(b"Z")
+raw = b"\x00\x01Hello Chai!\xff"
+b64 = base64.b64encode(raw)
+c_hits = [0]
+@functools.lru_cache(maxsize=3)
+def sq(x): c_hits[0] += 1; return x * x
+lru_v = [sq(1), sq(2), sq(3), sq(1), sq(4), sq(2), c_hits[0]]
+print("S3:", hp, list(dq), sio.getvalue(), bio.getvalue(), base64.b64decode(b64) == raw, binascii.unhexlify(binascii.hexlify(raw)) == raw, binascii.crc32(raw), lru_v)
+
+# 3. Wave S4: NEON/SSE2 simd_find_byte / simd_find_mem / simd_count_mem across lengths 0..500 + UTF-8 + re
+s4_out = []
+for n in (0, 1, 15, 16, 17, 32, 33, 200):
+    s = "a" * n + "Z" + "a" * n
+    s4_out.append(("Z" in s, "Q" in s, "aZa" in s, s.find("Z"), s.count("aa"), re.search("Z", s).start()))
+u = "héllo🔥world🔥end"
+print("S4:", s4_out[-3:], ("🔥" in u, u.find("🔥"), u.count("🔥"), u.replace("l", "L")))
+
+# 4. Wave S5: generator fast-path over range/list/tuple
+def g_mix(n):
+    for i in range(n): yield i
+    for x in [10, 20]: yield x
+    for y in (30, 40): yield y
+print("S5:", sum(sum(g_mix(20)) for _ in range(30)))
+"""),
 ]
 
 

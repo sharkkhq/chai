@@ -9372,7 +9372,14 @@ function _gen_suspend(vm: *core.VmState, fr: *core.CallFrame, yield_reg: u32)
 	local gn = fr.gen
 	local nregs = gn.nregs
 	if (gn.saved_regs as u64) ~= 0 and nregs > 0 then
-		mem.copy(gn.saved_regs as *u8, &vm.stack[fr.base as u64] as *const u8, ((nregs as u64) * 8) as usize)
+		if nregs <= 12 then
+			local src = &vm.stack[fr.base as u64]
+			local dst = gn.saved_regs
+			local ri: u32 = 0
+			while ri < nregs do dst[ri as u64] = src[ri as u64]; ri += 1 end
+		else
+			mem.copy(gn.saved_regs as *u8, &vm.stack[fr.base as u64] as *const u8, ((nregs as u64) * 8) as usize)
+		end
 	end
 	gn.pc = fr.pc
 	gn.yield_reg = yield_reg
@@ -9536,12 +9543,23 @@ function _gen_resume(vm: *core.VmState, gn: *core.PyGenerator, arg_val: u64, mod
 		core.gc_root_restore(vm, rm)
 		return core.vm_raise(vm, core.EXC_RECURSION, "maximum recursion depth exceeded" as *const u8, line)
 	end
-	if not core.core_ensure_frames(vm, vm.frame_top + 1) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	if vm.frame_top >= vm.frame_cap then
+		if not core.core_ensure_frames(vm, vm.frame_top + 1) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	end
 	local new_base = vm.stack_top
 	local nregs = gn.nregs
-	if not core.core_ensure_stack(vm, new_base + nregs + 4) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	if new_base + nregs + 4 > vm.stack_cap then
+		if not core.core_ensure_stack(vm, new_base + nregs + 4) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	end
 	if (gn.saved_regs as u64) ~= 0 and nregs > 0 then
-		mem.copy(&vm.stack[new_base as u64] as *u8, gn.saved_regs as *const u8, ((nregs as u64) * 8) as usize)
+		if nregs <= 12 then
+			local dst = &vm.stack[new_base as u64]
+			local src = gn.saved_regs
+			local ri: u32 = 0
+			while ri < nregs do dst[ri as u64] = src[ri as u64]; ri += 1 end
+		else
+			mem.copy(&vm.stack[new_base as u64] as *u8, gn.saved_regs as *const u8, ((nregs as u64) * 8) as usize)
+		end
 	end
 	if gn.state == core.GEN_SUSPENDED and not is_throw and not skip_send_write then
 		vm.stack[(new_base + gn.yield_reg) as u64] = send_val
@@ -10259,8 +10277,45 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 		when comp.OP_FOR_ITER then
 			local itv = vm.stack[(base + a) as u64]
 			local nv = core.VAL_NONE
-			if core.val_obj_kind(itv) == core.GC_GENERATOR then
-				nv = _gen_resume(vm, core.val_as_gc(itv) as *core.PyGenerator, core.VAL_NONE, 1, line)
+			local ik = core.val_obj_kind(itv)
+			if ik == core.GC_ITER then
+				local it = core.val_as_gc(itv) as *core.PyIter
+				local iaux = it.hdr.aux
+				if iaux == core.ITER_RANGE then
+					local r = core.val_as_gc(it.target) as *core.PyRange
+					if it.index >= r.len then
+						nv = core.VAL_STOP_ITER
+					else
+						local cur = r.start + it.index * r.step
+						it.index += 1
+						nv = core.val_from_i48(cur)
+					end
+				elseif iaux == core.ITER_LIST then
+					local lst = core.val_as_gc(it.target) as *core.PyList
+					if (it.index as u32) >= lst.len then
+						nv = core.VAL_STOP_ITER
+					else
+						nv = lst.items[it.index as u64]
+						it.index += 1
+					end
+				elseif iaux == core.ITER_TUPLE then
+					local tup = core.val_as_gc(it.target) as *core.PyTuple
+					if (it.index as u32) >= tup.len then
+						nv = core.VAL_STOP_ITER
+					else
+						nv = core.tuple_items(tup)[it.index as u64]
+						it.index += 1
+					end
+				else
+					nv = _iter_next(vm, itv, line)
+				end
+			elseif ik == core.GC_GENERATOR then
+				local gn = core.val_as_gc(itv) as *core.PyGenerator
+				if (gn.code.imm.flags & core.CODE_FLAG_COROUTINE) ~= 0 then
+					nv = core.vm_raise(vm, core.EXC_TYPE, "'coroutine' object is not an iterator" as *const u8, line)
+				else
+					nv = _gen_resume(vm, gn, core.VAL_NONE, 1, line)
+				end
 			else
 				nv = _iter_next(vm, itv, line)
 			end
@@ -12070,6 +12125,13 @@ export function vm_jit_get_iter(vm: *core.VmState, target: u64): u64
 end
 
 export function vm_jit_for_iter(vm: *core.VmState, it_val: u64): u64
+	if core.val_obj_kind(it_val) == core.GC_GENERATOR then
+		local gn = core.val_as_gc(it_val) as *core.PyGenerator
+		if (gn.code.imm.flags & core.CODE_FLAG_COROUTINE) ~= 0 then
+			return core.vm_raise(vm, core.EXC_TYPE, "'coroutine' object is not an iterator" as *const u8, 0)
+		end
+		return _gen_resume(vm, gn, core.VAL_NONE, 1, 0)
+	end
 	// Fast paths for the hottest non-range/non-list iterators (ITER_ENUMERATE and ITER_SET)
 	if core.val_obj_kind(it_val) == core.GC_ITER then
 		local it = core.val_as_gc(it_val) as *core.PyIter
