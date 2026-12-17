@@ -885,9 +885,15 @@ function _vm_call_jit_direct(vm: *core.VmState, fn: *core.PyFunc, self_val: u64,
 		vm.frame_top = stop_depth
 		vm.stack_top = new_base
 		return jrv, true
-	elseif jst == -1 then
-		_unwind_exception(vm, stop_depth)
-		return core.VAL_EXC, true
+	elseif jst < 0 then
+		local cfr = &vm.frames[stop_depth as u64]
+		cfr.pc = (0 - jst) as u32
+		if not _unwind_exception(vm, stop_depth) then
+			return core.VAL_EXC, true
+		end
+		local rrv, rst = _vm_run_loop(vm, stop_depth)
+		if rst ~= core.STATUS_OK then return core.VAL_EXC, true end
+		return rrv, true
 	end
 	local cfr = &vm.frames[stop_depth as u64]
 	cfr.pc = (jst - 1) as u32
@@ -12807,6 +12813,191 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 		end
 		vm.stack[(base + a) as u64] = core.VAL_TRUE
 		return 0
+	elseif op == comp.OP_CALL_EX then
+		local callee = vm.stack[(base + b) as u64]
+		local pos_lst = core.val_as_gc(vm.stack[(base + b + 1) as u64]) as *core.PyList
+		local kw_d = core.val_as_gc(vm.stack[(base + b + 2) as u64]) as *core.PyDict
+		local cs: CallSpec
+		cs.pos_args = pos_lst.items
+		cs.pos_argc = pos_lst.len
+		cs.kw_names = 0 as *u64
+		cs.kw_vals = 0 as *u64
+		cs.kw_dict = kw_d
+		cs.kw_cnt = 0
+		cs.ret_reg = 0
+		cs.line = line
+		local res = _vm_call_sync(vm, callee, &cs)
+		if res == core.VAL_EXC then return 1 end
+		vm.stack[(base + a) as u64] = res
+		return 0
+	elseif op == comp.OP_WITH_ENTER then
+		local ctx = vm.stack[(base + b) as u64]
+		if core.val_obj_kind(ctx) ~= core.GC_INSTANCE then
+			core.vm_raise(vm, core.EXC_TYPE, "object does not support the context manager protocol" as *const u8, line)
+			return 1
+		end
+		local inst = core.val_as_gc(ctx) as *core.PyInstance
+		local enter_d, has_en = _lookup_dunder(vm, inst.cls, "__enter__" as *const u8, 9)
+		local exit_d, has_ex = _lookup_dunder(vm, inst.cls, "__exit__" as *const u8, 8)
+		if not has_en or not has_ex then
+			core.vm_raise(vm, core.EXC_TYPE, "object does not support the context manager protocol" as *const u8, line)
+			return 1
+		end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, enter_d)
+		core.gc_root_push(vm, exit_d)
+		local bound_exit = _bind_descr_get(vm, exit_d, ctx, inst.cls, line)
+		if bound_exit == core.VAL_EXC then core.gc_root_restore(vm, rm); return 1 end
+		vm.stack[(base + c) as u64] = bound_exit
+		local bound_enter = _bind_descr_get(vm, enter_d, ctx, inst.cls, line)
+		if bound_enter == core.VAL_EXC then core.gc_root_restore(vm, rm); return 1 end
+		core.gc_root_push(vm, bound_enter)
+		local cs0: CallSpec
+		cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
+		cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
+		cs0.ret_reg = 0; cs0.line = line
+		local ev = _vm_call_sync(vm, bound_enter, &cs0)
+		core.gc_root_restore(vm, rm)
+		if ev == core.VAL_EXC then return 1 end
+		vm.stack[(base + a) as u64] = ev
+		return 0
+	elseif op == comp.OP_WITH_EXIT then
+		local exit_fn = vm.stack[(base + b + 1) as u64]
+		if exit_fn == core.VAL_NONE then
+			vm.stack[(base + a) as u64] = core.VAL_FALSE
+			return 0
+		end
+		vm.stack[(base + b + 1) as u64] = core.VAL_NONE
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, exit_fn)
+		local tmp: [3]u64
+		if c == 255 then
+			tmp[0] = core.VAL_NONE; tmp[1] = core.VAL_NONE; tmp[2] = core.VAL_NONE
+		else
+			local exc_v = vm.stack[(base + c) as u64]
+			local etype = core.VAL_NONE
+			if core.val_obj_kind(exc_v) == core.GC_EXC then
+				local ex = core.val_as_gc(exc_v) as *core.PyExc
+				if (ex.cls as u64) ~= 0 then
+					etype = core.val_from_obj(ex.cls as *core.GcHdr)
+				else
+					local bt, bf = core.dict_get_str(vm, vm.builtins, ex.type_name)
+					if bf then etype = bt end
+				end
+			end
+			tmp[0] = etype; tmp[1] = exc_v; tmp[2] = core.VAL_NONE
+		end
+		core.gc_root_push(vm, tmp[0]); core.gc_root_push(vm, tmp[1])
+		local cs: CallSpec
+		cs.pos_args = &tmp[0]; cs.pos_argc = 3
+		cs.kw_names = 0 as *u64; cs.kw_vals = 0 as *u64; cs.kw_dict = 0 as *core.PyDict; cs.kw_cnt = 0
+		cs.ret_reg = 0; cs.line = line
+		local res = _vm_call_sync(vm, exit_fn, &cs)
+		core.gc_root_restore(vm, rm)
+		if res == core.VAL_EXC then return 1 end
+		vm.stack[(base + a) as u64] = res
+		return 0
+	elseif op == comp.OP_LIST_EXTEND then
+		local lst = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyList
+		local it = _make_iter(vm, vm.stack[(base + b) as u64], line)
+		if it == core.VAL_EXC then return 1 end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, it)
+		while true do
+			local item = _iter_next(vm, it, line)
+			if item == core.VAL_STOP_ITER then break end
+			if item == core.VAL_EXC then core.gc_root_restore(vm, rm); return 1 end
+			if not core.list_push(vm, lst, item) then core.gc_root_restore(vm, rm); return 1 end
+		end
+		core.gc_root_restore(vm, rm)
+		return 0
+	elseif op == comp.OP_DICT_MERGE then
+		local dst = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyDict
+		local src_v = vm.stack[(base + b) as u64]
+		if core.val_obj_kind(src_v) ~= core.GC_DICT then
+			core.vm_raise(vm, core.EXC_TYPE, "argument after ** must be a mapping" as *const u8, line)
+			return 1
+		end
+		local src = core.val_as_gc(src_v) as *core.PyDict
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push_obj(vm, dst as *core.GcHdr)
+		core.gc_root_push(vm, src_v)
+		local di: u32 = 0
+		while di < src.ent_len do
+			local ent = &src.entries[di as u64]
+			if ent.key ~= core.VAL_UNBOUND then
+				if not core.val_is_str(ent.key) then
+					core.gc_root_restore(vm, rm)
+					core.vm_raise(vm, core.EXC_TYPE, "keywords must be strings" as *const u8, line)
+					return 1
+				end
+				local _, exists = core.dict_get_hashed(vm, dst, ent.key, ent.hash)
+				if exists then
+					core.gc_root_restore(vm, rm)
+					core.vm_raise(vm, core.EXC_TYPE, "got multiple values for keyword argument" as *const u8, line)
+					return 1
+				end
+				if not core.dict_set_hashed(vm, dst, ent.key, ent.val, ent.hash) then core.gc_root_restore(vm, rm); return 1 end
+			end
+			di += 1
+		end
+		core.gc_root_restore(vm, rm)
+		return 0
+	elseif op == comp.OP_RAISE or op == comp.OP_RAISE_FROM then
+		if op == comp.OP_RAISE and b == 1 then
+			local top_exc = core.core_exc_top(vm)
+			if top_exc ~= core.VAL_NONE then
+				vm.cur_exc = top_exc
+				vm.status = core.STATUS_RUNTIME_ERR
+			else
+				core.vm_raise(vm, core.EXC_RUNTIME, "No active exception to reraise" as *const u8, line)
+			end
+			return 1
+		end
+		local ev = vm.stack[(base + a) as u64]
+		if core.val_obj_kind(ev) == core.GC_TYPE then
+			local tp = core.val_as_gc(ev) as *core.PyType
+			if (tp.hdr.flags & core.TP_FLAG_IS_EXC) ~= 0 then
+				local cs0: CallSpec
+				cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
+				cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
+				cs0.ret_reg = 0; cs0.line = line
+				ev = _instantiate_type(vm, tp, &cs0)
+			end
+		end
+		if core.val_obj_kind(ev) == core.GC_EXC then
+			local rm = core.gc_root_mark(vm)
+			core.gc_root_push(vm, ev)
+			local ex = core.val_as_gc(ev) as *core.PyExc
+			local cur_ctx = core.core_exc_top(vm)
+			if cur_ctx ~= core.VAL_NONE and ex.context == core.VAL_NONE then ex.context = cur_ctx end
+			if op == comp.OP_RAISE_FROM then
+				local cv = vm.stack[(base + b) as u64]
+				if cv ~= core.VAL_NONE and core.val_obj_kind(cv) ~= core.GC_EXC then
+					if core.val_obj_kind(cv) == core.GC_TYPE and ((core.val_as_gc(cv) as *core.PyType).hdr.flags & core.TP_FLAG_IS_EXC) ~= 0 then
+						local cs0: CallSpec
+						cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
+						cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
+						cs0.ret_reg = 0; cs0.line = line
+						cv = _instantiate_type(vm, core.val_as_gc(cv) as *core.PyType, &cs0)
+					else
+						core.gc_root_restore(vm, rm)
+						core.vm_raise(vm, core.EXC_TYPE, "exception causes must derive from BaseException" as *const u8, line)
+						return 1
+					end
+				end
+				if cv == core.VAL_EXC then core.gc_root_restore(vm, rm); return 1 end
+				ex.cause = cv
+			end
+			core.gc_root_restore(vm, rm)
+			vm.cur_exc = ev
+			vm.status = core.STATUS_RUNTIME_ERR
+			return 1
+		end
+		if ev ~= core.VAL_EXC then
+			core.vm_raise(vm, core.EXC_TYPE, "exceptions must derive from BaseException" as *const u8, line)
+		end
+		return 1
 	end
 	return 1
 end
@@ -12822,7 +13013,11 @@ function _vm_try_jit(vm: *core.VmState, fr: *core.CallFrame, entry_pc: u32): (i6
 	vm.jit_active += 1
 	local jst, jrv = jrt.jit_invoke(co.jit_code, vm as *u8, &vm.stack[fr.base as u64], co.consts, entry_pc as u64)
 	vm.jit_active -= 1
-	if jst > 0 then
+	if jst < 0 then
+		local cfr = &vm.frames[(vm.frame_top - 1) as u64]
+		cfr.pc = (0 - jst) as u32
+		return -1, 0
+	elseif jst > 0 then
 		local cfr = &vm.frames[(vm.frame_top - 1) as u64]
 		cfr.pc = (jst - 1) as u32
 		co.deopt_count += 1

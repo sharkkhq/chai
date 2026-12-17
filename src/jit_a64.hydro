@@ -75,6 +75,7 @@ struct A64Emit
 	self_fast_w:    u32
 	can_self_rec:   u32
 	nregs:          u32
+	cur_pc:         u32
 	err:            u32
 end
 
@@ -350,20 +351,29 @@ function _patch_b19_here(e: *A64Emit, idx: u32)
 	e.buf[idx as u64] = (e.buf[idx as u64] & 0xFF00001F) | ((rel & 0x7FFFF) << 5)
 end
 
-// Emit helper call result check: if x0 == VAL_EXC -> jump to exc_ret
+// Emit exception exit with current bytecode pc: x0 = cur_pc, b exc_ret_w (which returns ~pc = -(pc+1), x1 = 0)
+function _emit_exc_jump(e: *A64Emit)
+	_movz(e, 0, e.cur_pc & 0xFFFF, 0)
+	if e.cur_pc >= 65536 then _movk(e, 0, e.cur_pc >> 16, 1) end
+	local j = _b_placeholder(e)
+	_add_patch(e, j, 0xFFFFFFFE, PK_B, 0)
+end
+
+// Emit helper call result check: if x0 == VAL_EXC -> jump to exc_ret with cur_pc
 function _emit_check_exc(e: *A64Emit)
 	// VAL_EXC = TAG_BASE | 6 = x24 + 6
 	_add_imm(e, 15, 24, 6)
 	_cmp_rr(e, 0, 15)
-	local j = _bcond_placeholder(e, CC_EQ)
-	_add_patch(e, j, 0xFFFFFFFE, PK_BCON, CC_EQ)
+	local j_ok = _bcond_placeholder(e, CC_NE)
+	_emit_exc_jump(e)
+	_patch_b19_here(e, j_ok)
 end
 
-// Emit deopt at bytecode `pc`: x0 = pc + 1, b epilogue
-function _emit_deopt(e: *A64Emit, pc: u32)
-	_mov_imm64(e, 0, (pc + 1) as u64)
-	local j = _b_placeholder(e)
-	_add_patch(e, j, 0xFFFFFFFF, PK_B, 0)
+// Emit helper/callee status check: if x0 != 0 -> jump to exc_ret with cur_pc
+function _emit_check_nz_exc(e: *A64Emit)
+	local j_ok = _cbz_placeholder(e, 0, false)
+	_emit_exc_jump(e)
+	_patch_b19_here(e, j_ok)
 end
 
 // Emit call to helper `vm.jit_helpers.<field_off>` with args already in x0..x3.
@@ -814,10 +824,7 @@ function _emit_set_subscr(e: *A64Emit, a: u32, b: u32, c: u32)
 	_ldr64(e, 2, 20, b * 8)
 	_ldr64(e, 3, 20, c * 8)
 	_call_helper(e, offsetof(core.JitHelpers, set_subscr) as u32)
-	local jok = _cbz_placeholder(e, 0, false)
-	local jex = _b_placeholder(e)
-	_add_patch(e, jex, 0xFFFFFFFE, PK_B, 0)
-	_patch_b19_here(e, jok)
+	_emit_check_nz_exc(e)
 	_patch_b_here(e, jdone)
 end
 
@@ -917,10 +924,7 @@ function _emit_set_attr_ic(e: *A64Emit, pc: u32, a: u32, b: u32, c: u32)
 	_ldr64(e, 1, 20, a * 8)
 	_ldr64(e, 2, 20, b * 8)
 	_call_helper(e, offsetof(core.JitHelpers, set_attr) as u32)
-	local jok = _cbz_placeholder(e, 0, false)
-	local jex = _b_placeholder(e)
-	_add_patch(e, jex, 0xFFFFFFFE, PK_B, 0)
-	_patch_b19_here(e, jok)
+	_emit_check_nz_exc(e)
 	_patch_b_here(e, jhit)
 end
 
@@ -1220,11 +1224,8 @@ function _emit_call_fast_jit(e: *A64Emit, a: u32, b: u32, c: u32, is_method: boo
 	_ldr32(e, 15, 19, offsetof(core.VmState, stack_top) as u32)
 	_sub_rr(e, 15, 15, 13)
 	_str32(e, 15, 19, offsetof(core.VmState, stack_top) as u32)
-	// If x0 ~= 0 (exception from callee), propagate via 0xFFFFFFFD!
-	local jok = _cbz_placeholder(e, 0, false)
-	local jprop = _b_placeholder(e)
-	_add_patch(e, jprop, 0xFFFFFFFD, PK_B, 0)
-	_patch_b19_here(e, jok)
+	// If x0 ~= 0 (exception from callee), return caller's exact faulting pc via exc_ret!
+	_emit_check_nz_exc(e)
 	_str64(e, 1, 20, a * 8)
 	local jdone = _b_placeholder(e)
 
@@ -1300,11 +1301,8 @@ function _emit_call(e: *A64Emit, a: u32, b: u32, c: u32)
 		_ldr32(e, 12, 19, offsetof(core.VmState, stack_top) as u32)
 		_sub_imm(e, 12, 12, e.nregs)
 		_str32(e, 12, 19, offsetof(core.VmState, stack_top) as u32)
-		// If x0 ~= 0 (exception from child), unwind 16B inner frame -> parent/epilogue!
-		local jok = _cbz_placeholder(e, 0, false)
-		local jprop = _b_placeholder(e)
-		_add_patch(e, jprop, 0xFFFFFFFD, PK_B, 0)
-		_patch_b19_here(e, jok)
+		// If x0 ~= 0 (exception from child), return caller's exact faulting pc via exc_ret!
+		_emit_check_nz_exc(e)
 		_str64(e, 1, 20, a * 8)
 		local jdone = _b_placeholder(e)
 
@@ -1322,7 +1320,7 @@ function _emit_call(e: *A64Emit, a: u32, b: u32, c: u32)
 end
 
 function _is_jit_slow_op(op: u32): bool
-	return op == comp.OP_BUILD_SLICE or op == comp.OP_BUILD_SET or op == comp.OP_SET_ADD or op == comp.OP_DICT_SET or op == comp.OP_FORMAT_VAL or op == comp.OP_STR_JOIN or op == comp.OP_UNPACK_SEQ or op == comp.OP_CALL_KW or op == comp.OP_MAKE_FUNC or op == comp.OP_MATCH_SEQ or op == comp.OP_MATCH_MAP or op == comp.OP_MATCH_CLASS or op == comp.OP_MATCH_POS_ATTR or op == comp.OP_HAS_ATTR
+	return op == comp.OP_BUILD_SLICE or op == comp.OP_BUILD_SET or op == comp.OP_SET_ADD or op == comp.OP_DICT_SET or op == comp.OP_FORMAT_VAL or op == comp.OP_STR_JOIN or op == comp.OP_UNPACK_SEQ or op == comp.OP_CALL_KW or op == comp.OP_CALL_EX or op == comp.OP_MAKE_FUNC or op == comp.OP_MATCH_SEQ or op == comp.OP_MATCH_MAP or op == comp.OP_MATCH_CLASS or op == comp.OP_MATCH_POS_ATTR or op == comp.OP_HAS_ATTR or op == comp.OP_WITH_ENTER or op == comp.OP_WITH_EXIT or op == comp.OP_LIST_EXTEND or op == comp.OP_DICT_MERGE or op == comp.OP_RAISE or op == comp.OP_RAISE_FROM
 end
 
 function _is_jit_supported_op(op: u32): bool
@@ -1367,8 +1365,8 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	if imm.code_len == 0 or imm.code_len > 2048 or imm.nregs == 0 or imm.nregs > 200 then
 		co.jit_code = 1; return 0
 	end
-	// Skip functions with exception handlers, cells, freevars, or generators/coroutines
-	if imm.handler_len > 0 or (imm.flags & (core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE | core.CODE_FLAG_CLASS_BODY)) ~= 0 then
+	// Skip generators, coroutines, and class bodies (try/except/with handlers ARE JIT-supported!)
+	if (imm.flags & (core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE | core.CODE_FLAG_CLASS_BODY)) ~= 0 then
 		co.jit_code = 1; return 0
 	end
 	// Check if all ops are supported (enables direct native self-recursion!)
@@ -1394,7 +1392,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	local e: A64Emit
 	mem.zero(&e as *u8, sizeof(A64Emit) as usize)
 	e.vm = vm; e.co = co; e.nregs = imm.nregs as u32
-	if all_supported and imm.kwonly_cnt == 0 and imm.ncells == 0 and imm.nfree == 0 and (imm.flags & (core.CODE_FLAG_VARARGS | core.CODE_FLAG_VARKEYWORDS)) == 0 then
+	if all_supported and imm.handler_len == 0 and imm.kwonly_cnt == 0 and imm.ncells == 0 and imm.nfree == 0 and (imm.flags & (core.CODE_FLAG_VARARGS | core.CODE_FLAG_VARKEYWORDS)) == 0 then
 		e.can_self_rec = 1
 	end
 	e.pc_off = core.raw_alloc_zero(vm, ((imm.code_len + 1) as u64) * 4) as *u32
@@ -1455,9 +1453,9 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	_emit(&e, 0xA8C17BFD) // ldp x29, x30, [sp], #16
 	_emit(&e, 0xD65F03C0) // ret
 
-	// Inner exception return: x0 = -1, x1 = 0, unwind 16B inner frame
+	// Inner exception return: x0 = faulting pc -> return x0 = ~pc (-(pc+1)), x1 = 0, unwind 16B inner frame
 	e.exc_ret_w = e.len
-	_movn(&e, 0, 0, 0) // x0 = -1
+	_emit(&e, 0xAA2003E0) // orn x0, xzr, x0 (mvn x0, x0)
 	_movz(&e, 1, 0, 0)
 	_emit(&e, 0xA8C17BFD)
 	_emit(&e, 0xD65F03C0)
@@ -1498,6 +1496,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	pc = 0
 	while pc < imm.code_len do
 		e.pc_off[pc as u64] = e.len
+		e.cur_pc = pc
 		local ins = imm.code[pc as u64]
 		local op = ins & 0xFF
 		local a = (ins >> 8) & 0xFF
@@ -1559,10 +1558,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			_mov_imm64(&e, 2, name as u64)
 			_ldr64(&e, 3, 20, a * 8)
 			_call_helper(&e, offsetof(core.JitHelpers, store_global) as u32)
-			local jok = _cbz_placeholder(&e, 0, false)
-			local jex = _b_placeholder(&e)
-			_add_patch(&e, jex, 0xFFFFFFFE, PK_B, 0)
-			_patch_b19_here(&e, jok)
+			_emit_check_nz_exc(&e)
 		elseif (op >= comp.OP_ADD and op <= comp.OP_BITOR) or (op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR) then
 			_emit_binop(&e, pc, op, a, b, c)
 		elseif op == comp.OP_UNARY_NEG then
@@ -1711,10 +1707,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			_ldr64(&e, 1, 20, a * 8)
 			_ldr64(&e, 2, 20, b * 8)
 			_call_helper(&e, offsetof(core.JitHelpers, list_append) as u32)
-			local jok = _cbz_placeholder(&e, 0, false)
-			local jex = _b_placeholder(&e)
-			_add_patch(&e, jex, 0xFFFFFFFE, PK_B, 0)
-			_patch_b19_here(&e, jok)
+			_emit_check_nz_exc(&e)
 			_patch_b_here(&e, jlad)
 		elseif op == comp.OP_BUILD_LIST or op == comp.OP_BUILD_TUPLE or op == comp.OP_BUILD_DICT then
 			local sk: u32 = 0
@@ -1731,10 +1724,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			_ldr64(&e, 1, 20, a * 8)
 			_ldr64(&e, 2, 20, b * 8)
 			_call_helper(&e, offsetof(core.JitHelpers, del_subscr) as u32)
-			local jok = _cbz_placeholder(&e, 0, false)
-			local jex = _b_placeholder(&e)
-			_add_patch(&e, jex, 0xFFFFFFFE, PK_B, 0)
-			_patch_b19_here(&e, jok)
+			_emit_check_nz_exc(&e)
 		elseif op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF then
 			// Load fr.cells[b] directly!
 			_ldr32(&e, 9, 19, offsetof(core.VmState, frame_top) as u32)
@@ -1801,10 +1791,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			_mov_imm64(&e, 2, co as u64)
 			_movz(&e, 3, pc, 0)
 			_call_helper(&e, offsetof(core.JitHelpers, slow_op) as u32)
-			local jok = _cbz_placeholder(&e, 0, false)
-			local jex = _b_placeholder(&e)
-			_add_patch(&e, jex, 0xFFFFFFFE, PK_B, 0)
-			_patch_b19_here(&e, jok)
+			_emit_check_nz_exc(&e)
 			_patch_b_here(&e, jud)
 		elseif _is_jit_slow_op(op) then
 			_mov_rr(&e, 0, 19)
@@ -1812,10 +1799,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			_mov_imm64(&e, 2, co as u64)
 			_movz(&e, 3, pc, 0)
 			_call_helper(&e, offsetof(core.JitHelpers, slow_op) as u32)
-			local jok = _cbz_placeholder(&e, 0, false)
-			local jex = _b_placeholder(&e)
-			_add_patch(&e, jex, 0xFFFFFFFE, PK_B, 0)
-			_patch_b19_here(&e, jok)
+			_emit_check_nz_exc(&e)
 		elseif op == comp.OP_RETURN then
 			_ldr64(&e, 1, 20, a * 8)
 			_movz(&e, 0, 0, 0)
