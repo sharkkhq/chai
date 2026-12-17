@@ -118,7 +118,7 @@ run_m0_tests:
         // @loc m0_core_test.hydro:15
             t0 = 1
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:17
             a0 := r_s1
@@ -140,18 +140,18 @@ run_m0_tests:
             invoke core.val_is_float
             t0 := r0
             if t0 == 0 then
-                goto .L1
+                goto .L2
             end
             movi @t0, 18444492273895866368
             if r_s4 == t0 then
-                goto .L0
+                goto .L1
             end
-            .L1:
+            .L2:
         // @loc m0_core_test.hydro:23
             t0 = 10
             r0 := t0
-            goto .ret
-            .L0:
+            goto .L0
+            .L1:
         // @loc m0_core_test.hydro:25
             movi @a0, 9218868437227405313
             invoke core.val_from_f64_bits
@@ -162,19 +162,19 @@ run_m0_tests:
             invoke core.val_is_float
             t0 := r0
             if t0 == 0 then
-                goto .L3
+                goto .L4
             end
             t0 = mem64[stack + frame.l6]
             movi @t1, 9221120237041090560
             if t0 == t1 then
-                goto .L2
+                goto .L3
             end
-            .L3:
+            .L4:
         // @loc m0_core_test.hydro:27
             t0 = 11
             r0 := t0
-            goto .ret
-            .L2:
+            goto .L0
+            .L3:
         // @loc m0_core_test.hydro:29
             a0 := r_s1
             a1 := r_s4
@@ -185,7 +185,7 @@ run_m0_tests:
         // @loc m0_core_test.hydro:30
             t0 = 12
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:32
             a0 := r_s1
@@ -194,32 +194,32 @@ run_m0_tests:
             invoke core.val_key_eq
             t0 := r0
             if t0 ~= 0 then
-                goto .L4
+                goto .L5
             end
         // @loc m0_core_test.hydro:33
             t0 = 13
             r0 := t0
-            goto .ret
-            .L4:
+            goto .L0
+            .L5:
         // @loc m0_core_test.hydro:35
             movi @a0, 9223372036854775808
             invoke core.val_truthy
             t0 := r0
             if t0 ~= 0 then
-                goto .L6
+                goto .L7
             end
             a0 := r_s4
             invoke core.val_truthy
             t0 := r0
             if t0 ~= 0 then
-                goto .L5
+                goto .L6
             end
-            .L6:
+            .L7:
         // @loc m0_core_test.hydro:36
             t0 = 14
             r0 := t0
-            goto .ret
-            .L5:
+            goto .L0
+            .L6:
         // @loc m0_core_test.hydro:38
             a0 := r_s1
             movi @a1, 9223372036854775808
@@ -227,13 +227,13 @@ run_m0_tests:
             invoke core.val_eq
             t0 := r0
             if t0 ~= 0 then
-                goto .L7
+                goto .L8
             end
         // @loc m0_core_test.hydro:39
             t0 = 15
             r0 := t0
-            goto .ret
-            .L7:
+            goto .L0
+            .L8:
         // @loc m0_core_test.hydro:41
             t0 := r_s1
             mem64[stack + frame.e0] = t0
@@ -248,13 +248,13 @@ run_m0_tests:
             invoke core.val_eq
             t0 := r0
             if t0 ~= 0 then
-                goto .L8
+                goto .L9
             end
         // @loc m0_core_test.hydro:42
             t0 = 16
             r0 := t0
-            goto .ret
-            .L8:
+            goto .L0
+            .L9:
         // @loc m0_core_test.hydro:44
             t0 := r_s1
             mem64[stack + frame.e0] = t0
@@ -269,13 +269,13 @@ run_m0_tests:
             invoke core.val_eq
             t0 := r0
             if t0 ~= 0 then
-                goto .L9
+                goto .L10
             end
         // @loc m0_core_test.hydro:45
             t0 = 17
             r0 := t0
-            goto .ret
-            .L9:
+            goto .L0
+            .L10:
         // @loc m0_core_test.hydro:47
             a0 := r_s1
             movi @a1, 18444773748872577027
@@ -283,13 +283,13 @@ run_m0_tests:
             invoke core.val_eq
             t0 := r0
             if t0 ~= 0 then
-                goto .L10
+                goto .L11
             end
         // @loc m0_core_test.hydro:48
             t0 = 18
             r0 := t0
-            goto .ret
-            .L10:
+            goto .L0
+            .L11:
         // @loc m0_core_test.hydro:52
             movi @a0, 140737488355327
             a1 = 1
@@ -300,7 +300,7 @@ run_m0_tests:
             if t0 ~= 0 then
             t0 = 20
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:54
             movi @a0, 18446603336221196288
@@ -312,7 +312,7 @@ run_m0_tests:
             if t0 ~= 0 then
             t0 = 21
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:56
             movi @a0, 18446603336221196288
@@ -323,7 +323,7 @@ run_m0_tests:
         // @loc m0_core_test.hydro:57
             t0 = mem64[stack + frame.l10]
             if t0 == 0 then
-                goto .L12
+                goto .L13
             end
             t0 = mem64[stack + frame.l9]
             mem64[stack + frame.e0] = t0
@@ -332,13 +332,13 @@ run_m0_tests:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 == t1 then
-                goto .L11
+                goto .L12
             end
-            .L12:
+            .L13:
             t0 = 22
             r0 := t0
-            goto .ret
-            .L11:
+            goto .L0
+            .L12:
         // @loc m0_core_test.hydro:58
             a0 = 0
             movi @a1, 18446603336221196288
@@ -349,7 +349,7 @@ run_m0_tests:
             if t0 ~= 0 then
             t0 = 23
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:60
             movi @a0, 18446603336221196288
@@ -360,7 +360,7 @@ run_m0_tests:
             if t0 ~= 0 then
             t0 = 24
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:63
             t0 = 1
@@ -377,7 +377,7 @@ run_m0_tests:
             if t0 ~= 0 then
             t0 = 25
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:65
             movi @a0, 1000000
@@ -388,18 +388,18 @@ run_m0_tests:
         // @loc m0_core_test.hydro:66
             t0 = mem64[stack + frame.l15]
             if t0 == 0 then
-                goto .L14
+                goto .L15
             end
             t0 = mem64[stack + frame.l14]
             movi @t1, 1000000000000
             if t0 == t1 then
-                goto .L13
+                goto .L14
             end
-            .L14:
+            .L15:
             t0 = 26
             r0 := t0
-            goto .ret
-            .L13:
+            goto .L0
+            .L14:
         // @loc m0_core_test.hydro:67
             movi @a0, 18446603336221196288
             a1 = 1
@@ -409,18 +409,18 @@ run_m0_tests:
         // @loc m0_core_test.hydro:68
             t0 = mem64[stack + frame.l17]
             if t0 == 0 then
-                goto .L16
+                goto .L17
             end
             t0 = mem64[stack + frame.l16]
             movi @t1, 18446603336221196288
             if t0 == t1 then
-                goto .L15
+                goto .L16
             end
-            .L16:
+            .L17:
             t0 = 27
             r0 := t0
-            goto .ret
-            .L15:
+            goto .L0
+            .L16:
         // @loc m0_core_test.hydro:69
             movi @a0, 18446603336221196288
             t0 = 1
@@ -433,7 +433,7 @@ run_m0_tests:
             if t0 ~= 0 then
             t0 = 28
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:73
             t0 = 7
@@ -458,11 +458,11 @@ run_m0_tests:
         // @loc m0_core_test.hydro:75
             t0 = mem64[stack + frame.l20]
             if t0 ~= 0 then
-                goto .L18
+                goto .L19
             end
             t0 = mem64[stack + frame.l22]
             if t0 ~= 0 then
-                goto .L18
+                goto .L19
             end
             t0 = mem64[stack + frame.l19]
             mem64[stack + frame.e0] = t0
@@ -471,17 +471,17 @@ run_m0_tests:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 ~= t1 then
-                goto .L18
+                goto .L19
             end
             t0 = mem64[stack + frame.l21]
             if t0 == 1 then
-                goto .L17
+                goto .L18
             end
-            .L18:
+            .L19:
             t0 = 30
             r0 := t0
-            goto .ret
-            .L17:
+            goto .L0
+            .L18:
         // @loc m0_core_test.hydro:76
             a0 = 7
             t0 = 2
@@ -505,11 +505,11 @@ run_m0_tests:
         // @loc m0_core_test.hydro:78
             t0 = mem64[stack + frame.l24]
             if t0 ~= 0 then
-                goto .L20
+                goto .L21
             end
             t0 = mem64[stack + frame.l26]
             if t0 ~= 0 then
-                goto .L20
+                goto .L21
             end
             t0 = mem64[stack + frame.l23]
             mem64[stack + frame.e0] = t0
@@ -518,7 +518,7 @@ run_m0_tests:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 ~= t1 then
-                goto .L20
+                goto .L21
             end
             t0 = mem64[stack + frame.l25]
             mem64[stack + frame.e0] = t0
@@ -527,13 +527,13 @@ run_m0_tests:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 == t1 then
-                goto .L19
+                goto .L20
             end
-            .L20:
+            .L21:
             t0 = 31
             r0 := t0
-            goto .ret
-            .L19:
+            goto .L0
+            .L20:
         // @loc m0_core_test.hydro:79
             t0 = 7
             t0 = -t0
@@ -561,15 +561,15 @@ run_m0_tests:
         // @loc m0_core_test.hydro:81
             t0 = mem64[stack + frame.l28]
             if t0 ~= 0 then
-                goto .L22
+                goto .L23
             end
             t0 = mem64[stack + frame.l30]
             if t0 ~= 0 then
-                goto .L22
+                goto .L23
             end
             t0 = mem64[stack + frame.l27]
             if t0 ~= 3 then
-                goto .L22
+                goto .L23
             end
             t0 = mem64[stack + frame.l29]
             mem64[stack + frame.e0] = t0
@@ -578,13 +578,13 @@ run_m0_tests:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 == t1 then
-                goto .L21
+                goto .L22
             end
-            .L22:
+            .L23:
             t0 = 32
             r0 := t0
-            goto .ret
-            .L21:
+            goto .L0
+            .L22:
         // @loc m0_core_test.hydro:82
             movi @a0, 18446603336221196288
             t0 = 1
@@ -599,7 +599,7 @@ run_m0_tests:
             if t0 ~= 2 then
             t0 = 33
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:84
             a0 = 1
@@ -613,7 +613,7 @@ run_m0_tests:
             if t0 ~= 1 then
             t0 = 34
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:88
             t0 := r_s1
@@ -641,33 +641,33 @@ run_m0_tests:
         // @loc m0_core_test.hydro:91
             t0 = mem64[stack + frame.l34]
             if t0 == 0 then
-                goto .L24
+                goto .L25
             end
             t0 = mem64[stack + frame.l36]
             if t0 == 0 then
-                goto .L24
+                goto .L25
             end
             t0 = mem64[stack + frame.l38]
             if t0 == 0 then
-                goto .L24
+                goto .L25
             end
             t0 = mem64[stack + frame.l33]
             if t0 ~= 0 then
-                goto .L24
+                goto .L25
             end
             t0 = mem64[stack + frame.l35]
             if t0 ~= 0 then
-                goto .L24
+                goto .L25
             end
             t0 = mem64[stack + frame.l37]
             if t0 == 0 then
-                goto .L23
+                goto .L24
             end
-            .L24:
+            .L25:
             t0 = 40
             r0 := t0
-            goto .ret
-            .L23:
+            goto .L0
+            .L24:
         // @loc m0_core_test.hydro:93
             t0 := r_s1
             mem64[stack + frame.e0] = t0
@@ -691,21 +691,21 @@ run_m0_tests:
         // @loc m0_core_test.hydro:96
             t0 = mem64[stack + frame.l39]
             if t0 ~= 1 then
-                goto .L26
+                goto .L27
             end
             t0 = mem64[stack + frame.l40]
             if t0 ~= 1 then
-                goto .L26
+                goto .L27
             end
             t0 = mem64[stack + frame.l41]
             if t0 == 1 then
-                goto .L25
+                goto .L26
             end
-            .L26:
+            .L27:
             t0 = 41
             r0 := t0
-            goto .ret
-            .L25:
+            goto .L0
+            .L26:
         // @loc m0_core_test.hydro:98
             t0 := r_s1
             mem64[stack + frame.e0] = t0
@@ -731,7 +731,7 @@ run_m0_tests:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 ~= t1 then
-                goto .L28
+                goto .L29
             end
             t0 = mem64[stack + frame.l43]
             mem64[stack + frame.e0] = t0
@@ -740,13 +740,13 @@ run_m0_tests:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 == t1 then
-                goto .L27
+                goto .L28
             end
-            .L28:
+            .L29:
             t0 = 42
             r0 := t0
-            goto .ret
-            .L27:
+            goto .L0
+            .L28:
         // @loc m0_core_test.hydro:102
             a0 := r_s1
             movi @a1, 4602678819172646912
@@ -758,7 +758,7 @@ run_m0_tests:
             if t0 ~= t1 then
             t0 = 43
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:104
             a0 := r_s1
@@ -771,7 +771,7 @@ run_m0_tests:
             if t0 ~= t1 then
             t0 = 44
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:106
             a0 := r_s1
@@ -787,7 +787,7 @@ run_m0_tests:
             t0 = mem64[stack + frame.l46]
             movi @t1, 314159
             if t0 ~= t1 then
-                goto .L30
+                goto .L31
             end
             t0 = mem64[stack + frame.l47]
             mem64[stack + frame.e0] = t0
@@ -796,13 +796,13 @@ run_m0_tests:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 == t1 then
-                goto .L29
+                goto .L30
             end
-            .L30:
+            .L31:
             t0 = 45
             r0 := t0
-            goto .ret
-            .L29:
+            goto .L0
+            .L30:
         // @loc m0_core_test.hydro:111
             a0 := r_s1
             invoke core.gc_root_mark
@@ -819,7 +819,7 @@ run_m0_tests:
             if t0 == 0 then
             t0 = 50
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:114
             a0 := r_s1
@@ -882,7 +882,7 @@ run_m0_tests:
             if t0 ~= 1 then
             t0 = 51
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:120
             t0 := r_s1
@@ -901,25 +901,25 @@ run_m0_tests:
         // @loc m0_core_test.hydro:121
             t0 = mem64[stack + frame.l51]
             if t0 == 0 then
-                goto .L32
+                goto .L33
             end
             a0 = mem64[stack + frame.l50]
             invoke core.val_as_i64
             t0 := r0
             if t0 == 30 then
-                goto .L31
+                goto .L32
             end
-            .L32:
+            .L33:
             t0 = 52
             r0 := t0
-            goto .ret
-            .L31:
+            goto .L0
+            .L32:
         // @loc m0_core_test.hydro:124
             r_s0 = 10
         // @loc m0_core_test.hydro:125
-            .L33:
+            .L34:
             if r_s0 >=s 110 then
-                goto .L34
+                goto .L35
             end
         // @loc m0_core_test.hydro:126
             t0 := r_s1
@@ -943,30 +943,30 @@ run_m0_tests:
             invoke core.dict_set
             t0 := r0
             if t0 ~= 0 then
-                goto .L35
+                goto .L36
             end
         // @loc m0_core_test.hydro:127
             t0 = 53
             r0 := t0
-            goto .ret
-            .L35:
+            goto .L0
+            .L36:
         // @loc m0_core_test.hydro:129
             r_s0 += 1
-            goto .L33
-            .L34:
+            goto .L34
+            .L35:
         // @loc m0_core_test.hydro:131
             t0 = mem32[r_s2 + 44]
             if t0 ~= 101 then
             t0 = 54
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:132
             r_s0 = 10
         // @loc m0_core_test.hydro:133
-            .L36:
+            .L37:
             if r_s0 >=s 110 then
-                goto .L37
+                goto .L38
             end
         // @loc m0_core_test.hydro:134
             t0 := r_s0
@@ -987,30 +987,30 @@ run_m0_tests:
             invoke core.dict_del
             t0 := r0
             if t0 ~= 0 then
-                goto .L38
+                goto .L39
             end
             t0 = 55
             r0 := t0
-            goto .ret
-            .L38:
+            goto .L0
+            .L39:
             end
         // @loc m0_core_test.hydro:137
             r_s0 += 1
-            goto .L36
-            .L37:
+            goto .L37
+            .L38:
         // @loc m0_core_test.hydro:139
             t0 = mem32[r_s2 + 44]
             if t0 ~= 51 then
             t0 = 56
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:140
             r_s0 = 11
         // @loc m0_core_test.hydro:141
-            .L39:
+            .L40:
             if r_s0 >=s 110 then
-                goto .L40
+                goto .L41
             end
         // @loc m0_core_test.hydro:142
             t0 := r_s1
@@ -1029,7 +1029,7 @@ run_m0_tests:
         // @loc m0_core_test.hydro:143
             t0 = mem64[stack + frame.l54]
             if t0 == 0 then
-                goto .L42
+                goto .L43
             end
             a0 = mem64[stack + frame.l53]
             invoke core.val_as_i64
@@ -1041,17 +1041,17 @@ run_m0_tests:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 == t1 then
-                goto .L41
+                goto .L42
             end
-            .L42:
+            .L43:
             t0 = 57
             r0 := t0
-            goto .ret
-            .L41:
+            goto .L0
+            .L42:
         // @loc m0_core_test.hydro:144
             r_s0 += 2
-            goto .L39
-            .L40:
+            goto .L40
+            .L41:
         // @loc m0_core_test.hydro:148
             a0 := r_s1
             addr.near @t0, _hstr_861
@@ -1074,7 +1074,7 @@ run_m0_tests:
             if t0 ~= t1 then
             t0 = 60
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:151
             a0 := r_s1
@@ -1097,9 +1097,9 @@ run_m0_tests:
         // @loc m0_core_test.hydro:156
             r_s3 = 0
         // @loc m0_core_test.hydro:157
-            .L43:
+            .L44:
             if r_s3 >=u 500 then
-                goto .L44
+                goto .L45
             end
         // @loc m0_core_test.hydro:159
             a0 := r_s1
@@ -1113,7 +1113,7 @@ run_m0_tests:
             if t0 == 0 then
             t0 = 61
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:161
             t0 := r_s1
@@ -1132,8 +1132,8 @@ run_m0_tests:
         // @loc m0_core_test.hydro:162
             r_s3 += 1
             r_s3:32 := r_s3:32
-            goto .L43
-            .L44:
+            goto .L44
+            .L45:
         // @loc m0_core_test.hydro:164
             a0 := r_s1
             invoke core.gc_collect
@@ -1141,7 +1141,7 @@ run_m0_tests:
             t0 = mem64[stack + frame.l57]
             t0 = mem32[t0 + 24]
             if t0 ~= 500 then
-                goto .L46
+                goto .L47
             end
             t0 = mem64[stack + frame.l57]
             t0 = mem64[t0 + 16]
@@ -1150,13 +1150,13 @@ run_m0_tests:
             invoke core.val_as_i64
             t0 := r0
             if t0 == 499 then
-                goto .L45
+                goto .L46
             end
-            .L46:
+            .L47:
             t0 = 62
             r0 := t0
-            goto .ret
-            .L45:
+            goto .L0
+            .L46:
         // @loc m0_core_test.hydro:167
             a0 := r_s1
             addr.near @t0, _hstr_978
@@ -1171,7 +1171,7 @@ run_m0_tests:
             if t0 ~= t1 then
             t0 = 63
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc m0_core_test.hydro:169
             a0 := r_s1
@@ -1193,28 +1193,28 @@ run_m0_tests:
         // @loc m0_core_test.hydro:174
             t0 = mem64[stack + frame.l62]
             if t0 ~= 3 then
-                goto .L48
+                goto .L49
             end
             addr_stack @t0, frame.l61
             t0 = mem8[t0]
             if t0 ~= 49 then
-                goto .L48
+                goto .L49
             end
             addr_stack @t0, frame.l61
             t0 = mem8[t0 + 1]
             if t0 ~= 46 then
-                goto .L48
+                goto .L49
             end
             addr_stack @t0, frame.l61
             t0 = mem8[t0 + 2]
             if t0 == 48 then
-                goto .L47
+                goto .L48
             end
-            .L48:
+            .L49:
             t0 = 70
             r0 := t0
-            goto .ret
-            .L47:
+            goto .L0
+            .L48:
         // @loc m0_core_test.hydro:175
             movi @a0, 4591870180066957722
             addr_stack @t0, frame.l61
@@ -1230,28 +1230,28 @@ run_m0_tests:
         // @loc m0_core_test.hydro:176
             t0 = mem64[stack + frame.l63]
             if t0 ~= 3 then
-                goto .L50
+                goto .L51
             end
             addr_stack @t0, frame.l61
             t0 = mem8[t0]
             if t0 ~= 48 then
-                goto .L50
+                goto .L51
             end
             addr_stack @t0, frame.l61
             t0 = mem8[t0 + 1]
             if t0 ~= 46 then
-                goto .L50
+                goto .L51
             end
             addr_stack @t0, frame.l61
             t0 = mem8[t0 + 2]
             if t0 == 49 then
-                goto .L49
+                goto .L50
             end
-            .L50:
+            .L51:
             t0 = 71
             r0 := t0
-            goto .ret
-            .L49:
+            goto .L0
+            .L50:
         // @loc m0_core_test.hydro:177
             movi @a0, 18442240474082181120
             addr_stack @t0, frame.l61
@@ -1267,30 +1267,30 @@ run_m0_tests:
         // @loc m0_core_test.hydro:178
             t0 = mem64[stack + frame.l64]
             if t0 ~= 4 then
-                goto .L52
+                goto .L53
             end
             addr_stack @t0, frame.l61
             t0 = mem8[t0]
             if t0 ~= 45 then
-                goto .L52
+                goto .L53
             end
             addr_stack @t0, frame.l61
             t0 = mem8[t0 + 1]
             if t0 == 105 then
-                goto .L51
+                goto .L52
             end
-            .L52:
+            .L53:
             t0 = 72
             r0 := t0
-            goto .ret
-            .L51:
+            goto .L0
+            .L52:
         // @loc m0_core_test.hydro:180
             a0 := r_s1
             invoke core.core_destroy
         // @loc m0_core_test.hydro:181
             t0 = 0
             r0 := t0
-        .ret:
+        .L0:
         end
         ret
     end
@@ -1308,8 +1308,8 @@ _hstr_978:
     byte "hello", 0
 end
 // @hydro-provenance v1
-// @hydro-tool ver=0.1.0 commit=dev blake3=1fecd0f55bad9fa0cd510a00e60988dbb002b48aa86a0f06467a61b3ab5e7216 target=portable
-// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=f691be4a04146ac469fd42270ad6f770f62a5fe56434ba17ed0b3c5306b7c8e6
+// @hydro-tool ver=0.1.0 commit=dev blake3=4d75f1a83baa7f6b8ce42adac2363985e071e6e696e50d52e78f115daf352f7f target=portable
+// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=a7ae63f179881e28e413513bee21e7ba041343b2140af5e6b41d3f231f4800a5
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
 // @hydro-input kind=hydro path=m0_core_test.hydro ver=1.0.0 blake3=90d9ee1bcbc96fcdd1399778c5a0fc8d621b050ea2d7970a1d2a3aa9d6fd5824
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43

@@ -610,7 +610,7 @@ ast_init:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1
-        frame save abi.lr, abi.s0, abi.s1, locals(e0: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, align 16
             r_s0 := a0
             r_s1 := a1
         // @loc parser.hydro:182
@@ -639,7 +639,7 @@ ast_init:
             if t0 == 0 then
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc parser.hydro:187
             t0 = 1
@@ -660,7 +660,7 @@ ast_init:
             if t0 == 0 then
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc parser.hydro:191
             t0 = 128
@@ -678,12 +678,12 @@ ast_init:
             if t0 == 0 then
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L0
             end
         // @loc parser.hydro:194
             t0 = 1
             r0 := t0
-        .ret:
+        .L0:
         end
         ret
     end
@@ -697,7 +697,7 @@ ast_free:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0
-        frame save abi.lr, abi.s0, locals(e0: u64), align 16
+        frame save abi.lr, abi.s0, align 16
             r_s0 := a0
         // @loc parser.hydro:198
             t0 = mem64[r_s0 + 8]
@@ -735,7 +735,7 @@ ast_free:
         // @loc parser.hydro:203
             t0 = 0
             mem64[r_s0 + 40] = t0
-        .ret:
+        .L1:
         end
         ret
     end
@@ -793,7 +793,7 @@ _ast_new:
             if t0 == 0 then
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L2
             end
         // @loc parser.hydro:211
             t0 := r_s1
@@ -826,14 +826,10 @@ _ast_new:
             t0 = mem32[r_s0 + 16]
             r_s4 := t0
         // @loc parser.hydro:217
-            t0 := r_s0
-            t0 += 16
-            mem64[stack + frame.e0] = t0
-            t0 = mem32[t0]
+            t0 = mem32[r_s0 + 16]
             t0 += 1
             t0:32 := t0:32
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
+            mem32[r_s0 + 16] = t0
         // @loc parser.hydro:218
             t0 = mem64[r_s0 + 8]
             mem64[stack + frame.e0] = t0
@@ -859,7 +855,7 @@ _ast_new:
         // @loc parser.hydro:222
             t0 := r_s4
             r0 := t0
-        .ret:
+        .L2:
         end
         ret
     end
@@ -906,7 +902,7 @@ _scr_push:
             if t0 == 0 then
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L3
             end
         // @loc parser.hydro:230
             t0 := r_s1
@@ -943,18 +939,14 @@ _scr_push:
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
         // @loc parser.hydro:236
-            t0 := r_s0
-            t0 += 48
-            mem64[stack + frame.e0] = t0
-            t0 = mem32[t0]
+            t0 = mem32[r_s0 + 48]
             t0 += 1
             t0:32 := t0:32
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
+            mem32[r_s0 + 48] = t0
         // @loc parser.hydro:237
             t0 = 1
             r0 := t0
-        .ret:
+        .L3:
         end
         ret
     end
@@ -990,7 +982,7 @@ _commit_items:
             t0 = 0
             r1 := t0
             r0 = mem64[stack + frame.e0]
-            goto .ret
+            goto .L4
             end
         // @loc parser.hydro:245
             t0 = mem32[r_s0 + 32]
@@ -1007,18 +999,18 @@ _commit_items:
             t0:32 := t0:32
             r_s1 := t0
         // @loc parser.hydro:247
-            .L0:
+            .L5:
             t0 = mem32[r_s0 + 32]
             t0 += r_s2
             t0:32 := t0:32
             if r_s1 >=u t0 then
-                goto .L1
+                goto .L6
             end
         // @loc parser.hydro:248
             r_s1 <<= 1
             r_s1:32 := r_s1:32
-            goto .L0
-            .L1:
+            goto .L5
+            .L6:
         // @loc parser.hydro:250
             t0 = mem64[r_s0]
             a0 := t0
@@ -1040,7 +1032,7 @@ _commit_items:
             t0 = 0
             r1 := t0
             r0 = mem64[stack + frame.e0]
-            goto .ret
+            goto .L4
             end
         // @loc parser.hydro:255
             t0 := r_s4
@@ -1089,15 +1081,11 @@ _commit_items:
             invoke mem.copy
             t0 := r0
         // @loc parser.hydro:262
-            t0 := r_s0
-            t0 += 32
-            mem64[stack + frame.e0] = t0
-            t0 = mem32[t0]
+            t0 = mem32[r_s0 + 32]
             t1 := r_s2
             t0 += t1
             t0:32 := t0:32
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
+            mem32[r_s0 + 32] = t0
         // @loc parser.hydro:263
             t0 := r_s3
             mem32[r_s0 + 48] = t0
@@ -1107,7 +1095,7 @@ _commit_items:
             t0 := r_s2
             r1 := t0
             r0 = mem64[stack + frame.e0]
-        .ret:
+        .L4:
         end
         ret
     end
@@ -1126,7 +1114,7 @@ _advance:
         // @loc parser.hydro:268
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-            goto .ret
+            goto .L7
             end
         // @loc parser.hydro:269
             t0 = mem32[r_s0 + 88]
@@ -1150,7 +1138,7 @@ _advance:
             t0 = 0
             mem32[r_s0 + 88] = t0
         // @loc parser.hydro:272
-            goto .ret
+            goto .L7
             end
         // @loc parser.hydro:274
             t0 = mem64[r_s0 + 8]
@@ -1161,13 +1149,13 @@ _advance:
             invoke lex.lexer_next
             t0 := r0
             if t0 ~= 0 then
-                goto .L2
+                goto .L8
             end
         // @loc parser.hydro:275
             t0 = 1
             mem32[r_s0 + 92] = t0
-            .L2:
-        .ret:
+            .L8:
+        .L7:
         end
         ret
     end
@@ -1181,14 +1169,14 @@ _peek_kind:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0
-        frame save abi.lr, abi.s0, locals(e0: u64), align 16
+        frame save abi.lr, abi.s0, align 16
             r_s0 := a0
         // @loc parser.hydro:280
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
             t0 = 255
             r0 := t0
-            goto .ret
+            goto .L9
             end
         // @loc parser.hydro:281
             t0 = mem32[r_s0 + 88]
@@ -1202,7 +1190,7 @@ _peek_kind:
             invoke lex.lexer_next
             t0 := r0
             if t0 ~= 0 then
-                goto .L3
+                goto .L10
             end
         // @loc parser.hydro:283
             t0 = 1
@@ -1210,8 +1198,8 @@ _peek_kind:
         // @loc parser.hydro:284
             t0 = 255
             r0 := t0
-            goto .ret
-            .L3:
+            goto .L9
+            .L10:
         // @loc parser.hydro:286
             t0 = 1
             mem32[r_s0 + 88] = t0
@@ -1221,7 +1209,7 @@ _peek_kind:
             t0 += 56
             t0 = mem32[t0]
             r0 := t0
-        .ret:
+        .L9:
         end
         ret
     end
@@ -1236,7 +1224,7 @@ _syntax_err:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1
-        frame save abi.lr, abi.s0, abi.s1, locals(e0: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, align 16
             r_s0 := a0
             r_s1 := a1
         // @loc parser.hydro:292
@@ -1257,7 +1245,7 @@ _syntax_err:
             t0 = 1
             mem32[r_s0 + 92] = t0
             end
-        .ret:
+        .L11:
         end
         ret
     end
@@ -1290,7 +1278,7 @@ _expect:
         // @loc parser.hydro:301
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L12
             end
         // @loc parser.hydro:303
             a0 := r_s0
@@ -1298,13 +1286,16 @@ _expect:
         // @loc parser.hydro:304
             t0 = mem32[r_s0 + 92]
             t1 = 0
-            if t0 == t1 then
-                t0 = 1
-            else
-                t0 = 0
+            if_arch aarch64
+                cmp @t0, @t1
+                cset @t0:32, eq
+            elseif_arch x86
+                cmp @t0, @t1
+                sete r10b
+                movzx @t0:32, r10b
             end
             r0 := t0
-        .ret:
+        .L12:
         end
         ret
     end
@@ -1321,19 +1312,19 @@ _skip_newlines:
         frame save abi.lr, abi.s0, align 16
             r_s0 := a0
         // @loc parser.hydro:308
-            .L4:
+            .L14:
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 1 then
-                goto .L5
+                goto .L15
             end
         // @loc parser.hydro:309
             a0 := r_s0
             invoke _advance
-            goto .L4
-            .L5:
-        .ret:
+            goto .L14
+            .L15:
+        .L13:
         end
         ret
     end
@@ -1354,84 +1345,84 @@ _aug_op_of:
             if r_s0 == 90 then
             t0 = 1
             r0 := t0
-            goto .ret
+            goto .L16
             end
         // @loc parser.hydro:315
             if r_s0 == 91 then
             t0 = 2
             r0 := t0
-            goto .ret
+            goto .L16
             end
         // @loc parser.hydro:316
             if r_s0 == 92 then
             t0 = 3
             r0 := t0
-            goto .ret
+            goto .L16
             end
         // @loc parser.hydro:317
             if r_s0 == 93 then
             t0 = 4
             r0 := t0
-            goto .ret
+            goto .L16
             end
         // @loc parser.hydro:318
             if r_s0 == 94 then
             t0 = 5
             r0 := t0
-            goto .ret
+            goto .L16
             end
         // @loc parser.hydro:319
             if r_s0 == 95 then
             t0 = 6
             r0 := t0
-            goto .ret
+            goto .L16
             end
         // @loc parser.hydro:320
             if r_s0 == 96 then
             t0 = 7
             r0 := t0
-            goto .ret
+            goto .L16
             end
         // @loc parser.hydro:321
             if r_s0 == 97 then
             t0 = 10
             r0 := t0
-            goto .ret
+            goto .L16
             end
         // @loc parser.hydro:322
             if r_s0 == 98 then
             t0 = 12
             r0 := t0
-            goto .ret
+            goto .L16
             end
         // @loc parser.hydro:323
             if r_s0 == 99 then
             t0 = 11
             r0 := t0
-            goto .ret
+            goto .L16
             end
         // @loc parser.hydro:324
             if r_s0 == 100 then
             t0 = 8
             r0 := t0
-            goto .ret
+            goto .L16
             end
         // @loc parser.hydro:325
             if r_s0 == 101 then
             t0 = 9
             r0 := t0
-            goto .ret
+            goto .L16
             end
         // @loc parser.hydro:326
             if r_s0 == 102 then
             t0 = 13
             r0 := t0
-            goto .ret
+            goto .L16
             end
         // @loc parser.hydro:327
             t0 = 0
             r0 := t0
-        .ret:
+        .L16:
         end
         ret
     end
@@ -1503,7 +1494,7 @@ _parse_yield:
         // @loc parser.hydro:340
             t0 := r_s2
             r0 := t0
-            goto .ret
+            goto .L17
             end
         // @loc parser.hydro:342
             t0 = 0
@@ -1515,34 +1506,34 @@ _parse_yield:
             r_s1 := t0
         // @loc parser.hydro:344
             if r_s1 == 1 then
-                goto .L6
+                goto .L18
             end
             if r_s1 == 59 then
-                goto .L6
+                goto .L18
             end
             if r_s1 == 0 then
-                goto .L6
+                goto .L18
             end
             if r_s1 == 3 then
-                goto .L6
+                goto .L18
             end
             if r_s1 == 51 then
-                goto .L6
+                goto .L18
             end
             if r_s1 == 53 then
-                goto .L6
+                goto .L18
             end
             if r_s1 == 55 then
-                goto .L6
+                goto .L18
             end
             if r_s1 == 56 then
-                goto .L6
+                goto .L18
             end
             if r_s1 == 57 then
-                goto .L6
+                goto .L18
             end
             if r_s1 == 60 then
-                goto .L6
+                goto .L18
             end
         // @loc parser.hydro:345
             a0 := r_s0
@@ -1550,7 +1541,7 @@ _parse_yield:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l4] = t0
-            .L6:
+            .L18:
         // @loc parser.hydro:347
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -1579,7 +1570,7 @@ _parse_yield:
         // @loc parser.hydro:349
             t0 := r_s3
             r0 := t0
-        .ret:
+        .L17:
         end
         ret
     end
@@ -1609,17 +1600,13 @@ _parse_expr:
             if t0 ~= 0 then
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L19
             end
         // @loc parser.hydro:354
-            t0 := r_s0
-            t0 += 96
-            mem64[stack + frame.e0] = t0
-            t0 = mem32[t0]
+            t0 = mem32[r_s0 + 96]
             t0 += 1
             t0:32 := t0:32
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
+            mem32[r_s0 + 96] = t0
         // @loc parser.hydro:355
             t0 = mem32[r_s0 + 96]
             if t0 >u 200 then
@@ -1629,18 +1616,14 @@ _parse_expr:
             a1 := t0
             invoke _syntax_err
         // @loc parser.hydro:357
-            t0 := r_s0
-            t0 += 96
-            mem64[stack + frame.e0] = t0
-            t0 = mem32[t0]
+            t0 = mem32[r_s0 + 96]
             t0 -= 1
             t0:32 := t0:32
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
+            mem32[r_s0 + 96] = t0
         // @loc parser.hydro:358
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L19
             end
         // @loc parser.hydro:360
             r_s1 = 0
@@ -1673,14 +1656,14 @@ _parse_expr:
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 4 then
-                goto .L7
+                goto .L20
             end
             a0 := r_s0
             invoke _peek_kind
             t0 := r0
             t0:32 := t0:32
             if t0 ~= 62 then
-                goto .L7
+                goto .L20
             end
         // @loc parser.hydro:366
             t0 := r_s0
@@ -1746,8 +1729,8 @@ _parse_expr:
             end
         // @loc parser.hydro:376
             r_s1 := r_s3
-            goto .L8
-            .L7:
+            goto .L21
+            .L20:
         // @loc parser.hydro:378
             a0 := r_s0
             invoke _parse_or
@@ -1757,13 +1740,13 @@ _parse_expr:
         // @loc parser.hydro:379
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L9
+                goto .L22
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 28 then
-                goto .L9
+                goto .L22
             end
         // @loc parser.hydro:380
             t0 := r_s0
@@ -1848,23 +1831,19 @@ _parse_expr:
             end
         // @loc parser.hydro:391
             r_s1 := r_s2
-            .L9:
-            .L8:
+            .L22:
+            .L21:
             end
             end
         // @loc parser.hydro:394
-            t0 := r_s0
-            t0 += 96
-            mem64[stack + frame.e0] = t0
-            t0 = mem32[t0]
+            t0 = mem32[r_s0 + 96]
             t0 -= 1
             t0:32 := t0:32
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
+            mem32[r_s0 + 96] = t0
         // @loc parser.hydro:395
             t0 := r_s1
             r0 := t0
-        .ret:
+        .L19:
         end
         ret
     end
@@ -1915,7 +1894,7 @@ _parse_lambda:
             t0 = mem32[t0]
             if t0 ~= 57 then
         // @loc parser.hydro:403
-            .L10:
+            .L24:
         // @loc parser.hydro:404
             t0 := r_s0
             t0 += 24
@@ -2091,7 +2070,7 @@ _parse_lambda:
         // @loc parser.hydro:432
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L23
             end
         // @loc parser.hydro:434
             t0 := r_s0
@@ -2161,7 +2140,7 @@ _parse_lambda:
         // @loc parser.hydro:445
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L23
             end
         // @loc parser.hydro:447
             t0 := r_s0
@@ -2265,14 +2244,14 @@ _parse_lambda:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 57 then
-            goto .L11
+            goto .L25
             end
             else
         // @loc parser.hydro:466
-            goto .L11
+            goto .L25
             end
-            goto .L10
-            .L11:
+            goto .L24
+            .L25:
             end
         // @loc parser.hydro:470
             a0 := r_s0
@@ -2356,7 +2335,7 @@ _parse_lambda:
         // @loc parser.hydro:479
             t0 = mem64[stack + frame.l17]
             r0 := t0
-        .ret:
+        .L23:
         end
         ret
     end
@@ -2383,16 +2362,16 @@ _parse_or:
             t0:32 := t0:32
             r_s2 := t0
         // @loc parser.hydro:484
-            .L12:
+            .L27:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L13
+                goto .L28
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 35 then
-                goto .L13
+                goto .L28
             end
         // @loc parser.hydro:485
             t0 := r_s0
@@ -2464,12 +2443,12 @@ _parse_or:
             end
         // @loc parser.hydro:494
             r_s2 := r_s1
-            goto .L12
-            .L13:
+            goto .L27
+            .L28:
         // @loc parser.hydro:496
             t0 := r_s2
             r0 := t0
-        .ret:
+        .L26:
         end
         ret
     end
@@ -2496,16 +2475,16 @@ _parse_and:
             t0:32 := t0:32
             r_s2 := t0
         // @loc parser.hydro:501
-            .L14:
+            .L30:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L15
+                goto .L31
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 13 then
-                goto .L15
+                goto .L31
             end
         // @loc parser.hydro:502
             t0 := r_s0
@@ -2577,12 +2556,12 @@ _parse_and:
             end
         // @loc parser.hydro:511
             r_s2 := r_s1
-            goto .L14
-            .L15:
+            goto .L30
+            .L31:
         // @loc parser.hydro:513
             t0 := r_s2
             r0 := t0
-        .ret:
+        .L29:
         end
         ret
     end
@@ -2663,12 +2642,12 @@ _parse_not:
         // @loc parser.hydro:526
             t0 := r_s1
             r0 := t0
-            goto .ret
+            goto .L32
             end
         // @loc parser.hydro:528
             a0 := r_s0
             invoke _parse_comparison
-        .ret:
+        .L32:
         end
         ret
     end
@@ -2696,7 +2675,7 @@ _parse_cmp_op:
             invoke _advance
             t0 = 1
             r0 := t0
-            goto .ret
+            goto .L33
             end
         // @loc parser.hydro:534
             if r_s1 == 82 then
@@ -2704,7 +2683,7 @@ _parse_cmp_op:
             invoke _advance
             t0 = 2
             r0 := t0
-            goto .ret
+            goto .L33
             end
         // @loc parser.hydro:535
             if r_s1 == 81 then
@@ -2712,7 +2691,7 @@ _parse_cmp_op:
             invoke _advance
             t0 = 3
             r0 := t0
-            goto .ret
+            goto .L33
             end
         // @loc parser.hydro:536
             if r_s1 == 83 then
@@ -2720,7 +2699,7 @@ _parse_cmp_op:
             invoke _advance
             t0 = 4
             r0 := t0
-            goto .ret
+            goto .L33
             end
         // @loc parser.hydro:537
             if r_s1 == 84 then
@@ -2728,7 +2707,7 @@ _parse_cmp_op:
             invoke _advance
             t0 = 5
             r0 := t0
-            goto .ret
+            goto .L33
             end
         // @loc parser.hydro:538
             if r_s1 == 85 then
@@ -2736,7 +2715,7 @@ _parse_cmp_op:
             invoke _advance
             t0 = 6
             r0 := t0
-            goto .ret
+            goto .L33
             end
         // @loc parser.hydro:539
             if r_s1 == 30 then
@@ -2744,18 +2723,18 @@ _parse_cmp_op:
             invoke _advance
             t0 = 7
             r0 := t0
-            goto .ret
+            goto .L33
             end
         // @loc parser.hydro:540
             if r_s1 ~= 34 then
-                goto .L16
+                goto .L34
             end
             a0 := r_s0
             invoke _peek_kind
             t0 := r0
             t0:32 := t0:32
             if t0 ~= 30 then
-                goto .L16
+                goto .L34
             end
         // @loc parser.hydro:541
             a0 := r_s0
@@ -2764,8 +2743,8 @@ _parse_cmp_op:
             invoke _advance
             t0 = 8
             r0 := t0
-            goto .ret
-            .L16:
+            goto .L33
+            .L34:
         // @loc parser.hydro:543
             if r_s1 == 31 then
         // @loc parser.hydro:544
@@ -2781,17 +2760,17 @@ _parse_cmp_op:
             invoke _advance
             t0 = 10
             r0 := t0
-            goto .ret
+            goto .L33
             end
         // @loc parser.hydro:548
             t0 = 9
             r0 := t0
-            goto .ret
+            goto .L33
             end
         // @loc parser.hydro:550
             t0 = 0
             r0 := t0
-        .ret:
+        .L33:
         end
         ret
     end
@@ -2838,20 +2817,20 @@ _parse_comparison:
         // @loc parser.hydro:558
             t0 = mem64[stack + frame.l1]
             r0 := t0
-            goto .ret
+            goto .L35
             end
         // @loc parser.hydro:560
             t0 = mem64[r_s0 + 16]
             t0 = mem32[t0 + 48]
             mem64[stack + frame.l4] = t0
         // @loc parser.hydro:561
-            .L17:
+            .L36:
             if r_s2 == 0 then
-                goto .L18
+                goto .L37
             end
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L18
+                goto .L37
             end
         // @loc parser.hydro:562
             a0 := r_s0
@@ -2911,8 +2890,8 @@ _parse_comparison:
             t0 := r0
             t0:32 := t0:32
             r_s2 := t0
-            goto .L17
-            .L18:
+            goto .L36
+            .L37:
         // @loc parser.hydro:571
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -2982,7 +2961,7 @@ _parse_comparison:
         // @loc parser.hydro:578
             t0 = mem64[stack + frame.l9]
             r0 := t0
-        .ret:
+        .L35:
         end
         ret
     end
@@ -3009,16 +2988,16 @@ _parse_bitor:
             t0:32 := t0:32
             r_s2 := t0
         // @loc parser.hydro:583
-            .L19:
+            .L39:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L20
+                goto .L40
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 76 then
-                goto .L20
+                goto .L40
             end
         // @loc parser.hydro:584
             t0 := r_s0
@@ -3086,12 +3065,12 @@ _parse_bitor:
             end
         // @loc parser.hydro:588
             r_s2 := r_s1
-            goto .L19
-            .L20:
+            goto .L39
+            .L40:
         // @loc parser.hydro:590
             t0 := r_s2
             r0 := t0
-        .ret:
+        .L38:
         end
         ret
     end
@@ -3118,16 +3097,16 @@ _parse_bitxor:
             t0:32 := t0:32
             r_s2 := t0
         // @loc parser.hydro:595
-            .L21:
+            .L42:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L22
+                goto .L43
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 77 then
-                goto .L22
+                goto .L43
             end
         // @loc parser.hydro:596
             t0 := r_s0
@@ -3195,12 +3174,12 @@ _parse_bitxor:
             end
         // @loc parser.hydro:600
             r_s2 := r_s1
-            goto .L21
-            .L22:
+            goto .L42
+            .L43:
         // @loc parser.hydro:602
             t0 := r_s2
             r0 := t0
-        .ret:
+        .L41:
         end
         ret
     end
@@ -3227,16 +3206,16 @@ _parse_bitand:
             t0:32 := t0:32
             r_s2 := t0
         // @loc parser.hydro:607
-            .L23:
+            .L45:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L24
+                goto .L46
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 75 then
-                goto .L24
+                goto .L46
             end
         // @loc parser.hydro:608
             t0 := r_s0
@@ -3304,12 +3283,12 @@ _parse_bitand:
             end
         // @loc parser.hydro:612
             r_s2 := r_s1
-            goto .L23
-            .L24:
+            goto .L45
+            .L46:
         // @loc parser.hydro:614
             t0 := r_s2
             r0 := t0
-        .ret:
+        .L44:
         end
         ret
     end
@@ -3337,24 +3316,24 @@ _parse_shift:
             t0:32 := t0:32
             r_s3 := t0
         // @loc parser.hydro:619
-            .L25:
+            .L48:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L26
+                goto .L49
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 73 then
-                goto .L27
+                goto .L50
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 74 then
-                goto .L26
+                goto .L49
             end
-            .L27:
+            .L50:
         // @loc parser.hydro:620
             t0 := r_s0
             t0 += 24
@@ -3431,12 +3410,12 @@ _parse_shift:
             end
         // @loc parser.hydro:627
             r_s3 := r_s1
-            goto .L25
-            .L26:
+            goto .L48
+            .L49:
         // @loc parser.hydro:629
             t0 := r_s3
             r0 := t0
-        .ret:
+        .L47:
         end
         ret
     end
@@ -3464,24 +3443,24 @@ _parse_add:
             t0:32 := t0:32
             r_s3 := t0
         // @loc parser.hydro:634
-            .L28:
+            .L52:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L29
+                goto .L53
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 65 then
-                goto .L30
+                goto .L54
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 66 then
-                goto .L29
+                goto .L53
             end
-            .L30:
+            .L54:
         // @loc parser.hydro:635
             t0 := r_s0
             t0 += 24
@@ -3558,12 +3537,12 @@ _parse_add:
             end
         // @loc parser.hydro:642
             r_s3 := r_s1
-            goto .L28
-            .L29:
+            goto .L52
+            .L53:
         // @loc parser.hydro:644
             t0 := r_s3
             r0 := t0
-        .ret:
+        .L51:
         end
         ret
     end
@@ -3592,10 +3571,10 @@ _parse_mul:
             t0:32 := t0:32
             r_s4 := t0
         // @loc parser.hydro:649
-            .L31:
+            .L56:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L32
+                goto .L57
             end
         // @loc parser.hydro:650
             t0 := r_s0
@@ -3625,7 +3604,7 @@ _parse_mul:
             r_s1 = 6
             else
         // @loc parser.hydro:657
-            goto .L32
+            goto .L57
             end
             end
             end
@@ -3698,12 +3677,12 @@ _parse_mul:
             end
         // @loc parser.hydro:663
             r_s4 := r_s3
-            goto .L31
-            .L32:
+            goto .L56
+            .L57:
         // @loc parser.hydro:665
             t0 := r_s4
             r0 := t0
-        .ret:
+        .L55:
         end
         ret
     end
@@ -3731,15 +3710,15 @@ _parse_unary:
             r_s1 := t0
         // @loc parser.hydro:670
             if r_s1 == 65 then
-                goto .L34
+                goto .L60
             end
             if r_s1 == 66 then
-                goto .L34
+                goto .L60
             end
             if r_s1 ~= 78 then
-                goto .L33
+                goto .L59
             end
-            .L34:
+            .L60:
         // @loc parser.hydro:671
             t0 := r_s0
             t0 += 24
@@ -3808,12 +3787,12 @@ _parse_unary:
         // @loc parser.hydro:682
             t0 := r_s2
             r0 := t0
-            goto .ret
-            .L33:
+            goto .L58
+            .L59:
         // @loc parser.hydro:684
             a0 := r_s0
             invoke _parse_power
-        .ret:
+        .L58:
         end
         ret
     end
@@ -3895,13 +3874,13 @@ _parse_power:
         // @loc parser.hydro:700
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L35
+                goto .L62
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 71 then
-                goto .L35
+                goto .L62
             end
         // @loc parser.hydro:701
             t0 := r_s0
@@ -3974,12 +3953,12 @@ _parse_power:
         // @loc parser.hydro:710
             t0 := r_s1
             r0 := t0
-            goto .ret
-            .L35:
+            goto .L61
+            .L62:
         // @loc parser.hydro:712
             t0 := r_s2
             r0 := t0
-        .ret:
+        .L61:
         end
         ret
     end
@@ -4020,10 +3999,10 @@ _parse_call_args:
             t0 = mem32[t0]
             if t0 ~= 51 then
         // @loc parser.hydro:718
-            .L36:
+            .L64:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L37
+                goto .L65
             end
         // @loc parser.hydro:719
             t0 := r_s0
@@ -4153,14 +4132,14 @@ _parse_call_args:
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 4 then
-                goto .L38
+                goto .L66
             end
             a0 := r_s0
             invoke _peek_kind
             t0 := r0
             t0:32 := t0:32
             if t0 ~= 60 then
-                goto .L38
+                goto .L66
             end
         // @loc parser.hydro:733
             t0 := r_s0
@@ -4224,8 +4203,8 @@ _parse_call_args:
             a1 = mem64[stack + frame.l9]
             invoke _scr_push
             t0 := r0
-            goto .L39
-            .L38:
+            goto .L67
+            .L66:
         // @loc parser.hydro:741
             a0 := r_s0
             invoke _parse_expr
@@ -4235,26 +4214,26 @@ _parse_call_args:
         // @loc parser.hydro:742
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L40
+                goto .L68
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 25 then
-                goto .L41
+                goto .L69
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 43 then
-                goto .L40
+                goto .L68
             end
-            .L41:
+            .L69:
             t0 = mem64[r_s0 + 16]
             t0 = mem32[t0 + 48]
             t1 = mem64[stack + frame.l1]
             if t0 ~= t1 then
-                goto .L40
+                goto .L68
             end
         // @loc parser.hydro:743
             a0 := r_s0
@@ -4326,15 +4305,15 @@ _parse_call_args:
             invoke _scr_push
             t0 := r0
         // @loc parser.hydro:751
-            goto .L37
-            .L40:
+            goto .L65
+            .L68:
         // @loc parser.hydro:753
             t0 = mem64[r_s0 + 16]
             a0 := t0
             a1 = mem64[stack + frame.l10]
             invoke _scr_push
             t0 := r0
-            .L39:
+            .L67:
             end
             end
         // @loc parser.hydro:755
@@ -4350,14 +4329,14 @@ _parse_call_args:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 51 then
-            goto .L37
+            goto .L65
             end
             else
         // @loc parser.hydro:759
-            goto .L37
+            goto .L65
             end
-            goto .L36
-            .L37:
+            goto .L64
+            .L65:
             end
         // @loc parser.hydro:763
             t0 = mem64[r_s0 + 16]
@@ -4376,7 +4355,7 @@ _parse_call_args:
             t0 = mem64[stack + frame.l15]
             r1 := t0
             r0 = mem64[stack + frame.e0]
-        .ret:
+        .L63:
         end
         ret
     end
@@ -4408,24 +4387,24 @@ _parse_comp_clauses:
             t0 = mem32[t0 + 48]
             mem64[stack + frame.l1] = t0
         // @loc parser.hydro:769
-            .L42:
+            .L71:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L43
+                goto .L72
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 25 then
-                goto .L44
+                goto .L73
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 43 then
-                goto .L43
+                goto .L72
             end
-            .L44:
+            .L73:
         // @loc parser.hydro:770
             t0 := r_s0
             t0 += 24
@@ -4473,16 +4452,16 @@ _parse_comp_clauses:
             t0 = mem32[t0 + 48]
             mem64[stack + frame.l6] = t0
         // @loc parser.hydro:778
-            .L45:
+            .L74:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L46
+                goto .L75
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 28 then
-                goto .L46
+                goto .L75
             end
         // @loc parser.hydro:779
             a0 := r_s0
@@ -4498,8 +4477,8 @@ _parse_comp_clauses:
             a0 = mem64[stack + frame.e0]
             invoke _scr_push
             t0 := r0
-            goto .L45
-            .L46:
+            goto .L74
+            .L75:
         // @loc parser.hydro:782
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -4599,8 +4578,8 @@ _parse_comp_clauses:
             a1 := r_s1
             invoke _scr_push
             t0 := r0
-            goto .L42
-            .L43:
+            goto .L71
+            .L72:
         // @loc parser.hydro:793
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -4618,7 +4597,7 @@ _parse_comp_clauses:
             t0 = mem64[stack + frame.l11]
             r1 := t0
             r0 = mem64[stack + frame.e0]
-        .ret:
+        .L70:
         end
         ret
     end
@@ -4656,10 +4635,10 @@ _parse_postfix:
             t0:32 := t0:32
             r_s3 := t0
         // @loc parser.hydro:799
-            .L47:
+            .L77:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L48
+                goto .L78
             end
         // @loc parser.hydro:800
             t0 := r_s0
@@ -4772,13 +4751,13 @@ _parse_postfix:
         // @loc parser.hydro:817
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L49
+                goto .L79
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 56 then
-                goto .L49
+                goto .L79
             end
         // @loc parser.hydro:819
             t0 = mem64[r_s0 + 16]
@@ -4791,16 +4770,16 @@ _parse_postfix:
             invoke _scr_push
             t0 := r0
         // @loc parser.hydro:821
-            .L50:
+            .L80:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L51
+                goto .L81
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 56 then
-                goto .L51
+                goto .L81
             end
         // @loc parser.hydro:822
             a0 := r_s0
@@ -4810,7 +4789,7 @@ _parse_postfix:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 53 then
-            goto .L51
+            goto .L81
             end
         // @loc parser.hydro:824
             t0 = mem64[r_s0 + 16]
@@ -4824,8 +4803,8 @@ _parse_postfix:
             a0 = mem64[stack + frame.e0]
             invoke _scr_push
             t0 := r0
-            goto .L50
-            .L51:
+            goto .L80
+            .L81:
         // @loc parser.hydro:826
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -4877,11 +4856,11 @@ _parse_postfix:
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             end
-            goto .L52
-            .L49:
+            goto .L82
+            .L79:
         // @loc parser.hydro:833
             r_s2 = mem64[stack + frame.l8]
-            .L52:
+            .L82:
         // @loc parser.hydro:835
             a0 := r_s0
             a1 = 53
@@ -4959,7 +4938,7 @@ _parse_postfix:
         // @loc parser.hydro:847
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L76
             end
         // @loc parser.hydro:849
             t0 := r_s0
@@ -5014,16 +4993,16 @@ _parse_postfix:
             r_s3 = mem64[stack + frame.l15]
             else
         // @loc parser.hydro:858
-            goto .L48
+            goto .L78
             end
             end
             end
-            goto .L47
-            .L48:
+            goto .L77
+            .L78:
         // @loc parser.hydro:861
             t0 := r_s3
             r0 := t0
-        .ret:
+        .L76:
         end
         ret
     end
@@ -5061,19 +5040,19 @@ _parse_slice_after_start:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 57 then
-                goto .L53
+                goto .L84
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 53 then
-                goto .L53
+                goto .L84
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 56 then
-                goto .L53
+                goto .L84
             end
         // @loc parser.hydro:869
             a0 := r_s0
@@ -5081,7 +5060,7 @@ _parse_slice_after_start:
             t0 := r0
             t0:32 := t0:32
             r_s2 := t0
-            .L53:
+            .L84:
         // @loc parser.hydro:871
             t0 := r_s0
             t0 += 24
@@ -5095,13 +5074,13 @@ _parse_slice_after_start:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 53 then
-                goto .L54
+                goto .L85
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 56 then
-                goto .L54
+                goto .L85
             end
         // @loc parser.hydro:874
             a0 := r_s0
@@ -5109,7 +5088,7 @@ _parse_slice_after_start:
             t0 := r0
             t0:32 := t0:32
             r_s3 := t0
-            .L54:
+            .L85:
             end
         // @loc parser.hydro:877
             t0 = mem64[r_s0 + 16]
@@ -5168,7 +5147,7 @@ _parse_slice_after_start:
         // @loc parser.hydro:883
             t0 := r_s1
             r0 := t0
-        .ret:
+        .L83:
         end
         ret
     end
@@ -5198,7 +5177,7 @@ _parse_subscr_item:
             a1 = 0
             a2 := r_s1
             invoke _parse_slice_after_start
-            goto .ret
+            goto .L86
             end
         // @loc parser.hydro:890
             a0 := r_s0
@@ -5209,25 +5188,25 @@ _parse_subscr_item:
         // @loc parser.hydro:891
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L55
+                goto .L87
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 57 then
-                goto .L55
+                goto .L87
             end
         // @loc parser.hydro:892
             a0 := r_s0
             a1 := r_s2
             a2 := r_s1
             invoke _parse_slice_after_start
-            goto .ret
-            .L55:
+            goto .L86
+            .L87:
         // @loc parser.hydro:894
             t0 := r_s2
             r0 := t0
-        .ret:
+        .L86:
         end
         ret
     end
@@ -5246,52 +5225,52 @@ _hex_dig:
             r_s0 = zext8(r_s0)
         // @loc parser.hydro:898
             if r_s0 <u 48 then
-                goto .L56
+                goto .L89
             end
             if r_s0 >u 57 then
-                goto .L56
+                goto .L89
             end
             t0 := r_s0
             t0 -= 48
             t0 = zext8(t0)
             t0 = sext32(t0)
             r0 := t0
-            goto .ret
-            .L56:
+            goto .L88
+            .L89:
         // @loc parser.hydro:899
             if r_s0 <u 97 then
-                goto .L57
+                goto .L90
             end
             if r_s0 >u 102 then
-                goto .L57
+                goto .L90
             end
             t0 := r_s0
             t0 -= 87
             t0 = zext8(t0)
             t0 = sext32(t0)
             r0 := t0
-            goto .ret
-            .L57:
+            goto .L88
+            .L90:
         // @loc parser.hydro:900
             if r_s0 <u 65 then
-                goto .L58
+                goto .L91
             end
             if r_s0 >u 70 then
-                goto .L58
+                goto .L91
             end
             t0 := r_s0
             t0 -= 55
             t0 = zext8(t0)
             t0 = sext32(t0)
             r0 := t0
-            goto .ret
-            .L58:
+            goto .L88
+            .L91:
         // @loc parser.hydro:901
             t0 = 1
             t0 = -t0
             t0 = sext32(t0)
             r0 := t0
-        .ret:
+        .L88:
         end
         ret
     end
@@ -5344,7 +5323,7 @@ _unescape_fstr_lit:
             t0 = mem64[r_s4]
             t0 = mem64[t0 + 288]
             r0 := t0
-            goto .ret
+            goto .L92
             end
         // @loc parser.hydro:906
             t0 = mem64[stack + frame.l3]
@@ -5356,7 +5335,7 @@ _unescape_fstr_lit:
             t0:32 := t0:32
             a2 := t0
             invoke core.str_new_bytes
-            goto .ret
+            goto .L92
             end
         // @loc parser.hydro:907
             t0 = mem64[r_s4]
@@ -5372,17 +5351,17 @@ _unescape_fstr_lit:
             if t0 == 0 then
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L92
             end
         // @loc parser.hydro:909
             r_s0 = 0
         // @loc parser.hydro:910
             r_s2 = 0
         // @loc parser.hydro:911
-            .L59:
+            .L93:
             t0 = mem64[stack + frame.l2]
             if r_s2 >=u t0 then
-                goto .L60
+                goto .L94
             end
         // @loc parser.hydro:912
             t1 = mem64[stack + frame.l1]
@@ -5391,13 +5370,13 @@ _unescape_fstr_lit:
         // @loc parser.hydro:913
             t0 = mem64[stack + frame.l8]
             if t0 ~= 92 then
-                goto .L61
+                goto .L95
             end
             t0 := r_s2
             t0 += 1
             t1 = mem64[stack + frame.l2]
             if t0 >=u t1 then
-                goto .L61
+                goto .L95
             end
         // @loc parser.hydro:914
             t0 := r_s2
@@ -5415,15 +5394,15 @@ _unescape_fstr_lit:
         // @loc parser.hydro:918
             t0 = mem64[stack + frame.l2]
             if r_s2 >=u t0 then
-                goto .L62
+                goto .L96
             end
             t1 = mem64[stack + frame.l1]
             t0 = mem8[t1 + r_s2]
             if t0 ~= 10 then
-                goto .L62
+                goto .L96
             end
             r_s2 += 1
-            .L62:
+            .L96:
             else
         // @loc parser.hydro:919
             if r_s3 == 110 then
@@ -5445,20 +5424,20 @@ _unescape_fstr_lit:
             else
         // @loc parser.hydro:922
             if r_s3 == 92 then
-                goto .L64
+                goto .L98
             end
             if r_s3 == 39 then
-                goto .L64
+                goto .L98
             end
             if r_s3 ~= 34 then
-                goto .L63
+                goto .L97
             end
-            .L64:
+            .L98:
             t0 := r_s3
             mem8[r_s1 + r_s0] = t0
             r_s0 += 1
-            goto .L65
-            .L63:
+            goto .L99
+            .L97:
         // @loc parser.hydro:923
             if r_s3 == 48 then
             t0 = 0
@@ -5509,7 +5488,7 @@ _unescape_fstr_lit:
         // @loc parser.hydro:932
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L92
             end
         // @loc parser.hydro:934
             t1 = mem64[stack + frame.l1]
@@ -5532,13 +5511,13 @@ _unescape_fstr_lit:
         // @loc parser.hydro:936
             t0 = mem64[stack + frame.l10]
             if t0 <s 0 then
-                goto .L67
+                goto .L101
             end
             t0 = mem64[stack + frame.l11]
             if t0 >=s 0 then
-                goto .L66
+                goto .L100
             end
-            .L67:
+            .L101:
         // @loc parser.hydro:937
             t0 = mem64[r_s4]
             a0 := t0
@@ -5552,8 +5531,8 @@ _unescape_fstr_lit:
         // @loc parser.hydro:939
             t0 = 0
             r0 := t0
-            goto .ret
-            .L66:
+            goto .L92
+            .L100:
         // @loc parser.hydro:941
             t0 = mem64[stack + frame.l10]
             t0 <<= 4
@@ -5568,12 +5547,12 @@ _unescape_fstr_lit:
             else
         // @loc parser.hydro:943
             if r_s3 == 117 then
-                goto .L69
+                goto .L103
             end
             if r_s3 ~= 85 then
-                goto .L68
+                goto .L102
             end
-            .L69:
+            .L103:
         // @loc parser.hydro:944
             t0 = 4
             mem64[stack + frame.l12] = t0
@@ -5601,7 +5580,7 @@ _unescape_fstr_lit:
         // @loc parser.hydro:949
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L92
             end
         // @loc parser.hydro:951
             t0 = 0
@@ -5610,11 +5589,11 @@ _unescape_fstr_lit:
             t0 = 0
             mem64[stack + frame.l14] = t0
         // @loc parser.hydro:953
-            .L70:
+            .L104:
             t0 = mem64[stack + frame.l14]
             t1 = mem64[stack + frame.l12]
             if t0 >=u t1 then
-                goto .L71
+                goto .L105
             end
         // @loc parser.hydro:954
             t0 := r_s2
@@ -5643,7 +5622,7 @@ _unescape_fstr_lit:
         // @loc parser.hydro:958
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L92
             end
         // @loc parser.hydro:960
             t0 = mem64[stack + frame.l13]
@@ -5660,8 +5639,8 @@ _unescape_fstr_lit:
             t0 = mem64[stack + frame.l14]
             t0 += 1
             mem64[stack + frame.l14] = t0
-            goto .L70
-            .L71:
+            goto .L104
+            .L105:
         // @loc parser.hydro:963
             t0 = mem64[stack + frame.l13]
             movi @t1, 1114111
@@ -5679,7 +5658,7 @@ _unescape_fstr_lit:
         // @loc parser.hydro:966
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L92
             end
         // @loc parser.hydro:968
         // @loc parser.hydro:969
@@ -5698,11 +5677,11 @@ _unescape_fstr_lit:
             t0 = 0
             mem64[stack + frame.l18] = t0
         // @loc parser.hydro:971
-            .L72:
+            .L106:
             t0 = mem64[stack + frame.l18]
             t1 = mem64[stack + frame.l17]
             if t0 >=u t1 then
-                goto .L73
+                goto .L107
             end
             t0 = mem64[stack + frame.l18]
             addr_stack @t1, frame.l16
@@ -5713,13 +5692,13 @@ _unescape_fstr_lit:
             t0 += 1
             t0:32 := t0:32
             mem64[stack + frame.l18] = t0
-            goto .L72
-            .L73:
+            goto .L106
+            .L107:
         // @loc parser.hydro:972
             t0 = mem64[stack + frame.l12]
             r_s2 += t0
-            goto .L74
-            .L68:
+            goto .L108
+            .L102:
         // @loc parser.hydro:973
             t0 = 92
             mem8[r_s1 + r_s0] = t0
@@ -5729,29 +5708,29 @@ _unescape_fstr_lit:
             t0 := r_s3
             mem8[r_s1 + t1] = t0
             r_s0 += 2
-            .L74:
+            .L108:
             end
             end
             end
             end
             end
             end
-            .L65:
+            .L99:
             end
             end
             end
             end
             end
-            goto .L75
-            .L61:
+            goto .L109
+            .L95:
         // @loc parser.hydro:975
             t0 = mem64[stack + frame.l8]
             mem8[r_s1 + r_s0] = t0
             r_s0 += 1
             r_s2 += 1
-            .L75:
-            goto .L59
-            .L60:
+            .L109:
+            goto .L93
+            .L94:
         // @loc parser.hydro:978
             t0 = mem64[r_s4]
             a0 := t0
@@ -5771,7 +5750,7 @@ _unescape_fstr_lit:
         // @loc parser.hydro:980
             t0 = mem64[stack + frame.l19]
             r0 := t0
-        .ret:
+        .L92:
         end
         ret
     end
@@ -5816,15 +5795,15 @@ _parse_expr_span:
             invoke lex.lexer_init
             t0 := r0
             if t0 ~= 0 then
-                goto .L76
+                goto .L111
             end
             t0 = 0
             mem64[stack + frame.e0] = t0
             t0 = 0
             r1 := t0
             r0 = mem64[stack + frame.e0]
-            goto .ret
-            .L76:
+            goto .L110
+            .L111:
         // @loc parser.hydro:986
             addr_stack @t0, frame.l5
             t0 += 32
@@ -5872,35 +5851,35 @@ _parse_expr_span:
             t0:32 := t0:32
             mem64[stack + frame.l7] = t0
         // @loc parser.hydro:994
-            .L77:
+            .L112:
             addr_stack @t0, frame.l6
             t0 = mem32[t0 + 92]
             if t0 ~= 0 then
-                goto .L78
+                goto .L113
             end
             addr_stack @t0, frame.l6
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 1 then
-                goto .L78
+                goto .L113
             end
         // @loc parser.hydro:995
             addr_stack @t0, frame.l6
             a0 := t0
             invoke _advance
-            goto .L77
-            .L78:
+            goto .L112
+            .L113:
         // @loc parser.hydro:997
             addr_stack @t0, frame.l6
             t0 = mem32[t0 + 92]
             if t0 ~= 0 then
-                goto .L79
+                goto .L114
             end
             addr_stack @t0, frame.l6
             t0 += 24
             t0 = mem32[t0]
             if t0 == 0 then
-                goto .L79
+                goto .L114
             end
         // @loc parser.hydro:998
             addr_stack @t0, frame.l6
@@ -5908,7 +5887,7 @@ _parse_expr_span:
             addr.near @t0, _hstr_5176
             a1 := t0
             invoke _syntax_err
-            .L79:
+            .L114:
         // @loc parser.hydro:1000
             addr_stack @t0, frame.l5
             a0 := t0
@@ -5922,7 +5901,7 @@ _parse_expr_span:
             t0 = 0
             r1 := t0
             r0 = mem64[stack + frame.e0]
-            goto .ret
+            goto .L110
             end
         // @loc parser.hydro:1002
             t0 = mem64[stack + frame.l7]
@@ -5930,7 +5909,7 @@ _parse_expr_span:
             t0 = 1
             r1 := t0
             r0 = mem64[stack + frame.e0]
-        .ret:
+        .L110:
         end
         ret
     end
@@ -6025,7 +6004,7 @@ _parse_fstr_parts:
             mem32[r_s2 + 92] = t0
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L115
             end
         // @loc parser.hydro:1010
             t0 = 0
@@ -6033,13 +6012,13 @@ _parse_fstr_parts:
         // @loc parser.hydro:1011
             r_s0 = 0
         // @loc parser.hydro:1012
-            .L80:
+            .L116:
             if r_s0 >=u r_s4 then
-                goto .L81
+                goto .L117
             end
             t0 = mem32[r_s2 + 92]
             if t0 ~= 0 then
-                goto .L81
+                goto .L117
             end
         // @loc parser.hydro:1013
             t0 = mem8[r_s1 + r_s0]
@@ -6051,13 +6030,13 @@ _parse_fstr_parts:
             t0 := r_s0
             t0 += 1
             if t0 >=u r_s4 then
-                goto .L82
+                goto .L118
             end
             t0 := r_s0
             t0 += 1
             t0 = mem8[r_s1 + t0]
             if t0 ~= 123 then
-                goto .L82
+                goto .L118
             end
         // @loc parser.hydro:1016
             t0 = mem64[stack + frame.l7]
@@ -6074,8 +6053,8 @@ _parse_fstr_parts:
             mem64[stack + frame.l8] = t0
             r_s0 += 2
         // @loc parser.hydro:1017
-            goto .L80
-            .L82:
+            goto .L116
+            .L118:
         // @loc parser.hydro:1020
             t0 = mem64[stack + frame.l8]
             if t0 >u 0 then
@@ -6107,7 +6086,7 @@ _parse_fstr_parts:
             mem32[r_s2 + 92] = t0
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L115
             end
         // @loc parser.hydro:1023
             t0 = mem64[r_s2]
@@ -6175,85 +6154,85 @@ _parse_fstr_parts:
             t0 = 0
             mem64[stack + frame.l18] = t0
         // @loc parser.hydro:1036
-            .L83:
+            .L119:
             if r_s0 >=u r_s4 then
-                goto .L84
+                goto .L120
             end
         // @loc parser.hydro:1037
             t0 = mem8[r_s1 + r_s0]
             r_s3 := t0
         // @loc parser.hydro:1038
             if r_s3 == 39 then
-                goto .L86
+                goto .L122
             end
             if r_s3 ~= 34 then
-                goto .L85
+                goto .L121
             end
-            .L86:
+            .L122:
         // @loc parser.hydro:1039
             t0 := r_s3
             mem64[stack + frame.l20] = t0
             r_s0 += 1
         // @loc parser.hydro:1040
-            .L87:
+            .L123:
             if r_s0 >=u r_s4 then
-                goto .L88
+                goto .L124
             end
         // @loc parser.hydro:1041
             t0 = mem8[r_s1 + r_s0]
             if t0 ~= 92 then
-                goto .L89
+                goto .L125
             end
             t0 := r_s0
             t0 += 1
             if t0 >=u r_s4 then
-                goto .L89
+                goto .L125
             end
             r_s0 += 2
-            goto .L90
-            .L89:
+            goto .L126
+            .L125:
         // @loc parser.hydro:1042
             t0 = mem8[r_s1 + r_s0]
             t1 = mem64[stack + frame.l20]
             if t0 == t1 then
             r_s0 += 1
-            goto .L88
+            goto .L124
             else
         // @loc parser.hydro:1043
             r_s0 += 1
             end
-            .L90:
-            goto .L87
-            .L88:
+            .L126:
+            goto .L123
+            .L124:
         // @loc parser.hydro:1045
-            goto .L83
-            .L85:
+            goto .L119
+            .L121:
         // @loc parser.hydro:1047
             if r_s3 == 40 then
-                goto .L92
+                goto .L128
             end
             if r_s3 == 91 then
-                goto .L92
+                goto .L128
             end
             if r_s3 ~= 123 then
-                goto .L91
+                goto .L127
             end
-            .L92:
+            .L128:
             t0 = mem64[stack + frame.l14]
             t0 += 1
             t0:32 := t0:32
             mem64[stack + frame.l14] = t0
             r_s0 += 1
-            goto .L83
-            .L91:
+            goto .L119
+            .L127:
         // @loc parser.hydro:1048
             if r_s3 == 41 then
-                goto .L94
+                goto .L130
             end
             if r_s3 ~= 93 then
-                goto .L93
+                goto .L129
             end
-            .L94:
+            .L130:
             t0 = mem64[stack + frame.l14]
             if t0 >u 0 then
             t0 = mem64[stack + frame.l14]
@@ -6262,8 +6241,8 @@ _parse_fstr_parts:
             mem64[stack + frame.l14] = t0
             end
             r_s0 += 1
-            goto .L83
-            .L93:
+            goto .L119
+            .L129:
         // @loc parser.hydro:1049
             if r_s3 == 125 then
         // @loc parser.hydro:1050
@@ -6271,7 +6250,7 @@ _parse_fstr_parts:
             if t0 == 0 then
             t0 = 1
             mem64[stack + frame.l18] = t0
-            goto .L84
+            goto .L120
             end
         // @loc parser.hydro:1051
             t0 = mem64[stack + frame.l14]
@@ -6279,31 +6258,31 @@ _parse_fstr_parts:
             t0:32 := t0:32
             mem64[stack + frame.l14] = t0
             r_s0 += 1
-            goto .L83
+            goto .L119
             end
         // @loc parser.hydro:1053
             t0 = mem64[stack + frame.l14]
             if t0 ~= 0 then
-                goto .L95
+                goto .L131
             end
             t0 = mem64[stack + frame.l15]
             if t0 >=s 0 then
-                goto .L95
+                goto .L131
             end
         // @loc parser.hydro:1054
             if r_s3 ~= 33 then
-                goto .L96
+                goto .L132
             end
             t0 := r_s0
             t0 += 1
             if t0 >=u r_s4 then
-                goto .L96
+                goto .L132
             end
             t0 := r_s0
             t0 += 1
             t0 = mem8[r_s1 + t0]
             if t0 == 61 then
-                goto .L96
+                goto .L132
             end
         // @loc parser.hydro:1055
             t0 := r_s0
@@ -6341,7 +6320,7 @@ _parse_fstr_parts:
         // @loc parser.hydro:1062
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L115
             end
             end
             end
@@ -6351,24 +6330,24 @@ _parse_fstr_parts:
         // @loc parser.hydro:1065
             r_s0 += 2
         // @loc parser.hydro:1066
-            goto .L83
-            .L96:
+            goto .L119
+            .L132:
         // @loc parser.hydro:1068
             if r_s3 ~= 58 then
-                goto .L97
+                goto .L133
             end
             t0 := r_s0
             t0 += 1
             if t0 >=u r_s4 then
-                goto .L98
+                goto .L134
             end
             t0 := r_s0
             t0 += 1
             t0 = mem8[r_s1 + t0]
             if t0 == 61 then
-                goto .L97
+                goto .L133
             end
-            .L98:
+            .L134:
         // @loc parser.hydro:1069
             t0 := r_s0
             t0 += 1
@@ -6376,17 +6355,17 @@ _parse_fstr_parts:
         // @loc parser.hydro:1070
             r_s0 += 1
         // @loc parser.hydro:1071
-            goto .L83
-            .L97:
-            .L95:
+            goto .L119
+            .L133:
+            .L131:
         // @loc parser.hydro:1074
             r_s0 += 1
-            goto .L83
-            .L84:
+            goto .L119
+            .L120:
         // @loc parser.hydro:1076
             t0 = mem64[stack + frame.l18]
             if t0 ~= 0 then
-                goto .L99
+                goto .L135
             end
         // @loc parser.hydro:1077
             t0 = mem64[r_s2]
@@ -6401,8 +6380,8 @@ _parse_fstr_parts:
         // @loc parser.hydro:1079
             t0 = 0
             r0 := t0
-            goto .ret
-            .L99:
+            goto .L115
+            .L135:
         // @loc parser.hydro:1081
             t0 := r_s0
             mem64[stack + frame.l22] = t0
@@ -6424,41 +6403,41 @@ _parse_fstr_parts:
             t0 = mem64[stack + frame.l22]
             mem64[stack + frame.l23] = t0
         // @loc parser.hydro:1087
-            .L100:
+            .L136:
             t0 = mem64[stack + frame.l23]
             t1 = mem64[stack + frame.l13]
             if t0 <=u t1 then
-                goto .L101
+                goto .L137
             end
             t0 = mem64[stack + frame.l23]
             t0 -= 1
             t0 = mem8[r_s1 + t0]
             if t0 == 32 then
-                goto .L102
+                goto .L138
             end
             t0 = mem64[stack + frame.l23]
             t0 -= 1
             t0 = mem8[r_s1 + t0]
             if t0 ~= 9 then
-                goto .L101
+                goto .L137
             end
-            .L102:
+            .L138:
             t0 = mem64[stack + frame.l23]
             t0 -= 1
             mem64[stack + frame.l23] = t0
-            goto .L100
-            .L101:
+            goto .L136
+            .L137:
         // @loc parser.hydro:1088
             t0 = mem64[stack + frame.l23]
             t1 = mem64[stack + frame.l13]
             if t0 <=u t1 then
-                goto .L103
+                goto .L139
             end
             t0 = mem64[stack + frame.l23]
             t0 -= 1
             t0 = mem8[r_s1 + t0]
             if t0 ~= 61 then
-                goto .L103
+                goto .L139
             end
         // @loc parser.hydro:1089
             t0 = 0
@@ -6479,19 +6458,19 @@ _parse_fstr_parts:
         // @loc parser.hydro:1091
             t0 = mem64[stack + frame.l24]
             if t0 == 61 then
-                goto .L104
+                goto .L140
             end
             t0 = mem64[stack + frame.l24]
             if t0 == 33 then
-                goto .L104
+                goto .L140
             end
             t0 = mem64[stack + frame.l24]
             if t0 == 60 then
-                goto .L104
+                goto .L140
             end
             t0 = mem64[stack + frame.l24]
             if t0 == 62 then
-                goto .L104
+                goto .L140
             end
         // @loc parser.hydro:1092
             t0 = mem64[r_s2]
@@ -6558,50 +6537,50 @@ _parse_fstr_parts:
         // @loc parser.hydro:1100
             t0 = mem64[stack + frame.l16]
             if t0 ~= 0 then
-                goto .L105
+                goto .L141
             end
             t0 = mem64[stack + frame.l15]
             if t0 >=s 0 then
-                goto .L105
+                goto .L141
             end
             t0 = 2
             mem64[stack + frame.l16] = t0
-            .L105:
-            .L104:
-            .L103:
+            .L141:
+            .L140:
+            .L139:
         // @loc parser.hydro:1104
-            .L106:
+            .L142:
             t0 = mem64[stack + frame.l13]
             t1 = mem64[stack + frame.l22]
             if t0 >=u t1 then
-                goto .L107
+                goto .L143
             end
             t0 = mem64[stack + frame.l13]
             t0 = mem8[r_s1 + t0]
             if t0 == 32 then
-                goto .L108
+                goto .L144
             end
             t0 = mem64[stack + frame.l13]
             t0 = mem8[r_s1 + t0]
             if t0 == 9 then
-                goto .L108
+                goto .L144
             end
             t0 = mem64[stack + frame.l13]
             t0 = mem8[r_s1 + t0]
             if t0 == 10 then
-                goto .L108
+                goto .L144
             end
             t0 = mem64[stack + frame.l13]
             t0 = mem8[r_s1 + t0]
             if t0 ~= 13 then
-                goto .L107
+                goto .L143
             end
-            .L108:
+            .L144:
             t0 = mem64[stack + frame.l13]
             t0 += 1
             mem64[stack + frame.l13] = t0
-            goto .L106
-            .L107:
+            goto .L142
+            .L143:
         // @loc parser.hydro:1105
             t0 = mem64[r_s2]
             a0 := t0
@@ -6631,7 +6610,7 @@ _parse_fstr_parts:
         // @loc parser.hydro:1106
             t0 = mem64[stack + frame.l28]
             if t0 ~= 0 then
-                goto .L109
+                goto .L145
             end
         // @loc parser.hydro:1107
             t0 = mem64[r_s2]
@@ -6644,8 +6623,8 @@ _parse_fstr_parts:
         // @loc parser.hydro:1109
             t0 = 0
             r0 := t0
-            goto .ret
-            .L109:
+            goto .L115
+            .L145:
         // @loc parser.hydro:1111
             t0 = 0
             mem64[stack + frame.l29] = t0
@@ -6678,36 +6657,36 @@ _parse_fstr_parts:
             t0 = 0
             mem64[stack + frame.l34] = t0
         // @loc parser.hydro:1118
-            .L110:
+            .L146:
             t0 = mem64[stack + frame.l34]
             t1 = mem64[stack + frame.l31]
             if t0 >=u t1 then
-                goto .L111
+                goto .L147
             end
         // @loc parser.hydro:1119
             t0 = mem64[stack + frame.l34]
             t1 = mem64[stack + frame.l32]
             t0 = mem8[t1 + t0]
             if t0 == 123 then
-                goto .L113
+                goto .L149
             end
             t0 = mem64[stack + frame.l34]
             t1 = mem64[stack + frame.l32]
             t0 = mem8[t1 + t0]
             if t0 ~= 125 then
-                goto .L112
+                goto .L148
             end
-            .L113:
+            .L149:
             t0 = 1
             mem64[stack + frame.l33] = t0
-            goto .L111
-            .L112:
+            goto .L147
+            .L148:
         // @loc parser.hydro:1120
             t0 = mem64[stack + frame.l34]
             t0 += 1
             mem64[stack + frame.l34] = t0
-            goto .L110
-            .L111:
+            goto .L146
+            .L147:
         // @loc parser.hydro:1122
             t0 = mem64[stack + frame.l33]
             if t0 ~= 0 then
@@ -6732,7 +6711,7 @@ _parse_fstr_parts:
             mem32[r_s2 + 92] = t0
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L115
             end
         // @loc parser.hydro:1125
             t0 = mem64[r_s2]
@@ -6761,7 +6740,7 @@ _parse_fstr_parts:
             invoke _parse_fstr_parts
             t0 := r0
             if t0 ~= 0 then
-                goto .L114
+                goto .L150
             end
         // @loc parser.hydro:1128
             t0 = mem64[r_s2]
@@ -6771,8 +6750,8 @@ _parse_fstr_parts:
         // @loc parser.hydro:1129
             t0 = 0
             r0 := t0
-            goto .ret
-            .L114:
+            goto .L115
+            .L150:
         // @loc parser.hydro:1131
             t0 = mem64[r_s2 + 16]
             a0 := t0
@@ -6937,13 +6916,13 @@ _parse_fstr_parts:
             t0 := r_s0
             t0 += 1
             if t0 >=u r_s4 then
-                goto .L115
+                goto .L151
             end
             t0 := r_s0
             t0 += 1
             t0 = mem8[r_s1 + t0]
             if t0 ~= 125 then
-                goto .L115
+                goto .L151
             end
         // @loc parser.hydro:1150
             t0 = mem64[stack + frame.l7]
@@ -6959,8 +6938,8 @@ _parse_fstr_parts:
             t0 += 1
             mem64[stack + frame.l8] = t0
             r_s0 += 2
-            goto .L116
-            .L115:
+            goto .L152
+            .L151:
         // @loc parser.hydro:1152
             t0 = mem64[r_s2]
             a0 := t0
@@ -6974,8 +6953,8 @@ _parse_fstr_parts:
         // @loc parser.hydro:1154
             t0 = 0
             r0 := t0
-            goto .ret
-            .L116:
+            goto .L115
+            .L152:
             else
         // @loc parser.hydro:1157
             t0 = mem64[stack + frame.l7]
@@ -6993,16 +6972,16 @@ _parse_fstr_parts:
             r_s0 += 1
             end
             end
-            goto .L80
-            .L81:
+            goto .L116
+            .L117:
         // @loc parser.hydro:1160
             t0 = mem64[stack + frame.l8]
             if t0 <=u 0 then
-                goto .L117
+                goto .L153
             end
             t0 = mem32[r_s2 + 92]
             if t0 ~= 0 then
-                goto .L117
+                goto .L153
             end
         // @loc parser.hydro:1161
             a0 := r_s2
@@ -7032,7 +7011,7 @@ _parse_fstr_parts:
             mem32[r_s2 + 92] = t0
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L115
             end
         // @loc parser.hydro:1163
             t0 = mem64[r_s2]
@@ -7073,7 +7052,7 @@ _parse_fstr_parts:
             a1 = mem64[stack + frame.l41]
             invoke _scr_push
             t0 := r0
-            .L117:
+            .L153:
         // @loc parser.hydro:1168
             t0 = mem64[r_s2]
             a0 := t0
@@ -7082,13 +7061,16 @@ _parse_fstr_parts:
         // @loc parser.hydro:1169
             t0 = mem32[r_s2 + 92]
             t1 = 0
-            if t0 == t1 then
-                t0 = 1
-            else
-                t0 = 0
+            if_arch aarch64
+                cmp @t0, @t1
+                cset @t0:32, eq
+            elseif_arch x86
+                cmp @t0, @t1
+                sete r10b
+                movzx @t0:32, r10b
             end
             r0 := t0
-        .ret:
+        .L115:
         end
         ret
     end
@@ -7236,7 +7218,7 @@ _parse_atom:
         // @loc parser.hydro:1180
             t0 = mem64[stack + frame.l4]
             r0 := t0
-            goto .ret
+            goto .L154
             else
         // @loc parser.hydro:1181
             t0 = mem64[stack + frame.l1]
@@ -7278,7 +7260,7 @@ _parse_atom:
         // @loc parser.hydro:1186
             t0 = mem64[stack + frame.l6]
             r0 := t0
-            goto .ret
+            goto .L154
             else
         // @loc parser.hydro:1187
             t0 = mem64[stack + frame.l1]
@@ -7320,7 +7302,7 @@ _parse_atom:
         // @loc parser.hydro:1192
             t0 = mem64[stack + frame.l8]
             r0 := t0
-            goto .ret
+            goto .L154
             else
         // @loc parser.hydro:1193
             t0 = mem64[stack + frame.l1]
@@ -7362,29 +7344,29 @@ _parse_atom:
         // @loc parser.hydro:1198
             t0 = mem64[stack + frame.l10]
             r0 := t0
-            goto .ret
+            goto .L154
             else
         // @loc parser.hydro:1199
             t0 = mem64[stack + frame.l1]
             if t0 == 7 then
-                goto .L119
+                goto .L156
             end
             t0 = mem64[stack + frame.l1]
             if t0 ~= 1000 then
-                goto .L118
+                goto .L155
             end
-            .L119:
+            .L156:
         // @loc parser.hydro:1201
             t0 = mem64[stack + frame.l1]
             if t0 ~= 7 then
-                goto .L120
+                goto .L157
             end
             a0 := r_s0
             invoke _peek_kind
             t0 := r0
             t0:32 := t0:32
             if t0 == 1000 then
-                goto .L120
+                goto .L157
             end
         // @loc parser.hydro:1202
             t0 := r_s0
@@ -7395,16 +7377,16 @@ _parse_atom:
             a0 := r_s0
             invoke _advance
         // @loc parser.hydro:1204
-            .L121:
+            .L158:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L122
+                goto .L159
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 7 then
-                goto .L122
+                goto .L159
             end
         // @loc parser.hydro:1205
             t0 = mem64[r_s0]
@@ -7424,7 +7406,7 @@ _parse_atom:
             mem32[r_s0 + 92] = t0
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L154
             end
         // @loc parser.hydro:1207
             t0 = mem64[r_s0]
@@ -7436,8 +7418,8 @@ _parse_atom:
         // @loc parser.hydro:1208
             a0 := r_s0
             invoke _advance
-            goto .L121
-            .L122:
+            goto .L158
+            .L159:
         // @loc parser.hydro:1210
             t0 := r_s0
             t0 += 24
@@ -7472,7 +7454,7 @@ _parse_atom:
         // @loc parser.hydro:1213
             t0 = mem64[stack + frame.l12]
             r0 := t0
-            goto .ret
+            goto .L154
             end
         // @loc parser.hydro:1216
             t0 = mem64[r_s0 + 16]
@@ -7511,24 +7493,24 @@ _parse_atom:
             invoke _scr_push
             t0 := r0
         // @loc parser.hydro:1220
-            .L123:
+            .L160:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L124
+                goto .L161
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 7 then
-                goto .L125
+                goto .L162
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 1000 then
-                goto .L124
+                goto .L161
             end
-            .L125:
+            .L162:
         // @loc parser.hydro:1221
             t0 := r_s0
             t0 += 24
@@ -7590,10 +7572,13 @@ _parse_atom:
             t0 += 24
             t0 = mem64[t0 + 8]
             t1 = 0
-            if t0 ~= t1 then
-                t0 = 1
-            else
-                t0 = 0
+            if_arch aarch64
+                cmp @t0, @t1
+                cset @t0:32, ne
+            elseif_arch x86
+                cmp @t0, @t1
+                setne r10b
+                movzx @t0:32, r10b
             end
             mem64[stack + frame.l19] = t0
         // @loc parser.hydro:1231
@@ -7620,8 +7605,8 @@ _parse_atom:
             invoke _parse_fstr_parts
             t0 := r0
             end
-            goto .L123
-            .L124:
+            goto .L160
+            .L161:
         // @loc parser.hydro:1236
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -7675,31 +7660,31 @@ _parse_atom:
         // @loc parser.hydro:1239
             t0 = mem64[stack + frame.l23]
             r0 := t0
-            goto .ret
-            .L120:
+            goto .L154
+            .L157:
         // @loc parser.hydro:1241
             t0 = mem64[r_s0 + 16]
             t0 = mem32[t0 + 48]
             mem64[stack + frame.l24] = t0
         // @loc parser.hydro:1242
-            .L126:
+            .L163:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L127
+                goto .L164
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 7 then
-                goto .L128
+                goto .L165
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 1000 then
-                goto .L127
+                goto .L164
             end
-            .L128:
+            .L165:
         // @loc parser.hydro:1243
             t0 := r_s0
             t0 += 24
@@ -7761,10 +7746,13 @@ _parse_atom:
             t0 += 24
             t0 = mem64[t0 + 8]
             t1 = 0
-            if t0 ~= t1 then
-                t0 = 1
-            else
-                t0 = 0
+            if_arch aarch64
+                cmp @t0, @t1
+                cset @t0:32, ne
+            elseif_arch x86
+                cmp @t0, @t1
+                setne r10b
+                movzx @t0:32, r10b
             end
             mem64[stack + frame.l29] = t0
         // @loc parser.hydro:1253
@@ -7791,8 +7779,8 @@ _parse_atom:
             invoke _parse_fstr_parts
             t0 := r0
             end
-            goto .L126
-            .L127:
+            goto .L163
+            .L164:
         // @loc parser.hydro:1258
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -7846,9 +7834,9 @@ _parse_atom:
         // @loc parser.hydro:1261
             t0 = mem64[stack + frame.l33]
             r0 := t0
-            goto .ret
-            goto .L129
-            .L118:
+            goto .L154
+            goto .L166
+            .L155:
         // @loc parser.hydro:1262
             t0 = mem64[stack + frame.l1]
             if t0 == 9 then
@@ -7861,16 +7849,16 @@ _parse_atom:
             a0 := r_s0
             invoke _advance
         // @loc parser.hydro:1266
-            .L130:
+            .L167:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L131
+                goto .L168
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 9 then
-                goto .L131
+                goto .L168
             end
         // @loc parser.hydro:1267
             t0 = mem64[stack + frame.l34]
@@ -7910,7 +7898,7 @@ _parse_atom:
             mem32[r_s0 + 92] = t0
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L154
             end
         // @loc parser.hydro:1271
             t0 = mem32[r_s2 + 24]
@@ -7960,8 +7948,8 @@ _parse_atom:
         // @loc parser.hydro:1275
             a0 := r_s0
             invoke _advance
-            goto .L130
-            .L131:
+            goto .L167
+            .L168:
         // @loc parser.hydro:1277
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -7991,7 +7979,7 @@ _parse_atom:
         // @loc parser.hydro:1279
             t0 = mem64[stack + frame.l38]
             r0 := t0
-            goto .ret
+            goto .L154
             else
         // @loc parser.hydro:1280
             t0 = mem64[stack + frame.l1]
@@ -8005,7 +7993,7 @@ _parse_atom:
             a1 = 30
             a2 := r_s1
             invoke _ast_new
-            goto .ret
+            goto .L154
             else
         // @loc parser.hydro:1283
             t0 = mem64[stack + frame.l1]
@@ -8019,18 +8007,18 @@ _parse_atom:
             a1 = 64
             a2 := r_s1
             invoke _ast_new
-            goto .ret
+            goto .L154
             else
         // @loc parser.hydro:1286
             t0 = mem64[stack + frame.l1]
             if t0 == 12 then
-                goto .L133
+                goto .L170
             end
             t0 = mem64[stack + frame.l1]
             if t0 ~= 10 then
-                goto .L132
+                goto .L169
             end
-            .L133:
+            .L170:
         // @loc parser.hydro:1287
             t0 = 0
             mem64[stack + frame.l39] = t0
@@ -8072,9 +8060,9 @@ _parse_atom:
         // @loc parser.hydro:1292
             t0 = mem64[stack + frame.l40]
             r0 := t0
-            goto .ret
-            goto .L134
-            .L132:
+            goto .L154
+            goto .L171
+            .L169:
         // @loc parser.hydro:1293
             t0 = mem64[stack + frame.l1]
             if t0 == 4 then
@@ -8115,7 +8103,7 @@ _parse_atom:
         // @loc parser.hydro:1298
             t0 = mem64[stack + frame.l42]
             r0 := t0
-            goto .ret
+            goto .L154
             else
         // @loc parser.hydro:1299
             t0 = mem64[stack + frame.l1]
@@ -8137,7 +8125,7 @@ _parse_atom:
             a1 = 47
             a2 := r_s1
             invoke _ast_new
-            goto .ret
+            goto .L154
             end
         // @loc parser.hydro:1305
             a0 := r_s0
@@ -8148,21 +8136,21 @@ _parse_atom:
         // @loc parser.hydro:1306
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L135
+                goto .L172
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 25 then
-                goto .L136
+                goto .L173
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 43 then
-                goto .L135
+                goto .L172
             end
-            .L136:
+            .L173:
         // @loc parser.hydro:1307
             a0 := r_s0
             invoke _parse_comp_clauses
@@ -8237,8 +8225,8 @@ _parse_atom:
         // @loc parser.hydro:1315
             t0 = mem64[stack + frame.l46]
             r0 := t0
-            goto .ret
-            .L135:
+            goto .L154
+            .L172:
         // @loc parser.hydro:1317
             t0 := r_s0
             t0 += 24
@@ -8255,12 +8243,12 @@ _parse_atom:
             invoke _scr_push
             t0 := r0
         // @loc parser.hydro:1320
-            .L137:
+            .L174:
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 56 then
-                goto .L138
+                goto .L175
             end
         // @loc parser.hydro:1321
             a0 := r_s0
@@ -8270,7 +8258,7 @@ _parse_atom:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 51 then
-            goto .L138
+            goto .L175
             end
         // @loc parser.hydro:1323
             t0 = mem64[r_s0 + 16]
@@ -8283,8 +8271,8 @@ _parse_atom:
             a0 = mem64[stack + frame.e0]
             invoke _scr_push
             t0 := r0
-            goto .L137
-            .L138:
+            goto .L174
+            .L175:
         // @loc parser.hydro:1325
             a0 := r_s0
             a1 = 51
@@ -8345,7 +8333,7 @@ _parse_atom:
         // @loc parser.hydro:1329
             t0 = mem64[stack + frame.l50]
             r0 := t0
-            goto .ret
+            goto .L154
             end
         // @loc parser.hydro:1331
             a0 := r_s0
@@ -8357,7 +8345,7 @@ _parse_atom:
         // @loc parser.hydro:1332
             t0 = mem64[stack + frame.l43]
             r0 := t0
-            goto .ret
+            goto .L154
             else
         // @loc parser.hydro:1333
             t0 = mem64[stack + frame.l1]
@@ -8379,7 +8367,7 @@ _parse_atom:
             a1 = 46
             a2 := r_s1
             invoke _ast_new
-            goto .ret
+            goto .L154
             end
         // @loc parser.hydro:1339
             a0 := r_s0
@@ -8392,15 +8380,15 @@ _parse_atom:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 25 then
-                goto .L140
+                goto .L177
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 43 then
-                goto .L139
+                goto .L176
             end
-            .L140:
+            .L177:
         // @loc parser.hydro:1342
             a0 := r_s0
             invoke _parse_comp_clauses
@@ -8475,8 +8463,8 @@ _parse_atom:
         // @loc parser.hydro:1350
             t0 = mem64[stack + frame.l54]
             r0 := t0
-            goto .ret
-            .L139:
+            goto .L154
+            .L176:
         // @loc parser.hydro:1352
             t0 = mem64[r_s0 + 16]
             t0 = mem32[t0 + 48]
@@ -8488,12 +8476,12 @@ _parse_atom:
             invoke _scr_push
             t0 := r0
         // @loc parser.hydro:1354
-            .L141:
+            .L178:
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 56 then
-                goto .L142
+                goto .L179
             end
         // @loc parser.hydro:1355
             a0 := r_s0
@@ -8503,7 +8491,7 @@ _parse_atom:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 53 then
-            goto .L142
+            goto .L179
             end
         // @loc parser.hydro:1357
             t0 = mem64[r_s0 + 16]
@@ -8516,8 +8504,8 @@ _parse_atom:
             a0 = mem64[stack + frame.e0]
             invoke _scr_push
             t0 := r0
-            goto .L141
-            .L142:
+            goto .L178
+            .L179:
         // @loc parser.hydro:1359
             a0 := r_s0
             a1 = 53
@@ -8578,7 +8566,7 @@ _parse_atom:
         // @loc parser.hydro:1363
             t0 = mem64[stack + frame.l58]
             r0 := t0
-            goto .ret
+            goto .L154
             else
         // @loc parser.hydro:1364
             t0 = mem64[stack + frame.l1]
@@ -8600,7 +8588,7 @@ _parse_atom:
             a1 = 48
             a2 := r_s1
             invoke _ast_new
-            goto .ret
+            goto .L154
             end
         // @loc parser.hydro:1370
             t0 := r_s0
@@ -8615,10 +8603,10 @@ _parse_atom:
             t0 = 0
             mem64[stack + frame.l60] = t0
         // @loc parser.hydro:1374
-            .L143:
+            .L180:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L144
+                goto .L181
             end
         // @loc parser.hydro:1375
             t0 := r_s0
@@ -8696,14 +8684,14 @@ _parse_atom:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 55 then
-            goto .L144
+            goto .L181
             end
             else
         // @loc parser.hydro:1391
-            goto .L144
+            goto .L181
             end
-            goto .L143
-            .L144:
+            goto .L180
+            .L181:
         // @loc parser.hydro:1394
             a0 := r_s0
             a1 = 55
@@ -8761,7 +8749,7 @@ _parse_atom:
         // @loc parser.hydro:1398
             t0 = mem64[stack + frame.l64]
             r0 := t0
-            goto .ret
+            goto .L154
             end
         // @loc parser.hydro:1400
             a0 := r_s0
@@ -8788,15 +8776,15 @@ _parse_atom:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 25 then
-                goto .L146
+                goto .L183
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 43 then
-                goto .L145
+                goto .L182
             end
-            .L146:
+            .L183:
         // @loc parser.hydro:1406
             a0 := r_s0
             invoke _parse_comp_clauses
@@ -8885,8 +8873,8 @@ _parse_atom:
         // @loc parser.hydro:1415
             t0 = mem64[stack + frame.l69]
             r0 := t0
-            goto .ret
-            .L145:
+            goto .L154
+            .L182:
         // @loc parser.hydro:1417
             t0 = mem64[r_s0 + 16]
             t0 = mem32[t0 + 48]
@@ -8907,12 +8895,12 @@ _parse_atom:
             t0 = 1
             mem64[stack + frame.l71] = t0
         // @loc parser.hydro:1421
-            .L147:
+            .L184:
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 56 then
-                goto .L148
+                goto .L185
             end
         // @loc parser.hydro:1422
             a0 := r_s0
@@ -8922,7 +8910,7 @@ _parse_atom:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 55 then
-            goto .L148
+            goto .L185
             end
         // @loc parser.hydro:1424
             t0 := r_s0
@@ -8987,8 +8975,8 @@ _parse_atom:
             t0 += 1
             t0:32 := t0:32
             mem64[stack + frame.l71] = t0
-            goto .L147
-            .L148:
+            goto .L184
+            .L185:
         // @loc parser.hydro:1437
             a0 := r_s0
             a1 = 55
@@ -9046,22 +9034,22 @@ _parse_atom:
         // @loc parser.hydro:1441
             t0 = mem64[stack + frame.l75]
             r0 := t0
-            goto .ret
+            goto .L154
             else
         // @loc parser.hydro:1442
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 25 then
-                goto .L150
+                goto .L187
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 43 then
-                goto .L149
+                goto .L186
             end
-            .L150:
+            .L187:
         // @loc parser.hydro:1444
             a0 := r_s0
             invoke _parse_comp_clauses
@@ -9136,9 +9124,9 @@ _parse_atom:
         // @loc parser.hydro:1452
             t0 = mem64[stack + frame.l78]
             r0 := t0
-            goto .ret
-            goto .L151
-            .L149:
+            goto .L154
+            goto .L188
+            .L186:
         // @loc parser.hydro:1455
             t0 = mem64[r_s0 + 16]
             t0 = mem32[t0 + 48]
@@ -9150,12 +9138,12 @@ _parse_atom:
             invoke _scr_push
             t0 := r0
         // @loc parser.hydro:1457
-            .L152:
+            .L189:
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 56 then
-                goto .L153
+                goto .L190
             end
         // @loc parser.hydro:1458
             a0 := r_s0
@@ -9165,7 +9153,7 @@ _parse_atom:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 55 then
-            goto .L153
+            goto .L190
             end
         // @loc parser.hydro:1460
             t0 = mem64[r_s0 + 16]
@@ -9178,8 +9166,8 @@ _parse_atom:
             a0 = mem64[stack + frame.e0]
             invoke _scr_push
             t0 := r0
-            goto .L152
-            .L153:
+            goto .L189
+            .L190:
         // @loc parser.hydro:1462
             a0 := r_s0
             a1 = 55
@@ -9240,18 +9228,18 @@ _parse_atom:
         // @loc parser.hydro:1466
             t0 = mem64[stack + frame.l82]
             r0 := t0
-            goto .ret
-            .L151:
+            goto .L154
+            .L188:
             end
             end
             end
             end
             end
-            .L134:
+            .L171:
             end
             end
             end
-            .L129:
+            .L166:
             end
             end
             end
@@ -9264,7 +9252,7 @@ _parse_atom:
         // @loc parser.hydro:1470
             t0 = 0
             r0 := t0
-        .ret:
+        .L154:
         end
         ret
     end
@@ -9343,12 +9331,12 @@ _parse_star_expr:
         // @loc parser.hydro:1480
             t0 := r_s1
             r0 := t0
-            goto .ret
+            goto .L191
             end
         // @loc parser.hydro:1482
             a0 := r_s0
             invoke _parse_expr
-        .ret:
+        .L191:
         end
         ret
     end
@@ -9390,7 +9378,7 @@ _parse_expr_list:
         // @loc parser.hydro:1490
             t0 := r_s3
             r0 := t0
-            goto .ret
+            goto .L192
             end
         // @loc parser.hydro:1492
             t0 = mem64[r_s0 + 16]
@@ -9403,16 +9391,16 @@ _parse_expr_list:
             invoke _scr_push
             t0 := r0
         // @loc parser.hydro:1494
-            .L154:
+            .L193:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L155
+                goto .L194
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 56 then
-                goto .L155
+                goto .L194
             end
         // @loc parser.hydro:1495
             a0 := r_s0
@@ -9424,27 +9412,27 @@ _parse_expr_list:
             r_s1 := t0
         // @loc parser.hydro:1497
             if r_s1 == 1 then
-                goto .L157
+                goto .L196
             end
             if r_s1 == 59 then
-                goto .L157
+                goto .L196
             end
             if r_s1 == 0 then
-                goto .L157
+                goto .L196
             end
             if r_s1 == 60 then
-                goto .L157
+                goto .L196
             end
             if r_s1 == 57 then
-                goto .L157
+                goto .L196
             end
             if r_s1 ~= 30 then
-                goto .L156
+                goto .L195
             end
-            .L157:
+            .L196:
         // @loc parser.hydro:1498
-            goto .L155
-            .L156:
+            goto .L194
+            .L195:
         // @loc parser.hydro:1500
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
@@ -9456,8 +9444,8 @@ _parse_expr_list:
             a0 = mem64[stack + frame.e0]
             invoke _scr_push
             t0 := r0
-            goto .L154
-            .L155:
+            goto .L193
+            .L194:
         // @loc parser.hydro:1502
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -9510,7 +9498,7 @@ _parse_expr_list:
         // @loc parser.hydro:1505
             t0 := r_s2
             r0 := t0
-        .ret:
+        .L192:
         end
         ret
     end
@@ -9576,12 +9564,12 @@ _parse_star_target:
         // @loc parser.hydro:1515
             t0 := r_s1
             r0 := t0
-            goto .ret
+            goto .L197
             end
         // @loc parser.hydro:1517
             a0 := r_s0
             invoke _parse_postfix
-        .ret:
+        .L197:
         end
         ret
     end
@@ -9622,7 +9610,7 @@ _parse_target_list:
         // @loc parser.hydro:1525
             t0 := r_s2
             r0 := t0
-            goto .ret
+            goto .L198
             end
         // @loc parser.hydro:1527
             t0 = mem64[r_s0 + 16]
@@ -9635,12 +9623,12 @@ _parse_target_list:
             invoke _scr_push
             t0 := r0
         // @loc parser.hydro:1529
-            .L158:
+            .L199:
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 56 then
-                goto .L159
+                goto .L200
             end
         // @loc parser.hydro:1530
             a0 := r_s0
@@ -9650,7 +9638,7 @@ _parse_target_list:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 30 then
-            goto .L159
+            goto .L200
             end
         // @loc parser.hydro:1532
             t0 = mem64[r_s0 + 16]
@@ -9663,8 +9651,8 @@ _parse_target_list:
             a0 = mem64[stack + frame.e0]
             invoke _scr_push
             t0 := r0
-            goto .L158
-            .L159:
+            goto .L199
+            .L200:
         // @loc parser.hydro:1534
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -9717,7 +9705,7 @@ _parse_target_list:
         // @loc parser.hydro:1537
             t0 := r_s1
             r0 := t0
-        .ret:
+        .L198:
         end
         ret
     end
@@ -9763,7 +9751,7 @@ _parse_suite:
             invoke _expect
             t0 := r0
             if t0 ~= 0 then
-                goto .L160
+                goto .L202
             end
         // @loc parser.hydro:1548
             t0 = mem64[r_s0 + 16]
@@ -9775,25 +9763,25 @@ _parse_suite:
         // @loc parser.hydro:1549
             t0 = 0
             r0 := t0
-            goto .ret
-            .L160:
+            goto .L201
+            .L202:
         // @loc parser.hydro:1551
-            .L161:
+            .L203:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L162
+                goto .L204
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 3 then
-                goto .L162
+                goto .L204
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 0 then
-                goto .L162
+                goto .L204
             end
         // @loc parser.hydro:1552
             a0 := r_s0
@@ -9803,23 +9791,23 @@ _parse_suite:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 3 then
-                goto .L164
+                goto .L206
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 0 then
-                goto .L163
+                goto .L205
             end
-            .L164:
-            goto .L162
-            .L163:
+            .L206:
+            goto .L204
+            .L205:
         // @loc parser.hydro:1554
             a0 := r_s0
             a1 := r_s1
             invoke _parse_stmt_into
-            goto .L161
-            .L162:
+            goto .L203
+            .L204:
         // @loc parser.hydro:1556
             t0 := r_s0
             t0 += 24
@@ -9886,7 +9874,7 @@ _parse_suite:
         // @loc parser.hydro:1566
             t0 := r_s2
             r0 := t0
-        .ret:
+        .L201:
         end
         ret
     end
@@ -9904,10 +9892,10 @@ _parse_simple_stmts:
         frame save abi.lr, abi.s0, abi.s1, align 16
             r_s0 := a0
         // @loc parser.hydro:1570
-            .L165:
+            .L208:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L166
+                goto .L209
             end
         // @loc parser.hydro:1571
             a0 := r_s0
@@ -9937,24 +9925,24 @@ _parse_simple_stmts:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 1 then
-                goto .L168
+                goto .L211
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 0 then
-                goto .L167
+                goto .L210
             end
-            .L168:
+            .L211:
         // @loc parser.hydro:1578
-            goto .L166
-            .L167:
+            goto .L209
+            .L210:
             else
         // @loc parser.hydro:1581
-            goto .L166
+            goto .L209
             end
-            goto .L165
-            .L166:
+            goto .L208
+            .L209:
         // @loc parser.hydro:1584
             t0 := r_s0
             t0 += 24
@@ -9969,22 +9957,22 @@ _parse_simple_stmts:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 0 then
-                goto .L169
+                goto .L212
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 3 then
-                goto .L169
+                goto .L212
             end
         // @loc parser.hydro:1587
             a0 := r_s0
             addr.near @t0, _hstr_8834
             a1 := t0
             invoke _syntax_err
-            .L169:
+            .L212:
             end
-        .ret:
+        .L207:
         end
         ret
     end
@@ -10001,7 +9989,7 @@ _parse_dotted_name:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, align 16
             r_s0 := a0
         // @loc parser.hydro:1592
             t0 := r_s0
@@ -10016,7 +10004,7 @@ _parse_dotted_name:
         // @loc parser.hydro:1594
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L213
             end
         // @loc parser.hydro:1596
             t0 := r_s0
@@ -10027,16 +10015,16 @@ _parse_dotted_name:
             a0 := r_s0
             invoke _advance
         // @loc parser.hydro:1598
-            .L170:
+            .L214:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L171
+                goto .L215
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 58 then
-                goto .L171
+                goto .L215
             end
         // @loc parser.hydro:1599
             a0 := r_s0
@@ -10054,7 +10042,7 @@ _parse_dotted_name:
         // @loc parser.hydro:1602
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L213
             end
         // @loc parser.hydro:1604
             t0 = mem64[r_s0]
@@ -10080,7 +10068,7 @@ _parse_dotted_name:
             mem32[r_s0 + 92] = t0
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L213
             end
         // @loc parser.hydro:1607
             t0 = mem64[r_s0]
@@ -10107,7 +10095,7 @@ _parse_dotted_name:
             mem32[r_s0 + 92] = t0
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L213
             end
         // @loc parser.hydro:1610
             t0 = mem64[r_s0]
@@ -10119,12 +10107,12 @@ _parse_dotted_name:
         // @loc parser.hydro:1611
             a0 := r_s0
             invoke _advance
-            goto .L170
-            .L171:
+            goto .L214
+            .L215:
         // @loc parser.hydro:1613
             t0 := r_s1
             r0 := t0
-        .ret:
+        .L213:
         end
         ret
     end
@@ -10226,7 +10214,7 @@ _parse_small_stmt:
             a1 = 13
             a2 = mem64[stack + frame.l2]
             invoke _ast_new
-            goto .ret
+            goto .L216
             else
         // @loc parser.hydro:1622
             t0 = mem64[stack + frame.l1]
@@ -10240,7 +10228,7 @@ _parse_small_stmt:
             a1 = 11
             a2 = mem64[stack + frame.l2]
             invoke _ast_new
-            goto .ret
+            goto .L216
             else
         // @loc parser.hydro:1625
             t0 = mem64[stack + frame.l1]
@@ -10254,7 +10242,7 @@ _parse_small_stmt:
             a1 = 12
             a2 = mem64[stack + frame.l2]
             invoke _ast_new
-            goto .ret
+            goto .L216
             else
         // @loc parser.hydro:1628
             t0 = mem64[stack + frame.l1]
@@ -10270,25 +10258,25 @@ _parse_small_stmt:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 1 then
-                goto .L172
+                goto .L217
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 59 then
-                goto .L172
+                goto .L217
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 0 then
-                goto .L172
+                goto .L217
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 3 then
-                goto .L172
+                goto .L217
             end
         // @loc parser.hydro:1632
             a0 := r_s0
@@ -10296,7 +10284,7 @@ _parse_small_stmt:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l3] = t0
-            .L172:
+            .L217:
         // @loc parser.hydro:1634
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -10326,7 +10314,7 @@ _parse_small_stmt:
         // @loc parser.hydro:1636
             t0 = mem64[stack + frame.l4]
             r0 := t0
-            goto .ret
+            goto .L216
             else
         // @loc parser.hydro:1637
             t0 = mem64[stack + frame.l1]
@@ -10366,7 +10354,7 @@ _parse_small_stmt:
         // @loc parser.hydro:1641
             t0 = mem64[stack + frame.l6]
             r0 := t0
-            goto .ret
+            goto .L216
             else
         // @loc parser.hydro:1642
             t0 = mem64[stack + frame.l1]
@@ -10440,7 +10428,7 @@ _parse_small_stmt:
         // @loc parser.hydro:1652
             t0 = mem64[stack + frame.l9]
             r0 := t0
-            goto .ret
+            goto .L216
             else
         // @loc parser.hydro:1653
             t0 = mem64[stack + frame.l1]
@@ -10459,25 +10447,25 @@ _parse_small_stmt:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 1 then
-                goto .L173
+                goto .L218
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 59 then
-                goto .L173
+                goto .L218
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 0 then
-                goto .L173
+                goto .L218
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 3 then
-                goto .L173
+                goto .L218
             end
         // @loc parser.hydro:1658
             a0 := r_s0
@@ -10500,7 +10488,7 @@ _parse_small_stmt:
             t0:32 := t0:32
             mem64[stack + frame.l11] = t0
             end
-            .L173:
+            .L218:
         // @loc parser.hydro:1664
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -10543,7 +10531,7 @@ _parse_small_stmt:
         // @loc parser.hydro:1666
             t0 = mem64[stack + frame.l12]
             r0 := t0
-            goto .ret
+            goto .L216
             else
         // @loc parser.hydro:1667
             t0 = mem64[stack + frame.l1]
@@ -10567,12 +10555,12 @@ _parse_small_stmt:
             invoke _scr_push
             t0 := r0
         // @loc parser.hydro:1671
-            .L174:
+            .L219:
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 56 then
-                goto .L175
+                goto .L220
             end
         // @loc parser.hydro:1672
             a0 := r_s0
@@ -10582,23 +10570,23 @@ _parse_small_stmt:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 1 then
-                goto .L177
+                goto .L222
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 59 then
-                goto .L177
+                goto .L222
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 0 then
-                goto .L176
+                goto .L221
             end
-            .L177:
-            goto .L175
-            .L176:
+            .L222:
+            goto .L220
+            .L221:
         // @loc parser.hydro:1674
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
@@ -10610,8 +10598,8 @@ _parse_small_stmt:
             a0 = mem64[stack + frame.e0]
             invoke _scr_push
             t0 := r0
-            goto .L174
-            .L175:
+            goto .L219
+            .L220:
         // @loc parser.hydro:1676
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -10665,18 +10653,18 @@ _parse_small_stmt:
         // @loc parser.hydro:1679
             t0 = mem64[stack + frame.l16]
             r0 := t0
-            goto .ret
+            goto .L216
             else
         // @loc parser.hydro:1680
             t0 = mem64[stack + frame.l1]
             if t0 == 27 then
-                goto .L179
+                goto .L224
             end
             t0 = mem64[stack + frame.l1]
             if t0 ~= 33 then
-                goto .L178
+                goto .L223
             end
-            .L179:
+            .L224:
         // @loc parser.hydro:1681
             t0 = 16
             mem64[stack + frame.l17] = t0
@@ -10694,7 +10682,7 @@ _parse_small_stmt:
             t0 = mem32[t0 + 48]
             mem64[stack + frame.l18] = t0
         // @loc parser.hydro:1685
-            .L180:
+            .L225:
         // @loc parser.hydro:1686
             t0 := r_s0
             t0 += 24
@@ -10708,7 +10696,7 @@ _parse_small_stmt:
         // @loc parser.hydro:1688
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L216
             end
         // @loc parser.hydro:1690
             t0 = mem64[r_s0 + 16]
@@ -10760,10 +10748,10 @@ _parse_small_stmt:
             invoke _advance
             else
         // @loc parser.hydro:1697
-            goto .L181
+            goto .L226
             end
-            goto .L180
-            .L181:
+            goto .L225
+            .L226:
         // @loc parser.hydro:1700
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -10817,9 +10805,9 @@ _parse_small_stmt:
         // @loc parser.hydro:1703
             t0 = mem64[stack + frame.l22]
             r0 := t0
-            goto .ret
-            goto .L182
-            .L178:
+            goto .L216
+            goto .L227
+            .L223:
         // @loc parser.hydro:1704
             t0 = mem64[stack + frame.l1]
             if t0 == 29 then
@@ -10831,10 +10819,10 @@ _parse_small_stmt:
             t0 = mem32[t0 + 48]
             mem64[stack + frame.l23] = t0
         // @loc parser.hydro:1707
-            .L183:
+            .L228:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L184
+                goto .L229
             end
         // @loc parser.hydro:1708
             t0 := r_s0
@@ -10857,7 +10845,7 @@ _parse_small_stmt:
             mem32[t1] = t0
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L216
             end
         // @loc parser.hydro:1711
             r_s2 = 0
@@ -10888,7 +10876,7 @@ _parse_small_stmt:
             mem32[t1] = t0
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L216
             end
         // @loc parser.hydro:1718
             t0 = mem64[r_s0 + 16]
@@ -10978,10 +10966,10 @@ _parse_small_stmt:
             a0 := r_s0
             invoke _advance
             else
-            goto .L184
+            goto .L229
             end
-            goto .L183
-            .L184:
+            goto .L228
+            .L229:
         // @loc parser.hydro:1730
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -11035,7 +11023,7 @@ _parse_small_stmt:
         // @loc parser.hydro:1733
             t0 = mem64[stack + frame.l30]
             r0 := t0
-            goto .ret
+            goto .L216
             else
         // @loc parser.hydro:1734
             t0 = mem64[stack + frame.l1]
@@ -11046,20 +11034,20 @@ _parse_small_stmt:
         // @loc parser.hydro:1736
             r_s4 = 0
         // @loc parser.hydro:1737
-            .L185:
+            .L230:
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 58 then
-                goto .L187
+                goto .L232
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 63 then
-                goto .L186
+                goto .L231
             end
-            .L187:
+            .L232:
         // @loc parser.hydro:1738
             t0 := r_s0
             t0 += 24
@@ -11074,8 +11062,8 @@ _parse_small_stmt:
         // @loc parser.hydro:1739
             a0 := r_s0
             invoke _advance
-            goto .L185
-            .L186:
+            goto .L230
+            .L231:
         // @loc parser.hydro:1741
             t0 = mem64[r_s0]
             t0 = mem64[t0 + 288]
@@ -11095,7 +11083,7 @@ _parse_small_stmt:
             if t0 ~= 0 then
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L216
             end
             else
         // @loc parser.hydro:1745
@@ -11108,7 +11096,7 @@ _parse_small_stmt:
         // @loc parser.hydro:1747
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L216
             end
             end
         // @loc parser.hydro:1749
@@ -11123,7 +11111,7 @@ _parse_small_stmt:
             if t0 ~= 0 then
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L216
             end
         // @loc parser.hydro:1751
             t0 := r_s0
@@ -11191,7 +11179,7 @@ _parse_small_stmt:
         // @loc parser.hydro:1759
             t0 = mem64[stack + frame.l33]
             r0 := t0
-            goto .ret
+            goto .L216
             end
         // @loc parser.hydro:1761
             t0 = 0
@@ -11211,24 +11199,24 @@ _parse_small_stmt:
             t0 = mem32[t0 + 48]
             mem64[stack + frame.l35] = t0
         // @loc parser.hydro:1764
-            .L188:
+            .L233:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L189
+                goto .L234
             end
         // @loc parser.hydro:1765
             t0 = mem64[stack + frame.l34]
             if t0 == 0 then
-                goto .L190
+                goto .L235
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 51 then
-                goto .L190
+                goto .L235
             end
-            goto .L189
-            .L190:
+            goto .L234
+            .L235:
         // @loc parser.hydro:1766
             t0 := r_s0
             t0 += 24
@@ -11248,7 +11236,7 @@ _parse_small_stmt:
             mem32[t1] = t0
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L216
             end
         // @loc parser.hydro:1770
             t0 := r_s0
@@ -11293,7 +11281,7 @@ _parse_small_stmt:
             mem32[t1] = t0
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L216
             end
         // @loc parser.hydro:1780
             t0 = mem64[r_s0 + 16]
@@ -11388,22 +11376,22 @@ _parse_small_stmt:
         // @loc parser.hydro:1792
             t0 = mem64[stack + frame.l34]
             if t0 == 0 then
-                goto .L191
+                goto .L236
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 51 then
-                goto .L191
+                goto .L236
             end
-            goto .L189
-            .L191:
+            goto .L234
+            .L236:
             else
         // @loc parser.hydro:1794
-            goto .L189
+            goto .L234
             end
-            goto .L188
-            .L189:
+            goto .L233
+            .L234:
         // @loc parser.hydro:1797
             t0 = mem64[stack + frame.l34]
             if t0 ~= 0 then
@@ -11497,12 +11485,12 @@ _parse_small_stmt:
         // @loc parser.hydro:1806
             t0 = mem64[stack + frame.l42]
             r0 := t0
-            goto .ret
+            goto .L216
             else
         // @loc parser.hydro:1807
             t0 = mem64[stack + frame.l1]
             if t0 ~= 4 then
-                goto .L192
+                goto .L237
             end
             t0 := r_s0
             t0 += 24
@@ -11514,14 +11502,14 @@ _parse_small_stmt:
             invoke core.str_eq_bytes
             t0 := r0
             if t0 == 0 then
-                goto .L192
+                goto .L237
             end
             a0 := r_s0
             invoke _peek_kind
             t0 := r0
             t0:32 := t0:32
             if t0 ~= 4 then
-                goto .L192
+                goto .L237
             end
         // @loc parser.hydro:1809
             a0 := r_s0
@@ -11550,19 +11538,19 @@ _parse_small_stmt:
             a0 := r_s0
             invoke _advance
         // @loc parser.hydro:1817
-            .L193:
+            .L238:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L194
+                goto .L239
             end
             if r_s1 <=u 0 then
-                goto .L194
+                goto .L239
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 0 then
-                goto .L194
+                goto .L239
             end
         // @loc parser.hydro:1818
             t0 := r_s0
@@ -11583,8 +11571,8 @@ _parse_small_stmt:
         // @loc parser.hydro:1819
             a0 := r_s0
             invoke _advance
-            goto .L193
-            .L194:
+            goto .L238
+            .L239:
             end
         // @loc parser.hydro:1822
             a0 := r_s0
@@ -11701,11 +11689,11 @@ _parse_small_stmt:
         // @loc parser.hydro:1831
             t0 = mem64[stack + frame.l51]
             r0 := t0
-            goto .ret
-            .L192:
+            goto .L216
+            .L237:
             end
             end
-            .L182:
+            .L227:
             end
             end
             end
@@ -11725,7 +11713,7 @@ _parse_small_stmt:
             if t0 ~= 0 then
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L216
             end
         // @loc parser.hydro:1838
             t0 := r_s0
@@ -11817,7 +11805,7 @@ _parse_small_stmt:
         // @loc parser.hydro:1852
             t0 = mem64[stack + frame.l55]
             r0 := t0
-            goto .ret
+            goto .L216
             end
         // @loc parser.hydro:1855
             t0 := r_s0
@@ -11838,12 +11826,12 @@ _parse_small_stmt:
             t0 = 0
             mem64[stack + frame.l57] = t0
         // @loc parser.hydro:1859
-            .L195:
+            .L240:
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 60 then
-                goto .L196
+                goto .L241
             end
         // @loc parser.hydro:1860
             a0 := r_s0
@@ -11866,8 +11854,8 @@ _parse_small_stmt:
             invoke _scr_push
             t0 := r0
             end
-            goto .L195
-            .L196:
+            goto .L240
+            .L241:
         // @loc parser.hydro:1866
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -11937,7 +11925,7 @@ _parse_small_stmt:
         // @loc parser.hydro:1873
             t0 = mem64[stack + frame.l60]
             r0 := t0
-            goto .ret
+            goto .L216
             end
         // @loc parser.hydro:1876
             t0 := r_s0
@@ -12018,7 +12006,7 @@ _parse_small_stmt:
         // @loc parser.hydro:1886
             t0 = mem64[stack + frame.l63]
             r0 := t0
-            goto .ret
+            goto .L216
             end
         // @loc parser.hydro:1889
             t0 = mem64[r_s0 + 16]
@@ -12049,7 +12037,7 @@ _parse_small_stmt:
         // @loc parser.hydro:1891
             t0 = mem64[stack + frame.l64]
             r0 := t0
-        .ret:
+        .L216:
         end
         ret
     end
@@ -12191,7 +12179,7 @@ _parse_if:
         // @loc parser.hydro:1914
             t0 := r_s1
             r0 := t0
-        .ret:
+        .L242:
         end
         ret
     end
@@ -12320,7 +12308,7 @@ _parse_while:
         // @loc parser.hydro:1935
             t0 := r_s1
             r0 := t0
-        .ret:
+        .L243:
         end
         ret
     end
@@ -12477,7 +12465,7 @@ _parse_for:
         // @loc parser.hydro:1959
             t0 := r_s1
             r0 := t0
-        .ret:
+        .L244:
         end
         ret
     end
@@ -12530,7 +12518,7 @@ _parse_def:
         // @loc parser.hydro:1967
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L245
             end
         // @loc parser.hydro:1969
             t0 := r_s0
@@ -12557,10 +12545,10 @@ _parse_def:
             t0 = mem32[t0]
             if t0 ~= 51 then
         // @loc parser.hydro:1974
-            .L197:
+            .L246:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L198
+                goto .L247
             end
         // @loc parser.hydro:1975
             r_s2 = 0
@@ -12621,13 +12609,13 @@ _parse_def:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 51 then
-            goto .L198
+            goto .L247
             end
         // @loc parser.hydro:1985
-            goto .L197
+            goto .L246
             end
         // @loc parser.hydro:1987
-            goto .L198
+            goto .L247
             else
         // @loc parser.hydro:1988
             t0 := r_s0
@@ -12653,15 +12641,15 @@ _parse_def:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 56 then
-                goto .L200
+                goto .L249
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 51 then
-                goto .L199
+                goto .L248
             end
-            .L200:
+            .L249:
         // @loc parser.hydro:1995
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -12707,14 +12695,14 @@ _parse_def:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 51 then
-            goto .L198
+            goto .L247
             end
         // @loc parser.hydro:2001
-            goto .L197
+            goto .L246
             end
         // @loc parser.hydro:2003
-            goto .L198
-            .L199:
+            goto .L247
+            .L248:
         // @loc parser.hydro:2005
             r_s2 = 1
             end
@@ -12733,7 +12721,7 @@ _parse_def:
         // @loc parser.hydro:2009
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L245
             end
         // @loc parser.hydro:2011
             t0 := r_s0
@@ -12849,14 +12837,14 @@ _parse_def:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 51 then
-            goto .L198
+            goto .L247
             end
             else
         // @loc parser.hydro:2034
-            goto .L198
+            goto .L247
             end
-            goto .L197
-            .L198:
+            goto .L246
+            .L247:
             end
         // @loc parser.hydro:2038
             a0 := r_s0
@@ -12976,7 +12964,7 @@ _parse_def:
         // @loc parser.hydro:2054
             t0 = mem64[stack + frame.l16]
             r0 := t0
-        .ret:
+        .L245:
         end
         ret
     end
@@ -13032,16 +13020,16 @@ _parse_try:
             t0 = mem32[t0 + 48]
             mem64[stack + frame.l3] = t0
         // @loc parser.hydro:2063
-            .L201:
+            .L251:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L202
+                goto .L252
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 23 then
-                goto .L202
+                goto .L252
             end
         // @loc parser.hydro:2064
             t0 := r_s0
@@ -13099,7 +13087,7 @@ _parse_try:
         // @loc parser.hydro:2076
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L250
             end
         // @loc parser.hydro:2078
             t0 := r_s0
@@ -13198,8 +13186,8 @@ _parse_try:
             a1 := r_s1
             invoke _scr_push
             t0 := r0
-            goto .L201
-            .L202:
+            goto .L251
+            .L252:
         // @loc parser.hydro:2093
             t0 = 0
             mem64[stack + frame.l10] = t0
@@ -13264,11 +13252,11 @@ _parse_try:
         // @loc parser.hydro:2106
             t0 = mem64[stack + frame.l13]
             if t0 ~= 0 then
-                goto .L203
+                goto .L253
             end
             t0 = mem64[stack + frame.l10]
             if t0 == 0 then
-                goto .L203
+                goto .L253
             end
         // @loc parser.hydro:2107
             a0 := r_s0
@@ -13278,16 +13266,16 @@ _parse_try:
         // @loc parser.hydro:2108
             t0 = 0
             r0 := t0
-            goto .ret
-            .L203:
+            goto .L250
+            .L253:
         // @loc parser.hydro:2110
             t0 = mem64[stack + frame.l13]
             if t0 ~= 0 then
-                goto .L204
+                goto .L254
             end
             t0 = mem64[stack + frame.l11]
             if t0 ~= 0 then
-                goto .L204
+                goto .L254
             end
         // @loc parser.hydro:2111
             a0 := r_s0
@@ -13297,8 +13285,8 @@ _parse_try:
         // @loc parser.hydro:2112
             t0 = 0
             r0 := t0
-            goto .ret
-            .L204:
+            goto .L250
+            .L254:
         // @loc parser.hydro:2114
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -13385,7 +13373,7 @@ _parse_try:
         // @loc parser.hydro:2122
             t0 = mem64[stack + frame.l14]
             r0 := t0
-        .ret:
+        .L250:
         end
         ret
     end
@@ -13443,7 +13431,7 @@ _parse_class:
         // @loc parser.hydro:2130
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L255
             end
         // @loc parser.hydro:2132
             t0 := r_s0
@@ -13477,10 +13465,10 @@ _parse_class:
             t0 = mem32[t0]
             if t0 ~= 51 then
         // @loc parser.hydro:2140
-            .L205:
+            .L256:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L206
+                goto .L257
             end
         // @loc parser.hydro:2141
             t0 := r_s0
@@ -13492,14 +13480,14 @@ _parse_class:
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 4 then
-                goto .L207
+                goto .L258
             end
             a0 := r_s0
             invoke _peek_kind
             t0 := r0
             t0:32 := t0:32
             if t0 ~= 60 then
-                goto .L207
+                goto .L258
             end
         // @loc parser.hydro:2143
             t0 := r_s0
@@ -13562,8 +13550,8 @@ _parse_class:
             a1 := r_s1
             invoke _scr_push
             t0 := r0
-            goto .L208
-            .L207:
+            goto .L259
+            .L258:
         // @loc parser.hydro:2151
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
@@ -13575,7 +13563,7 @@ _parse_class:
             a0 = mem64[stack + frame.e0]
             invoke _scr_push
             t0 := r0
-            .L208:
+            .L259:
         // @loc parser.hydro:2153
             t0 := r_s0
             t0 += 24
@@ -13589,14 +13577,14 @@ _parse_class:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 51 then
-            goto .L206
+            goto .L257
             end
             else
         // @loc parser.hydro:2157
-            goto .L206
+            goto .L257
             end
-            goto .L205
-            .L206:
+            goto .L256
+            .L257:
             end
         // @loc parser.hydro:2161
             a0 := r_s0
@@ -13734,7 +13722,7 @@ _parse_class:
         // @loc parser.hydro:2176
             t0 := r_s2
             r0 := t0
-        .ret:
+        .L255:
         end
         ret
     end
@@ -13773,10 +13761,10 @@ _parse_with:
             t0 = mem32[t0 + 48]
             mem64[stack + frame.l2] = t0
         // @loc parser.hydro:2183
-            .L209:
+            .L261:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L210
+                goto .L262
             end
         // @loc parser.hydro:2184
             t0 := r_s0
@@ -13860,10 +13848,10 @@ _parse_with:
             invoke _advance
             else
         // @loc parser.hydro:2197
-            goto .L210
+            goto .L262
             end
-            goto .L209
-            .L210:
+            goto .L261
+            .L262:
         // @loc parser.hydro:2200
             a0 := r_s0
             a1 = 57
@@ -13946,7 +13934,7 @@ _parse_with:
         // @loc parser.hydro:2209
             t0 = mem64[stack + frame.l10]
             r0 := t0
-        .ret:
+        .L260:
         end
         ret
     end
@@ -13973,16 +13961,16 @@ _parse_decorated:
             t0 = mem32[t0 + 48]
             mem64[stack + frame.l1] = t0
         // @loc parser.hydro:2214
-            .L211:
+            .L264:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L212
+                goto .L265
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 72 then
-                goto .L212
+                goto .L265
             end
         // @loc parser.hydro:2215
             a0 := r_s0
@@ -14009,8 +13997,8 @@ _parse_decorated:
         // @loc parser.hydro:2219
             a0 := r_s0
             invoke _skip_newlines
-            goto .L211
-            .L212:
+            goto .L264
+            .L265:
         // @loc parser.hydro:2221
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -14043,7 +14031,7 @@ _parse_decorated:
         // @loc parser.hydro:2226
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L263
             end
         // @loc parser.hydro:2228
             a0 := r_s0
@@ -14099,7 +14087,7 @@ _parse_decorated:
         // @loc parser.hydro:2234
             t0 := r_s2
             r0 := t0
-            goto .ret
+            goto .L263
             else
         // @loc parser.hydro:2235
             t0 := r_s0
@@ -14146,7 +14134,7 @@ _parse_decorated:
         // @loc parser.hydro:2241
             t0 := r_s3
             r0 := t0
-            goto .ret
+            goto .L263
             else
         // @loc parser.hydro:2242
             t0 := r_s0
@@ -14158,7 +14146,7 @@ _parse_decorated:
             a1 := r_s4
             a2 = mem64[stack + frame.l4]
             invoke _parse_class
-            goto .ret
+            goto .L263
             end
             end
             end
@@ -14170,7 +14158,7 @@ _parse_decorated:
         // @loc parser.hydro:2246
             t0 = 0
             r0 := t0
-        .ret:
+        .L263:
         end
         ret
     end
@@ -14199,13 +14187,13 @@ _parse_pattern:
         // @loc parser.hydro:2253
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L213
+                goto .L267
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 14 then
-                goto .L213
+                goto .L267
             end
         // @loc parser.hydro:2254
             t0 := r_s0
@@ -14228,7 +14216,7 @@ _parse_pattern:
         // @loc parser.hydro:2258
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L266
             end
         // @loc parser.hydro:2260
             t0 := r_s0
@@ -14279,12 +14267,12 @@ _parse_pattern:
         // @loc parser.hydro:2264
             t0 := r_s1
             r0 := t0
-            goto .ret
-            .L213:
+            goto .L266
+            .L267:
         // @loc parser.hydro:2266
             t0 := r_s2
             r0 := t0
-        .ret:
+        .L266:
         end
         ret
     end
@@ -14320,20 +14308,20 @@ _parse_or_pattern:
         // @loc parser.hydro:2272
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L215
+                goto .L270
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 76 then
-                goto .L214
+                goto .L269
             end
-            .L215:
+            .L270:
         // @loc parser.hydro:2273
             t0 := r_s2
             r0 := t0
-            goto .ret
-            .L214:
+            goto .L268
+            .L269:
         // @loc parser.hydro:2275
             t0 = mem64[r_s0 + 16]
             t0 = mem32[t0 + 48]
@@ -14345,16 +14333,16 @@ _parse_or_pattern:
             invoke _scr_push
             t0 := r0
         // @loc parser.hydro:2277
-            .L216:
+            .L271:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L217
+                goto .L272
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 76 then
-                goto .L217
+                goto .L272
             end
         // @loc parser.hydro:2278
             a0 := r_s0
@@ -14370,8 +14358,8 @@ _parse_or_pattern:
             a0 = mem64[stack + frame.e0]
             invoke _scr_push
             t0 := r0
-            goto .L216
-            .L217:
+            goto .L271
+            .L272:
         // @loc parser.hydro:2281
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -14424,7 +14412,7 @@ _parse_or_pattern:
         // @loc parser.hydro:2284
             t0 := r_s1
             r0 := t0
-        .ret:
+        .L268:
         end
         ret
     end
@@ -14467,17 +14455,17 @@ _parse_seq_pattern_items:
         // @loc parser.hydro:2290
             r_s3 = 0
         // @loc parser.hydro:2291
-            .L218:
+            .L274:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L219
+                goto .L275
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             t1 = mem64[stack + frame.l1]
             if t0 == t1 then
-                goto .L219
+                goto .L275
             end
         // @loc parser.hydro:2292
             t0 := r_s0
@@ -14511,7 +14499,7 @@ _parse_seq_pattern_items:
             mem32[t1] = t0
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L273
             end
         // @loc parser.hydro:2299
             t0 := r_s0
@@ -14594,10 +14582,10 @@ _parse_seq_pattern_items:
             invoke _advance
             else
         // @loc parser.hydro:2313
-            goto .L219
+            goto .L275
             end
-            goto .L218
-            .L219:
+            goto .L274
+            .L275:
         // @loc parser.hydro:2316
             a0 := r_s0
             a1 = mem64[stack + frame.l1]
@@ -14674,7 +14662,7 @@ _parse_seq_pattern_items:
         // @loc parser.hydro:2324
             t0 = mem64[stack + frame.l11]
             r0 := t0
-        .ret:
+        .L273:
         end
         ret
     end
@@ -14746,30 +14734,30 @@ _parse_closed_pattern:
             r_s4 := t0
         // @loc parser.hydro:2330
             if r_s3 == 11 then
-                goto .L221
+                goto .L278
             end
             if r_s3 == 12 then
-                goto .L221
+                goto .L278
             end
             if r_s3 == 10 then
-                goto .L221
+                goto .L278
             end
             if r_s3 == 5 then
-                goto .L221
+                goto .L278
             end
             if r_s3 == 8 then
-                goto .L221
+                goto .L278
             end
             if r_s3 == 6 then
-                goto .L221
+                goto .L278
             end
             if r_s3 == 7 then
-                goto .L221
+                goto .L278
             end
             if r_s3 ~= 9 then
-                goto .L220
+                goto .L277
             end
-            .L221:
+            .L278:
         // @loc parser.hydro:2331
             a0 := r_s0
             invoke _parse_atom
@@ -14804,15 +14792,15 @@ _parse_closed_pattern:
             mem32[t1] = t0
         // @loc parser.hydro:2335
             if r_s3 == 11 then
-                goto .L223
+                goto .L280
             end
             if r_s3 == 12 then
-                goto .L223
+                goto .L280
             end
             if r_s3 ~= 10 then
-                goto .L222
+                goto .L279
             end
-            .L223:
+            .L280:
         // @loc parser.hydro:2336
             t0 = mem64[r_s0 + 16]
             t0 = mem64[t0 + 8]
@@ -14827,14 +14815,14 @@ _parse_closed_pattern:
             t0 = 1
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            .L222:
+            .L279:
             end
         // @loc parser.hydro:2339
             t0 = mem64[stack + frame.l4]
             r0 := t0
-            goto .ret
-            goto .L224
-            .L220:
+            goto .L276
+            goto .L281
+            .L277:
         // @loc parser.hydro:2340
             if r_s3 == 66 then
         // @loc parser.hydro:2341
@@ -14914,7 +14902,7 @@ _parse_closed_pattern:
         // @loc parser.hydro:2347
             t0 = mem64[stack + frame.l7]
             r0 := t0
-            goto .ret
+            goto .L276
             else
         // @loc parser.hydro:2348
             if r_s3 == 52 then
@@ -14926,7 +14914,7 @@ _parse_closed_pattern:
             a1 = 53
             a2 := r_s4
             invoke _parse_seq_pattern_items
-            goto .ret
+            goto .L276
             else
         // @loc parser.hydro:2351
             if r_s3 == 50 then
@@ -14947,7 +14935,7 @@ _parse_closed_pattern:
             a1 = 72
             a2 := r_s4
             invoke _ast_new
-            goto .ret
+            goto .L276
             end
         // @loc parser.hydro:2357
             a0 := r_s0
@@ -14977,16 +14965,16 @@ _parse_closed_pattern:
             t0 = 1
             mem64[stack + frame.l11] = t0
         // @loc parser.hydro:2363
-            .L225:
+            .L282:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L226
+                goto .L283
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 56 then
-                goto .L226
+                goto .L283
             end
         // @loc parser.hydro:2364
             a0 := r_s0
@@ -14996,7 +14984,7 @@ _parse_closed_pattern:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 51 then
-            goto .L226
+            goto .L283
             end
         // @loc parser.hydro:2366
             t0 := r_s0
@@ -15085,8 +15073,8 @@ _parse_closed_pattern:
             t0 += 1
             t0:32 := t0:32
             mem64[stack + frame.l11] = t0
-            goto .L225
-            .L226:
+            goto .L282
+            .L283:
         // @loc parser.hydro:2381
             a0 := r_s0
             a1 = 51
@@ -15160,7 +15148,7 @@ _parse_closed_pattern:
         // @loc parser.hydro:2385
             t0 = mem64[stack + frame.l17]
             r0 := t0
-            goto .ret
+            goto .L276
             end
         // @loc parser.hydro:2387
             a0 := r_s0
@@ -15172,7 +15160,7 @@ _parse_closed_pattern:
         // @loc parser.hydro:2388
             t0 = mem64[stack + frame.l8]
             r0 := t0
-            goto .ret
+            goto .L276
             else
         // @loc parser.hydro:2389
             if r_s3 == 54 then
@@ -15190,16 +15178,16 @@ _parse_closed_pattern:
             t0 = 0
             mem64[stack + frame.l20] = t0
         // @loc parser.hydro:2394
-            .L227:
+            .L284:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L228
+                goto .L285
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 55 then
-                goto .L228
+                goto .L285
             end
         // @loc parser.hydro:2395
             t0 := r_s0
@@ -15226,7 +15214,7 @@ _parse_closed_pattern:
             mem32[t1] = t0
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L276
             end
         // @loc parser.hydro:2398
             t0 := r_s0
@@ -15245,7 +15233,7 @@ _parse_closed_pattern:
             invoke _advance
             end
         // @loc parser.hydro:2401
-            goto .L228
+            goto .L285
             end
         // @loc parser.hydro:2403
             a0 := r_s0
@@ -15291,10 +15279,10 @@ _parse_closed_pattern:
             a0 := r_s0
             invoke _advance
             else
-            goto .L228
+            goto .L285
             end
-            goto .L227
-            .L228:
+            goto .L284
+            .L285:
         // @loc parser.hydro:2411
             a0 := r_s0
             a1 = 55
@@ -15365,7 +15353,7 @@ _parse_closed_pattern:
         // @loc parser.hydro:2415
             t0 = mem64[stack + frame.l24]
             r0 := t0
-            goto .ret
+            goto .L276
             else
         // @loc parser.hydro:2416
             if r_s3 == 4 then
@@ -15382,15 +15370,15 @@ _parse_closed_pattern:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 50 then
-                goto .L230
+                goto .L287
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 58 then
-                goto .L229
+                goto .L286
             end
-            .L230:
+            .L287:
         // @loc parser.hydro:2421
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -15418,16 +15406,16 @@ _parse_closed_pattern:
             mem64[t1] = t0
             end
         // @loc parser.hydro:2423
-            .L231:
+            .L288:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L232
+                goto .L289
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 58 then
-                goto .L232
+                goto .L289
             end
         // @loc parser.hydro:2424
             a0 := r_s0
@@ -15443,7 +15431,7 @@ _parse_closed_pattern:
             invoke _syntax_err
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L276
             end
         // @loc parser.hydro:2426
             t0 := r_s0
@@ -15493,8 +15481,8 @@ _parse_closed_pattern:
         // @loc parser.hydro:2429
             t0 := r_s1
             mem64[stack + frame.l26] = t0
-            goto .L231
-            .L232:
+            goto .L288
+            .L289:
         // @loc parser.hydro:2431
             t0 := r_s0
             t0 += 24
@@ -15529,7 +15517,7 @@ _parse_closed_pattern:
         // @loc parser.hydro:2435
             t0 = mem64[stack + frame.l29]
             r0 := t0
-            goto .ret
+            goto .L276
             end
         // @loc parser.hydro:2437
             a0 := r_s0
@@ -15545,42 +15533,42 @@ _parse_closed_pattern:
             t0 = 0
             mem64[stack + frame.l32] = t0
         // @loc parser.hydro:2441
-            .L233:
+            .L290:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L234
+                goto .L291
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 51 then
-                goto .L234
+                goto .L291
             end
         // @loc parser.hydro:2442
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 4 then
-                goto .L235
+                goto .L292
             end
             a0 := r_s0
             invoke _peek_kind
             t0 := r0
             t0:32 := t0:32
             if t0 ~= 60 then
-                goto .L235
+                goto .L292
             end
         // @loc parser.hydro:2443
             t0 = mem64[stack + frame.l32]
             if t0 ~= 0 then
-                goto .L236
+                goto .L293
             end
             t0 = 1
             mem64[stack + frame.l32] = t0
             t0 = mem64[r_s0 + 16]
             t0 = mem32[t0 + 48]
             mem64[stack + frame.l31] = t0
-            .L236:
+            .L293:
         // @loc parser.hydro:2444
             t0 := r_s0
             t0 += 24
@@ -15645,8 +15633,8 @@ _parse_closed_pattern:
             a1 := r_s2
             invoke _scr_push
             t0 := r0
-            goto .L237
-            .L235:
+            goto .L294
+            .L292:
         // @loc parser.hydro:2451
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
@@ -15658,7 +15646,7 @@ _parse_closed_pattern:
             a0 = mem64[stack + frame.e0]
             invoke _scr_push
             t0 := r0
-            .L237:
+            .L294:
         // @loc parser.hydro:2453
             t0 := r_s0
             t0 += 24
@@ -15667,10 +15655,10 @@ _parse_closed_pattern:
             a0 := r_s0
             invoke _advance
             else
-            goto .L234
+            goto .L291
             end
-            goto .L233
-            .L234:
+            goto .L290
+            .L291:
         // @loc parser.hydro:2455
             a0 := r_s0
             a1 = 51
@@ -15801,8 +15789,8 @@ _parse_closed_pattern:
         // @loc parser.hydro:2471
             t0 = mem64[stack + frame.l43]
             r0 := t0
-            goto .ret
-            .L229:
+            goto .L276
+            .L286:
         // @loc parser.hydro:2474
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -15857,13 +15845,13 @@ _parse_closed_pattern:
         // @loc parser.hydro:2482
             t0 = mem64[stack + frame.l44]
             r0 := t0
-            goto .ret
+            goto .L276
             end
             end
             end
             end
             end
-            .L224:
+            .L281:
         // @loc parser.hydro:2484
             a0 := r_s0
             addr.near @t0, _hstr_14076
@@ -15872,7 +15860,7 @@ _parse_closed_pattern:
         // @loc parser.hydro:2485
             t0 = 0
             r0 := t0
-        .ret:
+        .L276:
         end
         ret
     end
@@ -15935,33 +15923,33 @@ _parse_match:
             invoke _expect
             t0 := r0
             if t0 ~= 0 then
-                goto .L238
+                goto .L296
             end
             t0 = 0
             r0 := t0
-            goto .ret
-            .L238:
+            goto .L295
+            .L296:
         // @loc parser.hydro:2495
             t0 = mem64[r_s0 + 16]
             t0 = mem32[t0 + 48]
             mem64[stack + frame.l3] = t0
         // @loc parser.hydro:2496
-            .L239:
+            .L297:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L240
+                goto .L298
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 3 then
-                goto .L240
+                goto .L298
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 == 0 then
-                goto .L240
+                goto .L298
             end
         // @loc parser.hydro:2497
             a0 := r_s0
@@ -15971,23 +15959,23 @@ _parse_match:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 3 then
-                goto .L242
+                goto .L300
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 0 then
-                goto .L241
+                goto .L299
             end
-            .L242:
-            goto .L240
-            .L241:
+            .L300:
+            goto .L298
+            .L299:
         // @loc parser.hydro:2499
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 4 then
-                goto .L244
+                goto .L302
             end
             t0 := r_s0
             t0 += 24
@@ -15999,9 +15987,9 @@ _parse_match:
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
-                goto .L243
+                goto .L301
             end
-            .L244:
+            .L302:
         // @loc parser.hydro:2500
             a0 := r_s0
             addr.near @t0, _hstr_14195
@@ -16016,8 +16004,8 @@ _parse_match:
             mem32[t1] = t0
             t0 = 0
             r0 := t0
-            goto .ret
-            .L243:
+            goto .L295
+            .L301:
         // @loc parser.hydro:2503
             t0 := r_s0
             t0 += 24
@@ -16035,13 +16023,13 @@ _parse_match:
         // @loc parser.hydro:2507
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L245
+                goto .L303
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 56 then
-                goto .L245
+                goto .L303
             end
         // @loc parser.hydro:2508
             t0 = mem64[r_s0 + 16]
@@ -16054,16 +16042,16 @@ _parse_match:
             invoke _scr_push
             t0 := r0
         // @loc parser.hydro:2510
-            .L246:
+            .L304:
             t0 = mem32[r_s0 + 92]
             if t0 ~= 0 then
-                goto .L247
+                goto .L305
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 56 then
-                goto .L247
+                goto .L305
             end
         // @loc parser.hydro:2511
             a0 := r_s0
@@ -16073,17 +16061,17 @@ _parse_match:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 57 then
-                goto .L249
+                goto .L307
             end
             t0 := r_s0
             t0 += 24
             t0 = mem32[t0]
             if t0 ~= 28 then
-                goto .L248
+                goto .L306
             end
-            .L249:
-            goto .L247
-            .L248:
+            .L307:
+            goto .L305
+            .L306:
         // @loc parser.hydro:2513
             t0 = mem64[r_s0 + 16]
             mem64[stack + frame.e0] = t0
@@ -16095,8 +16083,8 @@ _parse_match:
             a0 = mem64[stack + frame.e0]
             invoke _scr_push
             t0 := r0
-            goto .L246
-            .L247:
+            goto .L304
+            .L305:
         // @loc parser.hydro:2515
             t0 = mem64[r_s0 + 16]
             a0 := t0
@@ -16148,7 +16136,7 @@ _parse_match:
             end
         // @loc parser.hydro:2518
             r_s3 := r_s2
-            .L245:
+            .L303:
         // @loc parser.hydro:2520
             t0 = 0
             mem64[stack + frame.l10] = t0
@@ -16240,8 +16228,8 @@ _parse_match:
             a1 := r_s1
             invoke _scr_push
             t0 := r0
-            goto .L239
-            .L240:
+            goto .L297
+            .L298:
         // @loc parser.hydro:2535
             t0 := r_s0
             t0 += 24
@@ -16316,7 +16304,7 @@ _parse_match:
         // @loc parser.hydro:2539
             t0 = mem64[stack + frame.l15]
             r0 := t0
-        .ret:
+        .L295:
         end
         ret
     end
@@ -16343,7 +16331,7 @@ _is_match_stmt:
             if t0 ~= 4 then
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L308
             end
         // @loc parser.hydro:2544
             t0 := r_s1
@@ -16356,12 +16344,12 @@ _is_match_stmt:
             invoke core.str_eq_bytes
             t0 := r0
             if t0 ~= 0 then
-                goto .L250
+                goto .L309
             end
             t0 = 0
             r0 := t0
-            goto .ret
-            .L250:
+            goto .L308
+            .L309:
         // @loc parser.hydro:2545
             a0 := r_s1
             invoke _peek_kind
@@ -16370,42 +16358,42 @@ _is_match_stmt:
             r_s4 := t0
         // @loc parser.hydro:2546
             if r_s4 == 60 then
-                goto .L252
+                goto .L311
             end
             a0 := r_s4
             invoke _aug_op_of
             t0 := r0
             t0:32 := t0:32
             if t0 ~= 0 then
-                goto .L252
+                goto .L311
             end
             if r_s4 == 58 then
-                goto .L252
+                goto .L311
             end
             if r_s4 == 1 then
-                goto .L252
+                goto .L311
             end
             if r_s4 == 59 then
-                goto .L252
+                goto .L311
             end
             if r_s4 == 0 then
-                goto .L252
+                goto .L311
             end
             if r_s4 == 56 then
-                goto .L252
+                goto .L311
             end
             if r_s4 == 51 then
-                goto .L252
+                goto .L311
             end
             if r_s4 ~= 53 then
-                goto .L251
+                goto .L310
             end
-            .L252:
+            .L311:
         // @loc parser.hydro:2547
             t0 = 0
             r0 := t0
-            goto .ret
-            .L251:
+            goto .L308
+            .L310:
         // @loc parser.hydro:2550
             if r_s4 == 50 then
         // @loc parser.hydro:2551
@@ -16415,11 +16403,11 @@ _is_match_stmt:
         // @loc parser.hydro:2552
             r_s2 = 1
         // @loc parser.hydro:2553
-            .L253:
+            .L312:
             t0 = mem64[r_s1 + 8]
             t0 = mem64[t0 + 16]
             if r_s0 >=u t0 then
-                goto .L254
+                goto .L313
             end
         // @loc parser.hydro:2554
             t0 = mem64[r_s1 + 8]
@@ -16441,28 +16429,28 @@ _is_match_stmt:
         // @loc parser.hydro:2559
             r_s0 += 1
         // @loc parser.hydro:2560
-            .L255:
+            .L314:
             t0 = mem64[r_s1 + 8]
             t0 = mem64[t0 + 16]
             if r_s0 >=u t0 then
-                goto .L256
+                goto .L315
             end
             t0 = mem64[r_s1 + 8]
             t0 = mem64[t0 + 8]
             t0 = mem8[t0 + r_s0]
             if t0 == 32 then
-                goto .L257
+                goto .L316
             end
             t0 = mem64[r_s1 + 8]
             t0 = mem64[t0 + 8]
             t0 = mem8[t0 + r_s0]
             if t0 ~= 9 then
-                goto .L256
+                goto .L315
             end
-            .L257:
+            .L316:
             r_s0 += 1
-            goto .L255
-            .L256:
+            goto .L314
+            .L315:
         // @loc parser.hydro:2561
             t0 := r_s0
             mem64[stack + frame.e0] = t0
@@ -16470,42 +16458,48 @@ _is_match_stmt:
             t0 = mem64[t0 + 16]
             t1 := t0
             t0 = mem64[stack + frame.e0]
-            if t0 <u t1 then
-                t0 = 1
-            else
-                t0 = 0
+            if_arch aarch64
+                cmp @t0, @t1
+                cset @t0:32, lo
+            elseif_arch x86
+                cmp @t0, @t1
+                setb r10b
+                movzx @t0:32, r10b
             end
             if t0 == 0 then
-                goto .L258
+                goto .L317
             end
             t0 = mem64[r_s1 + 8]
             t0 = mem64[t0 + 8]
             t0 = mem8[t0 + r_s0]
             t1 = 58
-            if t0 == t1 then
-                t0 = 1
-            else
-                t0 = 0
+            if_arch aarch64
+                cmp @t0, @t1
+                cset @t0:32, eq
+            elseif_arch x86
+                cmp @t0, @t1
+                sete r10b
+                movzx @t0:32, r10b
             end
-            .L258:
+            .L317:
             r0 := t0
-            goto .ret
+            goto .L308
             end
             end
             end
         // @loc parser.hydro:2564
             r_s0 += 1
-            goto .L253
-            .L254:
+            goto .L312
+            .L313:
         // @loc parser.hydro:2566
             t0 = 0
             r0 := t0
-            goto .ret
+            goto .L308
             end
         // @loc parser.hydro:2568
             t0 = 1
             r0 := t0
-        .ret:
+        .L308:
         end
         ret
     end
@@ -16794,7 +16788,7 @@ _parse_stmt_into:
             end
             end
             end
-        .ret:
+        .L318:
         end
         ret
     end
@@ -16832,7 +16826,7 @@ parse_module:
             invoke lex.lexer_init
             t0 := r0
             if t0 ~= 0 then
-                goto .L259
+                goto .L320
             end
         // @loc parser.hydro:2616
             t0 = 0
@@ -16840,8 +16834,8 @@ parse_module:
             t0 = 0
             r1 := t0
             r0 = mem64[stack + frame.e0]
-            goto .ret
-            .L259:
+            goto .L319
+            .L320:
         // @loc parser.hydro:2618
         // @loc parser.hydro:2619
             addr_stack @t0, frame.l5
@@ -16878,17 +16872,17 @@ parse_module:
             t0 = mem32[r_s0 + 48]
             r_s1 := t0
         // @loc parser.hydro:2626
-            .L260:
+            .L321:
             addr_stack @t0, frame.l5
             t0 = mem32[t0 + 92]
             if t0 ~= 0 then
-                goto .L261
+                goto .L322
             end
             addr_stack @t0, frame.l5
             t0 += 24
             t0 = mem32[t0]
             if t0 == 0 then
-                goto .L261
+                goto .L322
             end
         // @loc parser.hydro:2627
             addr_stack @t0, frame.l5
@@ -16899,15 +16893,15 @@ parse_module:
             t0 += 24
             t0 = mem32[t0]
             if t0 == 0 then
-            goto .L261
+            goto .L322
             end
         // @loc parser.hydro:2629
             addr_stack @t0, frame.l5
             a0 := t0
             a1 := r_s1
             invoke _parse_stmt_into
-            goto .L260
-            .L261:
+            goto .L321
+            .L322:
         // @loc parser.hydro:2631
             addr_stack @t0, frame.l4
             a0 := t0
@@ -16925,7 +16919,7 @@ parse_module:
             t0 = 0
             r1 := t0
             r0 = mem64[stack + frame.e0]
-            goto .ret
+            goto .L319
             end
         // @loc parser.hydro:2636
             a0 := r_s0
@@ -16980,7 +16974,7 @@ parse_module:
             t0 = 1
             r1 := t0
             r0 = mem64[stack + frame.e0]
-        .ret:
+        .L319:
         end
         ret
     end
@@ -17176,10 +17170,10 @@ _hstr_14826:
     byte "expected 'def', 'for', or 'with' after 'async'", 0
 end
 // @hydro-provenance v1
-// @hydro-tool ver=0.1.0 commit=dev blake3=1fecd0f55bad9fa0cd510a00e60988dbb002b48aa86a0f06467a61b3ab5e7216 target=portable
+// @hydro-tool ver=0.1.0 commit=dev blake3=4d75f1a83baa7f6b8ce42adac2363985e071e6e696e50d52e78f115daf352f7f target=portable
 // @hydro-input kind=hydro path=bigint.hydro ver=1.0.0 blake3=9a983633544a1dee590c50c5b9ab736eb105be3027bb5d0e83f0d1fdb6b61356
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=83f1450e04ed2bd496bf4ab68533016e82401f7fc687451791e612488e4daa88
-// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=af30f8071f6d1f85c9d01310bb80798ee1a6fdd22aad20c3de480a0957d3eda1
+// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=11194000a3120ffa9487a8db5b1454dddfd4a96bc507eb712fdac77e6ee67187
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=737723091d1626f6b67828db9ca6d0984c6e4ac778531ec3e18d15be1198b827
 // @hydro-input kind=hydro path=parser.hydro ver=1.0.0 blake3=e1fcfc936e495d890634845bf0da710620859f1f7375b78eb74e3afc61343a9b
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=2fa394ed2d5b742426a8fb791a8f6dd1a424abdb21f50b7c8c422313984d8c43
