@@ -470,12 +470,13 @@ export struct PyExc
 end
 
 export struct PyInstance
-	hdr:      GcHdr
-	cls:      *PyType
-	dict:     *PyDict
-	base_val: u64
-	shape_id: u32
-	pad0:     u32
+	hdr:       GcHdr
+	cls:       *PyType
+	dict:      *PyDict
+	base_val:  u64
+	shape_id:  u32
+	ext_cap:   u32
+	ext_slots: *u64
 	// followed inline by slots: [INLINE_SLOTS]u64 (64 bytes)
 end
 
@@ -762,7 +763,7 @@ export struct VmState
 	jit_compile_fn:  u64
 	jit_helpers:     *JitHelpers
 	types_head:      *PyType
-	small_free:      [7]u64
+	small_free:      [8]u64
 end
 
 const assert(sizeof(BlockHeader) == 16)
@@ -776,7 +777,7 @@ const assert(sizeof(PyCodeImm) == 56)
 const assert(sizeof(AttrIC) == 32)
 const assert(sizeof(PyCode) == 120)
 const assert(sizeof(CallFrame) == 80)
-const assert(sizeof(PyInstance) == 48)
+const assert(sizeof(PyInstance) == 56)
 const assert(sizeof(ShapeDesc) == 16)
 const assert(sizeof(ShapeTrans) == 16)
 const assert(sizeof(VmState) <= 768)
@@ -1355,7 +1356,7 @@ end
 // Drain non-coalescing small-block freelists back into coalescing bins (does NOT touch vm.bytes_used!)
 function _drain_small_free(vm: *VmState)
 	local i: u64 = 0
-	while i < 7 do
+	while i < 8 do
 		local cur = vm.small_free[i] as *BlockHeader
 		vm.small_free[i] = 0
 		local sz = 32 + (i << 4)
@@ -1377,8 +1378,8 @@ export function raw_alloc(vm: *VmState, bytes: u64): *u8
 	if vm.max_memory ~= 0 and vm.bytes_used + block_sz > vm.max_memory and vm.in_gc == 0 then
 		gc_collect(vm)
 	end
-	// Fast path 0: O(1) singly-linked small-object freelist (32..128B blocks, zero coalescing/boundary-tag work)
-	if block_sz <= 128 then
+	// Fast path 0: O(1) singly-linked small-object freelist (32..144B blocks, covers PyInstance = 144B!)
+	if block_sz <= 144 then
 		local idx = (block_sz >> 4) - 2
 		local head = vm.small_free[idx]
 		if head ~= 0 then
@@ -1400,7 +1401,7 @@ export function raw_alloc(vm: *VmState, bytes: u64): *u8
 	end
 	if vm.in_gc == 0 then
 		gc_collect(vm)
-		if block_sz <= 128 then
+		if block_sz <= 144 then
 			local idx = (block_sz >> 4) - 2
 			local head = vm.small_free[idx]
 			if head ~= 0 then
@@ -1449,7 +1450,7 @@ export function raw_free(vm: *VmState, ptr: *u8)
 	else
 		vm.bytes_used = 0
 	end
-	if sz <= 128 then
+	if sz <= 144 then
 		local idx = (sz >> 4) - 2
 		local slot = ptr as *u64
 		slot[0] = vm.small_free[idx]
@@ -1680,6 +1681,13 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 				_gc_mark_val(vm, slots[si as u64])
 				si += 1
 			end
+			if (inst.ext_slots as u64) ~= 0 then
+				local ei: u32 = 0
+				while ei < inst.ext_cap do
+					_gc_mark_val(vm, inst.ext_slots[ei as u64])
+					ei += 1
+				end
+			end
 		end
 	elseif k == GC_BOUND_METHOD then
 		local bm = h as *PyBoundMethod
@@ -1859,6 +1867,9 @@ function _gc_free_obj(vm: *VmState, h: *GcHdr)
 		if (gn.cells as u64) ~= 0 then raw_free(vm, gn.cells as *u8) end
 		if (gn.saved_regs as u64) ~= 0 then raw_free(vm, gn.saved_regs as *u8) end
 		if (gn.exc_stack as u64) ~= 0 then raw_free(vm, gn.exc_stack as *u8) end
+	elseif k == GC_INSTANCE then
+		local inst = h as *PyInstance
+		if (inst.ext_slots as u64) ~= 0 then raw_free(vm, inst.ext_slots as *u8) end
 	end
 	raw_free(vm, h as *u8)
 end
@@ -3537,11 +3548,11 @@ function _shape_trans_grow(vm: *VmState): bool
 	return true
 end
 
-// Transition (parent_shape, key) -> (child_shape, slot_idx); returns (0, 0) if full (>= INLINE_SLOTS)
+// Transition (parent_shape, key) -> (child_shape, slot_idx); supports up to 65,534 attrs before dict fallback!
 export function shape_transition(vm: *VmState, parent: u32, key: *PyStr): (u32, u32)
 	if parent == 0 or parent >= vm.shape_len then return 0, 0 end
 	local pdesc = &vm.shape_descs[parent as u64]
-	if (pdesc.count as u32) >= INLINE_SLOTS then return 0, 0 end
+	if pdesc.count >= 0xFFFE then return 0, 0 end
 	local kh = str_hash(vm, key) as u64
 	if vm.trans_cap > 0 then
 		local mask = vm.trans_cap - 1
@@ -3595,6 +3606,8 @@ export function inst_new(vm: *VmState, cls: *PyType): *PyInstance
 	inst.dict = 0 as *PyDict
 	inst.base_val = VAL_UNBOUND
 	inst.shape_id = cls.inst_shape
+	inst.ext_cap = 0
+	inst.ext_slots = 0 as *u64
 	local slots = inst_slots(inst)
 	local i: u32 = 0
 	while i < INLINE_SLOTS do
@@ -3611,26 +3624,57 @@ export function inst_spill_to_dict(vm: *VmState, inst: *PyInstance): *PyDict
 	local d = dict_new(vm)
 	if (d as u64) == 0 then gc_root_restore(vm, rm); return 0 as *PyDict end
 	gc_root_push_obj(vm, d as *GcHdr)
-	// Walk shape chain into a temporary stack array so we insert in original creation order!
-	local keys: [8]*PyStr
-	local sidx: [8]u16
-	local n: u32 = 0
-	local cur = inst.shape_id
-	while cur > 0 and cur < vm.shape_len and n < INLINE_SLOTS do
-		local desc = &vm.shape_descs[cur as u64]
-		if (desc.key as u64) == 0 then break end
-		keys[n as u64] = desc.key
-		sidx[n as u64] = desc.slot
-		n += 1
-		cur = desc.parent
+	// Determine total shape attribute count (exact PEP 468 insertion order via desc.slot == 0..total-1!)
+	local total: u32 = 0
+	if inst.shape_id > 0 and inst.shape_id < vm.shape_len then
+		total = vm.shape_descs[inst.shape_id as u64].count as u32
 	end
-	local slots = inst_slots(inst)
-	while n > 0 do
-		n -= 1
-		local v = slots[sidx[n as u64] as u64]
-		if v ~= VAL_UNBOUND then
-			dict_set_str(vm, d, keys[n as u64], v)
+	if total > 0 then
+		local k_inline: [8]*PyStr
+		local keys = &k_inline[0]
+		local heap_k = false
+		if total > INLINE_SLOTS then
+			keys = raw_alloc_zero(vm, (total as u64) * 8) as **PyStr
+			if (keys as u64) == 0 then gc_root_restore(vm, rm); return 0 as *PyDict end
+			heap_k = true
+		else
+			local zi: u32 = 0
+			while zi < total do keys[zi as u64] = 0 as *PyStr; zi += 1 end
 		end
+		local cur = inst.shape_id
+		while cur > 0 and cur < vm.shape_len do
+			local desc = &vm.shape_descs[cur as u64]
+			if (desc.key as u64) == 0 then break end
+			if (desc.slot as u32) < total then keys[desc.slot as u64] = desc.key end
+			cur = desc.parent
+		end
+		local slots = inst_slots(inst)
+		local si: u32 = 0
+		while si < total do
+			local k = keys[si as u64]
+			if (k as u64) ~= 0 then
+				local v = VAL_UNBOUND
+				if si < INLINE_SLOTS then
+					v = slots[si as u64]
+				elseif (inst.ext_slots as u64) ~= 0 and (si - INLINE_SLOTS) < inst.ext_cap then
+					v = inst.ext_slots[(si - INLINE_SLOTS) as u64]
+				end
+				if v ~= VAL_UNBOUND then
+					if not dict_set_str(vm, d, k, v) then
+						if heap_k then raw_free(vm, keys as *u8) end
+						gc_root_restore(vm, rm)
+						return 0 as *PyDict
+					end
+				end
+			end
+			si += 1
+		end
+		if heap_k then raw_free(vm, keys as *u8) end
+	end
+	if (inst.ext_slots as u64) ~= 0 then
+		raw_free(vm, inst.ext_slots as *u8)
+		inst.ext_slots = 0 as *u64
+		inst.ext_cap = 0
 	end
 	inst.dict = d
 	inst.shape_id = inst.cls.dict_shape
@@ -3645,7 +3689,13 @@ export function inst_get_attr_local(vm: *const VmState, inst: *PyInstance, key: 
 	end
 	local sl = shape_lookup_slot(vm, inst.shape_id, key)
 	if sl < 0 then return VAL_NONE, false end
-	local v = inst_slots(inst)[sl as u64]
+	local slu = sl as u32
+	local v = VAL_UNBOUND
+	if slu < INLINE_SLOTS then
+		v = inst_slots(inst)[slu as u64]
+	elseif (inst.ext_slots as u64) ~= 0 and (slu - INLINE_SLOTS) < inst.ext_cap then
+		v = inst.ext_slots[(slu - INLINE_SLOTS) as u64]
+	end
 	if v == VAL_UNBOUND then return VAL_NONE, false end
 	return v, true
 end
@@ -3656,17 +3706,58 @@ export function inst_set_attr_local(vm: *VmState, inst: *PyInstance, key: *PyStr
 	end
 	local sl = shape_lookup_slot(vm, inst.shape_id, key)
 	if sl >= 0 then
-		inst_slots(inst)[sl as u64] = val
-		return true
+		local slu = sl as u32
+		if slu < INLINE_SLOTS then
+			inst_slots(inst)[slu as u64] = val
+			return true
+		end
+		local ei = slu - INLINE_SLOTS
+		if (inst.ext_slots as u64) ~= 0 and ei < inst.ext_cap then
+			inst.ext_slots[ei as u64] = val
+			return true
+		end
 	end
+	// Root (inst, key, val) across shape_transition and ext_slots allocation!
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, inst as *GcHdr)
+	gc_root_push_obj(vm, key as *GcHdr)
+	gc_root_push(vm, val)
 	local child, new_slot = shape_transition(vm, inst.shape_id, key)
 	if child ~= 0 then
+		if new_slot < INLINE_SLOTS then
+			inst_slots(inst)[new_slot as u64] = val
+			inst.shape_id = child
+			gc_root_restore(vm, rm)
+			return true
+		end
+		local ei = new_slot - INLINE_SLOTS
+		if ei >= inst.ext_cap then
+			local ncap = inst.ext_cap * 2
+			if ncap < 8 then ncap = 8 end
+			while ncap <= ei do ncap *= 2 end
+			local next_buf = raw_alloc(vm, (ncap as u64) * 8) as *u64
+			if (next_buf as u64) == 0 then
+				gc_root_restore(vm, rm)
+				return false
+			end
+			if (inst.ext_slots as u64) ~= 0 and inst.ext_cap > 0 then
+				mem.copy(next_buf as *u8, inst.ext_slots as *const u8, ((inst.ext_cap as u64) * 8) as usize)
+				raw_free(vm, inst.ext_slots as *u8)
+			end
+			local zi = inst.ext_cap
+			while zi < ncap do next_buf[zi as u64] = VAL_UNBOUND; zi += 1 end
+			inst.ext_slots = next_buf
+			inst.ext_cap = ncap
+		end
+		// Mutate slot BEFORE advancing inst.shape_id (strict GC & IC soundness!)
+		inst.ext_slots[ei as u64] = val
 		inst.shape_id = child
-		inst_slots(inst)[new_slot as u64] = val
+		gc_root_restore(vm, rm)
 		return true
 	end
-	// Exceeded INLINE_SLOTS -> spill cleanly to real PyDict!
+	// Exceeded 65,534 attrs -> spill cleanly to real PyDict!
 	local d = inst_spill_to_dict(vm, inst)
+	gc_root_restore(vm, rm)
 	if (d as u64) == 0 then return false end
 	return dict_set_str(vm, d, key, val)
 end
@@ -3677,9 +3768,17 @@ export function inst_del_attr_local(vm: *VmState, inst: *PyInstance, key: *PyStr
 	end
 	local sl = shape_lookup_slot(vm, inst.shape_id, key)
 	if sl < 0 then return false end
-	local slots = inst_slots(inst)
-	if slots[sl as u64] == VAL_UNBOUND then return false end
-	slots[sl as u64] = VAL_UNBOUND
+	local slu = sl as u32
+	if slu < INLINE_SLOTS then
+		local slots = inst_slots(inst)
+		if slots[slu as u64] == VAL_UNBOUND then return false end
+		slots[slu as u64] = VAL_UNBOUND
+		return true
+	end
+	local ei = slu - INLINE_SLOTS
+	if (inst.ext_slots as u64) == 0 or ei >= inst.ext_cap then return false end
+	if inst.ext_slots[ei as u64] == VAL_UNBOUND then return false end
+	inst.ext_slots[ei as u64] = VAL_UNBOUND
 	return true
 end
 

@@ -4837,6 +4837,11 @@ function _do_set_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, va
 					core.vm_raise(vm, core.EXC_TYPE, "__dict__ must be set to a dictionary" as *const u8, line)
 					return false
 				end
+				if (inst.ext_slots as u64) ~= 0 then
+					core.raw_free(vm, inst.ext_slots as *u8)
+					inst.ext_slots = 0 as *u64
+					inst.ext_cap = 0
+				end
 				inst.dict = core.val_as_gc(val) as *core.PyDict
 				inst.shape_id = inst.cls.dict_shape
 				return true
@@ -12387,10 +12392,15 @@ export function vm_jit_get_attr(vm: *core.VmState, obj: u64, attr_v: u64, ic_ptr
 			local descr, has_d = core.type_lookup_mro(vm, inst.cls, attr)
 			if not (has_d and _is_data_descriptor(descr)) then
 				local sl = core.shape_lookup_slot(vm, inst.shape_id, attr)
-				if sl >= 0 and (sl as u32) < core.INLINE_SLOTS then
+				if sl >= 0 then
+					local slu = sl as u32
 					local ic = ic_ptr as *core.AttrIC
 					ic.shape_id = inst.shape_id
-					ic.slot_off = (sizeof(core.PyInstance) as u32) + ((sl as u32) * 8)
+					if slu < core.INLINE_SLOTS then
+						ic.slot_off = (sizeof(core.PyInstance) as u32) + (slu * 8)
+					else
+						ic.slot_off = 0x80000000 | ((slu - core.INLINE_SLOTS) * 8)
+					end
 					ic.next_shape = inst.shape_id
 					ic.type_epoch = vm.type_epoch
 					ic.key_val = attr_v
@@ -12419,9 +12429,14 @@ export function vm_jit_set_attr(vm: *core.VmState, obj: u64, val: u64, ic_ptr: u
 				local descr, has_d = core.type_lookup_mro(vm, inst.cls, attr)
 				if not (has_d and _is_data_descriptor(descr)) then
 					local sl = core.shape_lookup_slot(vm, inst.shape_id, attr)
-					if sl >= 0 and (sl as u32) < core.INLINE_SLOTS then
+					if sl >= 0 then
+						local slu = sl as u32
 						ic.shape_id = pre_shape
-						ic.slot_off = (sizeof(core.PyInstance) as u32) + ((sl as u32) * 8)
+						if slu < core.INLINE_SLOTS then
+							ic.slot_off = (sizeof(core.PyInstance) as u32) + (slu * 8)
+						else
+							ic.slot_off = 0x80000000 | ((slu - core.INLINE_SLOTS) * 8)
+						end
 						ic.next_shape = inst.shape_id
 						ic.type_epoch = vm.type_epoch
 						ic.key_val = attr_v
@@ -12943,7 +12958,16 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 			if (co.attr_ic as u64) ~= 0 and (inst.dict as u64) == 0 then
 				local ic = &co.attr_ic[pc as u64]
 				if ic.shape_id == inst.shape_id and ic.shape_id ~= 0 and ic.type_epoch == vm.type_epoch then
-					local pv = (((inst as u64) + (ic.slot_off as u64)) as *u64)[0]
+					local pv = core.VAL_UNBOUND
+					if (ic.slot_off & 0x80000000) == 0 then
+						local sp = ((inst as u64) + (ic.slot_off as u64)) as *u64
+						pv = sp[0]
+					else
+						local ei = (ic.slot_off & 0x7FFFFFFF) >> 3
+						if (inst.ext_slots as u64) ~= 0 and ei < inst.ext_cap then
+							pv = inst.ext_slots[ei as u64]
+						end
+					end
 					if pv ~= core.VAL_UNBOUND then
 						vm.stack[(base + a) as u64] = pv
 						return 0
@@ -12968,10 +12992,15 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 						local descr, has_d = core.type_lookup_mro(vm, inst.cls, aname)
 						if not (has_d and _is_data_descriptor(descr)) then
 							local sl = core.shape_lookup_slot(vm, inst.shape_id, aname)
-							if sl >= 0 and (sl as u32) < core.INLINE_SLOTS then
+							if sl >= 0 then
+								local slu = sl as u32
 								local ic = &co.attr_ic[pc as u64]
 								ic.shape_id = inst.shape_id
-								ic.slot_off = (sizeof(core.PyInstance) as u32) + ((sl as u32) * 8)
+								if slu < core.INLINE_SLOTS then
+									ic.slot_off = (sizeof(core.PyInstance) as u32) + (slu * 8)
+								else
+									ic.slot_off = 0x80000000 | ((slu - core.INLINE_SLOTS) * 8)
+								end
 								ic.next_shape = inst.shape_id
 								ic.type_epoch = vm.type_epoch
 								ic.key_val = kv
