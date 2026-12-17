@@ -4747,6 +4747,15 @@ function _do_set_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, va
 				inst.shape_id = ntp.dict_shape
 				return true
 			end
+			if core.str_eq_bytes(attr, "__dict__" as *const u8, 8) then
+				if core.val_obj_kind(val) ~= core.GC_DICT then
+					core.vm_raise(vm, core.EXC_TYPE, "__dict__ must be set to a dictionary" as *const u8, line)
+					return false
+				end
+				inst.dict = core.val_as_gc(val) as *core.PyDict
+				inst.shape_id = inst.cls.dict_shape
+				return true
+			end
 			if not skip_custom and (cls.hdr.flags & core.TP_FLAG_HAS_SETATTR) ~= 0 then
 				local sf, ok = _lookup_dunder(vm, cls, "__setattr__" as *const u8, 11)
 				if ok then
