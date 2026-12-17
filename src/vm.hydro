@@ -9602,6 +9602,50 @@ function _gen_resume(vm: *core.VmState, gn: *core.PyGenerator, arg_val: u64, mod
 			core.gc_root_restore(vm, rm)
 			return core.VAL_EXC
 		end
+	elseif vm.fuel_limit == 0 and vm.jit_compile_fn ~= 0 then
+		local co = gn.code
+		co.hot_count += 1
+		if co.jit_code == 0 and co.hot_count >= 16 then
+			local _ = rt.call2(vm.jit_compile_fn, vm as u64, co as u64)
+		end
+		if co.jit_code > 1 and fr.pc < co.imm.code_len and (co.imm.code[fr.pc as u64] & 0xFF) ~= comp.OP_YIELD_FROM then
+			vm.jit_active += 1
+			local jst, jrv = jrt.jit_invoke(co.jit_code, vm as *u8, &vm.stack[new_base as u64], co.consts, fr.pc as u64)
+			vm.jit_active -= 1
+			local cfr = &vm.frames[stop_depth as u64]
+			if jst >= 0x40000000 then
+				cfr.pc = (((jst as u64) >> 8) & 0xFFFF) as u32
+				_gen_suspend(vm, cfr, (jst as u32) & 0xFF)
+				core.gc_root_restore(vm, rm)
+				return jrv
+			elseif jst == 0 then
+				while cfr.exc_depth > 0 do core.core_exc_pop(vm); cfr.exc_depth -= 1 end
+				local gfl = cfr.flags
+				gn.state = core.GEN_CLOSED
+				if (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8); gn.saved_regs = 0 as *u64 end
+				if (gn.exc_stack as u64) ~= 0 then core.raw_free(vm, gn.exc_stack as *u8); gn.exc_stack = 0 as *u64; gn.exc_len = 0 end
+				cfr.cells = 0 as **core.PyCell; cfr.ncells = 0; cfr.gen = 0 as *core.PyGenerator
+				vm.stack_top = cfr.base
+				vm.frame_top = stop_depth
+				core.gc_root_restore(vm, rm)
+				if gfl == 1 then return core.VAL_STOP_ITER end
+				if gfl == 2 then gn.active_exc = jrv; return core.VAL_STOP_ITER end
+				return _raise_stop_iter_val(vm, jrv, line)
+			elseif jst < 0 then
+				cfr.pc = (0 - jst) as u32
+				if not _unwind_exception(vm, stop_depth) then
+					core.gc_root_restore(vm, rm)
+					return core.VAL_EXC
+				end
+			else
+				local dpc = (jst - 1) as u32
+				cfr.pc = dpc
+				if dpc < co.imm.code_len and (co.imm.code[dpc as u64] & 0xFF) ~= comp.OP_YIELD_FROM then
+					co.deopt_count += 1
+					if co.deopt_count >= 3 then co.jit_code = 1 end
+				end
+			end
+		end
 	end
 
 	local rv, st = _vm_run_loop(vm, stop_depth)

@@ -1513,8 +1513,8 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	if imm.code_len == 0 or imm.code_len > 2048 or imm.nregs == 0 or imm.nregs > 200 then
 		co.jit_code = 1; return 0
 	end
-	// Skip generators, coroutines, and class bodies (try/except/with handlers ARE JIT-supported!)
-	if (imm.flags & (core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE | core.CODE_FLAG_CLASS_BODY)) ~= 0 then
+	// Skip coroutines and class bodies (generators AND try/except/with handlers ARE JIT-supported!)
+	if (imm.flags & (core.CODE_FLAG_COROUTINE | core.CODE_FLAG_CLASS_BODY)) ~= 0 then
 		co.jit_code = 1; return 0
 	end
 	// Check if all ops are supported (enables direct native self-recursion!)
@@ -1528,6 +1528,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 		local op = ins & 0xFF
 		if not _is_jit_supported_op(op) then all_supported = false end
 		if op == comp.OP_JMP and ((ins as i32) >> 8) < 0 then any_osr = true end
+		if op == comp.OP_YIELD_VAL or op == comp.OP_YIELD_FROM then any_osr = true end
 		if op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_MATCH_POS_ATTR or op == comp.OP_LOAD_METHOD then has_attr = true end
 		if op == comp.OP_CHECK_LOCAL then has_check_local = true end
 		pc += 1
@@ -1544,7 +1545,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	if vm.frame_top > 0 and (vm.frames[(vm.frame_top - 1) as u64].globals as u64) ~= 0 then
 		e.compile_globals = vm.frames[(vm.frame_top - 1) as u64].globals
 	end
-	if all_supported and imm.handler_len == 0 and imm.kwonly_cnt == 0 and imm.ncells == 0 and imm.nfree == 0 and (imm.flags & (core.CODE_FLAG_VARARGS | core.CODE_FLAG_VARKEYWORDS)) == 0 and not core.core_has_frame_introspect(co) then
+	if all_supported and imm.handler_len == 0 and imm.kwonly_cnt == 0 and imm.ncells == 0 and imm.nfree == 0 and (imm.flags & (core.CODE_FLAG_VARARGS | core.CODE_FLAG_VARKEYWORDS | core.CODE_FLAG_GENERATOR)) == 0 and not core.core_has_frame_introspect(co) then
 		e.can_self_rec = 1
 	end
 	e.pc_off = core.raw_alloc_zero(vm, ((imm.code_len + 1) as u64) * 4) as *u32
@@ -1623,8 +1624,16 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 		pc = 0
 		while pc < imm.code_len do
 			local ins = imm.code[pc as u64]
-			if (ins & 0xFF) == comp.OP_JMP and ((ins as i32) >> 8) < 0 then
+			local op_o = ins & 0xFF
+			if op_o == comp.OP_JMP and ((ins as i32) >> 8) < 0 then
 				local tgt = ((pc as i32) + 1 + ((ins as i32) >> 8)) as u32
+				if tgt < imm.code_len then
+					_cmp_imm(&e, 3, tgt)
+					local jo = _bcond_placeholder(&e, CC_EQ)
+					_add_patch(&e, jo, tgt, PK_BCON, CC_EQ)
+				end
+			elseif op_o == comp.OP_YIELD_VAL or op_o == comp.OP_YIELD_FROM then
+				local tgt = pc + 1
 				if tgt < imm.code_len then
 					_cmp_imm(&e, 3, tgt)
 					local jo = _bcond_placeholder(&e, CC_EQ)
@@ -1946,6 +1955,11 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			_movz(&e, 3, pc, 0)
 			_call_helper(&e, offsetof(core.JitHelpers, slow_op) as u32)
 			_emit_check_nz_exc(&e)
+		elseif op == comp.OP_YIELD_VAL then
+			_ldr64(&e, 1, 20, b * 8)
+			_mov_imm64(&e, 0, (0x40000000 | ((pc + 1) << 8) | a) as u64)
+			local jy = _b_placeholder(&e)
+			_add_patch(&e, jy, 0xFFFFFFFD, PK_B, 0)
 		elseif op == comp.OP_RETURN then
 			_ldr64(&e, 1, 20, a * 8)
 			_movz(&e, 0, 0, 0)
