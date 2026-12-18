@@ -1098,6 +1098,22 @@ function _match_cls(cls_base: *const u8, off: u32, cp: u32): bool
 	return hit
 end
 
+// Cold helper for lookahead / lookbehind assertions (keeps 1 KiB sub_caps[256] OUT of _vm_exec_at's hot frame!)
+function _vm_exec_assert(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32, copy_back: bool): bool
+	local nslots = ctx.nslots
+	local sub_caps: [256]u32
+	local ci: u32 = 0
+	while ci < nslots do sub_caps[ci as u64] = caps[ci as u64]; ci += 1 end
+	local sub_ctx = ctx[0]
+	sub_ctx.require_full = false
+	local hit = _vm_exec_at(&sub_ctx, start_sp, start_pc, &sub_caps[0])
+	if hit and copy_back then
+		ci = 0
+		while ci < nslots do caps[ci as u64] = sub_caps[ci as u64]; ci += 1 end
+	end
+	return hit
+end
+
 // Core iterative backtracking VM: matches starting at `start_sp` inside `ctx.s[0..ctx.end_sp]`.
 // On match, fills `caps[0..ctx.nslots-1]` with byte offsets (or 0xFFFFFFFF if unmatched) and returns true!
 function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32): bool
@@ -1117,7 +1133,6 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 	local bt_cap: u32 = 64
 	local bt_top: u32 = 0
 	local bt_heap = false
-	local sub_caps: [256]u32
 
 	local prog_sp: [64]u32
 	local cut_sp:  [64]u32
@@ -1162,7 +1177,10 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 				fail = true
 			when OP_LIT then
 				if sp < end_sp then
-					local cp, nb = _decode_at(s, end_sp, sp, is_ascii)
+					local b0 = s[sp as u64]
+					local cp = b0 as u32
+					local nb: u32 = 1
+					if not is_ascii and b0 >= 128 then local c2, n2 = _decode_at(s, end_sp, sp, false); cp = c2; nb = n2 end
 					local eq = (cp == b)
 					if not eq and (fl & (RE_IGNORECASE as u8)) ~= 0 then
 						eq = (_ascii_lower(cp) == _ascii_lower(b))
@@ -1171,17 +1189,29 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 				else fail = true end
 			when OP_ANY then
 				if sp < end_sp then
-					local cp, nb = _decode_at(s, end_sp, sp, is_ascii)
+					local b0 = s[sp as u64]
+					local cp = b0 as u32
+					local nb: u32 = 1
+					if not is_ascii and b0 >= 128 then local c2, n2 = _decode_at(s, end_sp, sp, false); cp = c2; nb = n2 end
 					if (fl & (RE_DOTALL as u8)) ~= 0 or cp ~= 10 then sp += nb; pc += 1 else fail = true end
 				else fail = true end
 			when OP_CLS then
 				if sp < end_sp then
-					local cp, nb = _decode_at(s, end_sp, sp, is_ascii)
-					if _match_cls(cls_base, b, cp) then sp += nb; pc += 1 else fail = true end
+					local b0 = s[sp as u64]
+					if is_ascii or b0 < 128 then
+						local bm = cls_base[((b as u64) + ((b0 >> 3) as u64))]
+						if (bm & ((1 as u8) << (b0 & 7))) ~= 0 then sp += 1; pc += 1 else fail = true end
+					else
+						local cp, nb = _decode_at(s, end_sp, sp, false)
+						if _match_cls(cls_base, b, cp) then sp += nb; pc += 1 else fail = true end
+					end
 				else fail = true end
 			when OP_SHORT then
 				if sp < end_sp then
-					local cp, nb = _decode_at(s, end_sp, sp, is_ascii)
+					local b0 = s[sp as u64]
+					local cp = b0 as u32
+					local nb: u32 = 1
+					if not is_ascii and b0 >= 128 then local c2, n2 = _decode_at(s, end_sp, sp, false); cp = c2; nb = n2 end
 					local hit = false
 					if a == 0 then hit = (cp >= 48 and cp <= 57)
 					elseif a == 1 then hit = not (cp >= 48 and cp <= 57)
@@ -1299,15 +1329,8 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 				end
 				pc += 1
 			when OP_ASSERT then
-				local ci: u32 = 0
-				while ci < nslots do sub_caps[ci as u64] = caps[ci as u64]; ci += 1 end
-				local sub_ctx = ctx[0]
-				sub_ctx.require_full = false
-				local hit = _vm_exec_at(&sub_ctx, sp, pc + 1, &sub_caps[0])
+				local hit = _vm_exec_assert(ctx, sp, pc + 1, caps, a == 0)
 				if (a == 0 and hit) or (a == 1 and not hit) then
-					if a == 0 then
-						ci = 0; while ci < nslots do caps[ci as u64] = sub_caps[ci as u64]; ci += 1 end
-					end
 					pc = b
 				else fail = true end
 			when OP_LOOKBEHIND then
@@ -1315,11 +1338,7 @@ function _vm_exec_at(ctx: *ReExecCtx, start_sp: u32, start_pc: u32, caps: *u32):
 				local after_pc = b & 0xFFFF
 				local hit = false
 				if sp >= fw then
-					local ci: u32 = 0
-					while ci < nslots do sub_caps[ci as u64] = caps[ci as u64]; ci += 1 end
-					local sub_ctx = ctx[0]
-					sub_ctx.require_full = false
-					hit = _vm_exec_at(&sub_ctx, sp - fw, pc + 1, &sub_caps[0])
+					hit = _vm_exec_assert(ctx, sp - fw, pc + 1, caps, false)
 				end
 				if (a == 0 and hit) or (a == 1 and not hit) then pc = after_pc else fail = true end
 			when OP_BACKREF then
@@ -1483,7 +1502,7 @@ function _re_exec_body(vm: *core.VmState, blob_data: *const u8, s_ptr: *const u8
 	return core.val_from_obj(tup as *core.GcHdr)
 end
 
-export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u64, pos_cp: i64, endpos_cp: i64): u64
+function _re_exec_slow(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u64, pos_cp: i64, endpos_cp: i64): u64
 	local mode = (mode_line & 0xFF) as u32
 	local line = (mode_line >> 8) as u32
 	if core.val_obj_kind(prog_v) ~= core.GC_BYTES then
@@ -1529,14 +1548,17 @@ export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u
 	end
 
 	// O(1) early reject in tiny stack frame BEFORE allocating caps[256] or ReExecCtx!
-	if mode == 0 or mode == 1 then
+	if mode <= 1 then
 		if (meta & 1) ~= 0 and start_b > 0 then return core.VAL_NONE end
 		if (meta & 4) ~= 0 and start_b > 0 and s_ptr[(start_b - 1) as u64] ~= 10 then return core.VAL_NONE end
 		if (meta & 2) ~= 0 then
 			if start_b >= end_b then return core.VAL_NONE end
+			local b0 = s_ptr[start_b as u64]
 			local mp = ((blob_data as u64) + 24) as *const u64
-			if not _mask_byte_ok(mp[0], mp[1], s_ptr[start_b as u64]) then
-				return core.VAL_NONE
+			if b0 < 64 then
+				if (mp[0] & ((1 as u64) << (b0 as u64))) == 0 then return core.VAL_NONE end
+			elseif b0 < 128 then
+				if (mp[1] & ((1 as u64) << ((b0 - 64) as u64))) == 0 then return core.VAL_NONE end
 			end
 		end
 	end
@@ -1546,6 +1568,44 @@ export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u
 	if is_ascii then af = 1 end
 	local len_mode = (s_blen as u64) | ((mode as u64) << 32) | (af << 40)
 	return _re_exec_body(vm, blob_data, s_ptr, spans, len_mode)
+end
+
+// Ultra-lean register-resident fast path for ASCII PyStr match/fullmatch (99% of lexer workloads like Pygments!)
+export function re_exec(vm: *core.VmState, prog_v: u64, str_v: u64, mode_line: u64, pos_cp: i64, endpos_cp: i64): u64
+	local mode = (mode_line & 0xFF) as u32
+	if mode <= 1 and core.val_is_str(str_v) and core.val_obj_kind(prog_v) == core.GC_BYTES then
+		local ss = core.val_as_str(str_v)
+		if ss.hdr.aux == core.STR_KIND_ASCII then
+			local slen = ss.len as i64
+			local p0 = pos_cp
+			if p0 < 0 then p0 = 0 end
+			if p0 > slen then return core.VAL_NONE end
+			local p1 = endpos_cp
+			if p1 > slen then p1 = slen end
+			if p1 < p0 then return core.VAL_NONE end
+			local blob_data = (core.val_as_gc(prog_v) as *core.PyBytes).data as *const u8
+			local s_ptr = ss.data as *const u8
+			local meta = (blob_data as *const u32)[5]
+			if (meta & 7) ~= 0 then
+				if (meta & 1) ~= 0 and p0 > 0 then return core.VAL_NONE end
+				if (meta & 4) ~= 0 and p0 > 0 and s_ptr[(p0 - 1) as u64] ~= 10 then return core.VAL_NONE end
+				if (meta & 2) ~= 0 then
+					if p0 >= p1 then return core.VAL_NONE end
+					local b0 = s_ptr[p0 as u64]
+					local mp = ((blob_data as u64) + 24) as *const u64
+					if b0 < 64 then
+						if (mp[0] & ((1 as u64) << (b0 as u64))) == 0 then return core.VAL_NONE end
+					elseif b0 < 128 then
+						if (mp[1] & ((1 as u64) << ((b0 - 64) as u64))) == 0 then return core.VAL_NONE end
+					end
+				end
+			end
+			local spans = (p0 as u64) | ((p1 as u64) << 32)
+			local len_mode = (ss.byte_len as u64) | ((mode as u64) << 32) | ((1 as u64) << 40)
+			return _re_exec_body(vm, blob_data, s_ptr, spans, len_mode)
+		end
+	end
+	return _re_exec_slow(vm, prog_v, str_v, mode_line, pos_cp, endpos_cp)
 end
 
 end

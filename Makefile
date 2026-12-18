@@ -2,6 +2,7 @@
 
 SAPPHIRE  ?= $(HOME)/projects/sapphire/sapphire
 HYDRO     ?= $(HOME)/projects/sapphire/hydro
+SAPPHIRE_OPT ?= max
 BUILD_DIR ?= build
 QEMU_X64  ?= qemu-x86_64
 QEMU_A64  ?= qemu-aarch64
@@ -90,19 +91,19 @@ tests/m0_core_test.asm: tests/m0_core_test.hydro chai/core.asm chai/rt.asm
 cli: $(BUILD_DIR)/chai_a64 $(BUILD_DIR)/chai_x64 $(BUILD_DIR)/chai_dyn_a64 $(BUILD_DIR)/chai_dyn_x64
 
 $(BUILD_DIR)/chai_a64: cli/chai.asm $(CHAI_DEPS) | $(BUILD_DIR)
-	$(SAPPHIRE) build --target aapcs64 -o $@ cli/chai.asm
+	$(SAPPHIRE) build --opt $(SAPPHIRE_OPT) --target aapcs64 -o $@ cli/chai.asm
 	@chmod +x $@
 
 $(BUILD_DIR)/chai_x64: cli/chai.asm $(CHAI_DEPS) | $(BUILD_DIR)
-	$(SAPPHIRE) build --target sysv_x64 -o $@ cli/chai.asm
+	$(SAPPHIRE) build --opt $(SAPPHIRE_OPT) --target sysv_x64 -o $@ cli/chai.asm
 	@chmod +x $@
 
 $(BUILD_DIR)/chai_dyn_a64: cli/chai_dyn.asm $(CHAI_DEPS) | $(BUILD_DIR)
-	$(SAPPHIRE) build --target aapcs64 -o $@ cli/chai_dyn.asm
+	$(SAPPHIRE) build --opt $(SAPPHIRE_OPT) --target aapcs64 -o $@ cli/chai_dyn.asm
 	@chmod +x $@
 
 $(BUILD_DIR)/chai_dyn_x64: cli/chai_dyn.asm $(CHAI_DEPS) | $(BUILD_DIR)
-	$(SAPPHIRE) build --target sysv_x64 -o $@ cli/chai_dyn.asm
+	$(SAPPHIRE) build --opt $(SAPPHIRE_OPT) --target sysv_x64 -o $@ cli/chai_dyn.asm
 	@chmod +x $@
 
 $(BUILD_DIR)/smoke_test_a64: tests/smoke_test.asm $(CHAI_DEPS) tests/m0_core_test.asm | $(BUILD_DIR)
@@ -144,8 +145,8 @@ bench: $(BUILD_DIR)/chai_a64 $(BUILD_DIR)/bench_measure
 
 # Dual-arch freestanding strict-W^X EXE1 smoke binaries
 exe: $(CHAI_DEPS) tests/exe_smoke.asm | $(BUILD_DIR)
-	$(SAPPHIRE) build --emit exe --target aapcs64 --prune -o $(BUILD_DIR)/chai_smoke_a64.exe tests/exe_smoke.asm
-	$(SAPPHIRE) build --emit exe --target sysv_x64 --prune -o $(BUILD_DIR)/chai_smoke_x64.exe tests/exe_smoke.asm
+	$(SAPPHIRE) build --opt $(SAPPHIRE_OPT) --emit exe --target aapcs64 --prune -o $(BUILD_DIR)/chai_smoke_a64.exe tests/exe_smoke.asm
+	$(SAPPHIRE) build --opt $(SAPPHIRE_OPT) --emit exe --target sysv_x64 --prune -o $(BUILD_DIR)/chai_smoke_x64.exe tests/exe_smoke.asm
 
 # Static multi-ABI Sapphire contract proofs
 check: hydro

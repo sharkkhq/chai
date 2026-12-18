@@ -483,6 +483,7 @@ function _register_cfunc(ctx: *CpyState, d: *core.PyDict, mod_v: u64, md: *PyMet
 	local nat = core.gc_alloc(vm, sizeof(core.PyNative) as u64, core.GC_NATIVE) as *core.PyNative
 	core.gc_root_restore(vm, rm)
 	if (nat as u64) == 0 then return end
+	nat.hdr.flags = core.GC_FLAG_LEAF
 	nat.name = nm
 	nat.native_id = core.NAT_CPY_CFUNC
 	nat.self_val = core.val_from_obj(meta as *core.GcHdr)

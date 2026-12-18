@@ -2545,6 +2545,7 @@ function _call_deque(vm: *core.VmState, nat: *core.PyNative, id: u32, args: *u64
 		local n = core.gc_alloc(vm, sizeof(core.PyNative) as u64, core.GC_NATIVE) as *core.PyNative
 		core.gc_root_restore(vm, rm)
 		if (n as u64) == 0 then return core.VAL_EXC end
+		n.hdr.flags = core.GC_FLAG_LEAF
 		n.name = s; n.native_id = nid; n.self_val = args[0]
 		return core.val_from_obj(n as *core.GcHdr)
 	end
@@ -2758,6 +2759,7 @@ export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: 
 		local n = core.gc_alloc(vm, sizeof(core.PyNative) as u64, core.GC_NATIVE) as *core.PyNative
 		core.gc_root_restore(vm, rm)
 		if (n as u64) == 0 then return core.VAL_EXC end
+		n.hdr.flags = core.GC_FLAG_LEAF
 		n.name = s; n.native_id = nid; n.self_val = args[0]
 		return core.val_from_obj(n as *core.GcHdr)
 	elseif id == STD_RE_EXEC then

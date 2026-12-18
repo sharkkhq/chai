@@ -1711,6 +1711,11 @@ function _emit_call_fast_jit(e: *A64Emit, a: u32, b: u32, c: u32, is_method: boo
 	_cmp_rr32(e, 15, 14)
 	local jf_dl = _bcond_placeholder(e, CC_HI)
 	_patch_b19_here(e, j_eq_a)
+	// Closure guard: validate fn.free_len >= imm.nfree!
+	_ldrh(e, 14, 11, offsetof(core.PyCodeImm, nfree) as u32)
+	_ldr32(e, 15, 9, offsetof(core.PyFunc, free_len) as u32)
+	_cmp_rr32(e, 15, 14)
+	local jf_nf = _bcond_placeholder(e, CC_LO)
 	_ldrh(e, 13, 11, offsetof(core.PyCodeImm, nregs) as u32) // x13 = callee_nregs
 	// Check rec_depth < max_call_depth AND stack_top + callee_nregs + 4 <= stack_cap
 	_ldr32(e, 17, 19, offsetof(core.VmState, max_call_depth) as u32)
@@ -1792,6 +1797,7 @@ function _emit_call_fast_jit(e: *A64Emit, a: u32, b: u32, c: u32, is_method: boo
 	_sub_imm(e, 15, 15, 4)
 	_lsl_imm(e, 15, 15, 3)
 	_add_rr(e, 26, 12, 15)
+	_ldr64(e, 0, 9, offsetof(core.PyFunc, freevars) as u32) // x0 = callee cells (for closure jit_fast_code)
 	_blr(e, 16)
 	// Restore caller state (x25=caller_globals + vm.frames[frame_top-1].globals, re-basing x20 and x26!)
 	_emit(e, 0xA8C167ED) // ldp x13, x25, [sp], #16 (callee_nregs, caller_globals)
@@ -1981,6 +1987,10 @@ function _emit_call_fast_jit(e: *A64Emit, a: u32, b: u32, c: u32, is_method: boo
 		_cmp_rr32(e, 15, 14)
 		local j_bm_dl = _bcond_placeholder(e, CC_HI)
 		_patch_b19_here(e, j_bm_eq_a)
+		_ldrh(e, 14, 11, offsetof(core.PyCodeImm, nfree) as u32)
+		_ldr32(e, 15, 9, offsetof(core.PyFunc, free_len) as u32)
+		_cmp_rr32(e, 15, 14)
+		local j_bm_nf = _bcond_placeholder(e, CC_LO)
 		_ldrh(e, 13, 11, offsetof(core.PyCodeImm, nregs) as u32) // x13 = callee_nregs
 		_ldr32(e, 17, 19, offsetof(core.VmState, max_call_depth) as u32)
 		_cmp_rr(e, 27, 17)
@@ -2030,13 +2040,13 @@ function _emit_call_fast_jit(e: *A64Emit, a: u32, b: u32, c: u32, is_method: boo
 		_emit(e, 0x14000000 | (j_to_fill & 0x03FFFFFF))
 		_patch_b19_here(e, j_bm_m1); _patch_b19_here(e, j_bm_m2); _patch_b19_here(e, j_bm_m3)
 		_patch_b19_here(e, j_bm_m4); _patch_b19_here(e, j_bm_m5); _patch_b19_here(e, j_bm_nd)
-		_patch_b19_here(e, j_bm_dl); _patch_b19_here(e, j_bm_m6); _patch_b19_here(e, j_bm_m7)
+		_patch_b19_here(e, j_bm_dl); _patch_b19_here(e, j_bm_nf); _patch_b19_here(e, j_bm_m6); _patch_b19_here(e, j_bm_m7)
 	end
 
 	if is_method then _patch_b19_here(e, j_unb) end
 	if not has_bm_fp then _patch_b19_here(e, jf1) end
 	if is_method then _patch_b19_here(e, jf2) end
-	_patch_b19_here(e, jf4); _patch_b19_here(e, jf5); _patch_b19_here(e, jf_nd); _patch_b19_here(e, jf_dl); _patch_b19_here(e, jf6); _patch_b19_here(e, jf7)
+	_patch_b19_here(e, jf4); _patch_b19_here(e, jf5); _patch_b19_here(e, jf_nd); _patch_b19_here(e, jf_dl); _patch_b19_here(e, jf_nf); _patch_b19_here(e, jf6); _patch_b19_here(e, jf7)
 	if is_method then
 		_mov_rr(e, 0, 19)
 		_add_imm(e, 1, 20, b * 8)
@@ -2073,6 +2083,12 @@ function _emit_call(e: *A64Emit, a: u32, b: u32, c: u32)
 		_mov_imm64(e, 11, e.co as u64)
 		_cmp_rr(e, 10, 11)
 		local js3 = _bcond_placeholder(e, CC_NE)
+		local js_nf: u32 = 0
+		if imm.nfree > 0 then
+			_ldr32(e, 10, 9, offsetof(core.PyFunc, free_len) as u32)
+			_cmp_imm32(e, 10, imm.nfree as u32)
+			js_nf = _bcond_placeholder(e, CC_LO)
+		end
 		// Check recursion depth < max_call_depth AND stack headroom
 		_ldr32(e, 10, 19, offsetof(core.VmState, max_call_depth) as u32)
 		_cmp_rr(e, 27, 10)
@@ -2099,7 +2115,10 @@ function _emit_call(e: *A64Emit, a: u32, b: u32, c: u32)
 		_add_imm(e, 12, 12, 1)
 		_str32(e, 12, 19, offsetof(core.VmState, jit_rec_depth) as u32)
 		_add_imm(e, 27, 27, 1)
-		// Advance x20 = child_base, BL self_fast_w, then restore x20 -= nregs*8 (immune to vm.stack realloc!)
+		// Advance x20 = child_base, pass x0 = fn.freevars (for recursive closures), BL self_fast_w, then restore x20 -= nregs*8
+		if imm.nfree > 0 then
+			_ldr64(e, 0, 9, offsetof(core.PyFunc, freevars) as u32)
+		end
 		_mov_rr(e, 20, 11)
 		local bl_rel = ((e.self_fast_w as i32) - (e.len as i32)) as u32
 		_emit(e, 0x94000000 | (bl_rel & 0x03FFFFFF)) // BL self_fast_w
@@ -2119,6 +2138,7 @@ function _emit_call(e: *A64Emit, a: u32, b: u32, c: u32)
 		_patch_b19_here(e, js1)
 		_patch_b19_here(e, js2)
 		_patch_b19_here(e, js3)
+		if imm.nfree > 0 then _patch_b19_here(e, js_nf) end
 		_patch_b19_here(e, js4)
 		_patch_b19_here(e, js5)
 		// General JIT-to-JIT direct call fallback (with inline len/ord fast path inside _emit_call_gen)
@@ -2182,7 +2202,8 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	// Check if all ops are supported (enables direct native self-recursion!)
 	local all_supported = true
 	local any_osr = false
-	local has_attr = false
+	local attr_sites: u32 = 0
+	local has_match_pos = false
 	local pc: u32 = 0
 	while pc < imm.code_len do
 		local ins = imm.code[pc as u64]
@@ -2190,12 +2211,20 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 		if not _is_jit_supported_op(op) then all_supported = false end
 		if op == comp.OP_JMP and ((ins as i32) >> 8) < 0 then any_osr = true end
 		if op == comp.OP_YIELD_VAL or op == comp.OP_YIELD_FROM then any_osr = true end
-		if op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_MATCH_POS_ATTR or op == comp.OP_LOAD_METHOD then has_attr = true end
+		if op == comp.OP_GET_ATTR or op == comp.OP_SET_ATTR or op == comp.OP_LOAD_METHOD then attr_sites += 1 end
+		if op == comp.OP_MATCH_POS_ATTR then has_match_pos = true end
 		pc += 1
 	end
-	if has_attr and (co.attr_ic as u64) == 0 then
-		co.attr_ic = core.raw_alloc_zero(vm, (imm.code_len as u64) * 2 * (sizeof(core.AttrIC) as u64)) as *core.AttrIC
+	if (attr_sites > 0 or has_match_pos) and (co.attr_ic as u64) == 0 then
+		local ic_cnt = attr_sites * 2
+		co.hdr.aux = 0
+		if has_match_pos then
+			ic_cnt = imm.code_len * 2
+			co.hdr.aux = 1
+		end
+		co.attr_ic = core.raw_alloc_zero(vm, (ic_cnt as u64) * (sizeof(core.AttrIC) as u64)) as *core.AttrIC
 		if (co.attr_ic as u64) == 0 then return 0 end
+		co.attr_ic_len = ic_cnt
 	end
 
 	local e: A64Emit
@@ -2205,9 +2234,10 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	if vm.frame_top > 0 and (vm.frames[(vm.frame_top - 1) as u64].globals as u64) ~= 0 then
 		e.compile_globals = vm.frames[(vm.frame_top - 1) as u64].globals
 	end
-	if all_supported and imm.handler_len == 0 and imm.kwonly_cnt == 0 and imm.ncells == 0 and imm.nfree == 0 and (imm.flags & (core.CODE_FLAG_VARARGS | core.CODE_FLAG_VARKEYWORDS | core.CODE_FLAG_GENERATOR)) == 0 and not core.core_has_frame_introspect(co) then
+	if all_supported and imm.handler_len == 0 and imm.kwonly_cnt == 0 and imm.ncells == 0 and (imm.flags & (core.CODE_FLAG_VARARGS | core.CODE_FLAG_VARKEYWORDS | core.CODE_FLAG_GENERATOR)) == 0 and not core.core_has_frame_introspect(co) then
 		e.can_self_rec = 1
 	end
+	local fast_cells = (e.can_self_rec ~= 0 and imm.nfree > 0)
 	e.pc_off = core.raw_alloc_zero(vm, ((imm.code_len + 1) as u64) * 4) as *u32
 	if (e.pc_off as u64) == 0 then return 0 end
 
@@ -2237,6 +2267,9 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	_ldr64(&e, 10, 19, offsetof(core.VmState, frames) as u32)
 	_add_rr(&e, 9, 10, 9)
 	_ldr64(&e, 25, 9, offsetof(core.CallFrame, globals) as u32)
+	if fast_cells then
+		_ldr64(&e, 0, 9, offsetof(core.CallFrame, cells) as u32) // x0 = fr.cells for self_fast_w / OSR
+	end
 	// x26 = &vm.stack[vm.stack_cap - nregs - 4]
 	_ldr64(&e, 9, 19, offsetof(core.VmState, stack) as u32)
 	_ldr32(&e, 10, 19, offsetof(core.VmState, stack_cap) as u32)
@@ -2261,16 +2294,24 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	_emit(&e, 0xA8C67BFD) // ldp x29, x30, [sp], #96
 	_emit(&e, 0xD65F03C0) // ret
 
-	// Inner return trampoline (unwinds 16B inner frame & returns to caller)
+	// Inner return trampoline (unwinds 16B or 32B inner frame & returns to caller)
 	local inner_ret_w = e.len
-	_emit(&e, 0xA8C17BFD) // ldp x29, x30, [sp], #16
+	if fast_cells then
+		_emit(&e, 0xA8C27BFD) // ldp x29, x30, [sp], #32
+	else
+		_emit(&e, 0xA8C17BFD) // ldp x29, x30, [sp], #16
+	end
 	_emit(&e, 0xD65F03C0) // ret
 
-	// Inner exception return: x0 = faulting pc -> return x0 = ~pc (-(pc+1)), x1 = 0, unwind 16B inner frame
+	// Inner exception return: x0 = faulting pc -> return x0 = ~pc (-(pc+1)), x1 = 0, unwind inner frame
 	e.exc_ret_w = e.len
 	_emit(&e, 0xAA2003E0) // orn x0, xzr, x0 (mvn x0, x0)
 	_movz(&e, 1, 0, 0)
-	_emit(&e, 0xA8C17BFD)
+	if fast_cells then
+		_emit(&e, 0xA8C27BFD)
+	else
+		_emit(&e, 0xA8C17BFD)
+	end
 	_emit(&e, 0xD65F03C0)
 
 	// OSR Entry Trampoline: push (x29, lr = epilogue_w) so inner_ret_w returns cleanly to epilogue_w!
@@ -2279,7 +2320,12 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	local immlo = (adr_off as u32) & 3
 	local immhi = ((adr_off >> 2) as u32) & 0x7FFFF
 	_emit(&e, 0x1000001E | (immlo << 29) | (immhi << 5)) // adr x30, epilogue_w
-	_emit(&e, 0xA9BF7BFD) // stp x29, x30, [sp, #-16]!
+	if fast_cells then
+		_emit(&e, 0xA9BE7BFD) // stp x29, x30, [sp, #-32]!
+		_str64(&e, 0, 31, 16) // str x0, [sp, #16] (cells)
+	else
+		_emit(&e, 0xA9BF7BFD) // stp x29, x30, [sp, #-16]!
+	end
 	if any_osr then
 		pc = 0
 		while pc < imm.code_len do
@@ -2311,9 +2357,15 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	e.self_fast_w = e.len
 	local bl_off = ((e.self_fast_w as i32) - (bl_main as i32)) as u32
 	e.buf[bl_main as u64] = 0x94000000 | (bl_off & 0x03FFFFFF)
-	_emit(&e, 0xA9BF7BFD) // stp x29, x30, [sp, #-16]!
+	if fast_cells then
+		_emit(&e, 0xA9BE7BFD) // stp x29, x30, [sp, #-32]!
+		_str64(&e, 0, 31, 16) // str x0, [sp, #16] (callee cells)
+	else
+		_emit(&e, 0xA9BF7BFD) // stp x29, x30, [sp, #-16]!
+	end
 
 	// ---- Compile Every Bytecode Instruction ----
+	local ic_site: u32 = 0
 	pc = 0
 	while pc < imm.code_len do
 		e.pc_off[pc as u64] = e.len
@@ -2509,9 +2561,13 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 		elseif op == comp.OP_SET_SUBSCR then
 			_emit_set_subscr(&e, a, b, c)
 		elseif op == comp.OP_GET_ATTR then
-			_emit_get_attr_ic(&e, pc, a, b, c)
+			local slot = pc
+			if co.hdr.aux == 0 then slot = ic_site; ic_site += 1 end
+			_emit_get_attr_ic(&e, slot, a, b, c)
 		elseif op == comp.OP_SET_ATTR then
-			_emit_set_attr_ic(&e, pc, a, b, c)
+			local slot = pc
+			if co.hdr.aux == 0 then slot = ic_site; ic_site += 1 end
+			_emit_set_attr_ic(&e, slot, a, b, c)
 		elseif op == comp.OP_LIST_APPEND then
 			// Fast inline lst.len < lst.cap append (ZERO C call!); fallback to list_append on grow or OLD write barrier
 			_ldr64(&e, 9, 20, a * 8)
@@ -2555,15 +2611,21 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			_call_helper(&e, offsetof(core.JitHelpers, del_subscr) as u32)
 			_emit_check_nz_exc(&e)
 		elseif op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF then
-			// Load fr.cells[b] directly!
-			_ldr32(&e, 9, 19, offsetof(core.VmState, frame_top) as u32)
-			_sub_imm(&e, 9, 9, 1)
-			_movz(&e, 10, sizeof(core.CallFrame) as u32, 0)
-			_mul_rr(&e, 9, 9, 10)
-			_ldr64(&e, 10, 19, offsetof(core.VmState, frames) as u32)
-			_add_rr(&e, 9, 10, 9)
-			_ldr64(&e, 9, 9, offsetof(core.CallFrame, cells) as u32)
-			_ldr64(&e, 9, 9, b * 8) // *PyCell
+			if fast_cells then
+				// 2-instruction closure cell load from inner frame slot [sp, #16] (100% GC-sound!)
+				_ldr64(&e, 9, 31, 16)
+				_ldr64(&e, 9, 9, b * 8) // *PyCell
+			else
+				// Load fr.cells[b] directly!
+				_ldr32(&e, 9, 19, offsetof(core.VmState, frame_top) as u32)
+				_sub_imm(&e, 9, 9, 1)
+				_movz(&e, 10, sizeof(core.CallFrame) as u32, 0)
+				_mul_rr(&e, 9, 9, 10)
+				_ldr64(&e, 10, 19, offsetof(core.VmState, frames) as u32)
+				_add_rr(&e, 9, 10, 9)
+				_ldr64(&e, 9, 9, offsetof(core.CallFrame, cells) as u32)
+				_ldr64(&e, 9, 9, b * 8) // *PyCell
+			end
 			if op == comp.OP_LOAD_DEREF then
 				_ldr64(&e, 10, 9, offsetof(core.PyCell, val) as u32)
 				_add_imm(&e, 11, 24, 5) // VAL_UNBOUND
@@ -2582,7 +2644,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 				_cmp_imm(&e, 10, 1)
 				local j_sdok = _bcond_placeholder(&e, CC_NE)
 				_mov_rr(&e, 0, 19)
-				_mov_rr(&e, 1, 20)
+				_mov_rr(&e, 1, 9) // pass *PyCell directly to gc_barrier_old (works for fast_cells closures too!)
 				_mov_imm64(&e, 2, co as u64)
 				_movz(&e, 3, pc, 0)
 				_call_helper(&e, offsetof(core.JitHelpers, slow_op) as u32)
@@ -2591,7 +2653,9 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 		elseif op == comp.OP_CALL then
 			_emit_call(&e, a, b, c)
 		elseif op == comp.OP_LOAD_METHOD then
-			_emit_load_method_ic(&e, pc, a, b, c)
+			local slot = pc
+			if co.hdr.aux == 0 then slot = ic_site; ic_site += 1 end
+			_emit_load_method_ic(&e, slot, a, b, c)
 		elseif op == comp.OP_CALL_METHOD then
 			_emit_call_fast_jit(&e, a, b, c, true)
 		elseif op == comp.OP_LOAD_UNBOUND then

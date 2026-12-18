@@ -2418,8 +2418,51 @@ end
 // ============================================================================
 
 function _do_bigint_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
-	// Fast O(N) path for BigInt * small i48 (zero temp BigInt allocation!)
-	if op == comp.OP_MUL then
+	// Fast zero-temp-BigInt paths for BigInt op i48 (huge win for mpmath mantissa ops!)
+	if op == comp.OP_RSHIFT and core.val_is_bigint(a) and core.val_is_int_or_bool(b) then
+		local sh = core.val_as_i64(b)
+		if sh < 0 then return core.vm_raise(vm, core.EXC_VALUE, "negative shift count" as *const u8, line) end
+		if sh == 0 then return a end
+		local r = bi.bi_shr_raw(vm, core.val_as_bigint(a), sh as u64)
+		if (r as u64) == 0 then return core.VAL_EXC end
+		return bi.bi_to_val(r)
+	elseif op == comp.OP_LSHIFT and core.val_is_bigint(a) and core.val_is_int_or_bool(b) then
+		local sh = core.val_as_i64(b)
+		if sh < 0 then return core.vm_raise(vm, core.EXC_VALUE, "negative shift count" as *const u8, line) end
+		if sh == 0 then return a end
+		if sh > 1048576 then return core.vm_raise(vm, core.EXC_OVERFLOW, "shift count too large" as *const u8, line) end
+		local r = bi.bi_shl_raw(vm, core.val_as_bigint(a), sh as u64)
+		if (r as u64) == 0 then return core.VAL_EXC end
+		return bi.bi_to_val(r)
+	elseif op == comp.OP_BITAND then
+		if core.val_is_bigint(a) and core.val_is_int_or_bool(b) then
+			local m = core.val_as_i64(b)
+			if m >= 0 then
+				local ba = core.val_as_bigint(a)
+				local lo: u64 = (ba.limbs[0] as u64) | ((ba.limbs[1] as u64) << 32)
+				if ba.sign < 0 then lo = 0 - lo end
+				return core.val_from_i48((lo & (m as u64)) as i64)
+			end
+		elseif core.val_is_int_or_bool(a) and core.val_is_bigint(b) then
+			local m = core.val_as_i64(a)
+			if m >= 0 then
+				local bb = core.val_as_bigint(b)
+				local lo: u64 = (bb.limbs[0] as u64) | ((bb.limbs[1] as u64) << 32)
+				if bb.sign < 0 then lo = 0 - lo end
+				return core.val_from_i48((lo & (m as u64)) as i64)
+			end
+		end
+	elseif op == comp.OP_ADD then
+		if core.val_is_bigint(a) and core.val_is_int_or_bool(b) then
+			return bi.bi_add_i64_val(vm, core.val_as_bigint(a), core.val_as_i64(b))
+		elseif core.val_is_int_or_bool(a) and core.val_is_bigint(b) then
+			return bi.bi_add_i64_val(vm, core.val_as_bigint(b), core.val_as_i64(a))
+		end
+	elseif op == comp.OP_SUB then
+		if core.val_is_bigint(a) and core.val_is_int_or_bool(b) then
+			return bi.bi_add_i64_val(vm, core.val_as_bigint(a), -core.val_as_i64(b))
+		end
+	elseif op == comp.OP_MUL then
 		if core.val_is_bigint(a) and core.val_is_int_or_bool(b) then
 			local iv = core.val_as_i64(b)
 			if iv >= -4294967295 and iv <= 4294967295 then
@@ -2789,84 +2832,185 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 			if op == comp.OP_BITOR or op == comp.OP_BITAND or op == comp.OP_SUB or op == comp.OP_BITXOR then
 				local rm = core.gc_root_mark(vm)
 				core.gc_root_push(vm, a); core.gc_root_push(vm, b)
+				local da = 0 as *core.PyDict
 				local sa = 0 as *core.PySet
+				local ca: u32 = 0
 				if a_is_dk then
-					local da = core.val_as_gc((core.val_as_gc(a) as *core.PyIter).target) as *core.PyDict
-					sa = core.set_new_cap(vm, da.count, false)
-					if (sa as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-					core.gc_root_push_obj(vm, sa as *core.GcHdr)
-					local di: u32 = 0
-					while di < da.ent_len do
-						if da.entries[di as u64].key ~= core.VAL_UNBOUND then core.set_add_hashed(vm, sa, da.entries[di as u64].key, da.entries[di as u64].hash) end
-						di += 1
-					end
-				else sa = core.val_as_gc(a) as *core.PySet end
+					da = core.val_as_gc((core.val_as_gc(a) as *core.PyIter).target) as *core.PyDict
+					ca = da.count
+				else
+					sa = core.val_as_gc(a) as *core.PySet
+					ca = sa.count
+				end
+				local db = 0 as *core.PyDict
 				local sb = 0 as *core.PySet
+				local cb: u32 = 0
 				if b_is_dk then
-					local db = core.val_as_gc((core.val_as_gc(b) as *core.PyIter).target) as *core.PyDict
-					sb = core.set_new_cap(vm, db.count, false)
-					if (sb as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-					core.gc_root_push_obj(vm, sb as *core.GcHdr)
-					local di: u32 = 0
-					while di < db.ent_len do
-						if db.entries[di as u64].key ~= core.VAL_UNBOUND then core.set_add_hashed(vm, sb, db.entries[di as u64].key, db.entries[di as u64].hash) end
-						di += 1
-					end
-				else sb = core.val_as_gc(b) as *core.PySet end
+					db = core.val_as_gc((core.val_as_gc(b) as *core.PyIter).target) as *core.PyDict
+					cb = db.count
+				else
+					sb = core.val_as_gc(b) as *core.PySet
+					cb = sb.count
+				end
 				local frozen = (ka == core.GC_FROZENSET)
-				local est: u32 = sa.count
-				if op == comp.OP_BITOR or op == comp.OP_BITXOR then est = sa.count + sb.count
-				elseif op == comp.OP_BITAND and sb.count < est then est = sb.count end
+				local est: u32 = ca
+				if op == comp.OP_BITOR or op == comp.OP_BITXOR then est = ca + cb
+				elseif op == comp.OP_BITAND and cb < est then est = cb end
 				local out = core.set_new_cap(vm, est, frozen)
 				if (out as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
 				core.gc_root_push_obj(vm, out as *core.GcHdr)
 				local i: u32 = 0
 				if op == comp.OP_BITOR then
-					while i < sa.ent_len do
-						local ent = &sa.entries[i as u64]
-						if ent.key ~= core.VAL_UNBOUND then core.set_add_hashed(vm, out, ent.key, ent.hash) end
-						i += 1
+					// First operand is unique -> zero-eq bulk insert!
+					if a_is_dk then
+						while i < da.ent_len do
+							local ent = &da.entries[i as u64]
+							if ent.key ~= core.VAL_UNBOUND then core.set_add_unique_hashed(vm, out, ent.key, ent.hash) end
+							i += 1
+						end
+					else
+						while i < sa.ent_len do
+							local ent = &sa.entries[i as u64]
+							if ent.key ~= core.VAL_UNBOUND then core.set_add_unique_hashed(vm, out, ent.key, ent.hash) end
+							i += 1
+						end
 					end
 					i = 0
-					while i < sb.ent_len do
-						local ent = &sb.entries[i as u64]
-						if ent.key ~= core.VAL_UNBOUND then core.set_add_hashed(vm, out, ent.key, ent.hash) end
-						i += 1
+					if b_is_dk then
+						while i < db.ent_len do
+							local ent = &db.entries[i as u64]
+							if ent.key ~= core.VAL_UNBOUND then core.set_add_hashed(vm, out, ent.key, ent.hash) end
+							i += 1
+						end
+					else
+						while i < sb.ent_len do
+							local ent = &sb.entries[i as u64]
+							if ent.key ~= core.VAL_UNBOUND then core.set_add_hashed(vm, out, ent.key, ent.hash) end
+							i += 1
+						end
 					end
 				elseif op == comp.OP_BITAND then
-					// Iterate smaller set for faster intersection!
-					local small = sa; local big = sb
-					if sb.count < sa.count then small = sb; big = sa end
-					while i < small.ent_len do
-						local ent = &small.entries[i as u64]
-						if ent.key ~= core.VAL_UNBOUND and core.set_contains_hashed(vm, big, ent.key, ent.hash) then
-							core.set_add_hashed(vm, out, ent.key, ent.hash)
+					// Iterate smaller container & probe larger directly (zero temp PySet for dict.keys()!)
+					if ca <= cb then
+						if a_is_dk then
+							while i < da.ent_len do
+								local ent = &da.entries[i as u64]
+								if ent.key ~= core.VAL_UNBOUND then
+									local hit = false
+									if b_is_dk then local _, f = core.dict_get_hashed(vm, db, ent.key, ent.hash); hit = f
+									else hit = core.set_contains_hashed(vm, sb, ent.key, ent.hash) end
+									if hit then core.set_add_unique_hashed(vm, out, ent.key, ent.hash) end
+								end
+								i += 1
+							end
+						else
+							while i < sa.ent_len do
+								local ent = &sa.entries[i as u64]
+								if ent.key ~= core.VAL_UNBOUND then
+									local hit = false
+									if b_is_dk then local _, f = core.dict_get_hashed(vm, db, ent.key, ent.hash); hit = f
+									else hit = core.set_contains_hashed(vm, sb, ent.key, ent.hash) end
+									if hit then core.set_add_unique_hashed(vm, out, ent.key, ent.hash) end
+								end
+								i += 1
+							end
 						end
-						i += 1
+					else
+						if b_is_dk then
+							while i < db.ent_len do
+								local ent = &db.entries[i as u64]
+								if ent.key ~= core.VAL_UNBOUND then
+									local hit = false
+									if a_is_dk then local _, f = core.dict_get_hashed(vm, da, ent.key, ent.hash); hit = f
+									else hit = core.set_contains_hashed(vm, sa, ent.key, ent.hash) end
+									if hit then core.set_add_unique_hashed(vm, out, ent.key, ent.hash) end
+								end
+								i += 1
+							end
+						else
+							while i < sb.ent_len do
+								local ent = &sb.entries[i as u64]
+								if ent.key ~= core.VAL_UNBOUND then
+									local hit = false
+									if a_is_dk then local _, f = core.dict_get_hashed(vm, da, ent.key, ent.hash); hit = f
+									else hit = core.set_contains_hashed(vm, sa, ent.key, ent.hash) end
+									if hit then core.set_add_unique_hashed(vm, out, ent.key, ent.hash) end
+								end
+								i += 1
+							end
+						end
 					end
 				elseif op == comp.OP_SUB then
-					while i < sa.ent_len do
-						local ent = &sa.entries[i as u64]
-						if ent.key ~= core.VAL_UNBOUND and not core.set_contains_hashed(vm, sb, ent.key, ent.hash) then
-							core.set_add_hashed(vm, out, ent.key, ent.hash)
+					if a_is_dk then
+						while i < da.ent_len do
+							local ent = &da.entries[i as u64]
+							if ent.key ~= core.VAL_UNBOUND then
+								local hit = false
+								if b_is_dk then local _, f = core.dict_get_hashed(vm, db, ent.key, ent.hash); hit = f
+								else hit = core.set_contains_hashed(vm, sb, ent.key, ent.hash) end
+								if not hit then core.set_add_unique_hashed(vm, out, ent.key, ent.hash) end
+							end
+							i += 1
 						end
-						i += 1
+					else
+						while i < sa.ent_len do
+							local ent = &sa.entries[i as u64]
+							if ent.key ~= core.VAL_UNBOUND then
+								local hit = false
+								if b_is_dk then local _, f = core.dict_get_hashed(vm, db, ent.key, ent.hash); hit = f
+								else hit = core.set_contains_hashed(vm, sb, ent.key, ent.hash) end
+								if not hit then core.set_add_unique_hashed(vm, out, ent.key, ent.hash) end
+							end
+							i += 1
+						end
 					end
 				else // OP_BITXOR
-					while i < sa.ent_len do
-						local ent = &sa.entries[i as u64]
-						if ent.key ~= core.VAL_UNBOUND and not core.set_contains_hashed(vm, sb, ent.key, ent.hash) then
-							core.set_add_hashed(vm, out, ent.key, ent.hash)
+					if a_is_dk then
+						while i < da.ent_len do
+							local ent = &da.entries[i as u64]
+							if ent.key ~= core.VAL_UNBOUND then
+								local hit = false
+								if b_is_dk then local _, f = core.dict_get_hashed(vm, db, ent.key, ent.hash); hit = f
+								else hit = core.set_contains_hashed(vm, sb, ent.key, ent.hash) end
+								if not hit then core.set_add_unique_hashed(vm, out, ent.key, ent.hash) end
+							end
+							i += 1
 						end
-						i += 1
+					else
+						while i < sa.ent_len do
+							local ent = &sa.entries[i as u64]
+							if ent.key ~= core.VAL_UNBOUND then
+								local hit = false
+								if b_is_dk then local _, f = core.dict_get_hashed(vm, db, ent.key, ent.hash); hit = f
+								else hit = core.set_contains_hashed(vm, sb, ent.key, ent.hash) end
+								if not hit then core.set_add_unique_hashed(vm, out, ent.key, ent.hash) end
+							end
+							i += 1
+						end
 					end
 					i = 0
-					while i < sb.ent_len do
-						local ent = &sb.entries[i as u64]
-						if ent.key ~= core.VAL_UNBOUND and not core.set_contains_hashed(vm, sa, ent.key, ent.hash) then
-							core.set_add_hashed(vm, out, ent.key, ent.hash)
+					if b_is_dk then
+						while i < db.ent_len do
+							local ent = &db.entries[i as u64]
+							if ent.key ~= core.VAL_UNBOUND then
+								local hit = false
+								if a_is_dk then local _, f = core.dict_get_hashed(vm, da, ent.key, ent.hash); hit = f
+								else hit = core.set_contains_hashed(vm, sa, ent.key, ent.hash) end
+								if not hit then core.set_add_unique_hashed(vm, out, ent.key, ent.hash) end
+							end
+							i += 1
 						end
-						i += 1
+					else
+						while i < sb.ent_len do
+							local ent = &sb.entries[i as u64]
+							if ent.key ~= core.VAL_UNBOUND then
+								local hit = false
+								if a_is_dk then local _, f = core.dict_get_hashed(vm, da, ent.key, ent.hash); hit = f
+								else hit = core.set_contains_hashed(vm, sa, ent.key, ent.hash) end
+								if not hit then core.set_add_unique_hashed(vm, out, ent.key, ent.hash) end
+							end
+							i += 1
+						end
 					end
 				end
 				core.gc_root_restore(vm, rm)
@@ -6618,6 +6762,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		end
 		local fn = core.gc_alloc(vm, sizeof(core.PyFunc) as u64, core.GC_FUNC) as *core.PyFunc
 		if (fn as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		fn.hdr.flags = core.GC_FLAG_LEAF
 		fn.code = co; fn.globals = exec_g; fn.name = co.name
 		core.gc_root_push_obj(vm, fn as *core.GcHdr)
 		local stop_d = vm.frame_top
@@ -6701,6 +6846,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		local rm = core.gc_root_mark(vm)
 		local nfn = core.gc_alloc(vm, sizeof(core.PyFunc) as u64, core.GC_FUNC) as *core.PyFunc
 		if (nfn as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		nfn.hdr.flags = core.GC_FLAG_LEAF
 		core.gc_root_push_obj(vm, nfn as *core.GcHdr)
 		nfn.code = co
 		nfn.globals = core.val_as_gc(args[1]) as *core.PyDict
@@ -6720,6 +6866,7 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 					fi += 1
 				end
 				nfn.freevars = fv; nfn.free_len = ct.len
+				nfn.hdr.flags = nfn.hdr.flags & (~core.GC_FLAG_LEAF)
 			end
 		end
 		core.gc_root_restore(vm, rm)
@@ -9574,6 +9721,7 @@ function _gen_suspend(vm: *core.VmState, fr: *core.CallFrame, yield_reg: u32)
 			while ei < ed do es[ei as u64] = vm.exc_stack[(base_e + ei) as u64]; ei += 1 end
 			gn.exc_stack = es
 			gn.exc_len = ed
+			gn.hdr.flags = gn.hdr.flags & (~core.GC_FLAG_LEAF)
 		end
 	end
 	while fr.exc_depth > 0 do
@@ -9628,8 +9776,41 @@ function _gen_resume(vm: *core.VmState, gn: *core.PyGenerator, arg_val: u64, mod
 		end
 	end
 
-	// PEP 380: if suspended at OP_YIELD_FROM with a subgenerator and receiving throw/close, forward to subgenerator!
+	// PEP 380 fast path: if suspended at OP_YIELD_FROM with a subgenerator and receiving send/next, forward directly (ZERO frame push / saved_regs mem.copy!)
 	local skip_send_write = false
+	if not is_throw and gn.state == core.GEN_SUSPENDED and gn.pc < gn.code.imm.code_len then
+		local ins = gn.code.imm.code[gn.pc as u64]
+		if (ins & 0xFF) == comp.OP_YIELD_FROM then
+			local ya = (ins >> 8) & 0xFF
+			local yb = (ins >> 16) & 0xFF
+			local sub_v = gn.saved_regs[yb as u64]
+			if core.val_obj_kind(sub_v) == core.GC_GENERATOR then
+				local sub_gn = core.val_as_gc(sub_v) as *core.PyGenerator
+				gn.state = core.GEN_RUNNING
+				local sr = _gen_resume(vm, sub_gn, send_val, 3, line)
+				if sr ~= core.VAL_STOP_ITER and sr ~= core.VAL_EXC then
+					gn.state = core.GEN_SUSPENDED
+					core.gc_root_restore(vm, rm)
+					return sr
+				end
+				if sr == core.VAL_STOP_ITER then
+					local sval = sub_gn.active_exc
+					gn.saved_regs[ya as u64] = sval
+					core.gc_barrier(vm, &gn.hdr, sval)
+					gn.pc += 1
+					skip_send_write = true
+					gn.state = core.GEN_SUSPENDED
+				else
+					throw_exc = vm.cur_exc
+					vm.cur_exc = core.VAL_NONE
+					vm.status = core.STATUS_OK
+					is_throw = true
+					gn.state = core.GEN_SUSPENDED
+				end
+			end
+		end
+	end
+	// PEP 380: if suspended at OP_YIELD_FROM with a subgenerator and receiving throw/close, forward to subgenerator!
 	if is_throw and gn.state == core.GEN_SUSPENDED and gn.pc < gn.code.imm.code_len then
 		local ins = gn.code.imm.code[gn.pc as u64]
 		if (ins & 0xFF) == comp.OP_YIELD_FROM then
@@ -9868,6 +10049,7 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			core.gc_root_restore(vm, rm_g)
 			if (gn as u64) == 0 then return core.VAL_EXC, false end
 			gn.hdr.aux = 1
+			gn.hdr.flags = core.GC_FLAG_LEAF
 			local sregs = 0 as *u64
 			if nregs > 0 then
 				sregs = ((gn as u64) + (sizeof(core.PyGenerator) as u64)) as *u64
@@ -9910,33 +10092,26 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			return core.val_from_obj(gn as *core.GcHdr), true
 		end
 	end
-	if vm.frame_top >= vm.frame_cap then
-		if not core.core_ensure_frames(vm, vm.frame_top + 1) then return core.VAL_EXC, false end
-	end
-	local new_base = vm.stack_top
-	local old_stack_addr = vm.stack as u64
-	local old_stack_end = old_stack_addr + (vm.stack_cap as u64) * 8
-	if new_base + nregs + 4 > vm.stack_cap then
-		if not core.core_ensure_stack(vm, new_base + nregs + 4) then return core.VAL_EXC, false end
-	end
-	local new_stack_addr = vm.stack as u64
-	local pos_args = cs.pos_args
-	local kw_names = cs.kw_names
-	local kw_vals = cs.kw_vals
-	if new_stack_addr ~= old_stack_addr then
-		local pa = pos_args as u64
-		if pa >= old_stack_addr and pa < old_stack_end then pos_args = (new_stack_addr + (pa - old_stack_addr)) as *u64 end
-		local kn = kw_names as u64
-		if kn >= old_stack_addr and kn < old_stack_end then kw_names = (new_stack_addr + (kn - old_stack_addr)) as *u64 end
-		local kv = kw_vals as u64
-		if kv >= old_stack_addr and kv < old_stack_end then kw_vals = (new_stack_addr + (kv - old_stack_addr)) as *u64 end
-	end
-
 	// Fast path: simple non-generator call (zero kwargs/varargs/varkw/kwonly/ncells -> zero VAL_UNBOUND pass, zero gc_root_push!)
-	local fdst = &vm.stack[new_base as u64]
 	if cs.kw_cnt == 0 and (cs.kw_dict as u64) == 0 and not has_varargs and not has_varkw and kwonly == 0 and imm.ncells == 0 and (imm.flags & (core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE)) == 0 then
 		local missing = fixed - argc
 		if missing == 0 or ((fn.defaults as u64) ~= 0 and missing <= fn.defaults.len) then
+			if vm.frame_top >= vm.frame_cap then
+				if not core.core_ensure_frames(vm, vm.frame_top + 1) then return core.VAL_EXC, false end
+			end
+			local new_base = vm.stack_top
+			local pos_args = cs.pos_args
+			if new_base + nregs + 4 > vm.stack_cap then
+				local old_sa = vm.stack as u64
+				local old_se = old_sa + (vm.stack_cap as u64) * 8
+				if not core.core_ensure_stack(vm, new_base + nregs + 4) then return core.VAL_EXC, false end
+				local new_sa = vm.stack as u64
+				if new_sa ~= old_sa then
+					local pa = pos_args as u64
+					if pa >= old_sa and pa < old_se then pos_args = (new_sa + (pa - old_sa)) as *u64 end
+				end
+			end
+			local fdst = &vm.stack[new_base as u64]
 			local ai: u32 = 0
 			while ai < argc do fdst[ai as u64] = pos_args[ai as u64]; ai += 1 end
 			if missing > 0 then
@@ -9978,6 +10153,44 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			return core.VAL_UNBOUND, true
 		end
 	end
+	local rv_s, ok_s = _push_func_frame_slow(vm, fn, cs)
+	return rv_s, ok_s
+end
+
+// Cold slow path for _push_func_frame_spec (kwargs, *args, **kwargs, kwonly, own cells, or error paths)
+function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpec): (u64, bool)
+	local line = cs.line
+	local co = fn.code
+	local imm = co.imm
+	local fixed = imm.arg_count as u32
+	local kwonly = imm.kwonly_cnt as u32
+	local has_varargs = (imm.flags & core.CODE_FLAG_VARARGS) ~= 0
+	local has_varkw = (imm.flags & core.CODE_FLAG_VARKEYWORDS) ~= 0
+	local total_named = fixed + kwonly
+	local argc = cs.pos_argc
+	local nregs = imm.nregs as u32
+	if vm.frame_top >= vm.frame_cap then
+		if not core.core_ensure_frames(vm, vm.frame_top + 1) then return core.VAL_EXC, false end
+	end
+	local new_base = vm.stack_top
+	local old_stack_addr = vm.stack as u64
+	local old_stack_end = old_stack_addr + (vm.stack_cap as u64) * 8
+	if new_base + nregs + 4 > vm.stack_cap then
+		if not core.core_ensure_stack(vm, new_base + nregs + 4) then return core.VAL_EXC, false end
+	end
+	local new_stack_addr = vm.stack as u64
+	local pos_args = cs.pos_args
+	local kw_names = cs.kw_names
+	local kw_vals = cs.kw_vals
+	if new_stack_addr ~= old_stack_addr then
+		local pa = pos_args as u64
+		if pa >= old_stack_addr and pa < old_stack_end then pos_args = (new_stack_addr + (pa - old_stack_addr)) as *u64 end
+		local kn = kw_names as u64
+		if kn >= old_stack_addr and kn < old_stack_end then kw_names = (new_stack_addr + (kn - old_stack_addr)) as *u64 end
+		local kv = kw_vals as u64
+		if kv >= old_stack_addr and kv < old_stack_end then kw_vals = (new_stack_addr + (kv - old_stack_addr)) as *u64 end
+	end
+	local fdst = &vm.stack[new_base as u64]
 
 	// Initialize all named param slots to VAL_UNBOUND to detect missing & duplicate bindings
 	local ri: u32 = 0
@@ -10178,13 +10391,16 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 
 	// 8. If generator or coroutine function, detach frame into a fresh PyGenerator object (single inline allocation!)
 	if (imm.flags & (core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE)) ~= 0 then
-		local gn = core.gc_alloc(vm, (sizeof(core.PyGenerator) as u64) + (nregs as u64) * 8, core.GC_GENERATOR) as *core.PyGenerator
+		local gn = core.gc_alloc_uninit(vm, (sizeof(core.PyGenerator) as u64) + (nregs as u64) * 8, core.GC_GENERATOR) as *core.PyGenerator
 		if (gn as u64) == 0 then
 			if (cells as u64) ~= 0 and cells ~= fn.freevars then core.raw_free(vm, cells as *u8) end
 			vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
 			return core.VAL_EXC, false
 		end
 		gn.hdr.aux = 1
+		if (cells as u64) == 0 or cells == fn.freevars then
+			gn.hdr.flags = core.GC_FLAG_LEAF
+		end
 		local sregs = 0 as *u64
 		if nregs > 0 then
 			sregs = ((gn as u64) + (sizeof(core.PyGenerator) as u64)) as *u64
@@ -10196,6 +10412,8 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 		gn.cells = cells
 		gn.saved_regs = sregs
 		gn.active_exc = core.VAL_NONE
+		gn.exc_stack = 0 as *u64
+		gn.exc_len = 0
 		gn.pc = 0
 		gn.nregs = nregs
 		gn.ncells = total_cells
@@ -10948,6 +11166,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 				end
 				nfn.name = child_co.name
 				local nf = child_co.imm.nfree as u32
+				if nf == 0 then nfn.hdr.flags = core.GC_FLAG_LEAF end
 				if nf > 0 then
 					local fv = core.raw_alloc(vm, (nf as u64) * 8) as **core.PyCell
 					if (fv as u64) == 0 then
@@ -13167,7 +13386,7 @@ function _vm_jit_slow_op_cold(vm: *core.VmState, base: u32, co: *core.PyCode, pc
 		local out_v = core.VAL_UNBOUND
 		if core.val_obj_kind(sv) == core.GC_INSTANCE then
 			local inst = core.val_as_gc(sv) as *core.PyInstance
-			if (co.attr_ic as u64) ~= 0 and (inst.dict as u64) == 0 then
+			if (co.attr_ic as u64) ~= 0 and co.hdr.aux ~= 0 and (inst.dict as u64) == 0 then
 				local ic = &co.attr_ic[(pc * 2) as u64]
 				if ic.shape_id == inst.shape_id and ic.shape_id ~= 0 and ic.type_epoch == vm.type_epoch then
 					local pv = core.VAL_UNBOUND
@@ -13200,7 +13419,7 @@ function _vm_jit_slow_op_cold(vm: *core.VmState, base: u32, co: *core.PyCode, pc
 				if av == core.VAL_EXC then vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
 				else
 					out_v = av
-					if (co.attr_ic as u64) ~= 0 and inst.shape_id ~= 0 and (inst.dict as u64) == 0 and (inst.cls.hdr.flags & core.TP_FLAG_HAS_GETATTRIB) == 0 then
+					if (co.attr_ic as u64) ~= 0 and co.hdr.aux ~= 0 and inst.shape_id ~= 0 and (inst.dict as u64) == 0 and (inst.cls.hdr.flags & core.TP_FLAG_HAS_GETATTRIB) == 0 then
 						local descr, has_d = core.type_lookup_mro(vm, inst.cls, aname)
 						if not (has_d and _is_data_descriptor(descr)) then
 							local sl = core.shape_lookup_slot(vm, inst.shape_id, aname)
@@ -13671,6 +13890,7 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 		fn.name = child_co.name
 		if core.val_obj_kind(defs_val) == core.GC_TUPLE then fn.defaults = core.val_as_gc(defs_val) as *core.PyTuple end
 		local nf = child_co.imm.nfree as u32
+		if nf == 0 then fn.hdr.flags = core.GC_FLAG_LEAF end
 		if nf > 0 then
 			local fv = core.raw_alloc(vm, (nf as u64) * 8) as **core.PyCell
 			if (fv as u64) == 0 then core.gc_root_restore(vm, rm); return 1 end
@@ -13706,7 +13926,36 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 		return 0
 	when comp.OP_LIST_EXTEND then
 		local lst = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyList
-		local it = _make_iter(vm, vm.stack[(base + b) as u64], line)
+		local src_v = vm.stack[(base + b) as u64]
+		local sk = core.val_obj_kind(src_v)
+		if sk == core.GC_TUPLE or sk == core.GC_LIST then
+			local src_len: u32 = 0
+			if sk == core.GC_TUPLE then src_len = (core.val_as_gc(src_v) as *core.PyTuple).len
+			else src_len = (core.val_as_gc(src_v) as *core.PyList).len end
+			if src_len == 0 then return 0 end
+			local need = lst.len + src_len
+			if need > lst.cap then
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push_obj(vm, lst as *core.GcHdr); core.gc_root_push(vm, src_v)
+				local ncap = lst.cap * 2
+				if ncap < need then ncap = need end
+				if ncap < 4 then ncap = 4 end
+				local nbuf = core.raw_alloc(vm, (ncap as u64) * 8) as *u64
+				core.gc_root_restore(vm, rm)
+				if (nbuf as u64) == 0 then return 1 end
+				if lst.len > 0 then mem.copy(nbuf as *u8, lst.items as *const u8, ((lst.len as u64) * 8) as usize) end
+				if (lst.items as u64) ~= 0 then core.raw_free(vm, lst.items as *u8) end
+				lst.items = nbuf; lst.cap = ncap
+			end
+			local src_items = 0 as *const u64
+			if sk == core.GC_TUPLE then src_items = core.tuple_items(core.val_as_gc(src_v) as *core.PyTuple) as *const u64
+			else src_items = (core.val_as_gc(src_v) as *core.PyList).items as *const u64 end
+			mem.copy(&lst.items[lst.len as u64] as *u8, src_items as *const u8, ((src_len as u64) * 8) as usize)
+			lst.len = need
+			core.gc_barrier_old(vm, &lst.hdr)
+			return 0
+		end
+		local it = _make_iter(vm, src_v, line)
 		if it == core.VAL_EXC then return 1 end
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, it)
@@ -13726,9 +13975,11 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 			return 1
 		end
 		local src = core.val_as_gc(src_v) as *core.PyDict
+		if src.count == 0 then return 0 end
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push_obj(vm, dst as *core.GcHdr)
 		core.gc_root_push(vm, src_v)
+		local check_dup = (dst.count > 0)
 		local di: u32 = 0
 		while di < src.ent_len do
 			local ent = &src.entries[di as u64]
@@ -13738,11 +13989,13 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 					core.vm_raise(vm, core.EXC_TYPE, "keywords must be strings" as *const u8, line)
 					return 1
 				end
-				local _, exists = core.dict_get_hashed(vm, dst, ent.key, ent.hash)
-				if exists then
-					core.gc_root_restore(vm, rm)
-					core.vm_raise(vm, core.EXC_TYPE, "got multiple values for keyword argument" as *const u8, line)
-					return 1
+				if check_dup then
+					local _, exists = core.dict_get_hashed(vm, dst, ent.key, ent.hash)
+					if exists then
+						core.gc_root_restore(vm, rm)
+						core.vm_raise(vm, core.EXC_TYPE, "got multiple values for keyword argument" as *const u8, line)
+						return 1
+					end
 				end
 				if not core.dict_set_hashed(vm, dst, ent.key, ent.val, ent.hash) then core.gc_root_restore(vm, rm); return 1 end
 			end
@@ -13751,8 +14004,7 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 		core.gc_root_restore(vm, rm)
 		return 0
 	when comp.OP_STORE_DEREF then
-		local fr = &vm.frames[(vm.frame_top - 1) as u64]
-		core.gc_barrier_old(vm, &fr.cells[b as u64].hdr)
+		core.gc_barrier_old(vm, base_ptr as *core.GcHdr)
 		return 0
 	else
 		return _vm_jit_slow_op_cold(vm, base, co, pc, ins, line)
