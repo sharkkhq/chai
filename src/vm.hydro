@@ -5309,6 +5309,15 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		return core.val_from_i48(cp as i64)
 	end
 
+	// Embedder host-native functions (id >= 0x8000) dispatched via vm.host_native_fn hook
+	if id >= 0x8000 and vm.host_native_fn ~= 0 then
+		local sca: core.StdCallArgs
+		sca.args = args
+		sca.argc = argc
+		sca.line = line
+		return rt.call3(vm.host_native_fn, vm as u64, nat as u64, &sca as u64)
+	end
+
 	// Kahlua-style zero-overhead host Sapphire callbacks (id >= 10000) — checked BEFORE stdlib (id >= 1000)!
 	if id >= 10000 then
 		if vm.host_dispatch_fn == 0 then
@@ -13773,6 +13782,67 @@ function _vm_try_jit(vm: *core.VmState, fr: *core.CallFrame, entry_pc: u32): (i6
 		if co.deopt_count >= 3 then co.jit_code = 1 end
 	end
 	return jst, jrv
+end
+
+export function vm_register_host_native(vm: *core.VmState, name_ptr: *const u8, name_len: u64, native_id: u32): i32
+	if (vm.globals as u64) == 0 then return -1 end
+	if core.core_register_native(vm, 0, name_ptr, name_len as u32, native_id) then
+		return 0
+	end
+	return -1
+end
+
+export function vm_call_global(vm: *core.VmState, name_ptr: *const u8, name_len: u64, args: *const u64, argc: u32): (u64, i32)
+	vm.status = core.STATUS_OK
+	vm.cur_exc = core.VAL_NONE
+	if (vm.globals as u64) == 0 then return core.VAL_NONE, core.STATUS_RUNTIME_ERR end
+	local s = core.str_intern(vm, name_ptr, name_len as u32)
+	if (s as u64) == 0 then
+		vm.status = core.STATUS_OOM
+		return core.VAL_NONE, core.STATUS_OOM
+	end
+	local gv, found = core.dict_get_str(vm, vm.globals, s)
+	if not found then return core.VAL_NONE, core.STATUS_OK end
+	local ck = core.val_obj_kind(gv)
+	local callable = false
+	if ck == core.GC_FUNC or ck == core.GC_NATIVE or ck == core.GC_TYPE or ck == core.GC_BOUND_METHOD or ck == core.GC_STATICMETHOD then
+		callable = true
+	elseif ck == core.GC_INSTANCE then
+		local _, ok = _lookup_dunder(vm, (core.val_as_gc(gv) as *core.PyInstance).cls, "__call__" as *const u8, 8)
+		callable = ok
+	end
+	if not callable then return core.VAL_NONE, core.STATUS_OK end
+
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, s as *core.GcHdr)
+	core.gc_root_push(vm, gv)
+	local i: u32 = 0
+	while i < argc do
+		core.gc_root_push(vm, args[i as u64])
+		i += 1
+	end
+	local base_frames = vm.frame_top
+	local base_sp = vm.stack_top
+	local base_exc = vm.exc_len
+	local cs: CallSpec
+	cs.pos_args = args as *u64
+	cs.pos_argc = argc
+	cs.kw_names = 0 as *u64
+	cs.kw_vals = 0 as *u64
+	cs.kw_dict = 0 as *core.PyDict
+	cs.kw_cnt = 0
+	cs.ret_reg = 0
+	cs.line = 0
+	local res = _vm_call_sync(vm, gv, &cs)
+	core.gc_root_restore(vm, rm)
+	if res == core.VAL_EXC or vm.status ~= core.STATUS_OK then
+		vm.frame_top = base_frames
+		vm.stack_top = base_sp
+		vm.exc_len = base_exc
+		if vm.status == core.STATUS_OK then vm.status = core.STATUS_RUNTIME_ERR end
+		return core.VAL_EXC, vm.status
+	end
+	return res, core.STATUS_OK
 end
 
 export function vm_eval(vm: *core.VmState, src: *const u8, len: u64, disasm_only: u32): (u64, i32)

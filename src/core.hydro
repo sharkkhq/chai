@@ -800,7 +800,7 @@ export struct VmState
 	write_err_fn:    u64
 	now_ms_fn:       u64
 	mono_ns_fn:      u64
-	random_fn:       u64
+	host_native_fn:  u64
 	read_file_fn:    u64
 	write_file_fn:   u64
 	host_ops_fn:     u64
@@ -5103,6 +5103,10 @@ end
 
 export function core_set_host_ctx(vm: *VmState, ctx: u64)
 	vm.host_ctx = ctx
+end
+
+export function core_set_host_native_hook(vm: *VmState, fn_ptr: u64)
+	vm.host_native_fn = fn_ptr
 end
 
 export function core_set_page_hooks(vm: *VmState, alloc_fn: u64, free_fn: u64)

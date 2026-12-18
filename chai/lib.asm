@@ -13,6 +13,9 @@
 // hydro: function chai_eval(vm: *u8, src_ptr: *const u8, src_len: u64, disasm_only: u32): (u64, i32)
 // hydro: function chai_destroy(vm: *u8)
 // hydro: function chai_set_host_ctx(vm: *u8, ctx: u64)
+// hydro: function chai_set_host_native_hook(vm: *u8, fn_ptr: u64)
+// hydro: function chai_register_native(vm: *u8, name_ptr: *const u8, name_len: u64, native_id: u32): i32
+// hydro: function chai_call_global(vm: *u8, name_ptr: *const u8, name_len: u64, args: *const u64, argc: u32): (u64, i32)
 // hydro: function chai_set_page_hooks(vm: *u8, alloc_fn: u64, free_fn: u64)
 // hydro: function chai_set_write_hooks(vm: *u8, write_fn: u64, write_err_fn: u64)
 // hydro: function chai_set_output(vm: *u8, buf: *u8, cap: u64)
@@ -66,6 +69,8 @@ alias chai_run_module       = vm.vm_run_module
 alias chai_format_exception = vm.vm_format_exception
 alias chai_destroy          = core.core_destroy
 alias chai_set_host_ctx     = core.core_set_host_ctx
+alias chai_set_host_native_hook = core.core_set_host_native_hook
+alias chai_call_global      = vm.vm_call_global
 alias chai_set_page_hooks   = core.core_set_page_hooks
 alias chai_set_write_hooks  = core.core_set_write_hooks
 alias chai_set_output       = core.core_set_output
@@ -84,7 +89,7 @@ alias chai_set_env_entry    = core.core_set_env_entry
 alias chai_set_jit_hooks    = core.core_set_jit_hooks
 alias chai_set_host_dispatch = core.core_set_host_dispatch
 alias chai_new_module       = core.core_new_module
-alias chai_register_native  = core.core_register_native
+alias chai_register_native  = vm.vm_register_host_native
 alias chai_raise            = core.core_raise_bytes
 alias chai_val_from_i48     = core.val_from_i48
 alias chai_val_as_i64       = core.val_as_i64
