@@ -831,6 +831,15 @@ const assert(offsetof(GcHdr, next) == 0)
 const assert(offsetof(GcHdr, kind) == 8)
 const assert(offsetof(GcHdr, mark) == 9)
 const assert(offsetof(GcHdr, flags) == 10)
+const assert(offsetof(GcHdr, aux) == 12)
+const assert(offsetof(VmState, bytes_used) == 32)
+const assert(offsetof(VmState, max_memory) == 48)
+const assert(offsetof(VmState, in_gc) == 60)
+const assert(offsetof(VmState, gc_objects) == 64)
+const assert(offsetof(VmState, small_free) == 656)
+const assert(offsetof(VmState, gc_gen) == 760)
+const assert(offsetof(GcGenState, young_bytes) == 32)
+const assert(offsetof(GcGenState, young_thresh) == 40)
 const assert(GC_LIST == 3 and GC_DICT == 5 and GC_SET == 14 and GC_FROZENSET == 15)
 const assert(offsetof(PyList, items) == 16 and offsetof(PyDict, indices) == 16 and offsetof(PySet, indices) == 16)
 const assert(sizeof(PyStr) == 40)
@@ -2566,29 +2575,14 @@ export function gc_alloc(vm: *VmState, bytes: u64, kind: u8): *GcHdr
 end
 
 export function gc_alloc_uninit(vm: *VmState, bytes: u64, kind: u8): *GcHdr
-	local gg = vm.gc_gen
-	if bytes <= 192 and vm.in_gc == 0 and (gg as u64) ~= 0 and gg.young_bytes < gg.young_thresh then
-		local block_sz = (bytes + 31) & 0xFFFFFFFFFFFFFFF0
-		if block_sz < BLK_MIN_SIZE then block_sz = BLK_MIN_SIZE end
-		if vm.max_memory == 0 or vm.bytes_used + block_sz <= vm.max_memory then
-			local idx = (block_sz >> 4) - 2
-			local head = vm.small_free[idx]
-			if head ~= 0 then
-				local slot = (head + 16) as *u64
-				vm.small_free[idx] = slot[0]
-				vm.bytes_used += block_sz
-				gg.young_bytes += block_sz
-				local h = slot as *GcHdr
-				h.kind = kind
-				h.mark = GC_WHITE
-				h.flags = 0
-				h.aux = 0
-				h.next = vm.gc_objects
-				vm.gc_objects = h
-				return h
-			end
-		end
+	local p = rt.gc_alloc_uninit_fast(vm as *u8, bytes, kind)
+	if (p as u64) ~= 0 then
+		return p as *GcHdr
 	end
+	return _gc_alloc_uninit_slow(vm, bytes, kind)
+end
+
+function _gc_alloc_uninit_slow(vm: *VmState, bytes: u64, kind: u8): *GcHdr
 	_gc_maybe_collect(vm)
 	local h = raw_alloc(vm, bytes) as *GcHdr
 	if (h as u64) == 0 then

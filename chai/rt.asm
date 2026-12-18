@@ -53,6 +53,9 @@ import "std/simd/scan.asm" as scan
 // hydro: function f64_hypot(x: u64, y: u64): u64
 // hydro: function f64_cbrt(a: u64): u64
 // hydro: function gc_sweep_young_fast(vm: *u8, sf: *u64, io: *u64, free_cb: u64): u64
+// hydro: function gc_alloc_uninit_fast(vm: *u8, bytes: u64, kind: u8): *u8
+// hydro: function bi_add_u64(dst: *u64, a: *const u64, b: *const u64, n64: u64): u64
+// hydro: function bi_sub_u64(dst: *u64, a: *const u64, b: *const u64, n64: u64): u64
 // hydro: function bi_mul_set_u64(dst: *u64, b: *const u64, nb64: u64, aw: u64)
 // hydro: function bi_mul_add_u64(dst: *u64, b: *const u64, nb64: u64, aw: u64)
 // hydro: function bi_submul_u32(uj: *u32, v: *const u32, n: u64, qhat: u64): u64
@@ -71,6 +74,17 @@ assert _GcHdr.next == 0
 assert _GcHdr.kind == 8
 assert _GcHdr.mark == 9
 assert _GcHdr.flags == 10
+assert _GcHdr.aux == 12
+
+// VmState / GcGenState offsets (mirrored by const assert(offsetof(...)) in src/core.hydro)
+VM_OFF_BYTES_USED = 32
+VM_OFF_MAX_MEMORY = 48
+VM_OFF_IN_GC = 60
+VM_OFF_GC_OBJECTS = 64
+VM_OFF_SMALL_FREE = 656
+VM_OFF_GC_GEN = 760
+GG_OFF_YOUNG_BYTES = 32
+GG_OFF_YOUNG_THRESH = 40
 
 contract _cb1
 	callback
@@ -441,6 +455,27 @@ contract gc_sweep_young_fast
 	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
 	outputs   abi.ret0
 	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract gc_alloc_uninit_fast
+	inputs    abi.arg0, abi.arg1, abi.arg2
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_max 0
+	stack_net 0
+end
+contract bi_add_u64
+	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_max 0
+	stack_net 0
+end
+contract bi_sub_u64
+	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_max 0
 	stack_net 0
 end
 contract bi_mul_set_u64
@@ -1383,6 +1418,166 @@ gc_sweep_young_fast:
 			a2 = mem64[stack + frame.io_p]
 			mem64[a2 + 8] = old_head
 			r0 := freed
+		end
+		ret
+	end
+
+align 16
+gc_alloc_uninit_fast:
+	do
+		let vm @ abi.arg0, bytes @ abi.arg1, kind @ abi.arg2, aux @ abi.arg3
+		let ret @ abi.ret0, tmp0 @ abi.t0, tmp1 @ abi.t1
+		if bytes >u 192 then
+			goto .af_fail
+		end
+		tmp0 = mem32[vm + VM_OFF_IN_GC]
+		if tmp0 ~= 0 then
+			goto .af_fail
+		end
+		aux = mem64[vm + VM_OFF_GC_GEN]
+		if aux == 0 then
+			goto .af_fail
+		end
+		tmp0 = mem64[aux + GG_OFF_YOUNG_BYTES]
+		tmp1 = mem64[aux + GG_OFF_YOUNG_THRESH]
+		if tmp0 >=u tmp1 then
+			goto .af_fail
+		end
+		// block_sz = max((bytes + 31) & ~15, 32)
+		tmp0 = bytes
+		tmp0 += 31
+		tmp0 &= -16
+		if tmp0 <u 32 then
+			tmp0 = 32
+		end
+		// u64-wrap-safe max_memory check
+		tmp1 = mem64[vm + VM_OFF_MAX_MEMORY]
+		if tmp1 ~= 0 then
+			if tmp0 >u tmp1 then
+				goto .af_fail
+			end
+			tmp1 -= tmp0
+			bytes = mem64[vm + VM_OFF_BYTES_USED]
+			if bytes >u tmp1 then
+				goto .af_fail
+			end
+		end
+		// &small_free[(block_sz >> 4) - 2]
+		bytes = vm
+		bytes += VM_OFF_SMALL_FREE
+		tmp1 = tmp0
+		tmp1 >>= 4
+		tmp1 -= 2
+		tmp1 <<= 3
+		bytes += tmp1
+		tmp1 = mem64[bytes]
+		if tmp1 == 0 then
+			goto .af_fail
+		end
+		tmp1 += 16
+		// GcHdr: next@0, kind@8, mark@9=0, flags@10=0, aux@12=0
+		kind &= 0xFF
+		mem64[tmp1 + 8] = kind
+		kind = mem64[tmp1]
+		mem64[bytes] = kind
+		kind = mem64[vm + VM_OFF_BYTES_USED]
+		kind += tmp0
+		mem64[vm + VM_OFF_BYTES_USED] = kind
+		kind = mem64[aux + GG_OFF_YOUNG_BYTES]
+		kind += tmp0
+		mem64[aux + GG_OFF_YOUNG_BYTES] = kind
+		kind = mem64[vm + VM_OFF_GC_OBJECTS]
+		mem64[tmp1] = kind
+		mem64[vm + VM_OFF_GC_OBJECTS] = tmp1
+		ret = tmp1
+		ret
+		.af_fail:
+		ret = 0
+		ret
+	end
+
+align 16
+bi_add_u64:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
+		if_arch aarch64
+			cbz x3, .ba_a64_zero
+			cmn xzr, xzr
+		.ba_a64_lp:
+			ldr x9, [x1], #8
+			ldr x10, [x2], #8
+			adcs x9, x9, x10
+			str x9, [x0], #8
+			sub x3, x3, #1
+			cbnz x3, .ba_a64_lp
+			cset x0, cs
+			b .ba_a64_end
+		.ba_a64_zero:
+			mov x0, #0
+		.ba_a64_end:
+		elseif_arch x86
+			test @a3, @a3
+			jz .ba_x64_zero
+			clc
+		.ba_x64_lp:
+			mov r10, [@a1]
+			mov r11, [@a2]
+			adc r10, r11
+			mov [@a0], r10
+			lea @a1, [@a1 + 8]
+			lea @a2, [@a2 + 8]
+			lea @a0, [@a0 + 8]
+			dec @a3
+			jnz .ba_x64_lp
+			setc al
+			movzx eax, al
+			jmp .ba_x64_end
+		.ba_x64_zero:
+			xor eax, eax
+		.ba_x64_end:
+		end
+		ret
+	end
+
+align 16
+bi_sub_u64:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
+		if_arch aarch64
+			cbz x3, .bs_a64_zero
+			cmp xzr, xzr
+		.bs_a64_lp:
+			ldr x9, [x1], #8
+			ldr x10, [x2], #8
+			sbcs x9, x9, x10
+			str x9, [x0], #8
+			sub x3, x3, #1
+			cbnz x3, .bs_a64_lp
+			cset x0, cc
+			b .bs_a64_end
+		.bs_a64_zero:
+			mov x0, #0
+		.bs_a64_end:
+		elseif_arch x86
+			test @a3, @a3
+			jz .bs_x64_zero
+			clc
+		.bs_x64_lp:
+			mov r10, [@a1]
+			mov r11, [@a2]
+			sbb r10, r11
+			mov [@a0], r10
+			lea @a1, [@a1 + 8]
+			lea @a2, [@a2 + 8]
+			lea @a0, [@a0 + 8]
+			dec @a3
+			jnz .bs_x64_lp
+			setc al
+			movzx eax, al
+			jmp .bs_x64_end
+		.bs_x64_zero:
+			xor eax, eax
+		.bs_x64_end:
 		end
 		ret
 	end

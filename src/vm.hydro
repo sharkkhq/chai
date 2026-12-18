@@ -10151,8 +10151,191 @@ function _push_func_frame_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			return core.VAL_UNBOUND, true
 		end
 	end
+	if (imm.flags & (core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE)) == 0 and imm.ncells == 0 and kwonly == 0 and has_varargs and argc >= fixed then
+		local rv_v, ok_v = _push_func_frame_vavk(vm, fn, cs)
+		return rv_v, ok_v
+	end
 	local rv_s, ok_s = _push_func_frame_slow(vm, fn, cs)
 	return rv_s, ok_s
+end
+
+// Fast path for non-generator (fixed..., *args[, **kwargs]) calls with argc >= fixed, kwonly == 0, ncells == 0
+function _push_func_frame_vavk(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpec): (u64, bool)
+	local line = cs.line
+	local co = fn.code
+	local imm = co.imm
+	local fixed = imm.arg_count as u32
+	local has_varkw = (imm.flags & core.CODE_FLAG_VARKEYWORDS) ~= 0
+	local argc = cs.pos_argc
+	local nregs = imm.nregs as u32
+	if vm.frame_top >= vm.frame_cap then
+		if not core.core_ensure_frames(vm, vm.frame_top + 1) then return core.VAL_EXC, false end
+	end
+	local new_base = vm.stack_top
+	local pos_args = cs.pos_args
+	local kw_names = cs.kw_names
+	local kw_vals = cs.kw_vals
+	if new_base + nregs + 4 > vm.stack_cap then
+		local old_sa = vm.stack as u64
+		local old_se = old_sa + (vm.stack_cap as u64) * 8
+		if not core.core_ensure_stack(vm, new_base + nregs + 4) then return core.VAL_EXC, false end
+		local new_sa = vm.stack as u64
+		if new_sa ~= old_sa then
+			local pa = pos_args as u64
+			if pa >= old_sa and pa < old_se then pos_args = (new_sa + (pa - old_sa)) as *u64 end
+			local kn = kw_names as u64
+			if kn >= old_sa and kn < old_se then kw_names = (new_sa + (kn - old_sa)) as *u64 end
+			local kv = kw_vals as u64
+			if kv >= old_sa and kv < old_se then kw_vals = (new_sa + (kv - old_sa)) as *u64 end
+		end
+	end
+	local fdst = &vm.stack[new_base as u64]
+	local ai: u32 = 0
+	while ai < fixed do
+		fdst[ai as u64] = pos_args[ai as u64]
+		ai += 1
+	end
+	local ri = fixed
+	while ri + 4 <= nregs do
+		fdst[ri as u64] = core.VAL_NONE
+		fdst[(ri + 1) as u64] = core.VAL_NONE
+		fdst[(ri + 2) as u64] = core.VAL_NONE
+		fdst[(ri + 3) as u64] = core.VAL_NONE
+		ri += 4
+	end
+	while ri < nregs do
+		fdst[ri as u64] = core.VAL_NONE
+		ri += 1
+	end
+
+	local old_stack_top = vm.stack_top
+	vm.stack_top = new_base + nregs
+	local frame_rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, fn as *core.GcHdr)
+	if (cs.kw_dict as u64) ~= 0 then core.gc_root_push_obj(vm, cs.kw_dict as *core.GcHdr) end
+
+	// Bundle excess positional args into *args tuple at slot `fixed`
+	local extra = argc - fixed
+	local tup = 0 as *core.PyTuple
+	if extra == 0 then
+		tup = core.tuple_new(vm, 0)
+	elseif extra == 2 then
+		local v0 = pos_args[fixed as u64]
+		local v1 = pos_args[(fixed + 1) as u64]
+		tup = core.tuple_new_2(vm, v0, v1)
+	else
+		local th = core.gc_alloc_uninit(vm, (sizeof(core.PyTuple) as u64) + (extra as u64) * 8, core.GC_TUPLE)
+		if (th as u64) ~= 0 then
+			tup = th as *core.PyTuple
+			th.flags = core.GC_FLAG_LEAF
+			tup.hash = 0
+			tup.len = extra
+			tup.hash_cached = 0
+			local titems = core.tuple_items(tup)
+			local j: u32 = 0
+			while j < extra do
+				titems[j as u64] = pos_args[(fixed + j) as u64]
+				j += 1
+			end
+		end
+	end
+	if (tup as u64) == 0 then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
+	vm.stack[(new_base + fixed) as u64] = core.val_from_obj(tup as *core.GcHdr)
+
+	// Allocate **kwargs dict at slot `fixed + 1` if function accepts **kwargs
+	local varkw_d = 0 as *core.PyDict
+	if has_varkw then
+		varkw_d = core.dict_new(vm)
+		if (varkw_d as u64) == 0 then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
+		vm.stack[(new_base + fixed + 1) as u64] = core.val_from_obj(varkw_d as *core.GcHdr)
+	end
+
+	// Bind keyword arguments (all fixed slots 0..fixed-1 are already bound positionally, so any match is a duplicate)
+	if cs.kw_cnt > 0 or (cs.kw_dict as u64) ~= 0 then
+		local posonly = imm.posonly_cnt as u32
+		local varname_lim = fixed
+		if co.varname_len < varname_lim then varname_lim = co.varname_len end
+		local kwi: u32 = 0
+		while kwi < cs.kw_cnt do
+			local kname = core.val_as_str(kw_names[kwi as u64])
+			local kval = kw_vals[kwi as u64]
+			local pi: u32 = posonly
+			while pi < varname_lim do
+				local vn = co.varnames[pi as u64]
+				if vn == kname or (((vn.hdr.flags & kname.hdr.flags) & core.STR_FLAG_INTERNED) == 0 and core.str_eq(vn, kname)) then
+					vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
+					core.vm_raise(vm, core.EXC_TYPE, "got multiple values for argument" as *const u8, line)
+					return core.VAL_EXC, false
+				end
+				pi += 1
+			end
+			if has_varkw then
+				if not core.dict_set_str(vm, varkw_d, kname, kval) then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
+			else
+				vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
+				core.vm_raise(vm, core.EXC_TYPE, "got an unexpected keyword argument" as *const u8, line)
+				return core.VAL_EXC, false
+			end
+			kwi += 1
+		end
+		if (cs.kw_dict as u64) ~= 0 then
+			local kw_d = cs.kw_dict
+			local kw_ent_len = kw_d.ent_len
+			local di: u32 = 0
+			while di < kw_ent_len do
+				local ent = &kw_d.entries[di as u64]
+				if ent.key ~= core.VAL_UNBOUND then
+					if not core.val_is_str(ent.key) then
+						vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
+						core.vm_raise(vm, core.EXC_TYPE, "keywords must be strings" as *const u8, line)
+						return core.VAL_EXC, false
+					end
+					local kname = core.val_as_str(ent.key)
+					local pi: u32 = posonly
+					while pi < varname_lim do
+						local vn = co.varnames[pi as u64]
+						if vn == kname or (((vn.hdr.flags & kname.hdr.flags) & core.STR_FLAG_INTERNED) == 0 and core.str_eq(vn, kname)) then
+							vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
+							core.vm_raise(vm, core.EXC_TYPE, "got multiple values for argument" as *const u8, line)
+							return core.VAL_EXC, false
+						end
+						pi += 1
+					end
+					if has_varkw then
+						if not core.dict_set_hashed(vm, varkw_d, ent.key, ent.val, ent.hash) then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
+					else
+						vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
+						core.vm_raise(vm, core.EXC_TYPE, "got an unexpected keyword argument" as *const u8, line)
+						return core.VAL_EXC, false
+					end
+				end
+				di += 1
+			end
+		end
+	end
+
+	core.gc_root_restore(vm, frame_rm)
+	local fr = &vm.frames[vm.frame_top as u64]
+	fr.func = fn
+	fr.code = co
+	fr.globals = fn.globals
+	fr.locals = 0 as *core.PyDict
+	if imm.nfree > 0 and fn.free_len >= (imm.nfree as u32) then
+		fr.cells = fn.freevars
+		fr.ncells = imm.nfree as u32
+	else
+		fr.cells = 0 as **core.PyCell
+		fr.ncells = 0
+	end
+	fr.gen = 0 as *core.PyGenerator
+	fr.pc = 0
+	fr.base = new_base
+	fr.ret_reg = cs.ret_reg
+	fr.flags = 0
+	fr.exc_depth = 0
+	fr.active_exc = core.VAL_NONE
+	vm.frame_top += 1
+	return core.VAL_UNBOUND, true
 end
 
 // Cold slow path for _push_func_frame_spec (kwargs, *args, **kwargs, kwonly, own cells, or error paths)
@@ -11259,7 +11442,7 @@ function _vm_run_loop(vm: *core.VmState, stop_depth: u32): (u64, i32)
 			cs.pos_argc = pos_lst.len
 			cs.kw_names = 0 as *u64
 			cs.kw_vals = 0 as *u64
-			cs.kw_dict = kw_d
+			if kw_d.count == 0 then cs.kw_dict = 0 as *core.PyDict else cs.kw_dict = kw_d end
 			cs.kw_cnt = 0
 			cs.ret_reg = a as u16
 			cs.line = line
@@ -12950,6 +13133,8 @@ function _do_set_subscr(vm: *core.VmState, obj: u64, idx: u64, val: u64, line: u
 	return false
 end
 
+const IC_SLOT_PROP: u32 = 0xFFFFFFFE
+
 function _ic_pick_slot(ic_ptr: u64, shape_id: u32, epoch: u32): *core.AttrIC
 	local ic0 = ic_ptr as *core.AttrIC
 	if ic0.shape_id == 0 or ic0.shape_id == shape_id or ic0.type_epoch ~= epoch then
@@ -12960,6 +13145,86 @@ end
 
 export function vm_jit_get_attr(vm: *core.VmState, obj: u64, attr_v: u64, ic_ptr: u64): u64
 	local attr = core.val_as_str(attr_v)
+	if core.val_obj_kind(obj) == core.GC_INSTANCE then
+		local inst = core.val_as_gc(obj) as *core.PyInstance
+		local sid = inst.shape_id
+		if sid ~= 0 and (inst.dict as u64) == 0 then
+			if ic_ptr ~= 0 and (sid & 0x80000000) == 0 then
+				local prop_sid = sid | 0x80000000
+				local epoch = vm.type_epoch
+				local ic0 = ic_ptr as *core.AttrIC
+				if ic0.shape_id == prop_sid and ic0.slot_off == IC_SLOT_PROP and ic0.type_epoch == epoch and ic0.key_val == attr_v and ic0.req_key ~= 0 then
+					return _vm_call_sync_1(vm, ic0.req_key, obj, 0)
+				end
+				local ic1 = (ic_ptr + (sizeof(core.AttrIC) as u64)) as *core.AttrIC
+				if ic1.shape_id == prop_sid and ic1.slot_off == IC_SLOT_PROP and ic1.type_epoch == epoch and ic1.key_val == attr_v and ic1.req_key ~= 0 then
+					return _vm_call_sync_1(vm, ic1.req_key, obj, 0)
+				end
+			end
+			local cls = inst.cls
+			if (cls.hdr.flags & core.TP_FLAG_HAS_GETATTRIB) == 0 and not (attr.byte_len >= 8 and attr.data[0] == 95 and attr.data[1] == 95) then
+				local descr, has_d = core.type_lookup_mro(vm, cls, attr)
+				if has_d and core.val_obj_kind(descr) == core.GC_PROPERTY then
+					local pr = core.val_as_gc(descr) as *core.PyProperty
+					local fget = pr.fget
+					if fget == core.VAL_NONE then
+						return core.vm_raise(vm, core.EXC_ATTR, "property has no getter" as *const u8, 0)
+					end
+					if ic_ptr ~= 0 and (sid & 0x80000000) == 0 and (attr.hdr.flags & core.GC_FLAG_OLD) ~= 0 and core.val_is_obj(fget) and (core.val_as_gc(fget).flags & core.GC_FLAG_OLD) ~= 0 then
+						local prop_sid = sid | 0x80000000
+						local ic = _ic_pick_slot(ic_ptr, prop_sid, vm.type_epoch)
+						ic.shape_id = prop_sid
+						ic.slot_off = IC_SLOT_PROP
+						ic.next_shape = prop_sid
+						ic.type_epoch = vm.type_epoch
+						ic.key_val = attr_v
+						ic.req_key = fget
+					end
+					return _vm_call_sync_1(vm, fget, obj, 0)
+				end
+				if has_d and _is_get_data_descriptor(descr) then
+					return _bind_descr_get(vm, descr, obj, cls, 0)
+				end
+				local sl = core.shape_lookup_slot(vm, sid, attr)
+				if sl >= 0 then
+					local slu = sl as u32
+					local pv = core.VAL_UNBOUND
+					if slu < core.INLINE_SLOTS then
+						pv = core.inst_slots(inst)[slu as u64]
+					elseif (inst.ext_slots as u64) ~= 0 and (slu - core.INLINE_SLOTS) < inst.ext_cap then
+						pv = inst.ext_slots[(slu - core.INLINE_SLOTS) as u64]
+					end
+					if pv ~= core.VAL_UNBOUND then
+						if ic_ptr ~= 0 and (attr.hdr.flags & core.GC_FLAG_OLD) ~= 0 and not (has_d and _is_data_descriptor(descr)) then
+							local ic = _ic_pick_slot(ic_ptr, sid, vm.type_epoch)
+							ic.shape_id = sid
+							if slu < core.INLINE_SLOTS then
+								ic.slot_off = (sizeof(core.PyInstance) as u32) + (slu * 8)
+							else
+								ic.slot_off = 0x80000000 | ((slu - core.INLINE_SLOTS) * 8)
+							end
+							ic.next_shape = sid
+							ic.type_epoch = vm.type_epoch
+							ic.key_val = attr_v
+							ic.req_key = 0
+						end
+						return pv
+					end
+				end
+				if has_d then
+					return _bind_descr_get(vm, descr, obj, cls, 0)
+				end
+				if (cls.hdr.flags & core.TP_FLAG_HAS_GETATTR) ~= 0 then
+					local gf, ok = _lookup_dunder(vm, cls, "__getattr__" as *const u8, 11)
+					if ok then return _vm_call_sync_2(vm, gf, obj, attr_v, 0) end
+				end
+				if inst.base_val ~= core.VAL_UNBOUND then
+					return _do_get_attr_builtin(vm, inst.base_val, attr, 0)
+				end
+				return core.vm_raise_str(vm, core.EXC_ATTR, attr, 0)
+			end
+		end
+	end
 	local res = _do_get_attr(vm, obj, attr, 0)
 	if res ~= core.VAL_EXC and ic_ptr ~= 0 and (attr.hdr.flags & core.GC_FLAG_OLD) ~= 0 and core.val_obj_kind(obj) == core.GC_INSTANCE then
 		local inst = core.val_as_gc(obj) as *core.PyInstance
@@ -12979,6 +13244,7 @@ export function vm_jit_get_attr(vm: *core.VmState, obj: u64, attr_v: u64, ic_ptr
 					ic.next_shape = inst.shape_id
 					ic.type_epoch = vm.type_epoch
 					ic.key_val = attr_v
+					ic.req_key = 0
 				end
 			end
 		end
@@ -13157,6 +13423,19 @@ export function vm_jit_load_method(vm: *core.VmState, obj: u64, attr_v: u64, ic_
 							ic.req_key = descr
 						end
 						return descr, obj
+					end
+				end
+			end
+		elseif hk == core.GC_TYPE then
+			local tp = h as *core.PyType
+			if ((tp.metaclass as u64) == 0 or tp.metaclass == vm.type_type) and bl > 0 and c0 ~= 95 then
+				local descr, has_d = core.type_lookup_mro(vm, tp, attr)
+				if has_d then
+					local dk = core.val_obj_kind(descr)
+					if dk == core.GC_CLASSMETHOD then
+						return (core.val_as_gc(descr) as *core.PyWrapDesc).func, obj
+					elseif dk == core.GC_STATICMETHOD then
+						return (core.val_as_gc(descr) as *core.PyWrapDesc).func, core.VAL_UNBOUND
 					end
 				end
 			end
@@ -13907,7 +14186,7 @@ function _jit_slow_call_ex(vm: *core.VmState, base: u32, a: u32, b: u32, line: u
 	cs.pos_argc = pos_lst.len
 	cs.kw_names = 0 as *u64
 	cs.kw_vals = 0 as *u64
-	cs.kw_dict = kw_d
+	if kw_d.count == 0 then cs.kw_dict = 0 as *core.PyDict else cs.kw_dict = kw_d end
 	cs.kw_cnt = 0
 	cs.ret_reg = 0
 	cs.line = line
