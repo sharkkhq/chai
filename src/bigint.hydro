@@ -618,6 +618,193 @@ function _knuth_d_outer(u: *u32, v: *const u32, q_limbs: *u32, n: u32, m: u32)
 	end
 end
 
+// Zero-spill base-2^64 Knuth D rare add-back: uj[0..n64-1] += v[0..n64-1], returns wrap carry
+function _knuth_d_addback_u64(uj: *u64, v: *const u64, n64: u64): u64
+	local cback: u64 = 0
+	local k: u64 = 0
+	while k < n64 do
+		local s = uj[k] + v[k]
+		local c: u64 = 0
+		if s < uj[k] then c = 1 end
+		local s2 = s + cback
+		if s2 < s then c += 1 end
+		uj[k] = s2
+		cback = c
+		k += 1
+	end
+	return cback
+end
+
+// Dedicated base-2^64 Knuth D outer loop via 6-ABI hardware-carry kernels (minimal spills!)
+function _knuth_d_outer_u64(u: *u64, v: *const u64, q64: *u64, n64: u64, m64: u64)
+	local vn1 = v[n64 - 1]
+	local vn2 = v[n64 - 2]
+	local j: i64 = m64 as i64
+	while j >= 0 do
+		local ju = j as u64
+		local uj = &u[ju]
+		local u_hi = uj[n64]
+		local u_lo = uj[n64 - 1]
+		local qhat: u64 = 0
+		local rhat: u64 = 0
+		local rhat_ovf = false
+		if u_hi == vn1 then
+			qhat = 0xFFFFFFFFFFFFFFFF
+			local rr = u_lo + vn1
+			rhat_ovf = rr < u_lo
+			rhat = rr
+		else
+			local qq, rr = rt.bi_div2by1_u64(u_hi, u_lo, vn1)
+			qhat = qq
+			rhat = rr
+		end
+		local u_n2 = uj[n64 - 2]
+		while not rhat_ovf do
+			local p_lo, p_hi = mul_wide_u64(qhat, vn2)
+			if p_hi > rhat then
+				qhat -= 1
+				local nr = rhat + vn1
+				rhat_ovf = nr < rhat
+				rhat = nr
+			elseif p_hi == rhat and p_lo > u_n2 then
+				qhat -= 1
+				local nr = rhat + vn1
+				rhat_ovf = nr < rhat
+				rhat = nr
+			else
+				break
+			end
+		end
+		local borrow = rt.bi_submul_u64(uj, v, n64, qhat)
+		local un = uj[n64]
+		if un < borrow then
+			qhat -= 1
+			uj[n64] = (un - borrow) + _knuth_d_addback_u64(uj, v, n64)
+		else
+			uj[n64] = un - borrow
+		end
+		if (q64 as u64) ~= 0 then q64[ju] = qhat end
+		j -= 1
+	end
+end
+
+// Base-2^64 Knuth Algorithm D divmod for b.len >= 4 (zero-alloc stack buffers for <= 2048-bit dividends)
+function _divmod_mag64(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, want_q: bool): (*core.PyBigInt, *core.PyBigInt)
+	local a64 = ((a.len + 1) >> 1) as u64
+	local n64 = ((b.len + 1) >> 1) as u64
+	local m64 = a64 - n64
+	local alen = a.len as u64
+	local blen = b.len as u64
+
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, a as *core.GcHdr)
+	core.gc_root_push_obj(vm, b as *core.GcHdr)
+
+	local u_inl: [33]u64
+	local v_inl: [32]u64
+	local u = &u_inl[0]
+	local v = &v_inl[0]
+	local heap_uv = false
+	if a64 > 32 then
+		u = core.raw_alloc(vm, (a64 + 1) * 8) as *u64
+		v = core.raw_alloc(vm, n64 * 8) as *u64
+		heap_uv = true
+		if (u as u64) == 0 or (v as u64) == 0 then
+			if (u as u64) ~= 0 then core.raw_free(vm, u as *u8) end
+			if (v as u64) ~= 0 then core.raw_free(vm, v as *u8) end
+			core.gc_root_restore(vm, rm)
+			return 0 as *core.PyBigInt, 0 as *core.PyBigInt
+		end
+	end
+
+	// Pack 32-bit limbs into 64-bit words (odd limb counts never read out of bounds)
+	local al = a.limbs as *const u32
+	local bl = b.limbs as *const u32
+	local i: u64 = 0
+	while i < a64 do
+		local lo = al[i * 2] as u64
+		local hi: u64 = 0
+		if i * 2 + 1 < alen then hi = al[i * 2 + 1] as u64 end
+		u[i] = lo | (hi << 32)
+		i += 1
+	end
+	i = 0
+	while i < n64 do
+		local lo = bl[i * 2] as u64
+		local hi: u64 = 0
+		if i * 2 + 1 < blen then hi = bl[i * 2 + 1] as u64 end
+		v[i] = lo | (hi << 32)
+		i += 1
+	end
+
+	// Normalize so top bit of v[n64 - 1] is set (shift64 = clz64(top) in 0..63)
+	local shift64 = clz64(v[n64 - 1])
+	if shift64 == 0 then
+		u[a64] = 0
+	else
+		local rsh = 64 - shift64
+		local carry: u64 = 0
+		i = 0
+		while i < n64 do
+			local x = v[i]
+			v[i] = (x << shift64) | carry
+			carry = x >> rsh
+			i += 1
+		end
+		carry = 0
+		i = 0
+		while i < a64 do
+			local x = u[i]
+			u[i] = (x << shift64) | carry
+			carry = x >> rsh
+			i += 1
+		end
+		u[a64] = carry
+	end
+
+	local q = 0 as *core.PyBigInt
+	if want_q then
+		q = _bi_alloc_uninit(vm, ((m64 + 1) * 2) as u32, 1)
+		if (q as u64) == 0 then
+			if heap_uv then core.raw_free(vm, u as *u8); core.raw_free(vm, v as *u8) end
+			core.gc_root_restore(vm, rm)
+			return 0 as *core.PyBigInt, 0 as *core.PyBigInt
+		end
+		core.gc_root_push_obj(vm, q as *core.GcHdr)
+	end
+
+	local q64 = 0 as *u64
+	if want_q then q64 = q.limbs as *u64 end
+	_knuth_d_outer_u64(u, v, q64, n64, m64)
+	if want_q then _bi_trim(q) end
+
+	// Unnormalize remainder: r = u[0..n64-1] >> shift64
+	local r = _bi_alloc_uninit(vm, (n64 * 2) as u32, 1)
+	if (r as u64) ~= 0 then
+		local rl = r.limbs as *u64
+		if shift64 == 0 then
+			i = 0
+			while i < n64 do rl[i] = u[i]; i += 1 end
+		else
+			local lsh = 64 - shift64
+			i = 0
+			while i + 1 < n64 do
+				rl[i] = (u[i] >> shift64) | (u[i + 1] << lsh)
+				i += 1
+			end
+			rl[n64 - 1] = u[n64 - 1] >> shift64
+		end
+		_bi_trim(r)
+	end
+
+	if heap_uv then
+		core.raw_free(vm, u as *u8)
+		core.raw_free(vm, v as *u8)
+	end
+	core.gc_root_restore(vm, rm)
+	return q, r
+end
+
 // Unsigned magnitude divmod: |a| = q * |b| + r (0 <= r < |b|). Assumes b.len > 0.
 function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, want_q: bool): (*core.PyBigInt, *core.PyBigInt)
 	local c = _cmp_mag(a, b)
@@ -672,7 +859,13 @@ function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, wa
 		return q, r
 	end
 
-	// Multi-limb Knuth Algorithm D (base 2^32), zero-alloc stack buffers for <= 2048-bit dividends!
+	// Base-2^64 Knuth Algorithm D for b.len >= 4 (2+ u64 words): 1 divide per 64 quotient bits!
+	if b.len >= 4 then
+		local q64, r64 = _divmod_mag64(vm, a, b, want_q)
+		return q64, r64
+	end
+
+	// Multi-limb Knuth Algorithm D (base 2^32) for small divisors (b.len == 2, 3), zero-alloc stack buffers for <= 2048-bit dividends!
 	local n = b.len
 	local m = a.len - n
 	local top_b = b.limbs[(n - 1) as u64]

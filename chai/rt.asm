@@ -56,6 +56,8 @@ import "std/simd/scan.asm" as scan
 // hydro: function bi_mul_set_u64(dst: *u64, b: *const u64, nb64: u64, aw: u64)
 // hydro: function bi_mul_add_u64(dst: *u64, b: *const u64, nb64: u64, aw: u64)
 // hydro: function bi_submul_u32(uj: *u32, v: *const u32, n: u64, qhat: u64): u64
+// hydro: function bi_div2by1_u64(u1: u64, u0: u64, d: u64): (u64, u64)
+// hydro: function bi_submul_u64(uj: *u64, v: *const u64, n64: u64, qhat: u64): u64
 
 struct _GcHdr, layout=c
 	next:  u64
@@ -454,6 +456,18 @@ contract bi_mul_add_u64
 	stack_net 0
 end
 contract bi_submul_u32
+	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract bi_div2by1_u64
+	inputs    abi.arg0, abi.arg1, abi.arg2
+	outputs   abi.ret0, abi.ret1
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract bi_submul_u64
 	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
 	outputs   abi.ret0
 	clobbers  abi.volatile_gp, flags
@@ -1542,6 +1556,136 @@ bi_submul_u32:
 			cmp r10, r13
 			jb .sm_x64_lp
 		.sm_x64_end:
+			mov @r0, rbp
+			pop r14
+			pop r13
+			pop r12
+			pop rbp
+			pop rbx
+		end
+		ret
+	end
+
+align 16
+bi_div2by1_u64:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+		if_arch aarch64
+			// x0 = u1, x1 = u0, x2 = d (u1 < d, d >= 2^63); returns x0 = q, x1 = r
+			lsr x3, x2, #32          // d1 = d >> 32
+			mov w4, w2               // d0 = d & 0xFFFFFFFF
+			lsr x5, x1, #32          // un1 = u0 >> 32
+			mov w6, w1               // un0 = u0 & 0xFFFFFFFF
+
+			// High 32-bit quotient digit: q1 = floor(u1 / d1), rhat = u1 % d1
+			udiv x7, x0, x3
+			msub x8, x7, x3, x0
+		.dv1_ref:
+			lsr x9, x7, #32
+			cbnz x9, .dv1_dec
+			lsr x9, x8, #32
+			cbnz x9, .dv1_done
+			mul x10, x7, x4          // q1 * d0
+			lsl x11, x8, #32
+			orr x11, x11, x5         // (rhat << 32) | un1
+			cmp x10, x11
+			b.ls .dv1_done
+		.dv1_dec:
+			sub x7, x7, #1
+			add x8, x8, x3
+			b .dv1_ref
+		.dv1_done:
+			// un21 = (u1 << 32) + un1 - q1 * d  (exact, 0 <= un21 < d)
+			lsl x9, x0, #32
+			add x9, x9, x5
+			mul x10, x7, x2
+			sub x9, x9, x10
+
+			// Low 32-bit quotient digit: q0 = floor(un21 / d1), rhat = un21 % d1
+			udiv x11, x9, x3
+			msub x12, x11, x3, x9
+		.dv0_ref:
+			lsr x13, x11, #32
+			cbnz x13, .dv0_dec
+			lsr x13, x12, #32
+			cbnz x13, .dv0_done
+			mul x14, x11, x4         // q0 * d0
+			lsl x15, x12, #32
+			orr x15, x15, x6         // (rhat << 32) | un0
+			cmp x14, x15
+			b.ls .dv0_done
+		.dv0_dec:
+			sub x11, x11, #1
+			add x12, x12, x3
+			b .dv0_ref
+		.dv0_done:
+			lsl x7, x7, #32
+			orr x0, x7, x11          // q = (q1 << 32) | q0
+			lsl x9, x9, #32
+			add x9, x9, x6           // (un21 << 32) + un0
+			mul x10, x11, x2         // q0 * d
+			sub x1, x9, x10          // r = (un21 << 32) + un0 - q0 * d
+		elseif_arch x86
+			// u1 = @a0, u0 = @a1, d = @a2; div reads rdx:rax, writes rax = q, rdx = r
+			mov r10, @a1
+			mov r11, @a2
+			mov rdx, @a0
+			mov rax, r10
+			div r11
+		end
+		ret
+	end
+
+align 16
+bi_submul_u64:
+	do
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, r0 @ abi.ret0
+		if_arch aarch64
+			// x0 = uj, x1 = v, x2 = n64, x3 = qhat; x4 = borrow, x5 = idx
+			mov x4, #0
+			cbz x2, .sm64_a64_end
+			mov x5, #0
+		.sm64_a64_lp:
+			ldr x6, [x1, x5, lsl #3]
+			mul x7, x6, x3
+			umulh x8, x6, x3
+			adds x7, x7, x4
+			adc x8, x8, xzr
+			ldr x9, [x0, x5, lsl #3]
+			subs x9, x9, x7
+			str x9, [x0, x5, lsl #3]
+			cinc x4, x8, lo
+			add x5, x5, #1
+			cmp x5, x2
+			b.lo .sm64_a64_lp
+		.sm64_a64_end:
+			mov x0, x4
+		elseif_arch x86
+			push rbx
+			push rbp
+			push r12
+			push r13
+			push r14
+			mov rbx, @a0
+			mov r12, @a1
+			mov r13, @a2
+			mov r14, @a3
+			xor ebp, ebp
+			xor r10d, r10d
+			test r13, r13
+			jz .sm64_x64_end
+		.sm64_x64_lp:
+			mov rax, [r12 + r10 * 8]
+			mul r14
+			add rax, rbp
+			adc rdx, 0
+			sub [rbx + r10 * 8], rax
+			adc rdx, 0
+			mov rbp, rdx
+			inc r10
+			cmp r10, r13
+			jb .sm64_x64_lp
+		.sm64_x64_end:
 			mov @r0, rbp
 			pop r14
 			pop r13
