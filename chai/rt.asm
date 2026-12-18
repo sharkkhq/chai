@@ -54,6 +54,8 @@ import "std/simd/scan.asm" as scan
 // hydro: function f64_cbrt(a: u64): u64
 // hydro: function gc_sweep_young_fast(vm: *u8, sf: *u64, io: *u64, free_cb: u64): u64
 // hydro: function gc_alloc_uninit_fast(vm: *u8, bytes: u64, kind: u8): *u8
+// hydro: function raw_alloc_fast(vm: *u8, bytes: u64): *u8
+// hydro: function raw_free_fast(vm: *u8, ptr: *u8): bool
 // hydro: function bi_add_u64(dst: *u64, a: *const u64, b: *const u64, n64: u64): u64
 // hydro: function bi_sub_u64(dst: *u64, a: *const u64, b: *const u64, n64: u64): u64
 // hydro: function bi_mul_set_u64(dst: *u64, b: *const u64, nb64: u64, aw: u64)
@@ -61,6 +63,7 @@ import "std/simd/scan.asm" as scan
 // hydro: function bi_submul_u32(uj: *u32, v: *const u32, n: u64, qhat: u64): u64
 // hydro: function bi_div2by1_u64(u1: u64, u0: u64, d: u64): (u64, u64)
 // hydro: function bi_submul_u64(uj: *u64, v: *const u64, n64: u64, qhat: u64): u64
+// hydro: function bi_shr_u32(dst: *u32, src: *const u32, last: u64, bit_sh: u64)
 
 struct _GcHdr, layout=c
 	next:  u64
@@ -85,6 +88,7 @@ VM_OFF_SMALL_FREE = 656
 VM_OFF_GC_GEN = 760
 GG_OFF_YOUNG_BYTES = 32
 GG_OFF_YOUNG_THRESH = 40
+GG_OFF_MED_FREE = 112
 
 contract _cb1
 	callback
@@ -464,6 +468,20 @@ contract gc_alloc_uninit_fast
 	stack_max 0
 	stack_net 0
 end
+contract raw_alloc_fast
+	inputs    abi.arg0, abi.arg1
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_max 0
+	stack_net 0
+end
+contract raw_free_fast
+	inputs    abi.arg0, abi.arg1
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_max 0
+	stack_net 0
+end
 contract bi_add_u64
 	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
 	outputs   abi.ret0
@@ -506,6 +524,13 @@ contract bi_submul_u64
 	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
 	outputs   abi.ret0
 	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract bi_shr_u32
+	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+	outputs   none
+	clobbers  abi.volatile_gp, flags
+	stack_max 0
 	stack_net 0
 end
 
@@ -1336,6 +1361,23 @@ gc_sweep_young_fast:
 							goto .sw_lp
 						end
 						goto .sw_done
+					elseif t0 <=u 528 then
+						a2 = mem64[stack + frame.vm_p]
+						a2 = mem64[a2 + VM_OFF_GC_GEN]
+						if a2 ~= 0 then
+							freed += t0
+							a2 += GG_OFF_MED_FREE
+							t0 >>= 4
+							t0 -= 14
+							t1 = mem64[a2 + t0 * 8]
+							mem64[cur] = t1
+							mem64[a2 + t0 * 8] = a1
+							cur := a0
+							if cur ~= 0 then
+								goto .sw_lp
+							end
+							goto .sw_done
+						end
 					end
 				else
 					// Fast inline sweep for small GC_LIST(3)/GC_DICT(5)/GC_SET(14)/GC_FROZENSET(15): single sub-ptr at offset 16!
@@ -1387,6 +1429,35 @@ gc_sweep_young_fast:
 									goto .sw_lp
 								end
 								goto .sw_done
+							elseif t1 <=u 528 then
+								a1 = mem64[stack + frame.vm_p]
+								a1 = mem64[a1 + VM_OFF_GC_GEN]
+								if a1 ~= 0 then
+									freed += t0
+									freed += t1
+									// Push sub-buffer (a2, blk=a3, sz=t1) onto gg.med_free
+									a1 += GG_OFF_MED_FREE
+									t1 >>= 4
+									t1 -= 14
+									t1 <<= 3
+									a1 += t1
+									t1 = mem64[a1]
+									mem64[a2] = t1
+									mem64[a1] = a3
+									// Push cur onto small_free
+									t0 >>= 4
+									t0 -= 2
+									a1 = mem64[sf + t0 * 8]
+									mem64[cur] = a1
+									a1 := cur
+									a1 -= 16
+									mem64[sf + t0 * 8] = a1
+									cur := a0
+									if cur ~= 0 then
+										goto .sw_lp
+									end
+									goto .sw_done
+								end
 							end
 						end
 					end
@@ -1427,7 +1498,7 @@ gc_alloc_uninit_fast:
 	do
 		let vm @ abi.arg0, bytes @ abi.arg1, kind @ abi.arg2, aux @ abi.arg3
 		let ret @ abi.ret0, tmp0 @ abi.t0, tmp1 @ abi.t1
-		if bytes >u 192 then
+		if bytes >u 512 then
 			goto .af_fail
 		end
 		tmp0 = mem32[vm + VM_OFF_IN_GC]
@@ -1462,12 +1533,20 @@ gc_alloc_uninit_fast:
 				goto .af_fail
 			end
 		end
-		// &small_free[(block_sz >> 4) - 2]
-		bytes = vm
-		bytes += VM_OFF_SMALL_FREE
-		tmp1 = tmp0
-		tmp1 >>= 4
-		tmp1 -= 2
+		// Select small_free (32..208) or gg.med_free (224..528)
+		if tmp0 <=u 208 then
+			bytes = vm
+			bytes += VM_OFF_SMALL_FREE
+			tmp1 = tmp0
+			tmp1 >>= 4
+			tmp1 -= 2
+		else
+			bytes = aux
+			bytes += GG_OFF_MED_FREE
+			tmp1 = tmp0
+			tmp1 >>= 4
+			tmp1 -= 14
+		end
 		tmp1 <<= 3
 		bytes += tmp1
 		tmp1 = mem64[bytes]
@@ -1493,6 +1572,126 @@ gc_alloc_uninit_fast:
 		ret
 		.af_fail:
 		ret = 0
+		ret
+	end
+
+align 16
+raw_alloc_fast:
+	do
+		let vm @ abi.arg0, bytes @ abi.arg1, slot @ abi.arg2, gg @ abi.arg3
+		let ret @ abi.ret0, tmp0 @ abi.t0, tmp1 @ abi.t1
+		if bytes >u 512 then
+			goto .raf_fail
+		end
+		tmp0 = mem32[vm + VM_OFF_IN_GC]
+		if tmp0 ~= 0 then
+			goto .raf_fail
+		end
+		gg = mem64[vm + VM_OFF_GC_GEN]
+		if gg == 0 then
+			goto .raf_fail
+		end
+		// block_sz = max((bytes + 31) & ~15, 32)
+		tmp0 = bytes
+		tmp0 += 31
+		tmp0 &= -16
+		if tmp0 <u 32 then
+			tmp0 = 32
+		end
+		// u64-wrap-safe max_memory check
+		tmp1 = mem64[vm + VM_OFF_MAX_MEMORY]
+		if tmp1 ~= 0 then
+			if tmp0 >u tmp1 then
+				goto .raf_fail
+			end
+			tmp1 -= tmp0
+			slot = mem64[vm + VM_OFF_BYTES_USED]
+			if slot >u tmp1 then
+				goto .raf_fail
+			end
+		end
+		// Select small_free (32..208) or gg.med_free (224..528)
+		if tmp0 <=u 208 then
+			slot = vm
+			slot += VM_OFF_SMALL_FREE
+			tmp1 = tmp0
+			tmp1 >>= 4
+			tmp1 -= 2
+		else
+			slot = gg
+			slot += GG_OFF_MED_FREE
+			tmp1 = tmp0
+			tmp1 >>= 4
+			tmp1 -= 14
+		end
+		tmp1 <<= 3
+		slot += tmp1
+		tmp1 = mem64[slot]
+		if tmp1 == 0 then
+			goto .raf_fail
+		end
+		tmp1 += 16
+		bytes = mem64[tmp1]
+		mem64[slot] = bytes
+		bytes = mem64[vm + VM_OFF_BYTES_USED]
+		bytes += tmp0
+		mem64[vm + VM_OFF_BYTES_USED] = bytes
+		bytes = mem64[gg + GG_OFF_YOUNG_BYTES]
+		bytes += tmp0
+		mem64[gg + GG_OFF_YOUNG_BYTES] = bytes
+		ret = tmp1
+		ret
+		.raf_fail:
+		ret = 0
+		ret
+	end
+
+align 16
+raw_free_fast:
+	do
+		let vm @ abi.arg0, ptr @ abi.arg1, blk @ abi.arg2, slot @ abi.arg3
+		let ret @ abi.ret0, sz @ abi.t0, tmp @ abi.t1
+		if ptr == 0 then
+			ret = 1
+			ret
+		end
+		blk = ptr
+		blk -= 16
+		sz = mem64[blk]
+		sz &= -16
+		if sz <=u 208 then
+			slot = vm
+			slot += VM_OFF_SMALL_FREE
+			tmp = sz
+			tmp >>= 4
+			tmp -= 2
+		elseif sz <=u 528 then
+			slot = mem64[vm + VM_OFF_GC_GEN]
+			if slot == 0 then
+				ret = 0
+				ret
+			end
+			slot += GG_OFF_MED_FREE
+			tmp = sz
+			tmp >>= 4
+			tmp -= 14
+		else
+			ret = 0
+			ret
+		end
+		tmp <<= 3
+		slot += tmp
+		tmp = mem64[vm + VM_OFF_BYTES_USED]
+		if tmp >=u sz then
+			tmp -= sz
+		else
+			tmp = 0
+		end
+		mem64[vm + VM_OFF_BYTES_USED] = tmp
+		tmp = mem64[slot]
+		mem64[ptr] = tmp
+		mem64[slot] = blk
+		ret = 1
 		ret
 	end
 
@@ -1887,6 +2086,51 @@ bi_submul_u64:
 			pop r12
 			pop rbp
 			pop rbx
+		end
+		ret
+	end
+
+align 16
+bi_shr_u32:
+	do
+		if_arch aarch64
+			cbz x2, .bshr_a64_done
+			mov w4, #32
+			sub w4, w4, w3
+			ldr w9, [x1], #4
+		.bshr_a64_lp:
+			ldr w10, [x1], #4
+			lsr w9, w9, w3
+			lsl w11, w10, w4
+			orr w9, w9, w11
+			str w9, [x0], #4
+			mov w9, w10
+			sub x2, x2, #1
+			cbnz x2, .bshr_a64_lp
+		.bshr_a64_done:
+		elseif_arch x86
+			if_abi win64_x64
+				mov r10, rcx
+				mov r11, rdx
+				mov rdx, r8
+				mov rcx, r9
+			else
+				mov r10, rdi
+				mov r11, rsi
+			end
+			test rdx, rdx
+			jz .bshr_x64_done
+			xor r8d, r8d
+			mov eax, [r11]
+		.bshr_x64_lp:
+			mov r9d, [r11 + r8 * 4 + 4]
+			shrd eax, r9d, cl
+			mov [r10 + r8 * 4], eax
+			mov eax, r9d
+			inc r8
+			cmp r8, rdx
+			jb .bshr_x64_lp
+		.bshr_x64_done:
 		end
 		ret
 	end

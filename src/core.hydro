@@ -704,6 +704,7 @@ export struct GcGenState
 	young_del_cap:      u32
 	young_del_overflow: u32
 	gen_pad:            u32
+	med_free:           [20]u64
 end
 
 export struct VmState
@@ -840,6 +841,7 @@ const assert(offsetof(VmState, small_free) == 656)
 const assert(offsetof(VmState, gc_gen) == 760)
 const assert(offsetof(GcGenState, young_bytes) == 32)
 const assert(offsetof(GcGenState, young_thresh) == 40)
+const assert(offsetof(GcGenState, med_free) == 112)
 const assert(GC_LIST == 3 and GC_DICT == 5 and GC_SET == 14 and GC_FROZENSET == 15)
 const assert(offsetof(PyList, items) == 16 and offsetof(PyDict, indices) == 16 and offsetof(PySet, indices) == 16)
 const assert(sizeof(PyStr) == 40)
@@ -1429,7 +1431,7 @@ function _free_coalesce(vm: *VmState, blk: *BlockHeader, sz: u64)
 	_free_list_push(vm, blk)
 end
 
-// Drain non-coalescing small-block freelists back into coalescing bins (does NOT touch vm.bytes_used!)
+// Drain non-coalescing small-block & medium-block freelists back into coalescing bins (does NOT touch vm.bytes_used!)
 function _drain_small_free(vm: *VmState)
 	local i: u64 = 0
 	while i < 12 do
@@ -1444,9 +1446,59 @@ function _drain_small_free(vm: *VmState)
 		end
 		i += 1
 	end
+	local gg = vm.gc_gen
+	if (gg as u64) ~= 0 then
+		i = 0
+		while i < 20 do
+			local cur = gg.med_free[i] as *BlockHeader
+			gg.med_free[i] = 0
+			local sz = 224 + (i << 4)
+			while (cur as u64) ~= 0 do
+				local slot = ((cur as u64) + 16) as *u64
+				local nxt = slot[0] as *BlockHeader
+				_free_coalesce(vm, cur, sz)
+				cur = nxt
+			end
+			i += 1
+		end
+	end
+end
+
+function _pop_freelist(vm: *VmState, block_sz: u64): *u8
+	if block_sz <= 208 then
+		local idx = (block_sz >> 4) - 2
+		local head = vm.small_free[idx]
+		if head ~= 0 then
+			local slot = (head + 16) as *u64
+			vm.small_free[idx] = slot[0]
+			vm.bytes_used += block_sz
+			return slot as *u8
+		end
+	elseif block_sz <= 528 then
+		local gg = vm.gc_gen
+		if (gg as u64) ~= 0 then
+			local idx = (block_sz >> 4) - 14
+			local head = gg.med_free[idx]
+			if head ~= 0 then
+				local slot = (head + 16) as *u64
+				gg.med_free[idx] = slot[0]
+				vm.bytes_used += block_sz
+				return slot as *u8
+			end
+		end
+	end
+	return 0 as *u8
 end
 
 export function raw_alloc(vm: *VmState, bytes: u64): *u8
+	local p = rt.raw_alloc_fast(vm as *u8, bytes)
+	if (p as u64) ~= 0 then
+		return p
+	end
+	return _raw_alloc_slow(vm, bytes)
+end
+
+function _raw_alloc_slow(vm: *VmState, bytes: u64): *u8
 	local block_sz = _align16(bytes + 16)
 	if block_sz < BLK_MIN_SIZE then
 		block_sz = BLK_MIN_SIZE
@@ -1466,22 +1518,16 @@ export function raw_alloc(vm: *VmState, bytes: u64): *u8
 	if vm.in_gc == 0 and (vm.gc_gen as u64) ~= 0 then
 		vm.gc_gen.young_bytes += block_sz
 	end
-	// Fast path 0: O(1) singly-linked small-object freelist (32..208B blocks: PyInstance=144B, PyList(16)=144B, PyDict(8)=176B!)
-	if block_sz <= 208 then
-		local idx = (block_sz >> 4) - 2
-		local head = vm.small_free[idx]
-		if head ~= 0 then
-			local slot = (head + 16) as *u64
-			vm.small_free[idx] = slot[0]
-			vm.bytes_used += block_sz
-			return slot as *u8
-		end
-	end
-	local p = _alloc_from_bins(vm, block_sz)
+	// Fast path 0: O(1) singly-linked small/medium-object freelists (32..528B blocks)
+	local p = _pop_freelist(vm, block_sz)
 	if (p as u64) ~= 0 then
 		return p
 	end
-	// Drain idle small_free blocks into coalescing bins unconditionally (even if in_gc == 1) before GC/grow!
+	p = _alloc_from_bins(vm, block_sz)
+	if (p as u64) ~= 0 then
+		return p
+	end
+	// Drain idle small_free/med_free blocks into coalescing bins unconditionally (even if in_gc == 1) before GC/grow!
 	_drain_small_free(vm)
 	p = _alloc_from_bins(vm, block_sz)
 	if (p as u64) ~= 0 then
@@ -1491,15 +1537,9 @@ export function raw_alloc(vm: *VmState, bytes: u64): *u8
 	local gg = vm.gc_gen
 	if vm.in_gc == 0 and (gg as u64) ~= 0 and vm.bytes_total >= gg.young_thresh * 2 and gg.young_bytes >= (gg.young_thresh >> 2) then
 		gc_collect_minor(vm)
-		if block_sz <= 208 then
-			local idx = (block_sz >> 4) - 2
-			local head = vm.small_free[idx]
-			if head ~= 0 then
-				local slot = (head + 16) as *u64
-				vm.small_free[idx] = slot[0]
-				vm.bytes_used += block_sz
-				return slot as *u8
-			end
+		p = _pop_freelist(vm, block_sz)
+		if (p as u64) ~= 0 then
+			return p
 		end
 		p = _alloc_from_bins(vm, block_sz)
 		if (p as u64) ~= 0 then
@@ -1521,15 +1561,9 @@ export function raw_alloc(vm: *VmState, bytes: u64): *u8
 	// Step 3: Full major GC (handles fixed-heap targets, max_memory cap, or live >= gc_threshold)
 	if vm.in_gc == 0 then
 		gc_collect(vm)
-		if block_sz <= 208 then
-			local idx = (block_sz >> 4) - 2
-			local head = vm.small_free[idx]
-			if head ~= 0 then
-				local slot = (head + 16) as *u64
-				vm.small_free[idx] = slot[0]
-				vm.bytes_used += block_sz
-				return slot as *u8
-			end
+		p = _pop_freelist(vm, block_sz)
+		if (p as u64) ~= 0 then
+			return p
 		end
 		p = _alloc_from_bins(vm, block_sz)
 		if (p as u64) ~= 0 then
@@ -1561,7 +1595,7 @@ export function raw_alloc_zero(vm: *VmState, bytes: u64): *u8
 end
 
 export function raw_free(vm: *VmState, ptr: *u8)
-	if (ptr as u64) == 0 then
+	if rt.raw_free_fast(vm as *u8, ptr) then
 		return
 	end
 	local blk = ((ptr as u64) - 16) as *BlockHeader
@@ -1570,13 +1604,6 @@ export function raw_free(vm: *VmState, ptr: *u8)
 		vm.bytes_used -= sz
 	else
 		vm.bytes_used = 0
-	end
-	if sz <= 208 then
-		local idx = (sz >> 4) - 2
-		local slot = ptr as *u64
-		slot[0] = vm.small_free[idx]
-		vm.small_free[idx] = blk as u64
-		return
 	end
 	_free_coalesce(vm, blk, sz)
 end

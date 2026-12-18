@@ -1067,8 +1067,11 @@ function _vm_call_sync_1(vm: *core.VmState, callee: u64, a0: u64, line: u32): u6
 	local tmp: [1]u64
 	tmp[0] = a0
 	if core.val_obj_kind(callee) == core.GC_FUNC then
-		local jrv, jhit = _vm_call_jit_direct(vm, core.val_as_gc(callee) as *core.PyFunc, core.VAL_UNBOUND, &tmp[0], 1)
-		if jhit then return jrv end
+		local fn = core.val_as_gc(callee) as *core.PyFunc
+		if fn.code.jit_code > 1 then
+			local jrv, jhit = _vm_call_jit_direct(vm, fn, core.VAL_UNBOUND, &tmp[0], 1)
+			if jhit then return jrv end
+		end
 	end
 	local cs: CallSpec
 	cs.pos_args = &tmp[0]; cs.pos_argc = 1
@@ -6465,6 +6468,49 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 	when NAT_LST_EXTEND then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "list.extend() takes 1 argument" as *const u8, line) end
 		local lst = core.val_as_gc(nat.self_val) as *core.PyList
+		local ak = core.val_obj_kind(args[0])
+		if ak == core.GC_TUPLE or ak == core.GC_LIST then
+			local src_len: u32 = 0
+			if ak == core.GC_TUPLE then
+				src_len = (core.val_as_gc(args[0]) as *core.PyTuple).len
+			else
+				src_len = (core.val_as_gc(args[0]) as *core.PyList).len
+			end
+			if src_len == 0 then return core.VAL_NONE end
+			local old_len = lst.len
+			local need = old_len + src_len
+			if need > lst.cap then
+				local ncap = lst.cap * 2
+				if ncap < need then ncap = need end
+				if ncap < 16 then ncap = 16 end
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push(vm, nat.self_val)
+				core.gc_root_push(vm, args[0])
+				local nbuf = core.raw_alloc(vm, (ncap as u64) * 8) as *u64
+				core.gc_root_restore(vm, rm)
+				if (nbuf as u64) == 0 then return core.VAL_EXC end
+				if old_len > 0 then
+					mem.copy(nbuf as *u8, lst.items as *const u8, ((old_len as u64) * 8) as usize)
+				end
+				if (lst.items as u64) ~= 0 then
+					core.raw_free(vm, lst.items as *u8)
+				end
+				lst.items = nbuf
+				lst.cap = ncap
+			end
+			local src_items = 0 as *u64
+			if ak == core.GC_TUPLE then
+				src_items = core.tuple_items(core.val_as_gc(args[0]) as *core.PyTuple)
+			else
+				src_items = (core.val_as_gc(args[0]) as *core.PyList).items
+			end
+			mem.copy(&lst.items[old_len as u64] as *u8, src_items as *const u8, ((src_len as u64) * 8) as usize)
+			lst.len = need
+			if (lst.hdr.flags & (core.GC_FLAG_OLD | core.GC_FLAG_REM)) == core.GC_FLAG_OLD then
+				core.gc_barrier_old(vm, &lst.hdr)
+			end
+			return core.VAL_NONE
+		end
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, nat.self_val)
 		local it = _make_iter(vm, args[0], line)
@@ -7691,6 +7737,95 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 				i += 1
 			end
 			return core.val_from_str(ns)
+		end
+		if ak == core.GC_GENERATOR then
+			local gn = core.val_as_gc(args[0]) as *core.PyGenerator
+			if (gn.code.imm.flags & core.CODE_FLAG_COROUTINE) == 0 then
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push(vm, nat.self_val)
+				core.gc_root_push(vm, args[0])
+				local sb: StrBuf
+				_sb_init(&sb, vm)
+				local all_ascii = true
+				local tot_cp: u64 = 0
+				local first = true
+				local sep_blen = sep.byte_len as u64
+				local sep_clen = sep.len as u64
+				while true do
+					local item = _gen_resume(vm, gn, core.VAL_NONE, 1, line)
+					if item == core.VAL_STOP_ITER then break end
+					if item == core.VAL_EXC then
+						_sb_free(&sb)
+						core.gc_root_restore(vm, rm)
+						return core.VAL_EXC
+					end
+					local ps, ok_s = _extract_str(item)
+					if not ok_s then
+						_sb_free(&sb)
+						core.gc_root_restore(vm, rm)
+						return core.vm_raise(vm, core.EXC_TYPE, "sequence item expected str" as *const u8, line)
+					end
+					local pblen = ps.byte_len as u64
+					local add_sep = (not first) and (sep_blen > 0)
+					local need = pblen
+					if add_sep then need += sep_blen end
+					first = false
+					if need > 0 then
+						if sb.len + need > sb.cap then
+							local ncap = sb.cap * 2
+							if ncap < 256 then ncap = 256 end
+							while ncap < sb.len + need do ncap *= 2 end
+							local rm_it = core.gc_root_mark(vm)
+							core.gc_root_push(vm, item)
+							local nb = core.raw_alloc(vm, ncap)
+							core.gc_root_restore(vm, rm_it)
+							if (nb as u64) == 0 then
+								_sb_free(&sb)
+								core.gc_root_restore(vm, rm)
+								return core.VAL_EXC
+							end
+							if sb.len > 0 then
+								mem.copy(nb, sb.ptr as *const u8, sb.len as usize)
+								core.raw_free(vm, sb.ptr)
+							end
+							sb.ptr = nb
+							sb.cap = ncap
+						end
+						if add_sep then
+							mem.copy(((sb.ptr as u64) + sb.len) as *u8, sep.data as *const u8, sep_blen as usize)
+							sb.len += sep_blen
+							tot_cp += sep_clen
+							if sep.hdr.aux ~= core.STR_KIND_ASCII then all_ascii = false end
+						end
+						if pblen > 0 then
+							mem.copy(((sb.ptr as u64) + sb.len) as *u8, ps.data as *const u8, pblen as usize)
+							sb.len += pblen
+							tot_cp += ps.len as u64
+							if ps.hdr.aux ~= core.STR_KIND_ASCII then all_ascii = false end
+						end
+					end
+				end
+				if sb.len == 0 then
+					_sb_free(&sb)
+					core.gc_root_restore(vm, rm)
+					return core.val_from_str(vm.empty_str)
+				end
+				if sb.len > 0xFFFFFFFF then
+					_sb_free(&sb)
+					core.gc_root_restore(vm, rm)
+					return core.vm_raise(vm, core.EXC_OVERFLOW, "string too long" as *const u8, line)
+				end
+				local ns = core.str_alloc_raw(vm, sb.len as u32, tot_cp as u32, all_ascii)
+				if (ns as u64) == 0 then
+					_sb_free(&sb)
+					core.gc_root_restore(vm, rm)
+					return core.VAL_EXC
+				end
+				mem.copy(ns.data, sb.ptr as *const u8, sb.len as usize)
+				_sb_free(&sb)
+				core.gc_root_restore(vm, rm)
+				return core.val_from_str(ns)
+			end
 		end
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push(vm, nat.self_val)
@@ -12921,61 +13056,132 @@ export function vm_jit_for_iter_u2(vm: *core.VmState, it_val: u64): (u64, u64)
 	return v0, v1
 end
 
+function _vm_jit_unary(vm: *core.VmState, op: u32, lhs: u64): u64
+	if op == comp.OP_UNARY_NEG then
+		if core.val_is_int_or_bool(lhs) then
+			local v = core.val_as_i64(lhs)
+			if v == core.I48_MIN then return bi.bi_to_val(bi.bi_from_u64_signed(vm, 140737488355328, 1)) end
+			return core.val_from_i48(0 - v)
+		elseif core.val_is_bigint(lhs) then
+			local b = core.val_as_bigint(lhs)
+			return bi.bi_to_val(bi.bi_copy(vm, b, 0 - b.sign))
+		elseif core.val_is_float(lhs) then
+			return core.val_from_f64_bits(lhs ^ 0x8000000000000000)
+		elseif core.val_obj_kind(lhs) == core.GC_INSTANCE then
+			local f, ok = _lookup_dunder(vm, (core.val_as_gc(lhs) as *core.PyInstance).cls, "__neg__" as *const u8, 7)
+			if ok then return _vm_call_sync_1(vm, f, lhs, 0) end
+		end
+		return core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary -" as *const u8, 0)
+	elseif op == comp.OP_UNARY_POS then
+		if core.val_is_int_or_bool(lhs) then return core.val_from_i48(core.val_as_i64(lhs)) end
+		if core.val_is_bigint(lhs) or core.val_is_float(lhs) then return lhs end
+		return core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary +" as *const u8, 0)
+	else
+		if core.val_is_int_or_bool(lhs) then return core.val_from_i48(~core.val_as_i64(lhs)) end
+		if core.val_is_bigint(lhs) then
+			local b = core.val_as_bigint(lhs)
+			local rm = core.gc_root_mark(vm)
+			core.gc_root_push_obj(vm, b as *core.GcHdr)
+			local neg = bi.bi_copy(vm, b, 0 - b.sign)
+			core.gc_root_restore(vm, rm)
+			if (neg as u64) == 0 then return core.VAL_EXC end
+			return bi.bi_add_i64_val(vm, neg, -1)
+		end
+		return core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary ~" as *const u8, 0)
+	end
+end
+
 export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u64
 	if (op == comp.OP_ADD or op == comp.OP_INPLACE_ADD) and core.val_is_str(lhs) and core.val_is_str(rhs) then
 		local s = core.str_concat(vm, core.val_as_str(lhs), core.val_as_str(rhs))
 		if (s as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(s)
 	end
-	if (op == comp.OP_MUL or op == comp.OP_INPLACE_MUL) and core.val_is_bigint(lhs) and core.val_is_int(rhs) then
-		local m = core.val_as_i64(rhs)
-		if m >= -2147483647 and m <= 2147483647 then
-			local out = bi.bi_mul_i32_raw(vm, core.val_as_bigint(lhs), m)
-			if (out as u64) == 0 then return core.VAL_EXC end
-			return bi.bi_to_val(out)
-		end
-	end
 	if op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_INV then
-		if op == comp.OP_UNARY_NEG then
-			if core.val_is_int_or_bool(lhs) then
-				local v = core.val_as_i64(lhs)
-				if v == core.I48_MIN then return bi.bi_to_val(bi.bi_from_u64_signed(vm, 140737488355328, 1)) end
-				return core.val_from_i48(0 - v)
-			elseif core.val_is_bigint(lhs) then
-				local b = core.val_as_bigint(lhs)
-				return bi.bi_to_val(bi.bi_copy(vm, b, 0 - b.sign))
-			elseif core.val_is_float(lhs) then
-				return core.val_from_f64_bits(lhs ^ 0x8000000000000000)
-			elseif core.val_obj_kind(lhs) == core.GC_INSTANCE then
-				local f, ok = _lookup_dunder(vm, (core.val_as_gc(lhs) as *core.PyInstance).cls, "__neg__" as *const u8, 7)
-				if ok then return _vm_call_sync_1(vm, f, lhs, 0) end
-			end
-			return core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary -" as *const u8, 0)
-		elseif op == comp.OP_UNARY_POS then
-			if core.val_is_int_or_bool(lhs) then return core.val_from_i48(core.val_as_i64(lhs)) end
-			if core.val_is_bigint(lhs) or core.val_is_float(lhs) then return lhs end
-			return core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary +" as *const u8, 0)
-		else
-			if core.val_is_int_or_bool(lhs) then return core.val_from_i48(~core.val_as_i64(lhs)) end
-			if core.val_is_bigint(lhs) then
-				local b = core.val_as_bigint(lhs)
-				local one = bi.bi_from_i64(vm, 1)
-				local neg = bi.bi_copy(vm, b, 0 - b.sign)
-				return bi.bi_to_val(bi.bi_sub_raw(vm, neg, one))
-			end
-			return core.vm_raise(vm, core.EXC_TYPE, "bad operand type for unary ~" as *const u8, 0)
-		end
+		return _vm_jit_unary(vm, op, lhs)
 	elseif op == comp.OP_UNARY_NOT then
 		local tr, ok = _val_truthy_vm(vm, lhs, 0)
 		if not ok then return core.VAL_EXC end
 		return core.val_from_bool(not tr)
 	end
 	if (core.val_is_bigint(lhs) or core.val_is_bigint(rhs)) and core.val_is_any_int(lhs) and core.val_is_any_int(rhs) then
-		if op >= comp.OP_ADD and op <= comp.OP_BITOR then
-			return _do_bigint_binop(vm, op, lhs, rhs, 0)
-		elseif op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR then
-			return _do_bigint_binop(vm, (op - comp.OP_INPLACE_ADD) + comp.OP_ADD, lhs, rhs, 0)
+		local bop = op
+		if op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR then
+			bop = (op - comp.OP_INPLACE_ADD) + comp.OP_ADD
+		elseif op < comp.OP_ADD or op > comp.OP_BITOR then
+			return _do_binop(vm, op, lhs, rhs, 0)
 		end
+		if bop == comp.OP_RSHIFT then
+			if core.val_is_bigint(lhs) and core.val_is_int_or_bool(rhs) then
+				local sh = core.val_as_i64(rhs)
+				if sh < 0 then return core.vm_raise(vm, core.EXC_VALUE, "negative shift count" as *const u8, 0) end
+				if sh == 0 then return lhs end
+				return bi.bi_to_val(bi.bi_shr_raw(vm, core.val_as_bigint(lhs), sh as u64))
+			end
+		elseif bop == comp.OP_LSHIFT then
+			if core.val_is_bigint(lhs) and core.val_is_int_or_bool(rhs) then
+				local sh = core.val_as_i64(rhs)
+				if sh < 0 then return core.vm_raise(vm, core.EXC_VALUE, "negative shift count" as *const u8, 0) end
+				if sh == 0 then return lhs end
+				if sh > 1048576 then return core.vm_raise(vm, core.EXC_OVERFLOW, "shift count too large" as *const u8, 0) end
+				return bi.bi_to_val(bi.bi_shl_raw(vm, core.val_as_bigint(lhs), sh as u64))
+			end
+		elseif bop == comp.OP_BITAND then
+			if core.val_is_bigint(lhs) and core.val_is_int_or_bool(rhs) then
+				local m = core.val_as_i64(rhs)
+				if m >= 0 then
+					local ba = core.val_as_bigint(lhs)
+					local lo: u64 = (ba.limbs[0] as u64) | ((ba.limbs[1] as u64) << 32)
+					if ba.sign < 0 then lo = 0 - lo end
+					return core.val_from_i48((lo & (m as u64)) as i64)
+				end
+			elseif core.val_is_int_or_bool(lhs) and core.val_is_bigint(rhs) then
+				local m = core.val_as_i64(lhs)
+				if m >= 0 then
+					local bb = core.val_as_bigint(rhs)
+					local lo: u64 = (bb.limbs[0] as u64) | ((bb.limbs[1] as u64) << 32)
+					if bb.sign < 0 then lo = 0 - lo end
+					return core.val_from_i48((lo & (m as u64)) as i64)
+				end
+			end
+		elseif bop == comp.OP_ADD then
+			if core.val_is_bigint(lhs) then
+				if core.val_is_bigint(rhs) then
+					return bi.bi_to_val(bi.bi_add_raw(vm, core.val_as_bigint(lhs), core.val_as_bigint(rhs)))
+				end
+				return bi.bi_add_i64_val(vm, core.val_as_bigint(lhs), core.val_as_i64(rhs))
+			end
+			return bi.bi_add_i64_val(vm, core.val_as_bigint(rhs), core.val_as_i64(lhs))
+		elseif bop == comp.OP_SUB then
+			if core.val_is_bigint(lhs) then
+				if core.val_is_bigint(rhs) then
+					return bi.bi_to_val(bi.bi_sub_raw(vm, core.val_as_bigint(lhs), core.val_as_bigint(rhs)))
+				end
+				return bi.bi_add_i64_val(vm, core.val_as_bigint(lhs), -core.val_as_i64(rhs))
+			end
+		elseif bop == comp.OP_MUL then
+			if core.val_is_bigint(lhs) then
+				if core.val_is_bigint(rhs) then
+					return bi.bi_to_val(bi.bi_mul_raw(vm, core.val_as_bigint(lhs), core.val_as_bigint(rhs)))
+				end
+				local iv = core.val_as_i64(rhs)
+				if iv >= -4294967295 and iv <= 4294967295 then
+					return bi.bi_to_val(bi.bi_mul_i32_raw(vm, core.val_as_bigint(lhs), iv))
+				end
+			else
+				local iv = core.val_as_i64(lhs)
+				if iv >= -4294967295 and iv <= 4294967295 then
+					return bi.bi_to_val(bi.bi_mul_i32_raw(vm, core.val_as_bigint(rhs), iv))
+				end
+			end
+		elseif bop == comp.OP_MOD then
+			if core.val_is_bigint(lhs) and core.val_is_bigint(rhs) then
+				local bb = core.val_as_bigint(rhs)
+				if bb.len == 0 then return core.vm_raise(vm, core.EXC_ZERO_DIV, "integer modulo by zero" as *const u8, 0) end
+				return bi.bi_to_val(bi.bi_mod_floor(vm, core.val_as_bigint(lhs), bb))
+			end
+		end
+		return _do_bigint_binop(vm, bop, lhs, rhs, 0)
 	end
 	if op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR then
 		if core.val_obj_kind(lhs) == core.GC_INSTANCE then

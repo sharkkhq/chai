@@ -504,7 +504,13 @@ export function bi_mul_raw(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigI
 		end
 	end
 
-	_bi_trim(out)
+	local ol_len = out.len
+	local lp = out.limbs
+	while ol_len > 0 and lp[(ol_len - 1) as u64] == 0 do
+		ol_len -= 1
+	end
+	out.len = ol_len
+	if ol_len == 0 then out.sign = 1 end
 	return out
 end
 
@@ -1108,16 +1114,10 @@ export function bi_shr_raw(vm: *core.VmState, a: *core.PyBigInt, shift: u64): *c
 	if bit_sh == 0 then
 		mem.copy(ol as *u8, &a.limbs[ws as u64] as *const u8, ((nlen as u64) * 4) as usize)
 	else
-		// Branchless inner loop over 0..nlen-2 + single top limb (no bounds check per limb!)
-		local lsh = 32 - bit_sh
 		local src = &a.limbs[ws as u64]
 		local last = (nlen - 1) as u64
-		local i: u64 = 0
-		while i < last do
-			local lo = (src[i] as u64) >> bit_sh
-			local hi = (src[i + 1] as u64) << lsh
-			ol[i] = (lo | hi) as u32
-			i += 1
+		if last > 0 then
+			rt.bi_shr_u32(ol, src as *const u32, last, bit_sh)
 		end
 		local top = (src[last] as u64) >> bit_sh
 		if top ~= 0 then
