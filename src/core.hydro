@@ -138,6 +138,7 @@ export const TP_FLAG_NONDATA_DESC:  u16 = 128
 export const TP_FLAG_HAS_DEL:       u16 = 256
 export const GC_FLAG_FINALIZED:     u16 = 512
 export const TP_FLAG_BUILTIN_TYPE:  u16 = 1024
+export const GC_FLAG_LEAF:          u16 = 8192  // 0x2000 (pure leaf: zero sub-allocations, fast-freed inline in minor GC!)
 export const GC_FLAG_OLD:           u16 = 16384 // 0x4000 (bit 6 of flags high byte)
 export const GC_FLAG_REM:           u16 = 32768 // 0x8000 (bit 7 of flags high byte)
 
@@ -1815,8 +1816,9 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 			end
 		end
 		if (co.attr_ic as u64) ~= 0 and (co.imm as u64) ~= 0 then
+			local ic_n = co.imm.code_len * 2
 			i = 0
-			while i < co.imm.code_len do
+			while i < ic_n do
 				local kv = co.attr_ic[i as u64].key_val
 				if kv ~= 0 then _gc_mark_val(vm, kv) end
 				local rv = co.attr_ic[i as u64].req_key
@@ -2251,30 +2253,23 @@ export function gc_collect_minor(vm: *VmState)
 		wcur = wnxt
 	end
 
-	// Sweep YOUNG list ONLY: inline small_free push for dead leaf objects, promote survivors to old_objects!
+	// Sweep YOUNG list ONLY: 1-bit GC_FLAG_LEAF small_free push + batched bytes_used update!
 	local cur = vm.gc_objects
 	vm.gc_objects = 0 as *GcHdr
+	local sf = &vm.small_free[0]
+	local freed_bytes: u64 = 0
 	while (cur as u64) ~= 0 do
 		local nxt = cur.next
 		if cur.mark == GC_WHITE then
-			local ck = cur.kind
-			local is_leaf = false
-			if ck == GC_STR then
-				is_leaf = ((cur.flags & (STR_FLAG_INLINE | STR_FLAG_EXTERNAL)) ~= 0)
-			elseif ck == GC_TUPLE or ck == GC_ITER or ck == GC_CELL or ck == GC_BOUND_METHOD or ck == GC_NATIVE or ck == GC_RANGE or ck == GC_SLICE then
-				is_leaf = true
-			elseif ck == GC_INSTANCE then
-				is_leaf = (((cur as *PyInstance).ext_slots as u64) == 0)
-			end
-			if is_leaf then
+			if (cur.flags & GC_FLAG_LEAF) ~= 0 then
 				local blk = ((cur as u64) - 16) as *BlockHeader
 				local sz = blk.size_flags & BLK_SIZE_MASK
 				if sz <= 208 then
-					if vm.bytes_used >= sz then vm.bytes_used -= sz else vm.bytes_used = 0 end
+					freed_bytes += sz
 					local idx = (sz >> 4) - 2
 					local slot = cur as *u64
-					slot[0] = vm.small_free[idx]
-					vm.small_free[idx] = blk as u64
+					slot[0] = sf[idx]
+					sf[idx] = blk as u64
 				else
 					raw_free(vm, cur as *u8)
 				end
@@ -2289,6 +2284,7 @@ export function gc_collect_minor(vm: *VmState)
 		end
 		cur = nxt
 	end
+	if vm.bytes_used >= freed_bytes then vm.bytes_used -= freed_bytes else vm.bytes_used = 0 end
 
 	gg.young_bytes = 0
 	gg.minor_count += 1
@@ -2811,7 +2807,7 @@ export function str_alloc_raw(vm: *VmState, byte_len: u32, cp_len: u32, is_ascii
 	if (h as u64) == 0 then return 0 as *PyStr end
 	local s = h as *PyStr
 	s.hdr.aux = kind
-	s.hdr.flags = STR_FLAG_INLINE
+	s.hdr.flags = STR_FLAG_INLINE | GC_FLAG_LEAF
 	s.len = cp_len
 	s.byte_len = byte_len
 	s.hash = 0
@@ -2847,7 +2843,7 @@ export function str_new_bytes(vm: *VmState, ptr: *const u8, byte_len: u32): *PyS
 	end
 	local s = h as *PyStr
 	s.hdr.aux = kind
-	s.hdr.flags = STR_FLAG_INLINE
+	s.hdr.flags = STR_FLAG_INLINE | GC_FLAG_LEAF
 	s.len = cp_len
 	s.byte_len = byte_len
 	s.hash = 0
@@ -2984,7 +2980,7 @@ export function str_concat(vm: *VmState, a: *PyStr, b: *PyStr): *PyStr
 		return 0 as *PyStr
 	end
 	local s = h as *PyStr
-	s.hdr.flags = STR_FLAG_INLINE
+	s.hdr.flags = STR_FLAG_INLINE | GC_FLAG_LEAF
 	s.hash = 0
 	local dst = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
 	s.data = dst
@@ -3070,6 +3066,7 @@ export function tuple_new(vm: *VmState, len: u32): *PyTuple
 		return 0 as *PyTuple
 	end
 	local tup = h as *PyTuple
+	h.flags = GC_FLAG_LEAF
 	tup.len = len
 	tup.hash_cached = 0
 	return tup
@@ -3087,6 +3084,7 @@ export function tuple_new_2(vm: *VmState, v0: u64, v1: u64): *PyTuple
 	gc_root_restore(vm, rm)
 	if (h as u64) == 0 then return 0 as *PyTuple end
 	local t = h as *PyTuple
+	h.flags = GC_FLAG_LEAF
 	t.hash = 0
 	t.len = 2
 	t.hash_cached = 0
@@ -3102,6 +3100,7 @@ export function range_new(vm: *VmState, start: i64, stop: i64, step: i64): *PyRa
 		return 0 as *PyRange
 	end
 	local r = h as *PyRange
+	h.flags = GC_FLAG_LEAF
 	r.start = start
 	r.stop = stop
 	r.step = step
@@ -3126,6 +3125,7 @@ export function slice_new(vm: *VmState, start: u64, stop: u64, step: u64): *PySl
 		return 0 as *PySlice
 	end
 	local sl = h as *PySlice
+	h.flags = GC_FLAG_LEAF
 	sl.start = start
 	sl.stop = stop
 	sl.step = step
@@ -3135,11 +3135,12 @@ end
 export function cell_new(vm: *VmState, v: u64): *PyCell
 	local rm = gc_root_mark(vm)
 	gc_root_push(vm, v)
-	local h = gc_alloc(vm, sizeof(PyCell) as u64, GC_CELL)
+	local h = gc_alloc_uninit(vm, sizeof(PyCell) as u64, GC_CELL)
 	gc_root_restore(vm, rm)
 	if (h as u64) == 0 then
 		return 0 as *PyCell
 	end
+	h.flags = GC_FLAG_LEAF
 	local c = h as *PyCell
 	c.val = v
 	return c
@@ -4239,8 +4240,12 @@ export function inst_new(vm: *VmState, cls: *PyType): *PyInstance
 			while ei < ecap do ebuf[ei as u64] = VAL_UNBOUND; ei += 1 end
 			inst.ext_slots = ebuf
 			inst.ext_cap = ecap
+		else
+			h.flags = h.flags | GC_FLAG_LEAF
 		end
 		gc_barrier_old(vm, &inst.hdr)
+	else
+		h.flags = GC_FLAG_LEAF
 	end
 	gc_root_restore(vm, rm)
 	return inst
@@ -4381,6 +4386,7 @@ export function inst_set_attr_local(vm: *VmState, inst: *PyInstance, key: *PyStr
 			while zi < ncap do next_buf[zi as u64] = VAL_UNBOUND; zi += 1 end
 			inst.ext_slots = next_buf
 			inst.ext_cap = ncap
+			inst.hdr.flags = inst.hdr.flags & (~GC_FLAG_LEAF)
 			if ncap <= 64 and (inst.cls as u64) ~= 0 and (ncap as u16) > inst.cls.expected_ext then
 				inst.cls.expected_ext = ncap as u16
 			end

@@ -831,6 +831,7 @@ function _make_bound_method(vm: *core.VmState, fn_val: u64, self_val: u64): u64
 	local h = core.gc_alloc(vm, sizeof(core.PyBoundMethod) as u64, core.GC_BOUND_METHOD)
 	core.gc_root_restore(vm, rm)
 	if (h as u64) == 0 then return core.VAL_EXC end
+	h.flags = h.flags | core.GC_FLAG_LEAF
 	local bm = h as *core.PyBoundMethod
 	bm.func = fn_val
 	bm.self_val = self_val
@@ -1502,6 +1503,7 @@ function _make_iter(vm: *core.VmState, target: u64, line: u32): u64
 						local it = core.gc_alloc(vm, sizeof(core.PyIter) as u64, core.GC_ITER) as *core.PyIter
 						core.gc_root_restore(vm, rm)
 						if (it as u64) == 0 then return core.VAL_EXC end
+						it.hdr.flags = it.hdr.flags | core.GC_FLAG_LEAF
 						it.hdr.aux = core.ITER_CUSTOM
 						it.target = it_obj; it.index = 0
 						return core.val_from_obj(it as *core.GcHdr)
@@ -1523,6 +1525,7 @@ function _make_iter(vm: *core.VmState, target: u64, line: u32): u64
 					local it = core.gc_alloc(vm, sizeof(core.PyIter) as u64, core.GC_ITER) as *core.PyIter
 					core.gc_root_restore(vm, rm)
 					if (it as u64) == 0 then return core.VAL_EXC end
+					it.hdr.flags = it.hdr.flags | core.GC_FLAG_LEAF
 					it.hdr.aux = core.ITER_CUSTOM
 					it.target = it_obj
 					it.index = 0
@@ -1553,6 +1556,7 @@ function _make_iter(vm: *core.VmState, target: u64, line: u32): u64
 			local it = core.gc_alloc(vm, sizeof(core.PyIter) as u64, core.GC_ITER) as *core.PyIter
 			core.gc_root_restore(vm, rm)
 			if (it as u64) == 0 then return core.VAL_EXC end
+			it.hdr.flags = it.hdr.flags | core.GC_FLAG_LEAF
 			it.hdr.aux = kind
 			it.target = target
 			it.index = 0
@@ -1566,6 +1570,7 @@ function _make_iter(vm: *core.VmState, target: u64, line: u32): u64
 		local it = core.gc_alloc(vm, sizeof(core.PyIter) as u64, core.GC_ITER) as *core.PyIter
 		core.gc_root_restore(vm, rm)
 		if (it as u64) == 0 then return core.VAL_EXC end
+		it.hdr.flags = it.hdr.flags | core.GC_FLAG_LEAF
 		it.hdr.aux = core.ITER_STR
 		it.target = target
 		it.index = 0
@@ -3771,6 +3776,7 @@ function _make_native(vm: *core.VmState, name: *core.PyStr, id: u32, self_val: u
 	local h = core.gc_alloc(vm, sizeof(core.PyNative) as u64, core.GC_NATIVE)
 	core.gc_root_restore(vm, rm)
 	if (h as u64) == 0 then return core.VAL_EXC end
+	h.flags = h.flags | core.GC_FLAG_LEAF
 	local nat = h as *core.PyNative
 	nat.name = name
 	nat.self_val = self_val
@@ -5835,6 +5841,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		local it = core.gc_alloc(vm, sizeof(core.PyIter) as u64, core.GC_ITER) as *core.PyIter
 		core.gc_root_restore(vm, rm)
 		if (it as u64) == 0 then return core.VAL_EXC end
+		it.hdr.flags = it.hdr.flags | core.GC_FLAG_LEAF
 		it.hdr.aux = core.ITER_ENUMERATE
 		it.target = inner
 		it.index = start
@@ -5857,6 +5864,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		local it = core.gc_alloc(vm, sizeof(core.PyIter) as u64, core.GC_ITER) as *core.PyIter
 		core.gc_root_restore(vm, rm)
 		if (it as u64) == 0 then return core.VAL_EXC end
+		it.hdr.flags = it.hdr.flags | core.GC_FLAG_LEAF
 		it.hdr.aux = core.ITER_ZIP
 		it.target = core.val_from_obj(tup as *core.GcHdr)
 		return core.val_from_obj(it as *core.GcHdr)
@@ -5869,6 +5877,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		local it = core.gc_alloc(vm, sizeof(core.PyIter) as u64, core.GC_ITER) as *core.PyIter
 		core.gc_root_restore(vm, rm)
 		if (it as u64) == 0 then return core.VAL_EXC end
+		it.hdr.flags = it.hdr.flags | core.GC_FLAG_LEAF
 		if core.val_obj_kind(v) == core.GC_LIST then
 			it.hdr.aux = core.ITER_REV_LIST
 			it.target = v
@@ -5902,6 +5911,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			local rit = core.gc_alloc(vm, sizeof(core.PyIter) as u64, core.GC_ITER) as *core.PyIter
 			core.gc_root_restore(vm, rm2)
 			if (rit as u64) == 0 then return core.VAL_EXC end
+			rit.hdr.flags = rit.hdr.flags | core.GC_FLAG_LEAF
 			rit.hdr.aux = core.ITER_REV_LIST
 			rit.target = core.val_from_obj(tmp_l as *core.GcHdr)
 			rit.index = (tmp_l.len as i64) - 1
@@ -5924,6 +5934,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			local rit = core.gc_alloc(vm, sizeof(core.PyIter) as u64, core.GC_ITER) as *core.PyIter
 			core.gc_root_restore(vm, rm2)
 			if (rit as u64) == 0 then return core.VAL_EXC end
+			rit.hdr.flags = rit.hdr.flags | core.GC_FLAG_LEAF
 			rit.hdr.aux = core.ITER_REV_LIST
 			rit.target = core.val_from_obj(tmp_l as *core.GcHdr)
 			rit.index = (tmp_l.len as i64) - 1
@@ -5953,6 +5964,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 				local rit = core.gc_alloc(vm, sizeof(core.PyIter) as u64, core.GC_ITER) as *core.PyIter
 				core.gc_root_restore(vm, rm2)
 				if (rit as u64) == 0 then return core.VAL_EXC end
+				rit.hdr.flags = rit.hdr.flags | core.GC_FLAG_LEAF
 				rit.hdr.aux = core.ITER_REV_LIST
 				rit.target = core.val_from_obj(tmp_l as *core.GcHdr)
 				rit.index = (tmp_l.len as i64) - 1
@@ -6390,6 +6402,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		local it = core.gc_alloc(vm, sizeof(core.PyIter) as u64, core.GC_ITER) as *core.PyIter
 		core.gc_root_restore(vm, rm)
 		if (it as u64) == 0 then return core.VAL_EXC end
+		it.hdr.flags = it.hdr.flags | core.GC_FLAG_LEAF
 		if id == NAT_DICT_KEYS then it.hdr.aux = core.ITER_DICT_KEYS
 		elseif id == NAT_DICT_VALUES then it.hdr.aux = core.ITER_DICT_VALS
 		else it.hdr.aux = core.ITER_DICT_ITMS end
@@ -12679,6 +12692,14 @@ function _do_set_subscr(vm: *core.VmState, obj: u64, idx: u64, val: u64, line: u
 	return false
 end
 
+function _ic_pick_slot(ic_ptr: u64, shape_id: u32, epoch: u32): *core.AttrIC
+	local ic0 = ic_ptr as *core.AttrIC
+	if ic0.shape_id == 0 or ic0.shape_id == shape_id or ic0.type_epoch ~= epoch then
+		return ic0
+	end
+	return (ic_ptr + (sizeof(core.AttrIC) as u64)) as *core.AttrIC
+end
+
 export function vm_jit_get_attr(vm: *core.VmState, obj: u64, attr_v: u64, ic_ptr: u64): u64
 	local attr = core.val_as_str(attr_v)
 	local res = _do_get_attr(vm, obj, attr, 0)
@@ -12690,7 +12711,7 @@ export function vm_jit_get_attr(vm: *core.VmState, obj: u64, attr_v: u64, ic_ptr
 				local sl = core.shape_lookup_slot(vm, inst.shape_id, attr)
 				if sl >= 0 then
 					local slu = sl as u32
-					local ic = ic_ptr as *core.AttrIC
+					local ic = _ic_pick_slot(ic_ptr, inst.shape_id, vm.type_epoch)
 					ic.shape_id = inst.shape_id
 					if slu < core.INLINE_SLOTS then
 						ic.slot_off = (sizeof(core.PyInstance) as u32) + (slu * 8)
@@ -12708,9 +12729,9 @@ export function vm_jit_get_attr(vm: *core.VmState, obj: u64, attr_v: u64, ic_ptr
 end
 
 export function vm_jit_set_attr(vm: *core.VmState, obj: u64, val: u64, ic_ptr: u64): u64
-	local ic = ic_ptr as *core.AttrIC
-	local attr_v = ic.req_key
-	ic.req_key = core.VAL_NONE
+	local ic0 = ic_ptr as *core.AttrIC
+	local attr_v = ic0.req_key
+	ic0.req_key = core.VAL_NONE
 	local pre_shape: u32 = 0
 	local had_no_dict = false
 	if core.val_obj_kind(obj) == core.GC_INSTANCE then
@@ -12728,6 +12749,7 @@ export function vm_jit_set_attr(vm: *core.VmState, obj: u64, val: u64, ic_ptr: u
 					local sl = core.shape_lookup_slot(vm, inst.shape_id, attr)
 					if sl >= 0 then
 						local slu = sl as u32
+						local ic = _ic_pick_slot(ic_ptr, pre_shape, vm.type_epoch)
 						ic.shape_id = pre_shape
 						if slu < core.INLINE_SLOTS then
 							ic.slot_off = (sizeof(core.PyInstance) as u32) + (slu * 8)
@@ -12870,7 +12892,7 @@ export function vm_jit_load_method(vm: *core.VmState, obj: u64, attr_v: u64, ic_
 					if not has_i then
 						// Populate AttrIC ONLY when shape has NO slot for `attr` (sound under `del inst.attr`!), inst.dict == 0, and attr/descr are OLD (so OLD PyCode never holds unremembered young pointers!)
 						if ic_ptr ~= 0 and inst.shape_id ~= 0 and (inst.dict as u64) == 0 and (attr.hdr.flags & core.GC_FLAG_OLD) ~= 0 and (core.val_as_gc(descr).flags & core.GC_FLAG_OLD) ~= 0 and core.shape_lookup_slot(vm, inst.shape_id, attr) < 0 then
-							local ic = ic_ptr as *core.AttrIC
+							local ic = _ic_pick_slot(ic_ptr, inst.shape_id, vm.type_epoch)
 							ic.shape_id = inst.shape_id
 							ic.type_epoch = vm.type_epoch
 							ic.key_val = attr_v
@@ -12943,7 +12965,7 @@ export function vm_jit_load_method(vm: *core.VmState, obj: u64, attr_v: u64, ic_
 	if nid ~= 0 then
 		// Cache exact-builtin method loads (NEVER subclasses: those are GC_INSTANCE and handled above).
 		if ic_ptr ~= 0 and shape_id ~= 0 and (attr.hdr.flags & core.GC_FLAG_OLD) ~= 0 then
-			local ic = ic_ptr as *core.AttrIC
+			local ic = _ic_pick_slot(ic_ptr, shape_id, vm.type_epoch)
 			ic.shape_id = shape_id
 			ic.type_epoch = vm.type_epoch
 			ic.key_val = attr_v
@@ -13078,6 +13100,399 @@ export function vm_jit_del_subscr(vm: *core.VmState, obj: u64, idx: u64): u64
 		end
 	end
 	core.vm_raise(vm, core.EXC_TYPE, "object does not support item deletion" as *const u8, 0)
+	return 1
+end
+
+function _vm_jit_slow_op_cold(vm: *core.VmState, base: u32, co: *core.PyCode, pc: u32, ins: u32, line: u32): u64
+	local op = ins & 0xFF
+	local a = (ins >> 8) & 0xFF
+	local b = (ins >> 16) & 0xFF
+	local c = (ins >> 24) & 0xFF
+	match op
+	when comp.OP_MATCH_SEQ then
+		local sv = vm.stack[(base + b) as u64]
+		local sk = core.val_obj_kind(sv)
+		local ok_seq = false
+		if sk == core.GC_LIST or sk == core.GC_TUPLE or sk == core.GC_RANGE then
+			local slen: i64 = 0
+			if sk == core.GC_LIST then slen = (core.val_as_gc(sv) as *core.PyList).len as i64
+			elseif sk == core.GC_TUPLE then slen = (core.val_as_gc(sv) as *core.PyTuple).len as i64
+			else slen = (core.val_as_gc(sv) as *core.PyRange).len end
+			if (c & 0x80) ~= 0 then ok_seq = slen >= ((c & 0x7F) as i64)
+			else ok_seq = slen == (c as i64) end
+		end
+		vm.stack[(base + a) as u64] = core.val_from_bool(ok_seq)
+		return 0
+	when comp.OP_MATCH_MAP then
+		vm.stack[(base + a) as u64] = core.val_from_bool(core.val_obj_kind(vm.stack[(base + b) as u64]) == core.GC_DICT)
+		return 0
+	when comp.OP_MATCH_CLASS then
+		local cls_v = vm.stack[(base + c) as u64]
+		local sv = vm.stack[(base + b) as u64]
+		local ck = core.val_obj_kind(cls_v)
+		if ck == core.GC_TYPE then
+			if core.val_obj_kind(sv) == core.GC_INSTANCE then
+				local icls = (core.val_as_gc(sv) as *core.PyInstance).cls
+				local tcls = core.val_as_gc(cls_v) as *core.PyType
+				vm.stack[(base + a) as u64] = core.val_from_bool(icls == tcls or core.type_issubclass(icls, tcls))
+				return 0
+			end
+			vm.stack[(base + a) as u64] = core.val_from_bool(_check_isinstance(sv, cls_v, vm))
+			return 0
+		end
+		local is_valid_cls = false
+		if ck == core.GC_NATIVE then
+			local nid = (core.val_as_gc(cls_v) as *core.PyNative).native_id
+			if nid == NAT_INT or nid == NAT_BOOL or nid == NAT_FLOAT or nid == NAT_STR or nid == NAT_LIST or nid == NAT_TUPLE or nid == NAT_DICT or nid == NAT_SET or nid == NAT_FROZENSET or nid == NAT_BYTES or nid == NAT_BYTEARRAY or nid == NAT_RANGE or nid == NAT_TYPE then
+				is_valid_cls = true
+			end
+		end
+		if not is_valid_cls then
+			core.vm_raise(vm, core.EXC_TYPE, "called match pattern must be a type" as *const u8, line)
+			return 1
+		end
+		vm.stack[(base + a) as u64] = core.val_from_bool(_check_isinstance(sv, cls_v, vm))
+		return 0
+	when comp.OP_MATCH_POS_ATTR then
+		local sv = vm.stack[(base + b) as u64]
+		local out_v = core.VAL_UNBOUND
+		if core.val_obj_kind(sv) == core.GC_INSTANCE then
+			local inst = core.val_as_gc(sv) as *core.PyInstance
+			if (co.attr_ic as u64) ~= 0 and (inst.dict as u64) == 0 then
+				local ic = &co.attr_ic[(pc * 2) as u64]
+				if ic.shape_id == inst.shape_id and ic.shape_id ~= 0 and ic.type_epoch == vm.type_epoch then
+					local pv = core.VAL_UNBOUND
+					if (ic.slot_off & 0x80000000) == 0 then
+						local sp = ((inst as u64) + (ic.slot_off as u64)) as *u64
+						pv = sp[0]
+					else
+						local ei = (ic.slot_off & 0x7FFFFFFF) >> 3
+						if (inst.ext_slots as u64) ~= 0 and ei < inst.ext_cap then
+							pv = inst.ext_slots[ei as u64]
+						end
+					end
+					if pv ~= core.VAL_UNBOUND then
+						vm.stack[(base + a) as u64] = pv
+						return 0
+					end
+				end
+			end
+			core.type_ensure_cache(vm, inst.cls)
+			local ma = inst.cls.cached_match_args
+			if ma == core.VAL_UNBOUND or core.val_obj_kind(ma) ~= core.GC_TUPLE then
+				core.vm_raise(vm, core.EXC_TYPE, "class accepts 0 positional sub-patterns" as *const u8, line); return 1
+			end
+			local mt = core.val_as_gc(ma) as *core.PyTuple
+			if c >= mt.len then core.vm_raise(vm, core.EXC_TYPE, "too many positional sub-patterns for class" as *const u8, line); return 1 end
+			local kv = core.tuple_items(mt)[c as u64]
+			if core.val_is_str(kv) then
+				local aname = core.val_as_str(kv)
+				local av = _do_get_attr(vm, sv, aname, line)
+				if av == core.VAL_EXC then vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
+				else
+					out_v = av
+					if (co.attr_ic as u64) ~= 0 and inst.shape_id ~= 0 and (inst.dict as u64) == 0 and (inst.cls.hdr.flags & core.TP_FLAG_HAS_GETATTRIB) == 0 then
+						local descr, has_d = core.type_lookup_mro(vm, inst.cls, aname)
+						if not (has_d and _is_data_descriptor(descr)) then
+							local sl = core.shape_lookup_slot(vm, inst.shape_id, aname)
+							if sl >= 0 then
+								local slu = sl as u32
+								local ic = &co.attr_ic[(pc * 2) as u64]
+								ic.shape_id = inst.shape_id
+								if slu < core.INLINE_SLOTS then
+									ic.slot_off = (sizeof(core.PyInstance) as u32) + (slu * 8)
+								else
+									ic.slot_off = 0x80000000 | ((slu - core.INLINE_SLOTS) * 8)
+								end
+								ic.next_shape = inst.shape_id
+								ic.type_epoch = vm.type_epoch
+								ic.key_val = kv
+								core.gc_barrier_old(vm, &co.hdr)
+							end
+						end
+					end
+				end
+			end
+		elseif c == 0 then
+			out_v = sv
+		else
+			core.vm_raise(vm, core.EXC_TYPE, "type accepts at most 1 positional sub-pattern" as *const u8, line); return 1
+		end
+		vm.stack[(base + a) as u64] = out_v
+		return 0
+	when comp.OP_HAS_ATTR then
+		local r = _do_get_attr(vm, vm.stack[(base + b) as u64], core.val_as_str(vm.stack[(base + c) as u64]), line)
+		if r == core.VAL_EXC then
+			if core.val_obj_kind(vm.cur_exc) == core.GC_EXC and (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind == core.EXC_ATTR then
+				vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
+				vm.stack[(base + a) as u64] = core.VAL_FALSE
+				return 0
+			end
+			return 1
+		end
+		vm.stack[(base + a) as u64] = core.VAL_TRUE
+		return 0
+	when comp.OP_WITH_ENTER then
+		local ctx = vm.stack[(base + b) as u64]
+		if core.val_obj_kind(ctx) ~= core.GC_INSTANCE then
+			core.vm_raise(vm, core.EXC_TYPE, "object does not support the context manager protocol" as *const u8, line)
+			return 1
+		end
+		local inst = core.val_as_gc(ctx) as *core.PyInstance
+		local enter_d, has_en = _lookup_dunder(vm, inst.cls, "__enter__" as *const u8, 9)
+		local exit_d, has_ex = _lookup_dunder(vm, inst.cls, "__exit__" as *const u8, 8)
+		if not has_en or not has_ex then
+			core.vm_raise(vm, core.EXC_TYPE, "object does not support the context manager protocol" as *const u8, line)
+			return 1
+		end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, enter_d)
+		core.gc_root_push(vm, exit_d)
+		local bound_exit = _bind_descr_get(vm, exit_d, ctx, inst.cls, line)
+		if bound_exit == core.VAL_EXC then core.gc_root_restore(vm, rm); return 1 end
+		vm.stack[(base + c) as u64] = bound_exit
+		local bound_enter = _bind_descr_get(vm, enter_d, ctx, inst.cls, line)
+		if bound_enter == core.VAL_EXC then core.gc_root_restore(vm, rm); return 1 end
+		core.gc_root_push(vm, bound_enter)
+		local cs0: CallSpec
+		cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
+		cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
+		cs0.ret_reg = 0; cs0.line = line
+		local ev = _vm_call_sync(vm, bound_enter, &cs0)
+		core.gc_root_restore(vm, rm)
+		if ev == core.VAL_EXC then return 1 end
+		vm.stack[(base + a) as u64] = ev
+		return 0
+	when comp.OP_WITH_EXIT then
+		local exit_fn = vm.stack[(base + b + 1) as u64]
+		if exit_fn == core.VAL_NONE then
+			vm.stack[(base + a) as u64] = core.VAL_FALSE
+			return 0
+		end
+		vm.stack[(base + b + 1) as u64] = core.VAL_NONE
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, exit_fn)
+		local tmp: [3]u64
+		if c == 255 then
+			tmp[0] = core.VAL_NONE; tmp[1] = core.VAL_NONE; tmp[2] = core.VAL_NONE
+		else
+			local exc_v = vm.stack[(base + c) as u64]
+			local etype = core.VAL_NONE
+			if core.val_obj_kind(exc_v) == core.GC_EXC then
+				local ex = core.val_as_gc(exc_v) as *core.PyExc
+				if (ex.cls as u64) ~= 0 then
+					etype = core.val_from_obj(ex.cls as *core.GcHdr)
+				else
+					local bt, bf = core.dict_get_str(vm, vm.builtins, ex.type_name)
+					if bf then etype = bt end
+				end
+			end
+			tmp[0] = etype; tmp[1] = exc_v; tmp[2] = core.VAL_NONE
+		end
+		core.gc_root_push(vm, tmp[0]); core.gc_root_push(vm, tmp[1])
+		local cs: CallSpec
+		cs.pos_args = &tmp[0]; cs.pos_argc = 3
+		cs.kw_names = 0 as *u64; cs.kw_vals = 0 as *u64; cs.kw_dict = 0 as *core.PyDict; cs.kw_cnt = 0
+		cs.ret_reg = 0; cs.line = line
+		local res = _vm_call_sync(vm, exit_fn, &cs)
+		core.gc_root_restore(vm, rm)
+		if res == core.VAL_EXC then return 1 end
+		vm.stack[(base + a) as u64] = res
+		return 0
+	when comp.OP_RAISE, comp.OP_RAISE_FROM then
+		if op == comp.OP_RAISE and b == 1 then
+			local top_exc = core.core_exc_top(vm)
+			if top_exc ~= core.VAL_NONE then
+				vm.cur_exc = top_exc
+				vm.status = core.STATUS_RUNTIME_ERR
+			else
+				core.vm_raise(vm, core.EXC_RUNTIME, "No active exception to reraise" as *const u8, line)
+			end
+			return 1
+		end
+		local ev = vm.stack[(base + a) as u64]
+		if core.val_obj_kind(ev) == core.GC_TYPE then
+			local tp = core.val_as_gc(ev) as *core.PyType
+			if (tp.hdr.flags & core.TP_FLAG_IS_EXC) ~= 0 then
+				local cs0: CallSpec
+				cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
+				cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
+				cs0.ret_reg = 0; cs0.line = line
+				ev = _instantiate_type(vm, tp, &cs0)
+			end
+		end
+		if core.val_obj_kind(ev) == core.GC_EXC then
+			local rm = core.gc_root_mark(vm)
+			core.gc_root_push(vm, ev)
+			local ex = core.val_as_gc(ev) as *core.PyExc
+			local cur_ctx = core.core_exc_top(vm)
+			if cur_ctx ~= core.VAL_NONE and ex.context == core.VAL_NONE then ex.context = cur_ctx; core.gc_barrier_old(vm, &ex.hdr) end
+			if op == comp.OP_RAISE_FROM then
+				local cv = vm.stack[(base + b) as u64]
+				if cv ~= core.VAL_NONE and core.val_obj_kind(cv) ~= core.GC_EXC then
+					if core.val_obj_kind(cv) == core.GC_TYPE and ((core.val_as_gc(cv) as *core.PyType).hdr.flags & core.TP_FLAG_IS_EXC) ~= 0 then
+						local cs0: CallSpec
+						cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
+						cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
+						cs0.ret_reg = 0; cs0.line = line
+						cv = _instantiate_type(vm, core.val_as_gc(cv) as *core.PyType, &cs0)
+					else
+						core.gc_root_restore(vm, rm)
+						core.vm_raise(vm, core.EXC_TYPE, "exception causes must derive from BaseException" as *const u8, line)
+						return 1
+					end
+				end
+				if cv == core.VAL_EXC then core.gc_root_restore(vm, rm); return 1 end
+				ex.cause = cv
+				core.gc_barrier_old(vm, &ex.hdr)
+			end
+			core.gc_root_restore(vm, rm)
+			vm.cur_exc = ev
+			vm.status = core.STATUS_RUNTIME_ERR
+			return 1
+		end
+		if ev ~= core.VAL_EXC then
+			core.vm_raise(vm, core.EXC_TYPE, "exceptions must derive from BaseException" as *const u8, line)
+		end
+		return 1
+	when comp.OP_ASSERT then
+		local tr, ok = _val_truthy_vm(vm, vm.stack[(base + a) as u64], line)
+		if not ok then return 1 end
+		if not tr then
+			if c ~= 0 then
+				local ms = val_to_str(vm, vm.stack[(base + b) as u64], false)
+				core.vm_raise_str(vm, core.EXC_ASSERTION, ms, line)
+			else
+				core.vm_raise(vm, core.EXC_ASSERTION, "" as *const u8, line)
+			end
+			return 1
+		end
+		return 0
+	when comp.OP_EXC_MATCH then
+		local ev = vm.stack[(base + b) as u64]
+		local tv = vm.stack[(base + c) as u64]
+		local matched = false
+		local valid_type = false
+		if core.val_obj_kind(tv) == core.GC_TYPE and ((core.val_as_gc(tv) as *core.PyType).hdr.flags & core.TP_FLAG_IS_EXC) ~= 0 then
+			valid_type = true
+			matched = _check_isinstance(ev, tv, vm)
+		elseif core.val_obj_kind(tv) == core.GC_TUPLE then
+			valid_type = true
+			local tup = core.val_as_gc(tv) as *core.PyTuple
+			local items = core.tuple_items(tup)
+			local ti: u32 = 0
+			while ti < tup.len do
+				local elem = items[ti as u64]
+				if core.val_obj_kind(elem) == core.GC_TYPE and ((core.val_as_gc(elem) as *core.PyType).hdr.flags & core.TP_FLAG_IS_EXC) ~= 0 then
+					if _check_isinstance(ev, elem, vm) then matched = true end
+				else
+					valid_type = false; break
+				end
+				ti += 1
+			end
+		end
+		if not valid_type then
+			core.vm_raise(vm, core.EXC_TYPE, "catching classes that do not inherit from BaseException is not allowed" as *const u8, line)
+			return 1
+		end
+		vm.stack[(base + a) as u64] = core.val_from_bool(matched)
+		return 0
+	when comp.OP_POP_EXCEPT then
+		local fr = &vm.frames[(vm.frame_top - 1) as u64]
+		if fr.exc_depth > 0 then
+			core.core_exc_pop(vm)
+			fr.exc_depth -= 1
+		end
+		fr.active_exc = core.core_exc_top(vm)
+		return 0
+	when comp.OP_DEL_ATTR then
+		local attr_v = vm.stack[(base + b) as u64]
+		if not core.val_is_str(attr_v) then
+			core.vm_raise(vm, core.EXC_TYPE, "attribute name must be string" as *const u8, line)
+			return 1
+		end
+		if not _do_del_attr(vm, vm.stack[(base + a) as u64], core.val_as_str(attr_v), line) then return 1 end
+		return 0
+	when comp.OP_DEL_GLOBAL then
+		local bx = ins >> 16
+		local nm = co.names[bx as u64]
+		local fr = &vm.frames[(vm.frame_top - 1) as u64]
+		if not core.dict_del(vm, fr.globals, core.val_from_str(nm)) and a == 0 then
+			core.vm_raise_str(vm, core.EXC_NAME, nm, line)
+			return 1
+		end
+		return 0
+	when comp.OP_DEL_DEREF then
+		local fr = &vm.frames[(vm.frame_top - 1) as u64]
+		fr.cells[b as u64].val = core.VAL_UNBOUND
+		return 0
+	when comp.OP_SET_KWDEFS then
+		local fn_o = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyFunc
+		fn_o.kwdefaults = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyDict
+		core.gc_barrier_old(vm, &fn_o.hdr)
+		return 0
+	when comp.OP_IMPORT_NAME then
+		local mname = core.val_as_str(vm.stack[(base + b) as u64])
+		local fr = &vm.frames[(vm.frame_top - 1) as u64]
+		local mv = _do_import_name(vm, fr, mname, c, line)
+		if mv == core.VAL_EXC then return 1 end
+		vm.stack[(base + a) as u64] = mv
+		return 0
+	when comp.OP_IMPORT_FROM then
+		local aname = core.val_as_str(vm.stack[(base + c) as u64])
+		local av = _do_import_from(vm, vm.stack[(base + b) as u64], aname, line)
+		if av == core.VAL_EXC then return 1 end
+		vm.stack[(base + a) as u64] = av
+		return 0
+	when comp.OP_UNPACK_EX then
+		if not _do_unpack_ex(vm, base, a, b, c, line) then return 1 end
+		return 0
+	when comp.OP_LIST_TO_TUPLE then
+		local lst = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyList
+		local tup = core.tuple_new(vm, lst.len)
+		if (tup as u64) == 0 then return 1 end
+		if lst.len > 0 then mem.copy(core.tuple_items(tup) as *u8, lst.items as *const u8, ((lst.len as u64) * 8) as usize) end
+		vm.stack[(base + a) as u64] = core.val_from_obj(tup as *core.GcHdr)
+		return 0
+	when comp.OP_SET_UPDATE then
+		if not _do_set_update(vm, vm.stack[(base + a) as u64], vm.stack[(base + b) as u64], line) then return 1 end
+		return 0
+	when comp.OP_DICT_UPDATE then
+		if not _do_dict_update(vm, vm.stack[(base + a) as u64], vm.stack[(base + b) as u64], line) then return 1 end
+		return 0
+	when comp.OP_DICT_COPY_EX then
+		local src = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyDict
+		local excl = core.val_as_gc(vm.stack[(base + c) as u64]) as *core.PyTuple
+		local eitems = core.tuple_items(excl)
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, vm.stack[(base + b) as u64])
+		core.gc_root_push(vm, vm.stack[(base + c) as u64])
+		local nd = core.dict_new(vm)
+		if (nd as u64) == 0 then core.gc_root_restore(vm, rm); return 1 end
+		core.gc_root_push_obj(vm, nd as *core.GcHdr)
+		local di: u32 = 0
+		while di < src.ent_len do
+			local ent = &src.entries[di as u64]
+			if ent.key ~= core.VAL_UNBOUND then
+				local skip = false
+				local ei: u32 = 0
+				while ei < excl.len do
+					if core.val_key_eq(vm, ent.key, eitems[ei as u64]) then skip = true; break end
+					ei += 1
+				end
+				if not skip then core.dict_set_hashed(vm, nd, ent.key, ent.val, ent.hash) end
+			end
+			di += 1
+		end
+		core.gc_root_restore(vm, rm)
+		vm.stack[(base + a) as u64] = core.val_from_obj(nd as *core.GcHdr)
+		return 0
+	when comp.OP_MATMUL, comp.OP_INPLACE_MATMUL then
+		local mr = _do_matmul(vm, op == comp.OP_INPLACE_MATMUL, vm.stack[(base + b) as u64], vm.stack[(base + c) as u64], line)
+		if mr == core.VAL_EXC then return 1 end
+		vm.stack[(base + a) as u64] = mr
+		return 0
+	end
 	return 1
 end
 
@@ -13263,129 +13678,6 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 		core.gc_root_restore(vm, rm)
 		vm.stack[(base + a) as u64] = core.val_from_obj(fn as *core.GcHdr)
 		return 0
-	when comp.OP_MATCH_SEQ then
-		local sv = vm.stack[(base + b) as u64]
-		local sk = core.val_obj_kind(sv)
-		local ok_seq = false
-		if sk == core.GC_LIST or sk == core.GC_TUPLE or sk == core.GC_RANGE then
-			local slen: i64 = 0
-			if sk == core.GC_LIST then slen = (core.val_as_gc(sv) as *core.PyList).len as i64
-			elseif sk == core.GC_TUPLE then slen = (core.val_as_gc(sv) as *core.PyTuple).len as i64
-			else slen = (core.val_as_gc(sv) as *core.PyRange).len end
-			if (c & 0x80) ~= 0 then ok_seq = slen >= ((c & 0x7F) as i64)
-			else ok_seq = slen == (c as i64) end
-		end
-		vm.stack[(base + a) as u64] = core.val_from_bool(ok_seq)
-		return 0
-	when comp.OP_MATCH_MAP then
-		vm.stack[(base + a) as u64] = core.val_from_bool(core.val_obj_kind(vm.stack[(base + b) as u64]) == core.GC_DICT)
-		return 0
-	when comp.OP_MATCH_CLASS then
-		local cls_v = vm.stack[(base + c) as u64]
-		local sv = vm.stack[(base + b) as u64]
-		local ck = core.val_obj_kind(cls_v)
-		if ck == core.GC_TYPE then
-			if core.val_obj_kind(sv) == core.GC_INSTANCE then
-				local icls = (core.val_as_gc(sv) as *core.PyInstance).cls
-				local tcls = core.val_as_gc(cls_v) as *core.PyType
-				vm.stack[(base + a) as u64] = core.val_from_bool(icls == tcls or core.type_issubclass(icls, tcls))
-				return 0
-			end
-			vm.stack[(base + a) as u64] = core.val_from_bool(_check_isinstance(sv, cls_v, vm))
-			return 0
-		end
-		local is_valid_cls = false
-		if ck == core.GC_NATIVE then
-			local nid = (core.val_as_gc(cls_v) as *core.PyNative).native_id
-			if nid == NAT_INT or nid == NAT_BOOL or nid == NAT_FLOAT or nid == NAT_STR or nid == NAT_LIST or nid == NAT_TUPLE or nid == NAT_DICT or nid == NAT_SET or nid == NAT_FROZENSET or nid == NAT_BYTES or nid == NAT_BYTEARRAY or nid == NAT_RANGE or nid == NAT_TYPE then
-				is_valid_cls = true
-			end
-		end
-		if not is_valid_cls then
-			core.vm_raise(vm, core.EXC_TYPE, "called match pattern must be a type" as *const u8, line)
-			return 1
-		end
-		vm.stack[(base + a) as u64] = core.val_from_bool(_check_isinstance(sv, cls_v, vm))
-		return 0
-	when comp.OP_MATCH_POS_ATTR then
-		local sv = vm.stack[(base + b) as u64]
-		local out_v = core.VAL_UNBOUND
-		if core.val_obj_kind(sv) == core.GC_INSTANCE then
-			local inst = core.val_as_gc(sv) as *core.PyInstance
-			if (co.attr_ic as u64) ~= 0 and (inst.dict as u64) == 0 then
-				local ic = &co.attr_ic[pc as u64]
-				if ic.shape_id == inst.shape_id and ic.shape_id ~= 0 and ic.type_epoch == vm.type_epoch then
-					local pv = core.VAL_UNBOUND
-					if (ic.slot_off & 0x80000000) == 0 then
-						local sp = ((inst as u64) + (ic.slot_off as u64)) as *u64
-						pv = sp[0]
-					else
-						local ei = (ic.slot_off & 0x7FFFFFFF) >> 3
-						if (inst.ext_slots as u64) ~= 0 and ei < inst.ext_cap then
-							pv = inst.ext_slots[ei as u64]
-						end
-					end
-					if pv ~= core.VAL_UNBOUND then
-						vm.stack[(base + a) as u64] = pv
-						return 0
-					end
-				end
-			end
-			core.type_ensure_cache(vm, inst.cls)
-			local ma = inst.cls.cached_match_args
-			if ma == core.VAL_UNBOUND or core.val_obj_kind(ma) ~= core.GC_TUPLE then
-				core.vm_raise(vm, core.EXC_TYPE, "class accepts 0 positional sub-patterns" as *const u8, line); return 1
-			end
-			local mt = core.val_as_gc(ma) as *core.PyTuple
-			if c >= mt.len then core.vm_raise(vm, core.EXC_TYPE, "too many positional sub-patterns for class" as *const u8, line); return 1 end
-			local kv = core.tuple_items(mt)[c as u64]
-			if core.val_is_str(kv) then
-				local aname = core.val_as_str(kv)
-				local av = _do_get_attr(vm, sv, aname, line)
-				if av == core.VAL_EXC then vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
-				else
-					out_v = av
-					if (co.attr_ic as u64) ~= 0 and inst.shape_id ~= 0 and (inst.dict as u64) == 0 and (inst.cls.hdr.flags & core.TP_FLAG_HAS_GETATTRIB) == 0 then
-						local descr, has_d = core.type_lookup_mro(vm, inst.cls, aname)
-						if not (has_d and _is_data_descriptor(descr)) then
-							local sl = core.shape_lookup_slot(vm, inst.shape_id, aname)
-							if sl >= 0 then
-								local slu = sl as u32
-								local ic = &co.attr_ic[pc as u64]
-								ic.shape_id = inst.shape_id
-								if slu < core.INLINE_SLOTS then
-									ic.slot_off = (sizeof(core.PyInstance) as u32) + (slu * 8)
-								else
-									ic.slot_off = 0x80000000 | ((slu - core.INLINE_SLOTS) * 8)
-								end
-								ic.next_shape = inst.shape_id
-								ic.type_epoch = vm.type_epoch
-								ic.key_val = kv
-								core.gc_barrier_old(vm, &co.hdr)
-							end
-						end
-					end
-				end
-			end
-		elseif c == 0 then
-			out_v = sv
-		else
-			core.vm_raise(vm, core.EXC_TYPE, "type accepts at most 1 positional sub-pattern" as *const u8, line); return 1
-		end
-		vm.stack[(base + a) as u64] = out_v
-		return 0
-	when comp.OP_HAS_ATTR then
-		local r = _do_get_attr(vm, vm.stack[(base + b) as u64], core.val_as_str(vm.stack[(base + c) as u64]), line)
-		if r == core.VAL_EXC then
-			if core.val_obj_kind(vm.cur_exc) == core.GC_EXC and (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind == core.EXC_ATTR then
-				vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
-				vm.stack[(base + a) as u64] = core.VAL_FALSE
-				return 0
-			end
-			return 1
-		end
-		vm.stack[(base + a) as u64] = core.VAL_TRUE
-		return 0
 	when comp.OP_CALL_EX then
 		local callee = vm.stack[(base + b) as u64]
 		local pos_lst = core.val_as_gc(vm.stack[(base + b + 1) as u64]) as *core.PyList
@@ -13400,73 +13692,6 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 		cs.ret_reg = 0
 		cs.line = line
 		local res = _vm_call_sync(vm, callee, &cs)
-		if res == core.VAL_EXC then return 1 end
-		vm.stack[(base + a) as u64] = res
-		return 0
-	when comp.OP_WITH_ENTER then
-		local ctx = vm.stack[(base + b) as u64]
-		if core.val_obj_kind(ctx) ~= core.GC_INSTANCE then
-			core.vm_raise(vm, core.EXC_TYPE, "object does not support the context manager protocol" as *const u8, line)
-			return 1
-		end
-		local inst = core.val_as_gc(ctx) as *core.PyInstance
-		local enter_d, has_en = _lookup_dunder(vm, inst.cls, "__enter__" as *const u8, 9)
-		local exit_d, has_ex = _lookup_dunder(vm, inst.cls, "__exit__" as *const u8, 8)
-		if not has_en or not has_ex then
-			core.vm_raise(vm, core.EXC_TYPE, "object does not support the context manager protocol" as *const u8, line)
-			return 1
-		end
-		local rm = core.gc_root_mark(vm)
-		core.gc_root_push(vm, enter_d)
-		core.gc_root_push(vm, exit_d)
-		local bound_exit = _bind_descr_get(vm, exit_d, ctx, inst.cls, line)
-		if bound_exit == core.VAL_EXC then core.gc_root_restore(vm, rm); return 1 end
-		vm.stack[(base + c) as u64] = bound_exit
-		local bound_enter = _bind_descr_get(vm, enter_d, ctx, inst.cls, line)
-		if bound_enter == core.VAL_EXC then core.gc_root_restore(vm, rm); return 1 end
-		core.gc_root_push(vm, bound_enter)
-		local cs0: CallSpec
-		cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
-		cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
-		cs0.ret_reg = 0; cs0.line = line
-		local ev = _vm_call_sync(vm, bound_enter, &cs0)
-		core.gc_root_restore(vm, rm)
-		if ev == core.VAL_EXC then return 1 end
-		vm.stack[(base + a) as u64] = ev
-		return 0
-	when comp.OP_WITH_EXIT then
-		local exit_fn = vm.stack[(base + b + 1) as u64]
-		if exit_fn == core.VAL_NONE then
-			vm.stack[(base + a) as u64] = core.VAL_FALSE
-			return 0
-		end
-		vm.stack[(base + b + 1) as u64] = core.VAL_NONE
-		local rm = core.gc_root_mark(vm)
-		core.gc_root_push(vm, exit_fn)
-		local tmp: [3]u64
-		if c == 255 then
-			tmp[0] = core.VAL_NONE; tmp[1] = core.VAL_NONE; tmp[2] = core.VAL_NONE
-		else
-			local exc_v = vm.stack[(base + c) as u64]
-			local etype = core.VAL_NONE
-			if core.val_obj_kind(exc_v) == core.GC_EXC then
-				local ex = core.val_as_gc(exc_v) as *core.PyExc
-				if (ex.cls as u64) ~= 0 then
-					etype = core.val_from_obj(ex.cls as *core.GcHdr)
-				else
-					local bt, bf = core.dict_get_str(vm, vm.builtins, ex.type_name)
-					if bf then etype = bt end
-				end
-			end
-			tmp[0] = etype; tmp[1] = exc_v; tmp[2] = core.VAL_NONE
-		end
-		core.gc_root_push(vm, tmp[0]); core.gc_root_push(vm, tmp[1])
-		local cs: CallSpec
-		cs.pos_args = &tmp[0]; cs.pos_argc = 3
-		cs.kw_names = 0 as *u64; cs.kw_vals = 0 as *u64; cs.kw_dict = 0 as *core.PyDict; cs.kw_cnt = 0
-		cs.ret_reg = 0; cs.line = line
-		local res = _vm_call_sync(vm, exit_fn, &cs)
-		core.gc_root_restore(vm, rm)
 		if res == core.VAL_EXC then return 1 end
 		vm.stack[(base + a) as u64] = res
 		return 0
@@ -13516,203 +13741,12 @@ export function vm_jit_slow_op(vm: *core.VmState, base_ptr: *u64, co: *core.PyCo
 		end
 		core.gc_root_restore(vm, rm)
 		return 0
-	when comp.OP_RAISE, comp.OP_RAISE_FROM then
-		if op == comp.OP_RAISE and b == 1 then
-			local top_exc = core.core_exc_top(vm)
-			if top_exc ~= core.VAL_NONE then
-				vm.cur_exc = top_exc
-				vm.status = core.STATUS_RUNTIME_ERR
-			else
-				core.vm_raise(vm, core.EXC_RUNTIME, "No active exception to reraise" as *const u8, line)
-			end
-			return 1
-		end
-		local ev = vm.stack[(base + a) as u64]
-		if core.val_obj_kind(ev) == core.GC_TYPE then
-			local tp = core.val_as_gc(ev) as *core.PyType
-			if (tp.hdr.flags & core.TP_FLAG_IS_EXC) ~= 0 then
-				local cs0: CallSpec
-				cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
-				cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
-				cs0.ret_reg = 0; cs0.line = line
-				ev = _instantiate_type(vm, tp, &cs0)
-			end
-		end
-		if core.val_obj_kind(ev) == core.GC_EXC then
-			local rm = core.gc_root_mark(vm)
-			core.gc_root_push(vm, ev)
-			local ex = core.val_as_gc(ev) as *core.PyExc
-			local cur_ctx = core.core_exc_top(vm)
-			if cur_ctx ~= core.VAL_NONE and ex.context == core.VAL_NONE then ex.context = cur_ctx; core.gc_barrier_old(vm, &ex.hdr) end
-			if op == comp.OP_RAISE_FROM then
-				local cv = vm.stack[(base + b) as u64]
-				if cv ~= core.VAL_NONE and core.val_obj_kind(cv) ~= core.GC_EXC then
-					if core.val_obj_kind(cv) == core.GC_TYPE and ((core.val_as_gc(cv) as *core.PyType).hdr.flags & core.TP_FLAG_IS_EXC) ~= 0 then
-						local cs0: CallSpec
-						cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
-						cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
-						cs0.ret_reg = 0; cs0.line = line
-						cv = _instantiate_type(vm, core.val_as_gc(cv) as *core.PyType, &cs0)
-					else
-						core.gc_root_restore(vm, rm)
-						core.vm_raise(vm, core.EXC_TYPE, "exception causes must derive from BaseException" as *const u8, line)
-						return 1
-					end
-				end
-				if cv == core.VAL_EXC then core.gc_root_restore(vm, rm); return 1 end
-				ex.cause = cv
-				core.gc_barrier_old(vm, &ex.hdr)
-			end
-			core.gc_root_restore(vm, rm)
-			vm.cur_exc = ev
-			vm.status = core.STATUS_RUNTIME_ERR
-			return 1
-		end
-		if ev ~= core.VAL_EXC then
-			core.vm_raise(vm, core.EXC_TYPE, "exceptions must derive from BaseException" as *const u8, line)
-		end
-		return 1
-	when comp.OP_ASSERT then
-		local tr, ok = _val_truthy_vm(vm, vm.stack[(base + a) as u64], line)
-		if not ok then return 1 end
-		if not tr then
-			if c ~= 0 then
-				local ms = val_to_str(vm, vm.stack[(base + b) as u64], false)
-				core.vm_raise_str(vm, core.EXC_ASSERTION, ms, line)
-			else
-				core.vm_raise(vm, core.EXC_ASSERTION, "" as *const u8, line)
-			end
-			return 1
-		end
-		return 0
-	when comp.OP_EXC_MATCH then
-		local ev = vm.stack[(base + b) as u64]
-		local tv = vm.stack[(base + c) as u64]
-		local matched = false
-		local valid_type = false
-		if core.val_obj_kind(tv) == core.GC_TYPE and ((core.val_as_gc(tv) as *core.PyType).hdr.flags & core.TP_FLAG_IS_EXC) ~= 0 then
-			valid_type = true
-			matched = _check_isinstance(ev, tv, vm)
-		elseif core.val_obj_kind(tv) == core.GC_TUPLE then
-			valid_type = true
-			local tup = core.val_as_gc(tv) as *core.PyTuple
-			local items = core.tuple_items(tup)
-			local ti: u32 = 0
-			while ti < tup.len do
-				local elem = items[ti as u64]
-				if core.val_obj_kind(elem) == core.GC_TYPE and ((core.val_as_gc(elem) as *core.PyType).hdr.flags & core.TP_FLAG_IS_EXC) ~= 0 then
-					if _check_isinstance(ev, elem, vm) then matched = true end
-				else
-					valid_type = false; break
-				end
-				ti += 1
-			end
-		end
-		if not valid_type then
-			core.vm_raise(vm, core.EXC_TYPE, "catching classes that do not inherit from BaseException is not allowed" as *const u8, line)
-			return 1
-		end
-		vm.stack[(base + a) as u64] = core.val_from_bool(matched)
-		return 0
-	when comp.OP_POP_EXCEPT then
-		local fr = &vm.frames[(vm.frame_top - 1) as u64]
-		if fr.exc_depth > 0 then
-			core.core_exc_pop(vm)
-			fr.exc_depth -= 1
-		end
-		fr.active_exc = core.core_exc_top(vm)
-		return 0
-	when comp.OP_DEL_ATTR then
-		local attr_v = vm.stack[(base + b) as u64]
-		if not core.val_is_str(attr_v) then
-			core.vm_raise(vm, core.EXC_TYPE, "attribute name must be string" as *const u8, line)
-			return 1
-		end
-		if not _do_del_attr(vm, vm.stack[(base + a) as u64], core.val_as_str(attr_v), line) then return 1 end
-		return 0
-	when comp.OP_DEL_GLOBAL then
-		local bx = ins >> 16
-		local nm = co.names[bx as u64]
-		local fr = &vm.frames[(vm.frame_top - 1) as u64]
-		if not core.dict_del(vm, fr.globals, core.val_from_str(nm)) and a == 0 then
-			core.vm_raise_str(vm, core.EXC_NAME, nm, line)
-			return 1
-		end
-		return 0
-	when comp.OP_DEL_DEREF then
-		local fr = &vm.frames[(vm.frame_top - 1) as u64]
-		fr.cells[b as u64].val = core.VAL_UNBOUND
-		return 0
 	when comp.OP_STORE_DEREF then
 		local fr = &vm.frames[(vm.frame_top - 1) as u64]
 		core.gc_barrier_old(vm, &fr.cells[b as u64].hdr)
 		return 0
-	when comp.OP_SET_KWDEFS then
-		local fn_o = core.val_as_gc(vm.stack[(base + a) as u64]) as *core.PyFunc
-		fn_o.kwdefaults = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyDict
-		core.gc_barrier_old(vm, &fn_o.hdr)
-		return 0
-	when comp.OP_IMPORT_NAME then
-		local mname = core.val_as_str(vm.stack[(base + b) as u64])
-		local fr = &vm.frames[(vm.frame_top - 1) as u64]
-		local mv = _do_import_name(vm, fr, mname, c, line)
-		if mv == core.VAL_EXC then return 1 end
-		vm.stack[(base + a) as u64] = mv
-		return 0
-	when comp.OP_IMPORT_FROM then
-		local aname = core.val_as_str(vm.stack[(base + c) as u64])
-		local av = _do_import_from(vm, vm.stack[(base + b) as u64], aname, line)
-		if av == core.VAL_EXC then return 1 end
-		vm.stack[(base + a) as u64] = av
-		return 0
-	when comp.OP_UNPACK_EX then
-		if not _do_unpack_ex(vm, base, a, b, c, line) then return 1 end
-		return 0
-	when comp.OP_LIST_TO_TUPLE then
-		local lst = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyList
-		local tup = core.tuple_new(vm, lst.len)
-		if (tup as u64) == 0 then return 1 end
-		if lst.len > 0 then mem.copy(core.tuple_items(tup) as *u8, lst.items as *const u8, ((lst.len as u64) * 8) as usize) end
-		vm.stack[(base + a) as u64] = core.val_from_obj(tup as *core.GcHdr)
-		return 0
-	when comp.OP_SET_UPDATE then
-		if not _do_set_update(vm, vm.stack[(base + a) as u64], vm.stack[(base + b) as u64], line) then return 1 end
-		return 0
-	when comp.OP_DICT_UPDATE then
-		if not _do_dict_update(vm, vm.stack[(base + a) as u64], vm.stack[(base + b) as u64], line) then return 1 end
-		return 0
-	when comp.OP_DICT_COPY_EX then
-		local src = core.val_as_gc(vm.stack[(base + b) as u64]) as *core.PyDict
-		local excl = core.val_as_gc(vm.stack[(base + c) as u64]) as *core.PyTuple
-		local eitems = core.tuple_items(excl)
-		local rm = core.gc_root_mark(vm)
-		core.gc_root_push(vm, vm.stack[(base + b) as u64])
-		core.gc_root_push(vm, vm.stack[(base + c) as u64])
-		local nd = core.dict_new(vm)
-		if (nd as u64) == 0 then core.gc_root_restore(vm, rm); return 1 end
-		core.gc_root_push_obj(vm, nd as *core.GcHdr)
-		local di: u32 = 0
-		while di < src.ent_len do
-			local ent = &src.entries[di as u64]
-			if ent.key ~= core.VAL_UNBOUND then
-				local skip = false
-				local ei: u32 = 0
-				while ei < excl.len do
-					if core.val_key_eq(vm, ent.key, eitems[ei as u64]) then skip = true; break end
-					ei += 1
-				end
-				if not skip then core.dict_set_hashed(vm, nd, ent.key, ent.val, ent.hash) end
-			end
-			di += 1
-		end
-		core.gc_root_restore(vm, rm)
-		vm.stack[(base + a) as u64] = core.val_from_obj(nd as *core.GcHdr)
-		return 0
-	when comp.OP_MATMUL, comp.OP_INPLACE_MATMUL then
-		local mr = _do_matmul(vm, op == comp.OP_INPLACE_MATMUL, vm.stack[(base + b) as u64], vm.stack[(base + c) as u64], line)
-		if mr == core.VAL_EXC then return 1 end
-		vm.stack[(base + a) as u64] = mr
-		return 0
+	else
+		return _vm_jit_slow_op_cold(vm, base, co, pc, ins, line)
 	end
 	return 1
 end

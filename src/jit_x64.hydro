@@ -1206,7 +1206,7 @@ function _emit_set_subscr(e: *X64Emit, a: u32, b: u32, c: u32)
 end
 
 function _emit_get_attr_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
-	local ic_addr = (&e.co.attr_ic[pc as u64]) as u64
+	local ic_addr = (&e.co.attr_ic[(pc * 2) as u64]) as u64
 	_ldr64(e, X_R8, X_R12, (b * 8) as i32)
 	_mov_rr(e, X_R9, X_R8); _shr_imm(e, X_R9, 48); _cmp_imm(e, X_R9, 0xFFFD)
 	local jm1 = _jcc_ph(e, CC_NE)
@@ -1214,13 +1214,18 @@ function _emit_get_attr_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
 	_ldrbz(e, X_R9, X_R8, offsetof(core.GcHdr, kind) as i32)
 	_cmp_imm(e, X_R9, core.GC_INSTANCE as i32)
 	local jm2 = _jcc_ph(e, CC_NE)
-	_mov_imm64(e, X_R9, ic_addr) // X_R9 = *AttrIC
-	_ldr32z(e, X_R10, X_R9, offsetof(core.AttrIC, shape_id) as i32)
-	_test_rr(e, X_R10, X_R10)
-	local jm3 = _jcc_ph(e, CC_E)
 	_ldr32z(e, X_R11, X_R8, offsetof(core.PyInstance, shape_id) as i32)
+	_test_rr(e, X_R11, X_R11)
+	local jm3 = _jcc_ph(e, CC_E)
+	_mov_imm64(e, X_R9, ic_addr) // X_R9 = *AttrIC (way 0)
+	_ldr32z(e, X_R10, X_R9, offsetof(core.AttrIC, shape_id) as i32)
+	_cmp_rr(e, X_R10, X_R11)
+	local j_ic_match = _jcc_ph(e, CC_E)
+	_add_imm(e, X_R9, sizeof(core.AttrIC) as i32) // way 1 in same cache line
+	_ldr32z(e, X_R10, X_R9, offsetof(core.AttrIC, shape_id) as i32)
 	_cmp_rr(e, X_R10, X_R11)
 	local jm4 = _jcc_ph(e, CC_NE)
+	_patch_rel32_here(e, j_ic_match)
 	_ldr64(e, X_R10, X_R9, offsetof(core.AttrIC, key_val) as i32)
 	_ldr64(e, X_R11, X_R12, (c * 8) as i32)
 	_cmp_rr(e, X_R10, X_R11)
@@ -1265,9 +1270,9 @@ function _emit_get_attr_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
 end
 
 function _emit_load_method_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
-	local ic_addr = (&e.co.attr_ic[pc as u64]) as u64
-	// Fast path: R[b] is TAG_STR or TAG_OBJ (GC_INSTANCE with dict==0, GC_LIST, GC_DICT, GC_SET),
-	// derived_shape == ic.shape_id ~= 0, R[c] == ic.key_val, type_epoch == ic.type_epoch, ic.req_key ~= 0.
+	local ic_addr = (&e.co.attr_ic[(pc * 2) as u64]) as u64
+	// Fast path (2-way PIC): R[b] is TAG_STR or TAG_OBJ (GC_INSTANCE with dict==0, GC_LIST, GC_DICT, GC_SET),
+	// derived_shape != 0 matches way 0 or way 1, R[c] == ic.key_val, type_epoch == ic.type_epoch, ic.req_key ~= 0.
 	// Preserves original tagged R[b] in X_RAX and NEVER writes R[a]/R[a+1] until ALL guards pass!
 	_ldr64(e, X_RAX, X_R12, (b * 8) as i32)
 	_mov_rr(e, X_R9, X_RAX); _shr_imm(e, X_R9, 48); _cmp_imm(e, X_R9, 0xFFFD)
@@ -1308,17 +1313,22 @@ function _emit_load_method_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
 	local jm_tag = _jcc_ph(e, CC_NE)
 	_mov_imm32(e, X_R11, core.IC_SHAPE_STR)
 
-	// Shared IC check: X_R11 = derived_shape, X_RAX = tagged R[b]
+	// Shared IC check (2-way PIC): X_R11 = derived_shape, X_RAX = tagged R[b]
 	_patch_rel32_here(e, j_chk_inst)
 	_patch_rel32_here(e, j_chk_list)
 	_patch_rel32_here(e, j_chk_dict)
 	_patch_rel32_here(e, j_chk_set)
-	_mov_imm64(e, X_R9, ic_addr) // X_R9 = *AttrIC
-	_ldr32z(e, X_R10, X_R9, offsetof(core.AttrIC, shape_id) as i32)
-	_test_rr(e, X_R10, X_R10)
+	_test_rr(e, X_R11, X_R11)
 	local jm3 = _jcc_ph(e, CC_E)
+	_mov_imm64(e, X_R9, ic_addr) // X_R9 = *AttrIC (way 0)
+	_ldr32z(e, X_R10, X_R9, offsetof(core.AttrIC, shape_id) as i32)
+	_cmp_rr(e, X_R10, X_R11)
+	local j_ic_match = _jcc_ph(e, CC_E)
+	_add_imm(e, X_R9, sizeof(core.AttrIC) as i32) // way 1 in same cache line
+	_ldr32z(e, X_R10, X_R9, offsetof(core.AttrIC, shape_id) as i32)
 	_cmp_rr(e, X_R10, X_R11)
 	local jm4 = _jcc_ph(e, CC_NE)
+	_patch_rel32_here(e, j_ic_match)
 	_ldr64(e, X_R10, X_R9, offsetof(core.AttrIC, key_val) as i32)
 	_ldr64(e, X_R11, X_R12, (c * 8) as i32)
 	_cmp_rr(e, X_R10, X_R11)
@@ -1349,7 +1359,7 @@ function _emit_load_method_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
 end
 
 function _emit_set_attr_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
-	local ic_addr = (&e.co.attr_ic[pc as u64]) as u64
+	local ic_addr = (&e.co.attr_ic[(pc * 2) as u64]) as u64
 	_ldr64(e, X_R8, X_R12, (a * 8) as i32)
 	_mov_rr(e, X_R9, X_R8); _shr_imm(e, X_R9, 48); _cmp_imm(e, X_R9, 0xFFFD)
 	local jm1 = _jcc_ph(e, CC_NE)
@@ -1362,13 +1372,18 @@ function _emit_set_attr_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
 	_shr_imm(e, X_R9, 6)
 	_cmp_imm(e, X_R9, 1)
 	local jm_wb = _jcc_ph(e, CC_E)
-	_mov_imm64(e, X_R9, ic_addr)
-	_ldr32z(e, X_R10, X_R9, offsetof(core.AttrIC, shape_id) as i32)
-	_test_rr(e, X_R10, X_R10)
-	local jm3 = _jcc_ph(e, CC_E)
 	_ldr32z(e, X_R11, X_R8, offsetof(core.PyInstance, shape_id) as i32)
+	_test_rr(e, X_R11, X_R11)
+	local jm3 = _jcc_ph(e, CC_E)
+	_mov_imm64(e, X_R9, ic_addr) // X_R9 = *AttrIC (way 0)
+	_ldr32z(e, X_R10, X_R9, offsetof(core.AttrIC, shape_id) as i32)
+	_cmp_rr(e, X_R10, X_R11)
+	local j_ic_match = _jcc_ph(e, CC_E)
+	_add_imm(e, X_R9, sizeof(core.AttrIC) as i32) // way 1 in same cache line
+	_ldr32z(e, X_R10, X_R9, offsetof(core.AttrIC, shape_id) as i32)
 	_cmp_rr(e, X_R10, X_R11)
 	local jm4 = _jcc_ph(e, CC_NE)
+	_patch_rel32_here(e, j_ic_match)
 	_ldr64(e, X_R10, X_R9, offsetof(core.AttrIC, key_val) as i32)
 	_ldr64(e, X_R11, X_R12, (c * 8) as i32)
 	_cmp_rr(e, X_R10, X_R11)
@@ -1894,9 +1909,177 @@ function _emit_call_fast_jit(e: *X64Emit, a: u32, b: u32, c: u32, is_method: boo
 		_patch_rel32_here(e, j_dg_m4); _patch_rel32_here(e, j_dg_m5); _patch_rel32_here(e, j_dg_m6); _patch_rel32_here(e, j_dg_m7)
 	end
 
+	local j_bm_done: u32 = 0
+	if not is_method then
+		// Direct JIT-to-JIT call for GC_BOUND_METHOD (fn = obj.meth; fn(args...)):
+		// Entered via jf2 with X_R8 = *GcHdr (untagged R[b]), X_R9 = hdr.kind.
+		_patch_rel32_here(e, jf2)
+		local nargs_bm = c + 1
+		_cmp_imm(e, X_R9, core.GC_BOUND_METHOD as i32)
+		local j_bm_m1 = _jcc_ph(e, CC_NE)
+		_ldr64(e, X_R9, X_R8, offsetof(core.PyBoundMethod, func) as i32)
+		_mov_rr(e, X_RAX, X_R9); _shr_imm(e, X_RAX, 48); _cmp_imm(e, X_RAX, 0xFFFD)
+		local j_bm_m2 = _jcc_ph(e, CC_NE)
+		_shl_imm(e, X_R9, 16); _shr_imm(e, X_R9, 16) // X_R9 = *PyFunc
+		_ldrbz(e, X_RAX, X_R9, offsetof(core.GcHdr, kind) as i32)
+		_cmp_imm(e, X_RAX, core.GC_FUNC as i32)
+		local j_bm_m3 = _jcc_ph(e, CC_NE)
+		_mov_rr(e, X_R8, X_R9) // X_R8 = *PyFunc
+		_ldr64(e, X_R9, X_R8, offsetof(core.PyFunc, code) as i32) // X_R9 = *PyCode
+		_ldr64(e, X_RAX, X_R9, offsetof(core.PyCode, jit_fast_code) as i32) // X_RAX = fast entry
+		_test_rr(e, X_RAX, X_RAX)
+		local j_bm_m4 = _jcc_ph(e, CC_E)
+		_ldr64(e, X_RDX, X_R9, offsetof(core.PyCode, imm) as i32) // X_RDX = *PyCodeImm
+		_ldr16z(e, X_RCX, X_RDX, offsetof(core.PyCodeImm, arg_count) as i32) // X_RCX = fixed
+		_cmp_imm(e, X_RCX, nargs_bm as i32)
+		local j_bm_m5 = _jcc_ph(e, CC_B)
+		local j_bm_eq_a = _jcc_ph(e, CC_E)
+		_ldr64(e, X_R10, X_R8, offsetof(core.PyFunc, defaults) as i32)
+		_test_rr(e, X_R10, X_R10)
+		local j_bm_nd = _jcc_ph(e, CC_E)
+		_ldr32z(e, X_RDI, X_R10, offsetof(core.PyTuple, len) as i32)
+		_mov_rr(e, X_RSI, X_RCX); _sub_imm(e, X_RSI, nargs_bm as i32)
+		_cmp_rr(e, X_RSI, X_RDI)
+		local j_bm_dl = _jcc_ph(e, CC_A)
+		_patch_rel32_here(e, j_bm_eq_a)
+		_ldr16z(e, X_R11, X_RDX, offsetof(core.PyCodeImm, nregs) as i32) // X_R11 = callee_nregs
+		_mov_rr(e, X_RDX, X_RCX) // X_RDX = fixed
+		_ldr64(e, X_RSI, X_RBP, -64)
+		_ldr32z(e, X_RDI, X_RBX, offsetof(core.VmState, max_call_depth) as i32)
+		_cmp_rr(e, X_RSI, X_RDI)
+		local j_bm_m6 = _jcc_ph(e, CC_AE)
+		_ldr32z(e, X_R8, X_RBX, offsetof(core.VmState, stack_top) as i32) // X_R8 = old stack_top
+		_mov_rr(e, X_RCX, X_R8); _add_rr(e, X_RCX, X_R11); _add_imm(e, X_RCX, 4)
+		_ldr32z(e, X_RDI, X_RBX, offsetof(core.VmState, stack_cap) as i32)
+		_cmp_rr(e, X_RCX, X_RDI)
+		local j_bm_m7 = _jcc_ph(e, CC_A)
+		// child_base (X_R10) = vm.stack (X_RDI) + old_stack_top * 8
+		_ldr64(e, X_RDI, X_RBX, offsetof(core.VmState, stack) as i32)
+		_mov_rr(e, X_R10, X_R8); _shl_imm(e, X_R10, 3); _add_rr(e, X_R10, X_RDI)
+		// Copy bm.self_val -> child_base[0] and R[b+1..b+c] -> child_base[1..c]
+		_ldr64(e, X_RCX, X_R12, (b * 8) as i32)
+		_shl_imm(e, X_RCX, 16); _shr_imm(e, X_RCX, 16)
+		_ldr64(e, X_RCX, X_RCX, offsetof(core.PyBoundMethod, self_val) as i32)
+		_str64(e, X_RCX, X_R10, 0)
+		local bi: u32 = 0
+		while bi < c do
+			_ldr64(e, X_RCX, X_R12, ((b + 1 + bi) * 8) as i32)
+			_str64(e, X_RCX, X_R10, ((bi + 1) * 8) as i32)
+			bi += 1
+		end
+		// Copy missing defaults if nargs_bm < fixed (X_RDX)
+		_mov_imm32(e, X_RCX, nargs_bm)
+		_cmp_rr(e, X_RCX, X_RDX)
+		local j_bm_no_def = _jcc_ph(e, CC_AE)
+		_push(e, X_RDI) // save vm.stack
+		_push(e, X_RSI) // save rec_depth
+		_ldr64(e, X_RDI, X_R12, (b * 8) as i32)
+		_shl_imm(e, X_RDI, 16); _shr_imm(e, X_RDI, 16)
+		_ldr64(e, X_RDI, X_RDI, offsetof(core.PyBoundMethod, func) as i32)
+		_shl_imm(e, X_RDI, 16); _shr_imm(e, X_RDI, 16)
+		_ldr64(e, X_RDI, X_RDI, offsetof(core.PyFunc, defaults) as i32)
+		_ldr32z(e, X_RSI, X_RDI, offsetof(core.PyTuple, len) as i32)
+		_sub_rr(e, X_RSI, X_RDX); _add_imm(e, X_RSI, nargs_bm as i32)
+		_add_imm(e, X_RDI, sizeof(core.PyTuple) as i32)
+		local bm_def_lp = e.len
+		_cmp_rr(e, X_RCX, X_RDX)
+		local j_bm_def_done = _jcc_ph(e, CC_AE)
+		_push(e, X_RAX)
+		_mov_rr(e, X_RAX, X_RSI); _shl_imm(e, X_RAX, 3); _add_rr(e, X_RAX, X_RDI)
+		_ldr64(e, X_RAX, X_RAX, 0)
+		_str64_idx8(e, X_RAX, X_R10, X_RCX)
+		_pop(e, X_RAX)
+		_add_imm(e, X_RCX, 1)
+		_add_imm(e, X_RSI, 1)
+		_b(e, 0xE9)
+		local bm_dback_rel = ((bm_def_lp as i32) - ((e.len + 4) as i32)) as u32
+		_u32(e, bm_dback_rel)
+		_patch_rel32_here(e, j_bm_def_done)
+		_pop(e, X_RSI)
+		_pop(e, X_RDI)
+		_patch_rel32_here(e, j_bm_no_def)
+		// Fill child_base[X_RCX..callee_nregs-1] = VAL_NONE (X_R15)
+		local bm_fill_lp = e.len
+		_cmp_rr(e, X_RCX, X_R11)
+		local j_bm_fill_done = _jcc_ph(e, CC_AE)
+		_str64_idx8(e, X_R15, X_R10, X_RCX)
+		_add_imm(e, X_RCX, 1)
+		_b(e, 0xE9)
+		local bm_back_rel = ((bm_fill_lp as i32) - ((e.len + 4) as i32)) as u32
+		_u32(e, bm_back_rel)
+		_patch_rel32_here(e, j_bm_fill_done)
+		// Advance vm.stack_top += callee_nregs, vm.jit_rec_depth += 1, [rbp-64] += 1
+		_add_rr(e, X_R8, X_R11)
+		_str32(e, X_R8, X_RBX, offsetof(core.VmState, stack_top) as i32)
+		_ldr32z(e, X_RCX, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+		_add_imm(e, X_RCX, 1)
+		_str32(e, X_RCX, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+		_add_imm(e, X_RSI, 1)
+		_str64(e, X_RSI, X_RBP, -64)
+		// Push 4 qwords (32B, keeps rsp%16==0!): X_R13 (consts), base_byte_off, X_R11 (callee_nregs), caller_globals
+		_mov_rr(e, X_RSI, X_R12); _sub_rr(e, X_RSI, X_RDI)
+		_push(e, X_R13)
+		_push(e, X_RSI)
+		_push(e, X_R11)
+		_ldr64(e, X_RCX, X_RBP, -48)
+		_push(e, X_RCX)
+		// Switch to callee globals (deref R[b] -> PyBoundMethod.func -> PyFunc.globals), sync vm.frames[frame_top-1].globals
+		_ldr64(e, X_RCX, X_R12, (b * 8) as i32)
+		_shl_imm(e, X_RCX, 16); _shr_imm(e, X_RCX, 16)
+		_ldr64(e, X_RCX, X_RCX, offsetof(core.PyBoundMethod, func) as i32)
+		_shl_imm(e, X_RCX, 16); _shr_imm(e, X_RCX, 16)
+		_ldr64(e, X_RCX, X_RCX, offsetof(core.PyFunc, globals) as i32)
+		_str64(e, X_RCX, X_RBP, -48)
+		_ldr32z(e, X_RSI, X_RBX, offsetof(core.VmState, frame_top) as i32)
+		_sub_imm(e, X_RSI, 1)
+		_mov_imm32(e, X_R8, sizeof(core.CallFrame) as u32)
+		_imul_rr(e, X_RSI, X_R8)
+		_ldr64(e, X_R8, X_RBX, offsetof(core.VmState, frames) as i32)
+		_add_rr(e, X_RSI, X_R8)
+		_str64(e, X_RCX, X_RSI, offsetof(core.CallFrame, globals) as i32)
+		// Switch to callee: X_R12 = child_base, X_R13 = callee_co.consts, [rbp-56] = callee stack_limit
+		_mov_rr(e, X_R12, X_R10)
+		_ldr64(e, X_R13, X_R9, offsetof(core.PyCode, consts) as i32)
+		_ldr32z(e, X_RDX, X_RBX, offsetof(core.VmState, stack_cap) as i32)
+		_sub_rr(e, X_RDX, X_R11); _sub_imm(e, X_RDX, 4); _shl_imm(e, X_RDX, 3); _add_rr(e, X_RDX, X_RDI)
+		_str64(e, X_RDX, X_RBP, -56)
+		_call_r(e, X_RAX)
+		// Restore caller state (preserving X_RAX = status, X_RDX = ret_val!)
+		_pop(e, X_RCX)
+		_str64(e, X_RCX, X_RBP, -48)
+		_ldr32z(e, X_RSI, X_RBX, offsetof(core.VmState, frame_top) as i32)
+		_sub_imm(e, X_RSI, 1)
+		_mov_imm32(e, X_R8, sizeof(core.CallFrame) as u32)
+		_imul_rr(e, X_RSI, X_R8)
+		_ldr64(e, X_R8, X_RBX, offsetof(core.VmState, frames) as i32)
+		_add_rr(e, X_RSI, X_R8)
+		_str64(e, X_RCX, X_RSI, offsetof(core.CallFrame, globals) as i32)
+		_pop(e, X_R11)
+		_pop(e, X_RSI)
+		_pop(e, X_R13)
+		_ldr64(e, X_RDI, X_RBX, offsetof(core.VmState, stack) as i32)
+		_mov_rr(e, X_R12, X_RDI); _add_rr(e, X_R12, X_RSI)
+		_ldr32z(e, X_RCX, X_RBX, offsetof(core.VmState, stack_cap) as i32)
+		_sub_imm(e, X_RCX, (e.nregs + 4) as i32); _shl_imm(e, X_RCX, 3); _add_rr(e, X_RCX, X_RDI)
+		_str64(e, X_RCX, X_RBP, -56)
+		_ldr64(e, X_RCX, X_RBP, -64); _sub_imm(e, X_RCX, 1); _str64(e, X_RCX, X_RBP, -64)
+		_ldr32z(e, X_RCX, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+		_sub_imm(e, X_RCX, 1)
+		_str32(e, X_RCX, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+		_ldr32z(e, X_RCX, X_RBX, offsetof(core.VmState, stack_top) as i32)
+		_sub_rr(e, X_RCX, X_R11)
+		_str32(e, X_RCX, X_RBX, offsetof(core.VmState, stack_top) as i32)
+		_emit_check_nz_exc(e)
+		_str64(e, X_RDX, X_R12, (a * 8) as i32)
+		j_bm_done = _jmp_ph(e)
+		_patch_rel32_here(e, j_bm_m1); _patch_rel32_here(e, j_bm_m2); _patch_rel32_here(e, j_bm_m3)
+		_patch_rel32_here(e, j_bm_m4); _patch_rel32_here(e, j_bm_m5); _patch_rel32_here(e, j_bm_nd)
+		_patch_rel32_here(e, j_bm_dl); _patch_rel32_here(e, j_bm_m6); _patch_rel32_here(e, j_bm_m7)
+	end
+
 	if is_method then _patch_rel32_here(e, j_unb) end
 	if not has_bm_fp then _patch_rel32_here(e, jf1) end
-	_patch_rel32_here(e, jf2)
+	if is_method then _patch_rel32_here(e, jf2) end
 	_patch_rel32_here(e, jf4); _patch_rel32_here(e, jf5); _patch_rel32_here(e, jf_nd); _patch_rel32_here(e, jf_dl); _patch_rel32_here(e, jf6); _patch_rel32_here(e, jf7)
 	if is_method then
 		_mov_rr(e, X_RDI, X_RBX)
@@ -1909,6 +2092,7 @@ function _emit_call_fast_jit(e: *X64Emit, a: u32, b: u32, c: u32, is_method: boo
 		_emit_call_gen(e, a, b, c)
 	end
 	_patch_rel32_here(e, jd)
+	if not is_method then _patch_rel32_here(e, j_bm_done) end
 	if has_bm_fp then
 		if c == 1 then _patch_rel32_here(e, j_bm_d1) end
 		_patch_rel32_here(e, j_bm_d2)
@@ -2048,7 +2232,7 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 		pc += 1
 	end
 	if has_attr and (co.attr_ic as u64) == 0 then
-		co.attr_ic = core.raw_alloc_zero(vm, (imm.code_len as u64) * (sizeof(core.AttrIC) as u64)) as *core.AttrIC
+		co.attr_ic = core.raw_alloc_zero(vm, (imm.code_len as u64) * 2 * (sizeof(core.AttrIC) as u64)) as *core.AttrIC
 		if (co.attr_ic as u64) == 0 then return 0 end
 	end
 
