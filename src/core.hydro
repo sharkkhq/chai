@@ -434,6 +434,20 @@ export struct PyType
 	cached_init:       u64
 	cached_match_args: u64
 	cached_add:        u64
+	cached_getattr:    u64
+	cached_getattrib:  u64
+	cached_setattr:    u64
+	cached_getitem:    u64
+	cached_setitem:    u64
+	cached_contains:   u64
+	cached_iter:       u64
+	cached_next:       u64
+	cached_bool:       u64
+	cached_len:        u64
+	cached_eq:         u64
+	cached_call:       u64
+	cached_str:        u64
+	cached_repr:       u64
 	cache_epoch:       u32
 	expected_ext:      u16
 	pad_tp:            u16
@@ -1957,6 +1971,20 @@ function _gc_trace_obj(vm: *VmState, h: *GcHdr)
 		_gc_mark_val(vm, tp.cached_init)
 		_gc_mark_val(vm, tp.cached_match_args)
 		_gc_mark_val(vm, tp.cached_add)
+		_gc_mark_val(vm, tp.cached_getattr)
+		_gc_mark_val(vm, tp.cached_getattrib)
+		_gc_mark_val(vm, tp.cached_setattr)
+		_gc_mark_val(vm, tp.cached_getitem)
+		_gc_mark_val(vm, tp.cached_setitem)
+		_gc_mark_val(vm, tp.cached_contains)
+		_gc_mark_val(vm, tp.cached_iter)
+		_gc_mark_val(vm, tp.cached_next)
+		_gc_mark_val(vm, tp.cached_bool)
+		_gc_mark_val(vm, tp.cached_len)
+		_gc_mark_val(vm, tp.cached_eq)
+		_gc_mark_val(vm, tp.cached_call)
+		_gc_mark_val(vm, tp.cached_str)
+		_gc_mark_val(vm, tp.cached_repr)
 	elseif k == GC_INSTANCE then
 		local inst = h as *PyInstance
 		_gc_mark_obj(vm, inst.cls as *GcHdr)
@@ -4817,6 +4845,20 @@ function _type_refresh_one(vm: *VmState, cls: *PyType)
 	cls.cached_init = VAL_UNBOUND
 	cls.cached_match_args = VAL_UNBOUND
 	cls.cached_add = VAL_UNBOUND
+	cls.cached_getattr = VAL_UNBOUND
+	cls.cached_getattrib = VAL_UNBOUND
+	cls.cached_setattr = VAL_UNBOUND
+	cls.cached_getitem = VAL_UNBOUND
+	cls.cached_setitem = VAL_UNBOUND
+	cls.cached_contains = VAL_UNBOUND
+	cls.cached_iter = VAL_UNBOUND
+	cls.cached_next = VAL_UNBOUND
+	cls.cached_bool = VAL_UNBOUND
+	cls.cached_len = VAL_UNBOUND
+	cls.cached_eq = VAL_UNBOUND
+	cls.cached_call = VAL_UNBOUND
+	cls.cached_str = VAL_UNBOUND
+	cls.cached_repr = VAL_UNBOUND
 	if (vm.btypes as u64) ~= 0 then
 		local bt = vm.btypes
 		local j: u32 = 0
@@ -4838,6 +4880,62 @@ function _type_refresh_one(vm: *VmState, cls: *PyType)
 				if cls.cached_add == VAL_UNBOUND and (bt.d_add as u64) ~= 0 then
 					local v, ok = dict_get_str(vm, t.dict, bt.d_add)
 					if ok then cls.cached_add = v end
+				end
+				if cls.cached_getattr == VAL_UNBOUND and (bt.dunder_cache[14] as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.dunder_cache[14])
+					if ok then cls.cached_getattr = v end
+				end
+				if cls.cached_getattrib == VAL_UNBOUND and (bt.dunder_cache[15] as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.dunder_cache[15])
+					if ok then cls.cached_getattrib = v end
+				end
+				if cls.cached_setattr == VAL_UNBOUND and (bt.dunder_cache[16] as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.dunder_cache[16])
+					if ok then cls.cached_setattr = v end
+				end
+				if cls.cached_getitem == VAL_UNBOUND and (bt.dunder_cache[4] as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.dunder_cache[4])
+					if ok then cls.cached_getitem = v end
+				end
+				if cls.cached_setitem == VAL_UNBOUND and (bt.dunder_cache[5] as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.dunder_cache[5])
+					if ok then cls.cached_setitem = v end
+				end
+				if cls.cached_contains == VAL_UNBOUND and (bt.dunder_cache[7] as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.dunder_cache[7])
+					if ok then cls.cached_contains = v end
+				end
+				if cls.cached_iter == VAL_UNBOUND and (bt.dunder_cache[2] as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.dunder_cache[2])
+					if ok then cls.cached_iter = v end
+				end
+				if cls.cached_next == VAL_UNBOUND and (bt.dunder_cache[3] as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.dunder_cache[3])
+					if ok then cls.cached_next = v end
+				end
+				if cls.cached_bool == VAL_UNBOUND and (bt.dunder_cache[0] as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.dunder_cache[0])
+					if ok then cls.cached_bool = v end
+				end
+				if cls.cached_len == VAL_UNBOUND and (bt.dunder_cache[1] as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.dunder_cache[1])
+					if ok then cls.cached_len = v end
+				end
+				if cls.cached_eq == VAL_UNBOUND and (bt.d_eq as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.d_eq)
+					if ok then cls.cached_eq = v end
+				end
+				if cls.cached_call == VAL_UNBOUND and (bt.dunder_cache[8] as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.dunder_cache[8])
+					if ok then cls.cached_call = v end
+				end
+				if cls.cached_str == VAL_UNBOUND and (bt.d_str as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.d_str)
+					if ok then cls.cached_str = v end
+				end
+				if cls.cached_repr == VAL_UNBOUND and (bt.d_repr as u64) ~= 0 then
+					local v, ok = dict_get_str(vm, t.dict, bt.d_repr)
+					if ok then cls.cached_repr = v end
 				end
 			end
 			j += 1
@@ -4889,6 +4987,20 @@ export function type_new(vm: *VmState, name: *PyStr, bases: *PyTuple, ns: *PyDic
 	tp.cached_init = VAL_UNBOUND
 	tp.cached_match_args = VAL_UNBOUND
 	tp.cached_add = VAL_UNBOUND
+	tp.cached_getattr = VAL_UNBOUND
+	tp.cached_getattrib = VAL_UNBOUND
+	tp.cached_setattr = VAL_UNBOUND
+	tp.cached_getitem = VAL_UNBOUND
+	tp.cached_setitem = VAL_UNBOUND
+	tp.cached_contains = VAL_UNBOUND
+	tp.cached_iter = VAL_UNBOUND
+	tp.cached_next = VAL_UNBOUND
+	tp.cached_bool = VAL_UNBOUND
+	tp.cached_len = VAL_UNBOUND
+	tp.cached_eq = VAL_UNBOUND
+	tp.cached_call = VAL_UNBOUND
+	tp.cached_str = VAL_UNBOUND
+	tp.cached_repr = VAL_UNBOUND
 	tp.metaclass = vm.type_type
 	tp.inst_shape = shape_new_root(vm)
 	tp.dict_shape = shape_new_root(vm)
