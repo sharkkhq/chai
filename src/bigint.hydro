@@ -563,7 +563,11 @@ export function bi_mul_i32_raw(vm: *core.VmState, a: *core.PyBigInt, m: i64): *c
 		carry = prod >> 32
 	end
 	out.limbs[n as u64] = carry as u32
-	_bi_trim(out)
+	local tn = out.len
+	local lp = out.limbs
+	while tn > 0 and lp[(tn - 1) as u64] == 0 do tn -= 1 end
+	out.len = tn
+	if tn == 0 then out.sign = 1 end
 	return out
 end
 
@@ -959,7 +963,11 @@ function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, wa
 				q.limbs[i as u64] = qi as u32
 				rem = ri
 			end
-			_bi_trim(q)
+			local qn = q.len
+			local ql = q.limbs
+			while qn > 0 and ql[(qn - 1) as u64] == 0 do qn -= 1 end
+			q.len = qn
+			if qn == 0 then q.sign = 1 end
 			if (out_rnz as u64) ~= 0 then out_rnz[0] = (rem ~= 0) end
 			return q, 0 as *core.PyBigInt
 		end
@@ -980,7 +988,13 @@ function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, wa
 			if want_q then q.limbs[i as u64] = qi as u32 end
 			rem = ri
 		end
-		if want_q then _bi_trim(q) end
+		if want_q then
+			local qn = q.len
+			local ql = q.limbs
+			while qn > 0 and ql[(qn - 1) as u64] == 0 do qn -= 1 end
+			q.len = qn
+			if qn == 0 then q.sign = 1 end
+		end
 		if (out_rnz as u64) ~= 0 then out_rnz[0] = (rem ~= 0) end
 		local r = 0 as *core.PyBigInt
 		if want_r then r = bi_from_u64_signed(vm, rem, 1) end

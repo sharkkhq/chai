@@ -1336,50 +1336,7 @@ function _try_grow_heap(vm: *VmState, min_block: u64): bool
 	return true
 end
 
-function _alloc_from_bins(vm: *VmState, block_sz: u64): *u8
-	local start_bin = _bin_index(block_sz)
-	// Fast path 1: exact small bin head pop
-	if start_bin <= 14 then
-		local head = vm.bins[start_bin as u64] as *BlockHeader
-		if (head as u64) ~= 0 then
-			_free_list_remove(vm, head)
-			local hsz = head.size_flags & BLK_SIZE_MASK
-			head.size_flags = hsz | BLK_USED | (head.size_flags & BLK_PREV_USED)
-			local nxt = _blk_next(head)
-			nxt.size_flags = nxt.size_flags | BLK_PREV_USED
-			vm.bytes_used += hsz
-			return ((head as u64) + 16) as *u8
-		end
-	end
-
-	// Fast path 2: bump-pointer tail cursor
-	if vm.bump_ptr ~= 0 then
-		local rem = vm.bump_end - vm.bump_ptr
-		if rem >= block_sz then
-			local blk = vm.bump_ptr as *BlockHeader
-			local prev_used = blk.size_flags & BLK_PREV_USED
-			local left = rem - block_sz
-			if left >= BLK_MIN_SIZE then
-				blk.size_flags = block_sz | BLK_USED | prev_used
-				local ntail = (vm.bump_ptr + block_sz) as *BlockHeader
-				ntail.size_flags = left | BLK_USED | BLK_PREV_USED
-				ntail.prev_size = 0
-				vm.bump_ptr = ntail as u64
-				vm.bytes_used += block_sz
-			else
-				blk.size_flags = rem | BLK_USED | prev_used
-				local sent = vm.bump_end as *BlockHeader
-				sent.size_flags = sent.size_flags | BLK_PREV_USED
-				vm.bump_ptr = 0
-				vm.bump_end = 0
-				vm.bytes_used += rem
-			end
-			return ((blk as u64) + 16) as *u8
-		end
-	end
-
-	// Search non-empty bins >= start_bin via bitmask (O(1) bounded: cap range-bin start_bin scan to 4 nodes; any b > start_bin fits on first node!)
-	local mask = vm.bin_mask & (~(((1 as u32) << start_bin) - 1))
+function _try_alloc_from_mask(vm: *VmState, block_sz: u64, start_bin: u32, mask: u32): *u8
 	while mask ~= 0 do
 		local b = ctz32(mask)
 		mask = mask & (mask - 1)
@@ -1414,6 +1371,65 @@ function _alloc_from_bins(vm: *VmState, block_sz: u64): *u8
 			if limit_scan and probes >= 4 then break end
 			cur = _blk_free_node(cur).next_free
 		end
+	end
+	return 0 as *u8
+end
+
+function _alloc_from_bins(vm: *VmState, block_sz: u64): *u8
+	local start_bin = _bin_index(block_sz)
+	// Fast path 1: exact small bin head pop
+	if start_bin <= 14 then
+		local head = vm.bins[start_bin as u64] as *BlockHeader
+		if (head as u64) ~= 0 then
+			_free_list_remove(vm, head)
+			local hsz = head.size_flags & BLK_SIZE_MASK
+			head.size_flags = hsz | BLK_USED | (head.size_flags & BLK_PREV_USED)
+			local nxt = _blk_next(head)
+			nxt.size_flags = nxt.size_flags | BLK_PREV_USED
+			vm.bytes_used += hsz
+			return ((head as u64) + 16) as *u8
+		end
+	end
+
+	// Fast path 1b: warm medium bin reuse (256B..16KiB) before carving cold bump pages
+	if start_bin >= 15 and start_bin <= 20 then
+		local wm = vm.bin_mask & ((1 as u32) << start_bin)
+		if wm ~= 0 then
+			local p = _try_alloc_from_mask(vm, block_sz, start_bin, wm)
+			if (p as u64) ~= 0 then return p end
+		end
+	end
+
+	// Fast path 2: bump-pointer tail cursor
+	if vm.bump_ptr ~= 0 then
+		local rem = vm.bump_end - vm.bump_ptr
+		if rem >= block_sz then
+			local blk = vm.bump_ptr as *BlockHeader
+			local prev_used = blk.size_flags & BLK_PREV_USED
+			local left = rem - block_sz
+			if left >= BLK_MIN_SIZE then
+				blk.size_flags = block_sz | BLK_USED | prev_used
+				local ntail = (vm.bump_ptr + block_sz) as *BlockHeader
+				ntail.size_flags = left | BLK_USED | BLK_PREV_USED
+				ntail.prev_size = 0
+				vm.bump_ptr = ntail as u64
+				vm.bytes_used += block_sz
+			else
+				blk.size_flags = rem | BLK_USED | prev_used
+				local sent = vm.bump_end as *BlockHeader
+				sent.size_flags = sent.size_flags | BLK_PREV_USED
+				vm.bump_ptr = 0
+				vm.bump_end = 0
+				vm.bytes_used += rem
+			end
+			return ((blk as u64) + 16) as *u8
+		end
+	end
+
+	// Search non-empty bins >= start_bin via bitmask (O(1) bounded: cap range-bin start_bin scan to 4 nodes; any b > start_bin fits on first node!)
+	local fm = vm.bin_mask & (~(((1 as u32) << start_bin) - 1))
+	if fm ~= 0 then
+		return _try_alloc_from_mask(vm, block_sz, start_bin, fm)
 	end
 	return 0 as *u8
 end
