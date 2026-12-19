@@ -4,11 +4,20 @@ module_version 1, 0, 0
 import "core.asm" as core
 import "chai/rt.asm" as rt
 import "std/mem.asm" as mem
-contract _bi_try_alloc_fast
-	inputs    abi.arg0, abi.arg1, abi.arg2
-	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
-	stack_net 0
+if_arch x86
+	contract _bi_try_alloc_fast
+		inputs    abi.arg0, abi.arg1, abi.arg2
+		outputs   abi.ret0
+		clobbers  abi.volatile_gp, flags
+		stack_net 0
+	end
+else
+	contract _bi_try_alloc_fast
+		inputs    abi.arg0, abi.arg1, abi.arg2
+		outputs   abi.ret0
+		clobbers  x0, x1, x2, x3, x4, x5, x9, x10, flags
+		stack_net 0
+	end
 end
 contract _bi_alloc_uninit
 	inputs    abi.arg0, abi.arg1, abi.arg2
@@ -553,10 +562,11 @@ contract bi_pow_mod_val
 end
 region text
 // @hydro-local _bi_try_alloc_fast vm *core.VmState bigint.hydro 21 1 0 0 8 7
-// @hydro-local _bi_try_alloc_fast nlimbs u32 bigint.hydro 21 1 2 0 4 7
+// @hydro-local _bi_try_alloc_fast nlimbs u32 bigint.hydro 21 1 1 0 4 7
 // @hydro-local _bi_try_alloc_fast sign i32 bigint.hydro 21 0 0 8 4 3
-// @hydro-local _bi_try_alloc_fast total u64 bigint.hydro 22 1 1 0 8 6
-// @hydro-local _bi_try_alloc_fast h *core.GcHdr bigint.hydro 23 1 1 0 8 6
+// @hydro-local _bi_try_alloc_fast total u64 bigint.hydro 22 1 2 0 8 6
+// @hydro-local _bi_try_alloc_fast fl u64 bigint.hydro 23 1 3 0 8 6
+// @hydro-local _bi_try_alloc_fast h *core.GcHdr bigint.hydro 24 1 2 0 8 6
 // @hydro-local _bi_try_alloc_fast bi *core.PyBigInt bigint.hydro 26 1 0 0 8 6
 // @loc bigint.hydro:21
 align 4
@@ -565,51 +575,54 @@ _bi_try_alloc_fast:
 		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
 		let r0 @ abi.ret0, r1 @ abi.ret1
 		let t0 @ abi.t0, t1 @ abi.t1
-		let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
-		frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64, l2: u64), align 16
+		let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
+		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64, l2: u64), align 16
 			r_s0 := a0
-			r_s2:32 := a1:32
+			r_s1:32 := a1:32
 			t0 := a2
 			t0 = sext32(t0)
 			mem64[stack + frame.l2] = t0
 			// @loc bigint.hydro:22
-			t0 := r_s2
+			t0 := r_s1
 			t0 <<= 2
 			t1 := t0
 			t0 = 32
 			t0 += t1
-			r_s1 := t0
+			r_s2 := t0
 			// @loc bigint.hydro:23
+			t0 = 8192
+			t0 |= 1
+			r_s3 := t0
+			// @loc bigint.hydro:24
 			t0 := r_s0
 			a0 := t0
-			a1 := r_s1
-			a2 = 2
-			invoke rt.gc_alloc_uninit_fast
+			a1 := r_s2
+			t0 = 2
+			a2 := t0
+			a3 := r_s3
+			invoke rt.gc_alloc_leaf_fast
 			t0 := r0
-			r_s1 := t0
-			// @loc bigint.hydro:24
-			t0 := r_s1
+			r_s2 := t0
+			// @loc bigint.hydro:25
+			t0 := r_s2
 			if t0 == 0 then
 				t0 = 0
 				r0 := t0
 				goto .L0
 			end
-			// @loc bigint.hydro:25
-			t0 = 8193
-			mem16[r_s1 + 10] = t0
 			// @loc bigint.hydro:26
-			t0 := r_s1
+			t0 := r_s2
 			r_s0 := t0
 			// @loc bigint.hydro:27
 			t0 = mem64[stack + frame.l2]
 			mem32[r_s0 + 20] = t0
 			// @loc bigint.hydro:28
-			t0 := r_s2
+			t0 := r_s1
 			mem32[r_s0 + 16] = t0
 			// @loc bigint.hydro:29
-			if r_s2 >u 0 then
+			if r_s1 >u 0 then
 				// @loc bigint.hydro:30
-				t0 := r_s1
+				t0 := r_s2
 				mem64[stack + frame.e0] = t0
 				t0 = 32
 				t1 := t0
@@ -633,7 +646,8 @@ _bi_try_alloc_fast:
 // @hydro-local _bi_alloc_uninit sign i32 bigint.hydro 37 0 0 8 4 3
 // @hydro-local _bi_alloc_uninit bi *core.PyBigInt bigint.hydro 38 1 0 0 8 6
 // @hydro-local _bi_alloc_uninit total u64 bigint.hydro 40 1 3 0 8 6
-// @hydro-local _bi_alloc_uninit h *core.GcHdr bigint.hydro 41 1 2 0 8 6
+// @hydro-local _bi_alloc_uninit fl u16 bigint.hydro 41 1 4 0 2 6
+// @hydro-local _bi_alloc_uninit h *core.GcHdr bigint.hydro 42 1 2 0 8 6
 // @loc bigint.hydro:37
 align 4
 _bi_alloc_uninit:
@@ -641,8 +655,8 @@ _bi_alloc_uninit:
 		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
 		let r0 @ abi.ret0, r1 @ abi.ret1
 		let t0 @ abi.t0, t1 @ abi.t1
-		let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
-		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64, l2: u64), align 16
+		let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, l2: u64), align 16
 			r_s2 := a0
 			r_s1:32 := a1:32
 			t0 := a2
@@ -669,22 +683,22 @@ _bi_alloc_uninit:
 			t0 += t1
 			r_s3 := t0
 			// @loc bigint.hydro:41
+			r_s4 = 8193
+			// @loc bigint.hydro:42
 			a0 := r_s2
 			a1 := r_s3
 			a2 = 2
-			invoke core.gc_alloc_uninit
+			a3 := r_s4
+			invoke core.gc_alloc_leaf
 			t0 := r0
 			r_s2 := t0
-			// @loc bigint.hydro:42
+			// @loc bigint.hydro:43
 			t0 := r_s2
 			if t0 == 0 then
 				t0 = 0
 				r0 := t0
 				goto .L1
 			end
-			// @loc bigint.hydro:43
-			t0 = 8193
-			mem16[r_s2 + 10] = t0
 			// @loc bigint.hydro:44
 			t0 := r_s2
 			r_s0 := t0
@@ -9864,7 +9878,7 @@ bi_to_str:
 					goto .L272
 				end
 				a0 = mem64[stack + frame.l0]
-				addr @t0, _hstr_9175
+				addr @t0, _hstr_9179
 				a1 := t0
 				invoke core.str_new_cstr
 				goto .L271
@@ -9879,7 +9893,7 @@ bi_to_str:
 					goto .L273
 				end
 				a0 = mem64[stack + frame.l0]
-				addr @t0, _hstr_9191
+				addr @t0, _hstr_9195
 				a1 := t0
 				invoke core.str_new_cstr
 				goto .L271
@@ -9894,14 +9908,14 @@ bi_to_str:
 					goto .L274
 				end
 				a0 = mem64[stack + frame.l0]
-				addr @t0, _hstr_9207
+				addr @t0, _hstr_9211
 				a1 := t0
 				invoke core.str_new_cstr
 				goto .L271
 				.L274:
 				// @loc bigint.hydro:1666
 				a0 = mem64[stack + frame.l0]
-				addr @t0, _hstr_9217
+				addr @t0, _hstr_9221
 				a1 := t0
 				invoke core.str_new_cstr
 				goto .L271
@@ -14404,20 +14418,20 @@ bi_pow_mod_val:
 end
 
 region rodata
-_hstr_9175:
+_hstr_9179:
 	byte "0x0", 0
-_hstr_9191:
+_hstr_9195:
 	byte "0b0", 0
-_hstr_9207:
+_hstr_9211:
 	byte "0o0", 0
-_hstr_9217:
+_hstr_9221:
 	byte "0", 0
 end
 // @hydro-provenance v1
 // @hydro-tool ver=0.1.0 commit=dev blake3=6418cebd397fea7664a03dc9c50a3060aab315b4ccc5f4c448f9383b6a262d1d target=portable
-// @hydro-input kind=hydro path=bigint.hydro ver=1.0.0 blake3=74a03fb6f2afb5de61be58983637c5d7ee3e9981af32429a82136dca74a7e859
-// @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=b7002ccef58ab40679b5589151c6e82e2bd7eb024eceea6de36dc6ca5e94e972
-// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=442ba32b434dc0d8af5817d1308b4cc9b1805e2f058881944eb66cc30c165752
+// @hydro-input kind=hydro path=bigint.hydro ver=1.0.0 blake3=be5569a58e84a5dd1b1b54162c95fcad555d7e9878fd20539167a6501191da5a
+// @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=f76149bf3fb6ed99d5e708f6ba78eb05ffeeb1f6834df6384f160573957acb65
+// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=1f73edce693c3a522e06c2e073889e1c47047ecfaf9a3c80fee897239505e461
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=8042697b58ad273cf06625f996fb4850c51b6133685aad3e72cc2bad539e3488
 // @hydro-input kind=asm path=std/math_f64.asm ver=1.0.0 blake3=7ba7e1bf3485eec78f467e8b45172b84264f8a0948fe7a03bac9b788eac79ace
 // @hydro-input kind=asm path=std/mem.asm ver=1.0.0 blake3=fd1f6813a4ebc53f61a3d3b344443c6f9a4699fafd712cd1757ffbb641b735e3

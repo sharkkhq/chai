@@ -140,9 +140,21 @@ export const GC_FLAG_FINALIZED:     u16 = 512
 export const TP_FLAG_BUILTIN_TYPE:  u16 = 1024
 export const TP_FLAG_HAS_DATA_PROP: u16 = 2048 // any class in MRO contains a property or data descriptor in its dict
 export const TP_FLAG_HAS_GETITEM:   u16 = 4096 // any non-builtin class in MRO defines custom __getitem__ or __iter__
+export const GC_FLAG_NURSERY:       u16 = 4096  // 0x1000 (Immix bump-pointer nursery object; PyType is never in nursery)
+export const GC_NURSERY_SIZE_MASK:  u16 = 0x01F0 // bits 4..8: 16-byte aligned object size 16..496 with zero shift
+export const LIST_FLAG_INLINE:      u16 = 1     // bit 0 on PyList: items buffer follows PyList inline
+export const INST_FLAG_INLINE_EXT:  u16 = 1     // bit 0 on PyInstance: ext_slots buffer follows inline slots
 export const GC_FLAG_LEAF:          u16 = 8192  // 0x2000 (pure leaf: zero sub-allocations, fast-freed inline in minor GC!)
 export const GC_FLAG_OLD:           u16 = 16384 // 0x4000 (bit 6 of flags high byte)
 export const GC_FLAG_REM:           u16 = 32768 // 0x8000 (bit 7 of flags high byte)
+
+const IMMIX_CHUNK_BYTES:   u64 = 1048576 // 1 MiB chunk -> 31..32 naturally 32 KiB-aligned blocks
+const IMMIX_BLOCK_BYTES:   u64 = 32768   // 32 KiB Immix block (256 × 128-byte lines)
+const IMMIX_BLOCK_MASK:    u64 = 32767   // 0x7FFF: (h & ~32767) -> *ImmixBlock in 1 instruction!
+const IMMIX_LINE_SHIFT:    u64 = 7       // 128-byte lines
+const IMMIX_LINES:         u32 = 256     // line 0 = 64B ImmixBlock header; lines 1..255 allocatable
+const IMMIX_RECYC_LIMIT:   u16 = 192     // recycle blocks with <192 (75%) occupied lines
+const IMMIX_NURSERY_LIMIT: u32 = 32      // Minor GC every 32 blocks (1 MiB L2-resident!)
 
 // ---- GC Mark States ----
 export const GC_WHITE: u8 = 0
@@ -719,6 +731,22 @@ export struct JitSlab
 	next:  *JitSlab
 end
 
+export struct ImmixBlock
+	all_next:  *ImmixBlock // +0:  permanent link in gg.immix_all
+	list_next: *ImmixBlock // +8:  worklist link (immix_free / immix_recyc / immix_used)
+	old_lines: [4]u64      // +16: 256-bit line bitmap (128B lines; line 0 holds this header)
+	old_count: u16         // +48: count of occupied lines (0..255)
+	scan_line: u16         // +50: next line cursor (1..256)
+	list_id:   u32         // +52: 0=free, 1=recyc, 2=used/active, 3=full
+	pad0:      u64         // +56: pad to exact 64 bytes
+end
+
+export struct ImmixChunk
+	base:  u64
+	bytes: u64
+	next:  *ImmixChunk
+end
+
 export struct GcGenState
 	old_objects:  *GcHdr
 	rem_buf:      **GcHdr
@@ -742,6 +770,19 @@ export struct GcGenState
 	old_jit_slabs:      *JitSlab
 	cli_flags:          u32
 	cli_opt:            u32
+	nursery_bump:       u64
+	nursery_limit:      u64
+	immix_cur:          *ImmixBlock
+	immix_free:         *ImmixBlock
+	immix_recyc:        *ImmixBlock
+	immix_used:         *ImmixBlock
+	immix_all:          *ImmixBlock
+	immix_chunks:       *ImmixChunk
+	immix_used_blocks:  u32
+	immix_chunks_maj:   u32
+	nursery_ext_buf:    **GcHdr
+	nursery_ext_len:    u32
+	nursery_ext_cap:    u32
 end
 
 export const CLI_FLAG_INTERACTIVE:  u32 = 1
@@ -890,6 +931,9 @@ const assert(offsetof(VmState, gc_gen) == 760)
 const assert(offsetof(GcGenState, young_bytes) == 32)
 const assert(offsetof(GcGenState, young_thresh) == 40)
 const assert(offsetof(GcGenState, med_free) == 112)
+const assert(sizeof(ImmixBlock) == 64)
+const assert(offsetof(GcGenState, nursery_bump) == 288)
+const assert(offsetof(GcGenState, nursery_limit) == 296)
 const assert(GC_LIST == 3 and GC_DICT == 5 and GC_SET == 14 and GC_FROZENSET == 15)
 const assert(offsetof(PyList, items) == 16 and offsetof(PyDict, indices) == 16 and offsetof(PySet, indices) == 16)
 const assert(sizeof(PyStr) == 40)
@@ -1799,6 +1843,185 @@ export function gc_barrier(vm: *VmState, container: *GcHdr, val: u64)
 	end
 end
 
+function _immix_mark_lines(h: *GcHdr)
+	local sz = (h.flags & GC_NURSERY_SIZE_MASK) as u64
+	if sz == 0 then return end
+	local ha = h as u64
+	local blk = (ha & (~IMMIX_BLOCK_MASK)) as *ImmixBlock
+	local off0 = ha & IMMIX_BLOCK_MASK
+	local l0 = (off0 >> IMMIX_LINE_SHIFT) as u32
+	local l1 = ((off0 + sz - 1) >> IMMIX_LINE_SHIFT) as u32
+	if l1 >= IMMIX_LINES then l1 = IMMIX_LINES - 1 end
+	local l = l0
+	while l <= l1 do
+		local wi = (l >> 6) as u64
+		local bit = (1 as u64) << ((l & 63) as u64)
+		if (blk.old_lines[wi] & bit) == 0 then
+			blk.old_lines[wi] = blk.old_lines[wi] | bit
+			blk.old_count += 1
+		end
+		l += 1
+	end
+end
+
+function _immix_block_next_span(gg: *GcGenState, blk: *ImmixBlock, aligned: u64): bool
+	local l = blk.scan_line as u32
+	if l < 1 then l = 1 end
+	while l < IMMIX_LINES do
+		while l < IMMIX_LINES do
+			local wi = (l >> 6) as u64
+			local w = blk.old_lines[wi]
+			local bo = l & 63
+			if bo == 0 and w == 0xFFFFFFFFFFFFFFFF then
+				l += 64
+			else
+				local rem = w >> (bo as u64)
+				if (rem & 1) == 0 then
+					break
+				elseif bo <= 56 and (rem & 0xFF) == 0xFF then
+					l += 8
+				else
+					l += 1
+				end
+			end
+		end
+		if l >= IMMIX_LINES then
+			blk.scan_line = IMMIX_LINES as u16
+			return false
+		end
+		local start_l = l
+		while l < IMMIX_LINES do
+			local wi = (l >> 6) as u64
+			local w = blk.old_lines[wi]
+			local bo = l & 63
+			if bo == 0 and w == 0 then
+				l += 64
+			else
+				local rem = w >> (bo as u64)
+				if (rem & 1) ~= 0 then
+					break
+				elseif bo <= 56 and (rem & 0xFF) == 0 then
+					l += 8
+				else
+					l += 1
+				end
+			end
+		end
+		local span_bytes = ((l - start_l) as u64) << IMMIX_LINE_SHIFT
+		if span_bytes >= aligned then
+			local base = blk as u64
+			gg.nursery_bump = base + ((start_l as u64) << IMMIX_LINE_SHIFT)
+			gg.nursery_limit = base + ((l as u64) << IMMIX_LINE_SHIFT)
+			blk.scan_line = l as u16
+			return true
+		end
+	end
+	blk.scan_line = IMMIX_LINES as u16
+	return false
+end
+
+function _immix_take_block(gg: *GcGenState, aligned: u64): bool
+	if (gg.immix_free as u64) ~= 0 then
+		local blk = gg.immix_free
+		gg.immix_free = blk.list_next
+		blk.list_next = 0 as *ImmixBlock
+		blk.list_id = 2
+		blk.scan_line = IMMIX_LINES as u16
+		gg.immix_cur = blk
+		local base = blk as u64
+		gg.nursery_bump = base + 128
+		gg.nursery_limit = base + IMMIX_BLOCK_BYTES
+		return true
+	end
+	while (gg.immix_recyc as u64) ~= 0 do
+		local blk = gg.immix_recyc
+		gg.immix_recyc = blk.list_next
+		blk.list_next = 0 as *ImmixBlock
+		blk.list_id = 2
+		if _immix_block_next_span(gg, blk, aligned) then
+			gg.immix_cur = blk
+			return true
+		end
+		blk.list_next = gg.immix_used
+		gg.immix_used = blk
+		gg.immix_used_blocks += 1
+	end
+	gg.immix_cur = 0 as *ImmixBlock
+	gg.nursery_bump = 0
+	gg.nursery_limit = 0
+	return false
+end
+
+function _immix_add_chunk(vm: *VmState, gg: *GcGenState): bool
+	if vm.alloc_pages_fn == 0 or vm.free_pages_fn == 0 then return false end
+	if vm.max_memory > 0 and (vm.max_memory < 4194304 or vm.bytes_used + IMMIX_CHUNK_BYTES > vm.max_memory) then
+		return false
+	end
+	local saved_in = vm.in_gc
+	local saved_st = vm.status
+	vm.in_gc = 1
+	local ch = raw_alloc(vm, sizeof(ImmixChunk) as u64) as *ImmixChunk
+	vm.in_gc = saved_in
+	vm.status = saved_st
+	if (ch as u64) == 0 then return false end
+	local p = rt.call2(vm.alloc_pages_fn, vm.host_ctx, IMMIX_CHUNK_BYTES)
+	if p == 0 or p + IMMIX_CHUNK_BYTES > VA_48_LIMIT or p + IMMIX_CHUNK_BYTES <= p then
+		if p ~= 0 and vm.free_pages_fn ~= 0 then
+			local _ = rt.call3(vm.free_pages_fn, vm.host_ctx, p, IMMIX_CHUNK_BYTES)
+		end
+		raw_free(vm, ch as *u8)
+		return false
+	end
+	ch.base = p
+	ch.bytes = IMMIX_CHUNK_BYTES
+	ch.next = gg.immix_chunks
+	gg.immix_chunks = ch
+	gg.immix_chunks_maj += 1
+	local end_p = p + IMMIX_CHUNK_BYTES
+	local cur_p = (p + IMMIX_BLOCK_MASK) & (~IMMIX_BLOCK_MASK)
+	while cur_p + IMMIX_BLOCK_BYTES <= end_p do
+		local blk = cur_p as *ImmixBlock
+		blk.old_lines[0] = 0; blk.old_lines[1] = 0; blk.old_lines[2] = 0; blk.old_lines[3] = 0
+		blk.old_count = 0
+		blk.scan_line = 1
+		blk.list_id = 0
+		blk.pad0 = 0
+		blk.all_next = gg.immix_all
+		gg.immix_all = blk
+		blk.list_next = gg.immix_free
+		gg.immix_free = blk
+		cur_p += IMMIX_BLOCK_BYTES
+	end
+	return true
+end
+
+function _gc_nursery_ext_push(vm: *VmState, h: *GcHdr): bool
+	local gg = vm.gc_gen
+	if (gg as u64) == 0 then return true end
+	if gg.nursery_ext_len >= gg.nursery_ext_cap then
+		local ncap = gg.nursery_ext_cap * 2
+		if ncap < 64 then ncap = 64 end
+		local saved_in = vm.in_gc
+		local saved_st = vm.status
+		vm.in_gc = 1
+		local nbuf = raw_alloc(vm, (ncap as u64) * 8) as **GcHdr
+		vm.in_gc = saved_in
+		vm.status = saved_st
+		if (nbuf as u64) == 0 then return false end
+		if gg.nursery_ext_len > 0 then
+			mem.copy(nbuf as *u8, gg.nursery_ext_buf as *const u8, ((gg.nursery_ext_len as u64) * 8) as usize)
+		end
+		if (gg.nursery_ext_buf as u64) ~= 0 then
+			raw_free(vm, gg.nursery_ext_buf as *u8)
+		end
+		gg.nursery_ext_buf = nbuf
+		gg.nursery_ext_cap = ncap
+	end
+	gg.nursery_ext_buf[gg.nursery_ext_len as u64] = h
+	gg.nursery_ext_len += 1
+	return true
+end
+
 function _gc_mark_obj(vm: *VmState, h: *GcHdr)
 	if (h as u64) == 0 then
 		return
@@ -1808,6 +2031,18 @@ function _gc_mark_obj(vm: *VmState, h: *GcHdr)
 	end
 	if h.mark ~= GC_WHITE then
 		return
+	end
+	if (h.flags & GC_FLAG_NURSERY) ~= 0 and h.kind ~= GC_TYPE then
+		local gg = vm.gc_gen
+		if (gg as u64) ~= 0 then
+			if (h.flags & GC_FLAG_OLD) == 0 then
+				h.flags = h.flags | GC_FLAG_OLD
+				h.next = gg.old_objects
+				gg.old_objects = h
+				vm.bytes_used += (h.flags & GC_NURSERY_SIZE_MASK) as u64
+			end
+			_immix_mark_lines(h)
+		end
 	end
 	local k = h.kind
 	if k == GC_STR or k == GC_BIGINT or k == GC_BYTES or k == GC_BYTEARRAY or k == GC_RANGE or k == GC_COMPLEX then
@@ -2073,7 +2308,7 @@ function _gc_drain_gray(vm: *VmState)
 			end
 			cur = cur.next
 		end
-		if vm.in_gc == 1 and (vm.gc_gen as u64) ~= 0 then
+		if (vm.gc_gen as u64) ~= 0 then
 			cur = vm.gc_gen.old_objects
 			while (cur as u64) ~= 0 do
 				if cur.mark == GC_GRAY then
@@ -2157,7 +2392,7 @@ function _gc_free_obj(vm: *VmState, h: *GcHdr)
 		end
 	when GC_LIST then
 		local lst = h as *PyList
-		if (lst.items as u64) ~= 0 then
+		if (lst.items as u64) ~= 0 and (h.flags & LIST_FLAG_INLINE) == 0 then
 			raw_free(vm, lst.items as *u8)
 		end
 	when GC_DICT then
@@ -2170,7 +2405,7 @@ function _gc_free_obj(vm: *VmState, h: *GcHdr)
 		if (st.indices as u64) ~= 0 then raw_free(vm, st.indices as *u8) end
 	when GC_BYTES, GC_BYTEARRAY then
 		local bs = h as *PyBytes
-		if (bs.data as u64) ~= 0 then raw_free(vm, bs.data) end
+		if (bs.hdr.flags & STR_FLAG_INLINE) == 0 and (bs.data as u64) ~= 0 then raw_free(vm, bs.data) end
 	when GC_CODE then
 		local co = h as *PyCode
 		if (co.imm as u64) ~= 0 and (co.imm.flags & CODE_FLAG_IMM_RO) == 0 then
@@ -2196,7 +2431,7 @@ function _gc_free_obj(vm: *VmState, h: *GcHdr)
 		if (gn.exc_stack as u64) ~= 0 then raw_free(vm, gn.exc_stack as *u8) end
 	when GC_INSTANCE then
 		local inst = h as *PyInstance
-		if (inst.ext_slots as u64) ~= 0 then raw_free(vm, inst.ext_slots as *u8) end
+		if (inst.ext_slots as u64) ~= 0 and (h.flags & INST_FLAG_INLINE_EXT) == 0 then raw_free(vm, inst.ext_slots as *u8) end
 	else
 	end
 	raw_free(vm, h as *u8)
@@ -2261,8 +2496,9 @@ end
 export function gc_collect_minor(vm: *VmState)
 	if vm.in_gc ~= 0 then return end
 	local gg = vm.gc_gen
-	if (gg as u64) == 0 or (vm.gc_objects as u64) == 0 then
-		if (gg as u64) ~= 0 then gg.young_bytes = 0 end
+	if (gg as u64) == 0 then return end
+	if (vm.gc_objects as u64) == 0 and (gg.immix_chunks as u64) == 0 then
+		gg.young_bytes = 0
 		return
 	end
 	if gg.rem_overflow ~= 0 then
@@ -2272,6 +2508,9 @@ export function gc_collect_minor(vm: *VmState)
 	vm.in_gc = 2
 	vm.gray_len = 0
 	vm.gray_overflow = 0
+	gg.nursery_bump = 0
+	gg.nursery_limit = 0
+	local old_before = gg.old_objects
 
 	// Mark young roots directly reachable from VmState & execution stack
 	_gc_mark_obj(vm, vm.builtins as *GcHdr)
@@ -2412,8 +2651,69 @@ export function gc_collect_minor(vm: *VmState)
 		wcur = wnxt
 	end
 
+	// Sweep rare young nursery PyInstances/PyLists that grew external buffers
+	local nei: u32 = 0
+	while nei < gg.nursery_ext_len do
+		local eh = gg.nursery_ext_buf[nei as u64]
+		if eh.mark == GC_WHITE then
+			if eh.kind == GC_INSTANCE then
+				local einst = eh as *PyInstance
+				if (einst.ext_slots as u64) ~= 0 and (eh.flags & INST_FLAG_INLINE_EXT) == 0 then
+					raw_free(vm, einst.ext_slots as *u8)
+					einst.ext_slots = 0 as *u64
+				end
+			elseif eh.kind == GC_LIST then
+				local elst = eh as *PyList
+				if (elst.items as u64) ~= 0 and (eh.flags & LIST_FLAG_INLINE) == 0 then
+					raw_free(vm, elst.items as *u8)
+					elst.items = 0 as *u64
+				end
+			end
+		end
+		nei += 1
+	end
+	gg.nursery_ext_len = 0
+
+	// Reset mark = GC_WHITE on newly promoted nursery objects so next Major GC traces them!
+	local np = gg.old_objects
+	while np ~= old_before do
+		np.mark = GC_WHITE
+		np = np.next
+	end
+
 	// Sweep YOUNG list ONLY via dedicated zero-spill helper
 	_gc_sweep_young(vm, gg)
+
+	// Classify <=32 Immix blocks used in this Minor GC cycle (ZERO dead-leaf sweep, LIFO L2-hot reuse!)
+	if (gg.immix_cur as u64) ~= 0 then
+		gg.immix_cur.list_next = gg.immix_used
+		gg.immix_used = gg.immix_cur
+		gg.immix_cur = 0 as *ImmixBlock
+	end
+	local ub = gg.immix_used
+	gg.immix_used = 0 as *ImmixBlock
+	gg.immix_used_blocks = 0
+	while (ub as u64) ~= 0 do
+		local ubn = ub.list_next
+		if ub.old_count == 0 then
+			ub.scan_line = 1
+			ub.list_id = 0
+			ub.list_next = gg.immix_free
+			gg.immix_free = ub
+		elseif ub.old_count < IMMIX_RECYC_LIMIT then
+			ub.scan_line = 1
+			ub.list_id = 1
+			ub.list_next = gg.immix_recyc
+			gg.immix_recyc = ub
+		else
+			ub.list_id = 3
+			ub.list_next = 0 as *ImmixBlock
+		end
+		ub = ubn
+	end
+	if (gg.immix_chunks as u64) ~= 0 and (vm.max_memory == 0 or vm.max_memory >= 4194304) then
+		local _ = _immix_take_block(gg, 16)
+	end
 
 	gg.young_bytes = 0
 	gg.minor_count += 1
@@ -2429,6 +2729,8 @@ export function gc_collect(vm: *VmState)
 	vm.gray_overflow = 0
 	local gg = vm.gc_gen
 	if (gg as u64) ~= 0 then
+		gg.nursery_bump = 0
+		gg.nursery_limit = 0
 		local ri: u32 = 0
 		while ri < gg.rem_len do
 			local ro = gg.rem_buf[ri as u64]
@@ -2440,6 +2742,21 @@ export function gc_collect(vm: *VmState)
 		gg.young_bytes = 0
 		gg.young_del_len = 0
 		gg.young_del_overflow = 0
+		gg.immix_cur = 0 as *ImmixBlock
+		gg.immix_free = 0 as *ImmixBlock
+		gg.immix_recyc = 0 as *ImmixBlock
+		gg.immix_used = 0 as *ImmixBlock
+		gg.immix_used_blocks = 0
+		gg.immix_chunks_maj = 0
+		local ib = gg.immix_all
+		while (ib as u64) ~= 0 do
+			ib.old_lines[0] = 0; ib.old_lines[1] = 0; ib.old_lines[2] = 0; ib.old_lines[3] = 0
+			ib.old_count = 0
+			ib.scan_line = 1
+			ib.list_id = 0
+			ib.list_next = 0 as *ImmixBlock
+			ib = ib.all_next
+		end
 		// Move all young objects onto old_objects so Major GC sweeps the unified heap in one pass
 		while (vm.gc_objects as u64) ~= 0 do
 			local yc = vm.gc_objects
@@ -2645,6 +2962,31 @@ export function gc_collect(vm: *VmState)
 		tcur = tnxt
 	end
 
+	// Sweep rare young nursery PyInstances/PyLists that grew external buffers
+	if (gg as u64) ~= 0 and gg.nursery_ext_len > 0 then
+		local nei: u32 = 0
+		while nei < gg.nursery_ext_len do
+			local eh = gg.nursery_ext_buf[nei as u64]
+			if eh.mark == GC_WHITE then
+				if eh.kind == GC_INSTANCE then
+					local einst = eh as *PyInstance
+					if (einst.ext_slots as u64) ~= 0 and (eh.flags & INST_FLAG_INLINE_EXT) == 0 then
+						raw_free(vm, einst.ext_slots as *u8)
+						einst.ext_slots = 0 as *u64
+					end
+				elseif eh.kind == GC_LIST then
+					local elst = eh as *PyList
+					if (elst.items as u64) ~= 0 and (eh.flags & LIST_FLAG_INLINE) == 0 then
+						raw_free(vm, elst.items as *u8)
+						elst.items = 0 as *u64
+					end
+				end
+			end
+			nei += 1
+		end
+		gg.nursery_ext_len = 0
+	end
+
 	// Sweep unreachable objects (all objects are in gg.old_objects when gg != 0)
 	local prev = 0 as *GcHdr
 	local cur = vm.gc_objects
@@ -2657,7 +2999,25 @@ export function gc_collect(vm: *VmState)
 			else
 				prev.next = nxt
 			end
-			_gc_free_obj(vm, cur)
+			if (cur.flags & GC_FLAG_NURSERY) ~= 0 and cur.kind ~= GC_TYPE then
+				local nsz = (cur.flags & GC_NURSERY_SIZE_MASK) as u64
+				if vm.bytes_used >= nsz then vm.bytes_used -= nsz else vm.bytes_used = 0 end
+				if cur.kind == GC_INSTANCE then
+					local einst = cur as *PyInstance
+					if (einst.ext_slots as u64) ~= 0 and (cur.flags & INST_FLAG_INLINE_EXT) == 0 then
+						raw_free(vm, einst.ext_slots as *u8)
+						einst.ext_slots = 0 as *u64
+					end
+				elseif cur.kind == GC_LIST then
+					local elst = cur as *PyList
+					if (elst.items as u64) ~= 0 and (cur.flags & LIST_FLAG_INLINE) == 0 then
+						raw_free(vm, elst.items as *u8)
+						elst.items = 0 as *u64
+					end
+				end
+			else
+				_gc_free_obj(vm, cur)
+			end
 		else
 			cur.mark = GC_WHITE
 			if (gg as u64) ~= 0 then cur.flags = cur.flags | GC_FLAG_OLD end
@@ -2688,6 +3048,28 @@ export function gc_collect(vm: *VmState)
 		gg.mro_gen += 1
 		gg.shape_gen += 1
 		if gg.shape_gen == 0 then gg.shape_gen = 1 end
+		// Rebuild Immix free/recyc/full block lists from freshly marked bitmaps (zero leaked blocks!)
+		local ib = gg.immix_all
+		while (ib as u64) ~= 0 do
+			if ib.old_count == 0 then
+				ib.scan_line = 1
+				ib.list_id = 0
+				ib.list_next = gg.immix_free
+				gg.immix_free = ib
+			elseif ib.old_count < IMMIX_RECYC_LIMIT then
+				ib.scan_line = 1
+				ib.list_id = 1
+				ib.list_next = gg.immix_recyc
+				gg.immix_recyc = ib
+			else
+				ib.list_id = 3
+				ib.list_next = 0 as *ImmixBlock
+			end
+			ib = ib.all_next
+		end
+		if (gg.immix_chunks as u64) ~= 0 and (vm.max_memory == 0 or vm.max_memory >= 4194304) then
+			local _ = _immix_take_block(gg, 16)
+		end
 	end
 	vm.in_gc = 0
 end
@@ -2729,6 +3111,71 @@ export function gc_alloc_uninit(vm: *VmState, bytes: u64, kind: u8): *GcHdr
 		return p as *GcHdr
 	end
 	return _gc_alloc_uninit_slow(vm, bytes, kind)
+end
+
+export function gc_alloc_leaf(vm: *VmState, bytes: u64, kind: u8, init_flags: u16): *GcHdr
+	local p = rt.gc_alloc_leaf_fast(vm as *u8, bytes, kind as u64, init_flags as u64)
+	if (p as u64) ~= 0 then
+		return p as *GcHdr
+	end
+	if bytes <= 496 and vm.in_gc == 0 and (vm.gc_gen as u64) ~= 0 then
+		local gg = vm.gc_gen
+		if (gg.immix_chunks as u64) ~= 0 and (vm.max_memory == 0 or vm.max_memory >= 4194304) then
+			local aligned = (bytes + 15) & (~(15 as u64))
+			if aligned < 16 then aligned = 16 end
+			// 1. Try next free line span in current 32 KiB block
+			if (gg.immix_cur as u64) ~= 0 then
+				if _immix_block_next_span(gg, gg.immix_cur, aligned) then
+					p = rt.gc_alloc_leaf_fast(vm as *u8, bytes, kind as u64, init_flags as u64)
+					if (p as u64) ~= 0 then return p as *GcHdr end
+				end
+				gg.immix_cur.list_next = gg.immix_used
+				gg.immix_used = gg.immix_cur
+				gg.immix_cur = 0 as *ImmixBlock
+				gg.immix_used_blocks += 1
+			end
+			// 2. Pop another free/recyc 32 KiB block if under 1 MiB (32 blocks) L2 nursery budget
+			if gg.immix_used_blocks < IMMIX_NURSERY_LIMIT then
+				if _immix_take_block(gg, aligned) then
+					p = rt.gc_alloc_leaf_fast(vm as *u8, bytes, kind as u64, init_flags as u64)
+					if (p as u64) ~= 0 then return p as *GcHdr end
+				end
+			end
+			// 3. Nursery budget (1 MiB) reached or no free/recyc blocks left -> collect!
+			local empty_pools = ((gg.immix_free as u64) == 0 and (gg.immix_recyc as u64) == 0)
+			if vm.bytes_used >= gg.major_thresh or gg.rem_overflow ~= 0 or (empty_pools and gg.immix_chunks_maj >= 3) then
+				gc_collect(vm)
+			else
+				gc_collect_minor(vm)
+			end
+			p = rt.gc_alloc_leaf_fast(vm as *u8, bytes, kind as u64, init_flags as u64)
+			if (p as u64) ~= 0 then return p as *GcHdr end
+			if (gg.immix_cur as u64) ~= 0 then
+				if _immix_block_next_span(gg, gg.immix_cur, aligned) then
+					p = rt.gc_alloc_leaf_fast(vm as *u8, bytes, kind as u64, init_flags as u64)
+					if (p as u64) ~= 0 then return p as *GcHdr end
+				end
+				gg.immix_cur.list_next = gg.immix_used
+				gg.immix_used = gg.immix_cur
+				gg.immix_cur = 0 as *ImmixBlock
+				gg.immix_used_blocks += 1
+			end
+			if _immix_take_block(gg, aligned) then
+				p = rt.gc_alloc_leaf_fast(vm as *u8, bytes, kind as u64, init_flags as u64)
+				if (p as u64) ~= 0 then return p as *GcHdr end
+			end
+			// 4. All existing chunks genuinely filled with live OLD objects -> add 1 fresh 1 MiB chunk (31 blocks)
+			if _immix_add_chunk(vm, gg) and _immix_take_block(gg, aligned) then
+				p = rt.gc_alloc_leaf_fast(vm as *u8, bytes, kind as u64, init_flags as u64)
+				if (p as u64) ~= 0 then return p as *GcHdr end
+			end
+		end
+	end
+	local h = gc_alloc_uninit(vm, bytes, kind)
+	if (h as u64) ~= 0 then
+		h.flags = h.flags | init_flags
+	end
+	return h
 end
 
 function _gc_alloc_uninit_slow(vm: *VmState, bytes: u64, kind: u8): *GcHdr
@@ -2949,14 +3396,14 @@ export function str_alloc_raw(vm: *VmState, byte_len: u32, cp_len: u32, is_ascii
 	local kind = STR_KIND_LATIN1
 	if is_ascii then kind = STR_KIND_ASCII end
 	local sz = (sizeof(PyStr) as u64) + (byte_len as u64) + 1
-	local h = rt.gc_alloc_uninit_fast(vm as *u8, sz, GC_STR) as *GcHdr
+	local fl: u16 = STR_FLAG_INLINE | GC_FLAG_LEAF
+	local h = rt.gc_alloc_leaf_fast(vm as *u8, sz, GC_STR as u64, fl as u64) as *GcHdr
 	if (h as u64) == 0 then
-		h = gc_alloc_uninit(vm, sz, GC_STR)
+		h = gc_alloc_leaf(vm, sz, GC_STR, fl)
 		if (h as u64) == 0 then return 0 as *PyStr end
 	end
 	local s = h as *PyStr
 	s.hdr.aux = kind
-	s.hdr.flags = STR_FLAG_INLINE | GC_FLAG_LEAF
 	s.len = cp_len
 	s.byte_len = byte_len
 	s.hash = 0
@@ -2987,16 +3434,16 @@ export function str_new_bytes(vm: *VmState, ptr: *const u8, byte_len: u32): *PyS
 		cp_len = utf8_cp_len(ptr, byte_len)
 	end
 	local sz = (sizeof(PyStr) as u64) + (byte_len as u64) + 1
-	local h = rt.gc_alloc_uninit_fast(vm as *u8, sz, GC_STR) as *GcHdr
+	local fl: u16 = STR_FLAG_INLINE | GC_FLAG_LEAF
+	local h = rt.gc_alloc_leaf_fast(vm as *u8, sz, GC_STR as u64, fl as u64) as *GcHdr
 	if (h as u64) == 0 then
-		h = gc_alloc_uninit(vm, sz, GC_STR)
+		h = gc_alloc_leaf(vm, sz, GC_STR, fl)
 		if (h as u64) == 0 then
 			return 0 as *PyStr
 		end
 	end
 	local s = h as *PyStr
 	s.hdr.aux = kind
-	s.hdr.flags = STR_FLAG_INLINE | GC_FLAG_LEAF
 	s.len = cp_len
 	s.byte_len = byte_len
 	s.hash = 0
@@ -3124,16 +3571,20 @@ export function str_concat(vm: *VmState, a: *PyStr, b: *PyStr): *PyStr
 	if a.byte_len == 0 then return b end
 	if b.byte_len == 0 then return a end
 	local total = a.byte_len + b.byte_len
-	local rm = gc_root_mark(vm)
-	gc_root_push_obj(vm, a as *GcHdr)
-	gc_root_push_obj(vm, b as *GcHdr)
-	local h = gc_alloc_uninit(vm, (sizeof(PyStr) as u64) + (total as u64) + 1, GC_STR)
+	local sz = (sizeof(PyStr) as u64) + (total as u64) + 1
+	local fl: u16 = STR_FLAG_INLINE | GC_FLAG_LEAF
+	local h = rt.gc_alloc_leaf_fast(vm as *u8, sz, GC_STR as u64, fl as u64) as *GcHdr
 	if (h as u64) == 0 then
+		local rm = gc_root_mark(vm)
+		gc_root_push_obj(vm, a as *GcHdr)
+		gc_root_push_obj(vm, b as *GcHdr)
+		h = gc_alloc_leaf(vm, sz, GC_STR, fl)
 		gc_root_restore(vm, rm)
-		return 0 as *PyStr
+		if (h as u64) == 0 then
+			return 0 as *PyStr
+		end
 	end
 	local s = h as *PyStr
-	s.hdr.flags = STR_FLAG_INLINE | GC_FLAG_LEAF
 	s.hash = 0
 	local dst = ((s as u64) + (sizeof(PyStr) as u64)) as *u8
 	s.data = dst
@@ -3149,7 +3600,6 @@ export function str_concat(vm: *VmState, a: *PyStr, b: *PyStr): *PyStr
 	if b.byte_len == 1 then dst[a.byte_len as u64] = b.data[0]
 	else mem.copy(((dst as u64) + (a.byte_len as u64)) as *u8, b.data as *const u8, b.byte_len as usize) end
 	dst[total as u64] = 0
-	gc_root_restore(vm, rm)
 	return s
 end
 
@@ -3158,6 +3608,22 @@ end
 // ============================================================================
 
 export function list_new(vm: *VmState, cap: u32): *PyList
+	if cap > 0 and cap <= 8 then
+		local sz = (sizeof(PyList) as u64) + ((cap as u64) * 8)
+		local fl: u16 = LIST_FLAG_INLINE | GC_FLAG_LEAF
+		local h = rt.gc_alloc_leaf_fast(vm as *u8, sz, GC_LIST as u64, fl as u64) as *GcHdr
+		if (h as u64) == 0 then
+			h = gc_alloc_leaf(vm, sz, GC_LIST, fl)
+			if (h as u64) == 0 then
+				return 0 as *PyList
+			end
+		end
+		local lst = h as *PyList
+		lst.items = ((lst as u64) + (sizeof(PyList) as u64)) as *u64
+		lst.len = 0
+		lst.cap = cap
+		return lst
+	end
 	local h = rt.gc_alloc_uninit_fast(vm as *u8, sizeof(PyList) as u64, GC_LIST) as *GcHdr
 	if (h as u64) == 0 then
 		h = gc_alloc_uninit(vm, sizeof(PyList) as u64, GC_LIST)
@@ -3186,6 +3652,23 @@ export function list_new(vm: *VmState, cap: u32): *PyList
 	return lst
 end
 
+export function list_replace_buf(vm: *VmState, lst: *PyList, nbuf: *u64, ncap: u32): bool
+	if (lst.hdr.flags & LIST_FLAG_INLINE) ~= 0 then
+		if (lst.hdr.flags & GC_FLAG_NURSERY) ~= 0 and (lst.hdr.flags & GC_FLAG_OLD) == 0 then
+			if not _gc_nursery_ext_push(vm, &lst.hdr) then
+				raw_free(vm, nbuf as *u8)
+				return false
+			end
+		end
+		lst.hdr.flags = lst.hdr.flags & (~(LIST_FLAG_INLINE | GC_FLAG_LEAF))
+	elseif (lst.items as u64) ~= 0 then
+		raw_free(vm, lst.items as *u8)
+	end
+	lst.items = nbuf
+	lst.cap = ncap
+	return true
+end
+
 export function list_push(vm: *VmState, lst: *PyList, v: u64): bool
 	if lst.len >= lst.cap then
 		local ncap = lst.cap * 2
@@ -3206,11 +3689,9 @@ export function list_push(vm: *VmState, lst: *PyList, v: u64): bool
 		if lst.len > 0 then
 			mem.copy(nbuf as *u8, lst.items as *const u8, ((lst.len as u64) * 8) as usize)
 		end
-		if (lst.items as u64) ~= 0 then
-			raw_free(vm, lst.items as *u8)
+		if not list_replace_buf(vm, lst, nbuf, ncap) then
+			return false
 		end
-		lst.items = nbuf
-		lst.cap = ncap
 	end
 	lst.items[lst.len as u64] = v
 	lst.len += 1
@@ -3223,15 +3704,14 @@ export function tuple_new(vm: *VmState, len: u32): *PyTuple
 		return vm.empty_tuple
 	end
 	local sz = (sizeof(PyTuple) as u64) + (len as u64) * 8
-	local h = rt.gc_alloc_uninit_fast(vm as *u8, sz, GC_TUPLE) as *GcHdr
+	local h = rt.gc_alloc_leaf_fast(vm as *u8, sz, GC_TUPLE as u64, GC_FLAG_LEAF as u64) as *GcHdr
 	if (h as u64) == 0 then
-		h = gc_alloc_uninit(vm, sz, GC_TUPLE)
+		h = gc_alloc_leaf(vm, sz, GC_TUPLE, GC_FLAG_LEAF)
 		if (h as u64) == 0 then
 			return 0 as *PyTuple
 		end
 	end
 	local tup = h as *PyTuple
-	h.flags = GC_FLAG_LEAF
 	tup.hash = 0
 	tup.len = len
 	tup.hash_cached = 0
@@ -3247,17 +3727,16 @@ end
 
 export function tuple_new_2(vm: *VmState, v0: u64, v1: u64): *PyTuple
 	local sz = (sizeof(PyTuple) as u64) + 16
-	local h = rt.gc_alloc_uninit_fast(vm as *u8, sz, GC_TUPLE) as *GcHdr
+	local h = rt.gc_alloc_leaf_fast(vm as *u8, sz, GC_TUPLE as u64, GC_FLAG_LEAF as u64) as *GcHdr
 	if (h as u64) == 0 then
 		local rm = gc_root_mark(vm)
 		gc_root_push(vm, v0)
 		gc_root_push(vm, v1)
-		h = gc_alloc_uninit(vm, sz, GC_TUPLE)
+		h = gc_alloc_leaf(vm, sz, GC_TUPLE, GC_FLAG_LEAF)
 		gc_root_restore(vm, rm)
 		if (h as u64) == 0 then return 0 as *PyTuple end
 	end
 	local t = h as *PyTuple
-	h.flags = GC_FLAG_LEAF
 	t.hash = 0
 	t.len = 2
 	t.hash_cached = 0
@@ -3268,12 +3747,14 @@ export function tuple_new_2(vm: *VmState, v0: u64, v1: u64): *PyTuple
 end
 
 export function range_new(vm: *VmState, start: i64, stop: i64, step: i64): *PyRange
-	local h = gc_alloc_uninit(vm, sizeof(PyRange) as u64, GC_RANGE)
+	local h = rt.gc_alloc_leaf_fast(vm as *u8, sizeof(PyRange) as u64, GC_RANGE as u64, GC_FLAG_LEAF as u64) as *GcHdr
 	if (h as u64) == 0 then
-		return 0 as *PyRange
+		h = gc_alloc_leaf(vm, sizeof(PyRange) as u64, GC_RANGE, GC_FLAG_LEAF)
+		if (h as u64) == 0 then
+			return 0 as *PyRange
+		end
 	end
 	local r = h as *PyRange
-	h.flags = GC_FLAG_LEAF
 	r.start = start
 	r.stop = stop
 	r.step = step
@@ -3288,17 +3769,19 @@ export function range_new(vm: *VmState, start: i64, stop: i64, step: i64): *PyRa
 end
 
 export function slice_new(vm: *VmState, start: u64, stop: u64, step: u64): *PySlice
-	local rm = gc_root_mark(vm)
-	gc_root_push(vm, start)
-	gc_root_push(vm, stop)
-	gc_root_push(vm, step)
-	local h = gc_alloc_uninit(vm, sizeof(PySlice) as u64, GC_SLICE)
-	gc_root_restore(vm, rm)
+	local h = rt.gc_alloc_leaf_fast(vm as *u8, sizeof(PySlice) as u64, GC_SLICE as u64, GC_FLAG_LEAF as u64) as *GcHdr
 	if (h as u64) == 0 then
-		return 0 as *PySlice
+		local rm = gc_root_mark(vm)
+		gc_root_push(vm, start)
+		gc_root_push(vm, stop)
+		gc_root_push(vm, step)
+		h = gc_alloc_leaf(vm, sizeof(PySlice) as u64, GC_SLICE, GC_FLAG_LEAF)
+		gc_root_restore(vm, rm)
+		if (h as u64) == 0 then
+			return 0 as *PySlice
+		end
 	end
 	local sl = h as *PySlice
-	h.flags = GC_FLAG_LEAF
 	sl.start = start
 	sl.stop = stop
 	sl.step = step
@@ -3306,14 +3789,16 @@ export function slice_new(vm: *VmState, start: u64, stop: u64, step: u64): *PySl
 end
 
 export function cell_new(vm: *VmState, v: u64): *PyCell
-	local rm = gc_root_mark(vm)
-	gc_root_push(vm, v)
-	local h = gc_alloc_uninit(vm, sizeof(PyCell) as u64, GC_CELL)
-	gc_root_restore(vm, rm)
+	local h = rt.gc_alloc_leaf_fast(vm as *u8, sizeof(PyCell) as u64, GC_CELL as u64, GC_FLAG_LEAF as u64) as *GcHdr
 	if (h as u64) == 0 then
-		return 0 as *PyCell
+		local rm = gc_root_mark(vm)
+		gc_root_push(vm, v)
+		h = gc_alloc_leaf(vm, sizeof(PyCell) as u64, GC_CELL, GC_FLAG_LEAF)
+		gc_root_restore(vm, rm)
+		if (h as u64) == 0 then
+			return 0 as *PyCell
+		end
 	end
-	h.flags = GC_FLAG_LEAF
 	local c = h as *PyCell
 	c.val = v
 	return c
@@ -4299,6 +4784,33 @@ export function set_remove(vm: *VmState, st: *PySet, key: u64): (bool, bool)
 end
 
 export function bytes_new(vm: *VmState, ptr: *const u8, len: u32, is_mut: bool): *PyBytes
+	if not is_mut then
+		local sz = (sizeof(PyBytes) as u64) + (len as u64) + 1
+		if sz <= 496 then
+			local fl: u16 = STR_FLAG_INLINE | GC_FLAG_LEAF
+			local h = rt.gc_alloc_leaf_fast(vm as *u8, sz, GC_BYTES as u64, fl as u64) as *GcHdr
+			if (h as u64) == 0 then
+				h = gc_alloc_leaf(vm, sz, GC_BYTES, fl)
+				if (h as u64) == 0 then return 0 as *PyBytes end
+			end
+			local bs = h as *PyBytes
+			bs.len = len
+			bs.cap = len
+			if len > 0 then
+				local dst = ((bs as u64) + (sizeof(PyBytes) as u64)) as *u8
+				if (ptr as u64) ~= 0 then
+					mem.copy(dst, ptr, len as usize)
+				else
+					mem.zero(dst, len as usize)
+				end
+				dst[len as u64] = 0
+				bs.data = dst
+			else
+				bs.data = 0 as *u8
+			end
+			return bs
+		end
+	end
 	local k = GC_BYTES
 	if is_mut then k = GC_BYTEARRAY end
 	local h = gc_alloc(vm, sizeof(PyBytes) as u64, k)
@@ -4494,7 +5006,41 @@ export function inst_slots(inst: *PyInstance): *u64
 end
 
 export function inst_new(vm: *VmState, cls: *PyType): *PyInstance
-	local sz = (sizeof(PyInstance) as u64) + ((INLINE_SLOTS as u64) * 8)
+	local base_sz = (sizeof(PyInstance) as u64) + ((INLINE_SLOTS as u64) * 8)
+	local ecap = cls.expected_ext as u32
+	if (cls.hdr.flags & TP_FLAG_HAS_DEL) == 0 and ecap <= 40 then
+		local total_sz = base_sz + ((ecap as u64) * 8)
+		local init_fl: u16 = GC_FLAG_LEAF
+		if ecap > 0 then init_fl = init_fl | INST_FLAG_INLINE_EXT end
+		local h = rt.gc_alloc_leaf_fast(vm as *u8, total_sz, GC_INSTANCE as u64, init_fl as u64) as *GcHdr
+		if (h as u64) == 0 then
+			local rm = gc_root_mark(vm)
+			gc_root_push_obj(vm, cls as *GcHdr)
+			h = gc_alloc_leaf(vm, total_sz, GC_INSTANCE, init_fl)
+			gc_root_restore(vm, rm)
+			if (h as u64) == 0 then return 0 as *PyInstance end
+		end
+		local inst = h as *PyInstance
+		inst.cls = cls
+		inst.dict = 0 as *PyDict
+		inst.base_val = VAL_UNBOUND
+		inst.shape_id = cls.inst_shape
+		local slots = inst_slots(inst)
+		slots[0] = VAL_UNBOUND; slots[1] = VAL_UNBOUND; slots[2] = VAL_UNBOUND; slots[3] = VAL_UNBOUND
+		slots[4] = VAL_UNBOUND; slots[5] = VAL_UNBOUND; slots[6] = VAL_UNBOUND; slots[7] = VAL_UNBOUND
+		if ecap > 0 then
+			local ebuf = ((inst as u64) + base_sz) as *u64
+			local ei: u32 = 0
+			while ei < ecap do ebuf[ei as u64] = VAL_UNBOUND; ei += 1 end
+			inst.ext_slots = ebuf
+			inst.ext_cap = ecap
+		else
+			inst.ext_cap = 0
+			inst.ext_slots = 0 as *u64
+		end
+		return inst
+	end
+	local sz = base_sz
 	local h = rt.gc_alloc_uninit_fast(vm as *u8, sz, GC_INSTANCE) as *GcHdr
 	if (h as u64) == 0 then
 		local rm = gc_root_mark(vm)
@@ -4516,7 +5062,6 @@ export function inst_new(vm: *VmState, cls: *PyType): *PyInstance
 	local slots = inst_slots(inst)
 	slots[0] = VAL_UNBOUND; slots[1] = VAL_UNBOUND; slots[2] = VAL_UNBOUND; slots[3] = VAL_UNBOUND
 	slots[4] = VAL_UNBOUND; slots[5] = VAL_UNBOUND; slots[6] = VAL_UNBOUND; slots[7] = VAL_UNBOUND
-	local ecap = cls.expected_ext as u32
 	if ecap > 0 then
 		local ebuf = rt.raw_alloc_fast(vm as *u8, (ecap as u64) * 8) as *u64
 		if (ebuf as u64) == 0 then
@@ -4597,9 +5142,12 @@ export function inst_spill_to_dict(vm: *VmState, inst: *PyInstance): *PyDict
 		if heap_k then raw_free(vm, keys as *u8) end
 	end
 	if (inst.ext_slots as u64) ~= 0 then
-		raw_free(vm, inst.ext_slots as *u8)
+		if (inst.hdr.flags & INST_FLAG_INLINE_EXT) == 0 then
+			raw_free(vm, inst.ext_slots as *u8)
+		end
 		inst.ext_slots = 0 as *u64
 		inst.ext_cap = 0
+		inst.hdr.flags = inst.hdr.flags & (~INST_FLAG_INLINE_EXT)
 	end
 	inst.dict = d
 	inst.shape_id = inst.cls.dict_shape
@@ -4669,15 +5217,25 @@ export function inst_set_attr_local(vm: *VmState, inst: *PyInstance, key: *PyStr
 				gc_root_restore(vm, rm)
 				return false
 			end
+			local had_ext = (inst.ext_slots as u64) ~= 0 and (inst.hdr.flags & INST_FLAG_INLINE_EXT) == 0
+			if not had_ext and (inst.hdr.flags & GC_FLAG_NURSERY) ~= 0 and (inst.hdr.flags & GC_FLAG_OLD) == 0 then
+				if not _gc_nursery_ext_push(vm, &inst.hdr) then
+					raw_free(vm, next_buf as *u8)
+					gc_root_restore(vm, rm)
+					return false
+				end
+			end
 			if (inst.ext_slots as u64) ~= 0 and inst.ext_cap > 0 then
 				mem.copy(next_buf as *u8, inst.ext_slots as *const u8, ((inst.ext_cap as u64) * 8) as usize)
-				raw_free(vm, inst.ext_slots as *u8)
+				if had_ext then
+					raw_free(vm, inst.ext_slots as *u8)
+				end
 			end
 			local zi = inst.ext_cap
 			while zi < ncap do next_buf[zi as u64] = VAL_UNBOUND; zi += 1 end
 			inst.ext_slots = next_buf
 			inst.ext_cap = ncap
-			inst.hdr.flags = inst.hdr.flags & (~GC_FLAG_LEAF)
+			inst.hdr.flags = inst.hdr.flags & (~(GC_FLAG_LEAF | INST_FLAG_INLINE_EXT))
 			if ncap <= 64 and (inst.cls as u64) ~= 0 and (ncap as u16) > inst.cls.expected_ext then
 				inst.cls.expected_ext = ncap as u16
 			end
@@ -5021,6 +5579,12 @@ export function type_refresh_flags(vm: *VmState, cls: *PyType)
 	_bump_type_epoch(vm)
 	local old_flags = cls.hdr.flags
 	_type_refresh_one(vm, cls)
+	if (old_flags & TP_FLAG_HAS_DEL) == 0 and (cls.hdr.flags & TP_FLAG_HAS_DEL) ~= 0 and vm.in_gc == 0 and (vm.gc_gen as u64) ~= 0 and (vm.gc_gen.immix_chunks as u64) ~= 0 then
+		local rm = gc_root_mark(vm)
+		gc_root_push_obj(vm, cls as *GcHdr)
+		gc_collect(vm)
+		gc_root_restore(vm, rm)
+	end
 	// Only propagate to subclasses if TP_FLAG_* actually changed (cached_* are lazy via type_epoch)
 	if cls.hdr.flags ~= old_flags then
 		local desc_changed = ((cls.hdr.flags & TP_FLAG_DATA_DESC) ~= (old_flags & TP_FLAG_DATA_DESC))
@@ -5539,6 +6103,31 @@ export function core_destroy(vm: *VmState)
 			vm.gc_gen.old_jit_slabs = 0 as *JitSlab
 		end
 	end
+	if (vm.gc_gen as u64) ~= 0 then
+		local gg = vm.gc_gen
+		if (gg.nursery_ext_buf as u64) ~= 0 then
+			raw_free(vm, gg.nursery_ext_buf as *u8)
+			gg.nursery_ext_buf = 0 as **GcHdr
+			gg.nursery_ext_len = 0
+			gg.nursery_ext_cap = 0
+		end
+		local ch = gg.immix_chunks
+		while (ch as u64) ~= 0 do
+			local cn = ch.next
+			if ch.base ~= 0 and vm.free_pages_fn ~= 0 then
+				local _ = rt.call3(vm.free_pages_fn, vm.host_ctx, ch.base, ch.bytes)
+			end
+			ch = cn
+		end
+		gg.immix_chunks = 0 as *ImmixChunk
+		gg.immix_all = 0 as *ImmixBlock
+		gg.immix_cur = 0 as *ImmixBlock
+		gg.immix_free = 0 as *ImmixBlock
+		gg.immix_recyc = 0 as *ImmixBlock
+		gg.immix_used = 0 as *ImmixBlock
+		gg.nursery_bump = 0
+		gg.nursery_limit = 0
+	end
 	local seg = vm.segments
 	while (seg as u64) ~= 0 do
 		local nxt = seg.next
@@ -5561,6 +6150,14 @@ end
 export function core_set_page_hooks(vm: *VmState, alloc_fn: u64, free_fn: u64)
 	vm.alloc_pages_fn = alloc_fn
 	vm.free_pages_fn = free_fn
+	if alloc_fn ~= 0 and free_fn ~= 0 and (vm.gc_gen as u64) ~= 0 then
+		local gg = vm.gc_gen
+		if (gg.immix_chunks as u64) == 0 and (vm.max_memory == 0 or vm.max_memory >= 4194304) then
+			if _immix_add_chunk(vm, gg) then
+				local _ = _immix_take_block(gg, 16)
+			end
+		end
+	end
 end
 
 export function core_set_write_hooks(vm: *VmState, write_fn: u64, write_err_fn: u64)
@@ -5594,15 +6191,21 @@ export function core_set_max_memory(vm: *VmState, max_bytes: u64)
 			if qtr < 32768 then qtr = 32768 end
 			if vm.gc_gen.young_thresh > qtr then vm.gc_gen.young_thresh = qtr end
 			if vm.gc_gen.major_thresh > half then vm.gc_gen.major_thresh = half end
+			if max_bytes < 4194304 then
+				vm.gc_gen.nursery_bump = 0
+				vm.gc_gen.nursery_limit = 0
+			end
 		end
 	end
 end
 
 export function complex_new(vm: *VmState, real_bits: u64, imag_bits: u64): *PyComplex
-	local h = gc_alloc(vm, sizeof(PyComplex) as u64, GC_COMPLEX)
-	if (h as u64) == 0 then return 0 as *PyComplex end
+	local h = rt.gc_alloc_leaf_fast(vm as *u8, sizeof(PyComplex) as u64, GC_COMPLEX as u64, GC_FLAG_LEAF as u64) as *GcHdr
+	if (h as u64) == 0 then
+		h = gc_alloc_leaf(vm, sizeof(PyComplex) as u64, GC_COMPLEX, GC_FLAG_LEAF)
+		if (h as u64) == 0 then return 0 as *PyComplex end
+	end
 	local z = h as *PyComplex
-	h.flags = GC_FLAG_LEAF
 	z.real = val_from_f64_bits(real_bits)
 	z.imag = val_from_f64_bits(imag_bits)
 	return z
@@ -5890,6 +6493,9 @@ export function core_jit_invalidate_all(vm: *VmState)
 end
 
 export function core_set_hash_seed(vm: *VmState, k0: u64, k1: u64)
+	if (vm.gc_gen as u64) ~= 0 and (vm.gc_gen.immix_chunks as u64) ~= 0 and vm.in_gc == 0 then
+		gc_collect(vm)
+	end
 	vm.hash_k0 = k0
 	vm.hash_k1 = k1
 	// Invalidate cached string hashes on all live PyStr objects (young + old)

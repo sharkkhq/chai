@@ -20,9 +20,9 @@ region text
 
 function _bi_try_alloc_fast(vm: *core.VmState, nlimbs: u32, sign: i32): *core.PyBigInt
 	local total = (sizeof(core.PyBigInt) as u64) + (nlimbs as u64) * 4
-	local h = rt.gc_alloc_uninit_fast(vm as *u8, total, core.GC_BIGINT) as *core.GcHdr
+	local fl: u64 = 1 | (core.GC_FLAG_LEAF as u64)
+	local h = rt.gc_alloc_leaf_fast(vm as *u8, total, core.GC_BIGINT as u64, fl) as *core.GcHdr
 	if (h as u64) == 0 then return 0 as *core.PyBigInt end
-	h.flags = 1 | core.GC_FLAG_LEAF
 	local bi = h as *core.PyBigInt
 	bi.sign = sign
 	bi.len = nlimbs
@@ -38,9 +38,9 @@ function _bi_alloc_uninit(vm: *core.VmState, nlimbs: u32, sign: i32): *core.PyBi
 	local bi = _bi_try_alloc_fast(vm, nlimbs, sign)
 	if (bi as u64) ~= 0 then return bi end
 	local total = (sizeof(core.PyBigInt) as u64) + (nlimbs as u64) * 4
-	local h = core.gc_alloc_uninit(vm, total, core.GC_BIGINT)
+	local fl: u16 = 1 | core.GC_FLAG_LEAF
+	local h = core.gc_alloc_leaf(vm, total, core.GC_BIGINT, fl)
 	if (h as u64) == 0 then return 0 as *core.PyBigInt end
-	h.flags = 1 | core.GC_FLAG_LEAF
 	bi = h as *core.PyBigInt
 	bi.sign = sign
 	bi.len = nlimbs

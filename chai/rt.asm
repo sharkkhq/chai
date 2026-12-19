@@ -54,6 +54,7 @@ import "std/simd/scan.asm" as scan
 // hydro: function f64_cbrt(a: u64): u64
 // hydro: function gc_sweep_young_fast(vm: *u8, sf: *u64, io: *u64, free_cb: u64): u64
 // hydro: function gc_alloc_uninit_fast(vm: *u8, bytes: u64, kind: u8): *u8
+// hydro: function gc_alloc_leaf_fast(vm: *u8, bytes: u64, kind: u64, init_flags: u64): *u8
 // hydro: function raw_alloc_fast(vm: *u8, bytes: u64): *u8
 // hydro: function raw_free_fast(vm: *u8, ptr: *u8): bool
 // hydro: function bi_add_u64(dst: *u64, a: *const u64, b: *const u64, n64: u64): u64
@@ -92,6 +93,8 @@ VM_OFF_GC_GEN = 760
 GG_OFF_YOUNG_BYTES = 32
 GG_OFF_YOUNG_THRESH = 40
 GG_OFF_MED_FREE = 112
+GG_OFF_NURSERY_BUMP = 288
+GG_OFF_NURSERY_LIMIT = 296
 
 contract _cb1
 	callback
@@ -468,6 +471,13 @@ contract gc_alloc_uninit_fast
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0
 	clobbers  abi.volatile_gp, flags
+	stack_max 0
+	stack_net 0
+end
+contract gc_alloc_leaf_fast
+	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+	outputs   abi.ret0
+	clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.t0, abi.t1, flags
 	stack_max 0
 	stack_net 0
 end
@@ -1600,6 +1610,54 @@ gc_alloc_uninit_fast:
 		ret = tmp1
 		ret
 		.af_fail:
+		ret = 0
+		ret
+	end
+
+align 16
+gc_alloc_leaf_fast:
+	do
+		let vm @ abi.arg0, bytes @ abi.arg1, kind @ abi.arg2, init_flags @ abi.arg3
+		let ret @ abi.ret0, tmp0 @ abi.t0, tmp1 @ abi.t1
+		if bytes >u 496 then
+			goto .alf_fail
+		end
+		vm = mem64[vm + VM_OFF_GC_GEN]
+		if vm == 0 then
+			goto .alf_fail
+		end
+		// aligned = max((bytes + 15) & -16, 16)
+		bytes += 15
+		bytes &= -16
+		if bytes <u 16 then
+			bytes = 16
+		end
+		// When in_gc != 0 or nursery disabled/exhausted, bump == 0 and limit == 0,
+		// so next = aligned >= 16 >u 0 catches all disabled/in-GC cases in ONE branch!
+		tmp0 = mem64[vm + GG_OFF_NURSERY_BUMP]
+		tmp1 = mem64[vm + GG_OFF_NURSERY_LIMIT]
+		// Encode GC_FLAG_NURSERY (0x1000) | aligned (bits 4..8) into init_flags before reusing bytes for next
+		init_flags |= bytes
+		init_flags |= 0x1000
+		bytes += tmp0
+		if bytes <u tmp0 then
+			goto .alf_fail
+		end
+		if bytes >u tmp1 then
+			goto .alf_fail
+		end
+		mem64[vm + GG_OFF_NURSERY_BUMP] = bytes
+		// GcHdr: next@0=0, kind@8, mark@9=0, flags@10=init_flags, aux@12=0
+		kind &= 0xFF
+		init_flags &= 0xFFFF
+		init_flags <<= 16
+		kind |= init_flags
+		tmp1 = 0
+		mem64[tmp0] = tmp1
+		mem64[tmp0 + 8] = kind
+		ret = tmp0
+		ret
+		.alf_fail:
 		ret = 0
 		ret
 	end
