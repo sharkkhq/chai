@@ -64,6 +64,8 @@ import "std/simd/scan.asm" as scan
 // hydro: function bi_div2by1_u64(u1: u64, u0: u64, d: u64): (u64, u64)
 // hydro: function bi_submul_u64(uj: *u64, v: *const u64, n64: u64, qhat: u64): u64
 // hydro: function bi_shr_u32(dst: *u32, src: *const u32, last: u64, bit_sh: u64)
+// hydro: function bi_div1_u32(dst: *u32, src: *const u32, nlimbs: u32, d: u64): u64
+// hydro: function bi_mod1_u32(src: *const u32, nlimbs: u32, d: u64): u64
 
 struct _GcHdr, layout=c
 	next:  u64
@@ -529,6 +531,20 @@ end
 contract bi_shr_u32
 	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
 	outputs   none
+	clobbers  abi.volatile_gp, flags
+	stack_max 0
+	stack_net 0
+end
+contract bi_div1_u32
+	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_max 0
+	stack_net 0
+end
+contract bi_mod1_u32
+	inputs    abi.arg0, abi.arg1, abi.arg2
+	outputs   abi.ret0
 	clobbers  abi.volatile_gp, flags
 	stack_max 0
 	stack_net 0
@@ -2131,6 +2147,100 @@ bi_shr_u32:
 			cmp r8, rdx
 			jb .bshr_x64_lp
 		.bshr_x64_done:
+		end
+		ret
+	end
+
+align 16
+bi_div1_u32:
+	do
+		if_arch aarch64
+			// x0 = dst, x1 = src, w2 = nlimbs, x3 = d; returns x0 = rem
+			mov x4, #0
+			mov w2, w2
+			cbz x2, .bd1_a64_done
+		.bd1_a64_lp:
+			sub x2, x2, #1
+			ldr w9, [x1, x2, lsl #2]
+			orr x9, x9, x4, lsl #32
+			udiv x10, x9, x3
+			msub x4, x10, x3, x9
+			str w10, [x0, x2, lsl #2]
+			cbnz x2, .bd1_a64_lp
+		.bd1_a64_done:
+			mov x0, x4
+		elseif_arch x86
+			if_abi win64_x64
+				mov r10d, r8d
+				mov r11, r9
+				mov r8, rcx
+				mov r9, rdx
+			else
+				mov r8, rdi
+				mov r9, rsi
+				mov r10d, edx
+				mov r11, rcx
+			end
+			xor edx, edx
+			test r10, r10
+			jz .bd1_x64_done
+		.bd1_x64_lp:
+			dec r10
+			shl rdx, 32
+			mov eax, [r9 + r10 * 4]
+			or rax, rdx
+			xor edx, edx
+			div r11
+			mov [r8 + r10 * 4], eax
+			test r10, r10
+			jnz .bd1_x64_lp
+		.bd1_x64_done:
+			mov rax, rdx
+		end
+		ret
+	end
+
+align 16
+bi_mod1_u32:
+	do
+		if_arch aarch64
+			// x0 = src, w1 = nlimbs, x2 = d; returns x0 = rem
+			mov x3, #0
+			mov w1, w1
+			cbz x1, .bm1_a64_done
+		.bm1_a64_lp:
+			sub x1, x1, #1
+			ldr w9, [x0, x1, lsl #2]
+			orr x9, x9, x3, lsl #32
+			udiv x10, x9, x2
+			msub x3, x10, x2, x9
+			cbnz x1, .bm1_a64_lp
+		.bm1_a64_done:
+			mov x0, x3
+		elseif_arch x86
+			if_abi win64_x64
+				mov r9, rcx
+				mov r10d, edx
+				mov r11, r8
+			else
+				mov r9, rdi
+				mov r10d, esi
+				mov r11, rdx
+			end
+			xor edx, edx
+			test r10, r10
+			jz .bm1_x64_done
+		.bm1_x64_lp:
+			dec r10
+			shl rdx, 32
+			mov eax, [r9 + r10 * 4]
+			or rax, rdx
+			xor edx, edx
+			div r11
+			test r10, r10
+			jnz .bm1_x64_lp
+		.bm1_x64_done:
+			mov rax, rdx
 		end
 		ret
 	end

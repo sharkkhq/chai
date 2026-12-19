@@ -351,13 +351,16 @@ export function bi_add_i64_val(vm: *core.VmState, a: *core.PyBigInt, iv: i64): u
 	local mag: u64 = iv as u64
 	local isign: i32 = 1
 	if iv < 0 then isign = -1; mag = (0 - iv) as u64 end
-	local rm = core.gc_root_mark(vm)
-	core.gc_root_push_obj(vm, a as *core.GcHdr)
 	if a.sign == isign then
 		// Same sign: |a| + mag (at most 2 limbs of mag!)
-		local out = _bi_alloc_uninit(vm, an + 1, a.sign)
-		core.gc_root_restore(vm, rm)
-		if (out as u64) == 0 then return core.VAL_EXC end
+		local out = _bi_try_alloc_fast(vm, an + 1, a.sign)
+		if (out as u64) == 0 then
+			local rm = core.gc_root_mark(vm)
+			core.gc_root_push_obj(vm, a as *core.GcHdr)
+			out = _bi_alloc_uninit(vm, an + 1, a.sign)
+			core.gc_root_restore(vm, rm)
+			if (out as u64) == 0 then return core.VAL_EXC end
+		end
 		local al = a.limbs
 		local ol = out.limbs
 		local s0 = (al[0] as u64) + (mag & 0xFFFFFFFF)
@@ -381,21 +384,24 @@ export function bi_add_i64_val(vm: *core.VmState, a: *core.PyBigInt, iv: i64): u
 	// Opposite signs: since |a| >= 2^47 and mag <= 2^47, check if |a| > mag (almost always true for canonical BigInt!)
 	local a_lo64 = (a.limbs[0] as u64) | ((a.limbs[1] as u64) << 32)
 	if an == 2 and a_lo64 == mag then
-		core.gc_root_restore(vm, rm)
 		return core.val_from_i48(0)
 	end
 	// Canonical BigInt has |a| >= 2^47 >= |i48|, EXCEPT when iv == I48_MIN (-2^47) and a == +2^47 -> handled above!
 	// Wait: if iv is negated from OP_SUB (-I48_MIN = +2^47), |a| could equal mag (handled above), or |a| > mag always!
 	if an == 2 and a_lo64 < mag then
 		// Only reachable if iv came from -I48_MIN? No, canonical |a| >= 2^47, so a_lo64 >= 2^47 >= mag! Fallback safe:
-		core.gc_root_restore(vm, rm)
 		local d = (mag - a_lo64) as i64
 		if isign < 0 then d = -d end
 		return core.val_from_i48(d)
 	end
-	local out = _bi_alloc_uninit(vm, an, a.sign)
-	core.gc_root_restore(vm, rm)
-	if (out as u64) == 0 then return core.VAL_EXC end
+	local out = _bi_try_alloc_fast(vm, an, a.sign)
+	if (out as u64) == 0 then
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push_obj(vm, a as *core.GcHdr)
+		out = _bi_alloc_uninit(vm, an, a.sign)
+		core.gc_root_restore(vm, rm)
+		if (out as u64) == 0 then return core.VAL_EXC end
+	end
 	local al = a.limbs
 	local ol = out.limbs
 	local d0 = (al[0] as u64) - (mag & 0xFFFFFFFF)
@@ -954,20 +960,15 @@ function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, wa
 				core.gc_root_restore(vm, rm)
 				if (q as u64) == 0 then return 0 as *core.PyBigInt, 0 as *core.PyBigInt end
 			end
-			local rem: u64 = 0
-			local i = a.len
-			while i > 0 do
-				i -= 1
-				local cur = (rem << 32) | (a.limbs[i as u64] as u64)
-				local qi, ri = divmod_u64(cur, d)
-				q.limbs[i as u64] = qi as u32
-				rem = ri
-			end
-			local qn = q.len
 			local ql = q.limbs
-			while qn > 0 and ql[(qn - 1) as u64] == 0 do qn -= 1 end
-			q.len = qn
-			if qn == 0 then q.sign = 1 end
+			local rem = rt.bi_div1_u32(ql, a.limbs as *const u32, a.len, d)
+			local qn = q.len
+			if qn > 0 and ql[(qn - 1) as u64] == 0 then
+				qn -= 1
+				while qn > 0 and ql[(qn - 1) as u64] == 0 do qn -= 1 end
+				q.len = qn
+				if qn == 0 then q.sign = 1 end
+			end
 			if (out_rnz as u64) ~= 0 then out_rnz[0] = (rem ~= 0) end
 			return q, 0 as *core.PyBigInt
 		end
@@ -980,20 +981,18 @@ function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, wa
 			core.gc_root_push_obj(vm, q as *core.GcHdr)
 		end
 		local rem: u64 = 0
-		local i = a.len
-		while i > 0 do
-			i -= 1
-			local cur = (rem << 32) | (a.limbs[i as u64] as u64)
-			local qi, ri = divmod_u64(cur, d)
-			if want_q then q.limbs[i as u64] = qi as u32 end
-			rem = ri
-		end
 		if want_q then
-			local qn = q.len
 			local ql = q.limbs
-			while qn > 0 and ql[(qn - 1) as u64] == 0 do qn -= 1 end
-			q.len = qn
-			if qn == 0 then q.sign = 1 end
+			rem = rt.bi_div1_u32(ql, a.limbs as *const u32, a.len, d)
+			local qn = q.len
+			if qn > 0 and ql[(qn - 1) as u64] == 0 then
+				qn -= 1
+				while qn > 0 and ql[(qn - 1) as u64] == 0 do qn -= 1 end
+				q.len = qn
+				if qn == 0 then q.sign = 1 end
+			end
+		else
+			rem = rt.bi_mod1_u32(a.limbs as *const u32, a.len, d)
 		end
 		if (out_rnz as u64) ~= 0 then out_rnz[0] = (rem ~= 0) end
 		local r = 0 as *core.PyBigInt
@@ -1182,21 +1181,15 @@ export function bi_floordiv_i64(vm: *core.VmState, a: *core.PyBigInt, d_signed: 
 			core.gc_root_restore(vm, rm)
 			if (q as u64) == 0 then return core.VAL_EXC end
 		end
-		local rem: u64 = 0
-		local i = a.len
-		local al = a.limbs
 		local ql = q.limbs
-		while i > 0 do
-			i -= 1
-			local cur = (rem << 32) | (al[i as u64] as u64)
-			local qi, ri = divmod_u64(cur, d_mag)
-			ql[i as u64] = qi as u32
-			rem = ri
-		end
+		local rem = rt.bi_div1_u32(ql, a.limbs as *const u32, a.len, d_mag)
 		local n = q.len
-		while n > 0 and ql[(n - 1) as u64] == 0 do n -= 1 end
-		q.len = n
-		if n == 0 then q.sign = 1 end
+		if n > 0 and ql[(n - 1) as u64] == 0 then
+			n -= 1
+			while n > 0 and ql[(n - 1) as u64] == 0 do n -= 1 end
+			q.len = n
+			if n == 0 then q.sign = 1 end
+		end
 		if not same_sign then
 			if rem ~= 0 then
 				q = _bi_inc_mag_inplace(vm, q)
@@ -1233,15 +1226,7 @@ export function bi_mod_i64(vm: *core.VmState, a: *core.PyBigInt, d_signed: i64):
 	end
 	if a.len == 0 then return core.val_from_i48(0) end
 	if d_mag <= 0xFFFFFFFF then
-		local rem: u64 = 0
-		local i = a.len
-		local al = a.limbs
-		while i > 0 do
-			i -= 1
-			local cur = (rem << 32) | (al[i as u64] as u64)
-			local _, ri = divmod_u64(cur, d_mag)
-			rem = ri
-		end
+		local rem = rt.bi_mod1_u32(a.limbs as *const u32, a.len, d_mag)
 		if rem == 0 then return core.val_from_i48(0) end
 		local res: i64 = 0
 		if a.sign == d_sign then

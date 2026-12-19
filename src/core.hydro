@@ -1393,7 +1393,7 @@ function _alloc_from_bins(vm: *VmState, block_sz: u64): *u8
 
 	// Fast path 1b: warm medium bin reuse (256B..16KiB) before carving cold bump pages
 	if start_bin >= 15 and start_bin <= 20 then
-		local wm = vm.bin_mask & ((1 as u32) << start_bin)
+		local wm = vm.bin_mask & (((3 as u32) << start_bin) & (0x001FFFFF as u32))
 		if wm ~= 0 then
 			local p = _try_alloc_from_mask(vm, block_sz, start_bin, wm)
 			if (p as u64) ~= 0 then return p end

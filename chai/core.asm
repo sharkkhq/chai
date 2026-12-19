@@ -5946,15 +5946,15 @@ contract _hydro_cb_149
 		// @hydro-local _alloc_from_bins start_bin u32 core.hydro 1379 1 2 0 4 6
 		// @hydro-local _alloc_from_bins head *BlockHeader core.hydro 1382 1 3 0 8 6
 		// @hydro-local _alloc_from_bins hsz u64 core.hydro 1385 1 4 0 8 6
-		// @hydro-local _alloc_from_bins nxt *BlockHeader core.hydro 1387 0 0 8 8 2
+		// @hydro-local _alloc_from_bins nxt *BlockHeader core.hydro 1387 0 0 16 8 2
 		// @hydro-local _alloc_from_bins wm u32 core.hydro 1396 1 3 0 4 6
 		// @hydro-local _alloc_from_bins p *u8 core.hydro 1398 1 3 0 8 6
 		// @hydro-local _alloc_from_bins rem u64 core.hydro 1405 1 3 0 8 6
 		// @hydro-local _alloc_from_bins blk *BlockHeader core.hydro 1407 1 4 0 8 6
-		// @hydro-local _alloc_from_bins prev_used u64 core.hydro 1408 0 0 16 8 2
-		// @hydro-local _alloc_from_bins left u64 core.hydro 1409 0 0 24 8 2
-		// @hydro-local _alloc_from_bins ntail *BlockHeader core.hydro 1412 0 0 32 8 2
-		// @hydro-local _alloc_from_bins sent *BlockHeader core.hydro 1419 0 0 40 8 2
+		// @hydro-local _alloc_from_bins prev_used u64 core.hydro 1408 0 0 24 8 2
+		// @hydro-local _alloc_from_bins left u64 core.hydro 1409 0 0 32 8 2
+		// @hydro-local _alloc_from_bins ntail *BlockHeader core.hydro 1412 0 0 40 8 2
+		// @hydro-local _alloc_from_bins sent *BlockHeader core.hydro 1419 0 0 48 8 2
 		// @hydro-local _alloc_from_bins fm u32 core.hydro 1430 1 3 0 4 6
 		// @loc core.hydro:1378
 		align 4
@@ -5964,7 +5964,7 @@ contract _hydro_cb_149
 				let r0 @ abi.ret0, r1 @ abi.ret1
 				let t0 @ abi.t0, t1 @ abi.t1
 				let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-				frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, l5: u64, l10: u64, l11: u64, l12: u64, l13: u64), align 16
+				frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, e1: u64, l5: u64, l10: u64, l11: u64, l12: u64, l13: u64), align 16
 					r_s0 := a0
 					r_s1 := a1
 					// @loc core.hydro:1379
@@ -6046,7 +6046,7 @@ contract _hydro_cb_149
 					// @loc core.hydro:1396
 					t0 = mem32[r_s0 + 56]
 					mem64[stack + frame.e0] = t0
-					t0 = 1
+					t0 = 3
 					t1 := r_s2
 					if_arch x86
 						mov ecx, @t1:32
@@ -6054,6 +6054,11 @@ contract _hydro_cb_149
 					elseif_arch aarch64
 						lslv @t0:32, @t0:32, @t1:32
 					end
+					mem64[stack + frame.e1] = t0
+					movi @t0, 2097151
+					t1 := t0
+					t0 = mem64[stack + frame.e1]
+					t0:32 &= t1:32
 					t1 := t0
 					t0 = mem64[stack + frame.e0]
 					t0:32 &= t1:32
@@ -16618,7 +16623,7 @@ contract _hydro_cb_149
 						// @loc core.hydro:3477
 						a0 := r_s0
 						a1 = 12
-						addr @t0, _hstr_14483
+						addr @t0, _hstr_14487
 						a2 := t0
 						a3 = 0
 						invoke vm_raise
@@ -24403,7 +24408,7 @@ contract _hydro_cb_149
 					a0 := r_s1
 					t0 = mem64[r_s2 + 40]
 					a1 := t0
-					addr @t0, _hstr_21222
+					addr @t0, _hstr_21226
 					a2 := t0
 					a3 = 11
 					invoke _dict_has_bytes
@@ -24422,7 +24427,7 @@ contract _hydro_cb_149
 					a0 := r_s1
 					t0 = mem64[r_s2 + 40]
 					a1 := t0
-					addr @t0, _hstr_21243
+					addr @t0, _hstr_21247
 					a2 := t0
 					a3 = 16
 					invoke _dict_has_bytes
@@ -24443,7 +24448,7 @@ contract _hydro_cb_149
 					a0 := r_s1
 					t0 = mem64[r_s2 + 40]
 					a1 := t0
-					addr @t0, _hstr_21265
+					addr @t0, _hstr_21269
 					a2 := t0
 					a3 = 11
 					invoke _dict_has_bytes
@@ -24464,7 +24469,7 @@ contract _hydro_cb_149
 					a0 := r_s1
 					t0 = mem64[r_s2 + 40]
 					a1 := t0
-					addr @t0, _hstr_21287
+					addr @t0, _hstr_21291
 					a2 := t0
 					a3 = 11
 					invoke _dict_has_bytes
@@ -24481,7 +24486,7 @@ contract _hydro_cb_149
 					a0 := r_s1
 					t0 = mem64[r_s2 + 40]
 					a1 := t0
-					addr @t0, _hstr_21305
+					addr @t0, _hstr_21309
 					a2 := t0
 					a3 = 7
 					invoke _dict_has_bytes
@@ -24492,7 +24497,7 @@ contract _hydro_cb_149
 					a0 := r_s1
 					t0 = mem64[r_s2 + 40]
 					a1 := t0
-					addr @t0, _hstr_21315
+					addr @t0, _hstr_21319
 					a2 := t0
 					a3 = 10
 					invoke _dict_has_bytes
@@ -24510,7 +24515,7 @@ contract _hydro_cb_149
 					a0 := r_s1
 					t0 = mem64[r_s2 + 40]
 					a1 := t0
-					addr @t0, _hstr_21333
+					addr @t0, _hstr_21337
 					a2 := t0
 					a3 = 7
 					invoke _dict_has_bytes
@@ -24525,7 +24530,7 @@ contract _hydro_cb_149
 					a0 := r_s1
 					t0 = mem64[r_s2 + 40]
 					a1 := t0
-					addr @t0, _hstr_21350
+					addr @t0, _hstr_21354
 					a2 := t0
 					a3 = 7
 					invoke _dict_has_bytes
@@ -26245,144 +26250,144 @@ contract _hydro_cb_149
 				r_s5:32 := a0:32
 				// @loc core.hydro:5020
 				if r_s5 == 1 then
-					addr @t0, _hstr_22958
+					addr @t0, _hstr_22962
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5021
 				if r_s5 == 2 then
-					addr @t0, _hstr_22968
+					addr @t0, _hstr_22972
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5022
 				if r_s5 == 3 then
-					addr @t0, _hstr_22978
+					addr @t0, _hstr_22982
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5023
 				if r_s5 == 4 then
-					addr @t0, _hstr_22988
+					addr @t0, _hstr_22992
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5024
 				if r_s5 == 5 then
-					addr @t0, _hstr_22998
+					addr @t0, _hstr_23002
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5025
 				if r_s5 == 6 then
-					addr @t0, _hstr_23008
+					addr @t0, _hstr_23012
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5026
 				if r_s5 == 7 then
-					addr @t0, _hstr_23018
+					addr @t0, _hstr_23022
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5027
 				if r_s5 == 8 then
-					addr @t0, _hstr_23028
+					addr @t0, _hstr_23032
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5028
 				if r_s5 == 9 then
-					addr @t0, _hstr_23038
+					addr @t0, _hstr_23042
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5029
 				if r_s5 == 10 then
-					addr @t0, _hstr_23048
+					addr @t0, _hstr_23052
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5030
 				if r_s5 == 11 then
-					addr @t0, _hstr_23058
+					addr @t0, _hstr_23062
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5031
 				if r_s5 == 12 then
-					addr @t0, _hstr_23068
+					addr @t0, _hstr_23072
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5032
 				if r_s5 == 13 then
-					addr @t0, _hstr_23078
+					addr @t0, _hstr_23082
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5033
 				if r_s5 == 14 then
-					addr @t0, _hstr_23088
+					addr @t0, _hstr_23092
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5034
 				if r_s5 == 15 then
-					addr @t0, _hstr_23098
+					addr @t0, _hstr_23102
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5035
 				if r_s5 == 16 then
-					addr @t0, _hstr_23108
+					addr @t0, _hstr_23112
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5036
 				if r_s5 == 17 then
-					addr @t0, _hstr_23118
+					addr @t0, _hstr_23122
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5037
 				if r_s5 == 18 then
-					addr @t0, _hstr_23128
+					addr @t0, _hstr_23132
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5038
 				if r_s5 == 19 then
-					addr @t0, _hstr_23138
+					addr @t0, _hstr_23142
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5039
 				if r_s5 == 20 then
-					addr @t0, _hstr_23148
+					addr @t0, _hstr_23152
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5040
 				if r_s5 == 21 then
-					addr @t0, _hstr_23158
+					addr @t0, _hstr_23162
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5041
 				if r_s5 == 22 then
-					addr @t0, _hstr_23168
+					addr @t0, _hstr_23172
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5042
 				if r_s5 == 23 then
-					addr @t0, _hstr_23178
+					addr @t0, _hstr_23182
 					r0 := t0
 					goto .L912
 				end
 				// @loc core.hydro:5043
-				addr @t0, _hstr_23184
+				addr @t0, _hstr_23188
 				r0 := t0
 				.L912:
 				ret
@@ -27436,7 +27441,7 @@ contract _hydro_cb_149
 					.L937:
 					// @loc core.hydro:5230
 					a0 := r_s0
-					addr @t0, _hstr_24219
+					addr @t0, _hstr_24223
 					a1 := t0
 					a2 = 1
 					invoke str_intern
@@ -27471,7 +27476,7 @@ contract _hydro_cb_149
 					mem32[r_s0 + 336] = t0
 					// @loc core.hydro:5237
 					a0 := r_s0
-					addr @t0, _hstr_24256
+					addr @t0, _hstr_24260
 					a1 := t0
 					a2 = 6
 					invoke str_intern
@@ -27499,7 +27504,7 @@ contract _hydro_cb_149
 					end
 					// @loc core.hydro:5242
 					a0 := r_s0
-					addr @t0, _hstr_24289
+					addr @t0, _hstr_24293
 					a1 := t0
 					a2 = 4
 					invoke str_intern
@@ -28208,7 +28213,7 @@ contract _hydro_cb_149
 					t0 := r_s1
 					mem64[stack + frame.e1] = t0
 					a0 := r_s0
-					addr @t0, _hstr_24831
+					addr @t0, _hstr_24835
 					a1 := t0
 					a2 = 8
 					invoke str_intern
@@ -28231,7 +28236,7 @@ contract _hydro_cb_149
 					t0 := r_s1
 					mem64[stack + frame.e1] = t0
 					a0 := r_s0
-					addr @t0, _hstr_24847
+					addr @t0, _hstr_24851
 					a1 := t0
 					a2 = 8
 					invoke str_intern
@@ -28249,7 +28254,7 @@ contract _hydro_cb_149
 					t0 := r_s1
 					mem64[stack + frame.e1] = t0
 					a0 := r_s0
-					addr @t0, _hstr_24861
+					addr @t0, _hstr_24865
 					a1 := t0
 					a2 = 10
 					invoke str_intern
@@ -28267,7 +28272,7 @@ contract _hydro_cb_149
 					t0 := r_s1
 					mem64[stack + frame.e1] = t0
 					a0 := r_s0
-					addr @t0, _hstr_24875
+					addr @t0, _hstr_24879
 					a1 := t0
 					a2 = 7
 					invoke str_intern
@@ -28706,7 +28711,7 @@ contract _hydro_cb_149
 					invoke dict_set_str
 					t0 := r0
 					// @loc core.hydro:5423
-					addr @t0, _hstr_25190
+					addr @t0, _hstr_25194
 					mem64[stack + frame.e0] = t0
 					t0 = mem64[stack + frame.l5]
 					t0 = mem32[t0 + 28]
@@ -28798,7 +28803,7 @@ contract _hydro_cb_149
 					goto .L992
 					.L986:
 					// @loc core.hydro:5436
-					addr @t0, _hstr_25272
+					addr @t0, _hstr_25276
 					mem64[stack + frame.e0] = t0
 					t0 = mem64[stack + frame.l5]
 					t0 = mem32[t0 + 28]
@@ -28827,7 +28832,7 @@ contract _hydro_cb_149
 						goto .L993
 					end
 					// @loc core.hydro:5437
-					addr @t0, _hstr_25283
+					addr @t0, _hstr_25287
 					r_s4 := t0
 					// @loc core.hydro:5438
 					r_s2 = 29
@@ -29689,7 +29694,7 @@ contract _hydro_cb_149
 					t0 := r_s0
 					if t0 ~= 0 then
 						// @loc core.hydro:5551
-						addr @t0, _hstr_26016
+						addr @t0, _hstr_26020
 						mem64[stack + frame.e0] = t0
 						t0 = mem32[r_s0 + 28]
 						if t0 ~= 6 then
@@ -29712,7 +29717,7 @@ contract _hydro_cb_149
 						if t0 ~= 0 then
 							goto .L1028
 						end
-						addr @t0, _hstr_26024
+						addr @t0, _hstr_26028
 						mem64[stack + frame.e0] = t0
 						t0 = mem32[r_s0 + 28]
 						if t0 ~= 4 then
@@ -29735,7 +29740,7 @@ contract _hydro_cb_149
 						if t0 ~= 0 then
 							goto .L1028
 						end
-						addr @t0, _hstr_26033
+						addr @t0, _hstr_26037
 						mem64[stack + frame.e0] = t0
 						t0 = mem32[r_s0 + 28]
 						if t0 ~= 3 then
@@ -29758,7 +29763,7 @@ contract _hydro_cb_149
 						if t0 ~= 0 then
 							goto .L1028
 						end
-						addr @t0, _hstr_26042
+						addr @t0, _hstr_26046
 						mem64[stack + frame.e0] = t0
 						t0 = mem32[r_s0 + 28]
 						if t0 ~= 4 then
@@ -29781,7 +29786,7 @@ contract _hydro_cb_149
 						if t0 ~= 0 then
 							goto .L1028
 						end
-						addr @t0, _hstr_26051
+						addr @t0, _hstr_26055
 						mem64[stack + frame.e0] = t0
 						t0 = mem32[r_s0 + 28]
 						if t0 ~= 4 then
@@ -29804,7 +29809,7 @@ contract _hydro_cb_149
 						if t0 ~= 0 then
 							goto .L1028
 						end
-						addr @t0, _hstr_26060
+						addr @t0, _hstr_26064
 						mem64[stack + frame.e0] = t0
 						t0 = mem32[r_s0 + 28]
 						if t0 ~= 5 then
@@ -29828,7 +29833,7 @@ contract _hydro_cb_149
 							goto .L1028
 						end
 						a0 := r_s0
-						addr @t0, _hstr_26069
+						addr @t0, _hstr_26073
 						a1 := t0
 						a2 = 9
 						invoke str_eq_bytes
@@ -30673,111 +30678,111 @@ contract _hydro_cb_149
 		end
 
 		region rodata
-		_hstr_14483:
+		_hstr_14487:
 			byte "maximum recursion depth exceeded in comparison", 0
-		_hstr_21222:
+		_hstr_21226:
 			byte "__getattr__", 0
-		_hstr_21243:
+		_hstr_21247:
 			byte "__getattribute__", 0
-		_hstr_21265:
+		_hstr_21269:
 			byte "__setattr__", 0
-		_hstr_21287:
+		_hstr_21291:
 			byte "__delattr__", 0
-		_hstr_21305:
+		_hstr_21309:
 			byte "__set__", 0
-		_hstr_21315:
+		_hstr_21319:
 			byte "__delete__", 0
-		_hstr_21333:
+		_hstr_21337:
 			byte "__get__", 0
-		_hstr_21350:
+		_hstr_21354:
 			byte "__del__", 0
-		_hstr_22958:
+		_hstr_22962:
 			byte "SyntaxError", 0
-		_hstr_22968:
+		_hstr_22972:
 			byte "NameError", 0
-		_hstr_22978:
+		_hstr_22982:
 			byte "TypeError", 0
-		_hstr_22988:
+		_hstr_22992:
 			byte "ValueError", 0
-		_hstr_22998:
+		_hstr_23002:
 			byte "IndexError", 0
-		_hstr_23008:
+		_hstr_23012:
 			byte "KeyError", 0
-		_hstr_23018:
+		_hstr_23022:
 			byte "ZeroDivisionError", 0
-		_hstr_23028:
+		_hstr_23032:
 			byte "OverflowError", 0
-		_hstr_23038:
+		_hstr_23042:
 			byte "AttributeError", 0
-		_hstr_23048:
+		_hstr_23052:
 			byte "AssertionError", 0
-		_hstr_23058:
+		_hstr_23062:
 			byte "RuntimeError", 0
-		_hstr_23068:
+		_hstr_23072:
 			byte "RecursionError", 0
-		_hstr_23078:
+		_hstr_23082:
 			byte "StopIteration", 0
-		_hstr_23088:
+		_hstr_23092:
 			byte "UnboundLocalError", 0
-		_hstr_23098:
+		_hstr_23102:
 			byte "MemoryError", 0
-		_hstr_23108:
+		_hstr_23112:
 			byte "NotImplementedError", 0
-		_hstr_23118:
+		_hstr_23122:
 			byte "GeneratorExit", 0
-		_hstr_23128:
+		_hstr_23132:
 			byte "ImportError", 0
-		_hstr_23138:
+		_hstr_23142:
 			byte "ModuleNotFoundError", 0
-		_hstr_23148:
+		_hstr_23152:
 			byte "OSError", 0
-		_hstr_23158:
+		_hstr_23162:
 			byte "FileNotFoundError", 0
-		_hstr_23168:
+		_hstr_23172:
 			byte "StopAsyncIteration", 0
-		_hstr_23178:
+		_hstr_23182:
 			byte "ExceptionGroup", 0
-		_hstr_23184:
+		_hstr_23188:
 			byte "Exception", 0
-		_hstr_24219:
+		_hstr_24223:
 			byte ".", 0
-		_hstr_24256:
+		_hstr_24260:
 			byte "object", 0
-		_hstr_24289:
+		_hstr_24293:
 			byte "type", 0
-		_hstr_24831:
+		_hstr_24835:
 			byte "__name__", 0
-		_hstr_24847:
+		_hstr_24851:
 			byte "__spec__", 0
-		_hstr_24861:
+		_hstr_24865:
 			byte "__loader__", 0
-		_hstr_24875:
+		_hstr_24879:
 			byte "__doc__", 0
-		_hstr_25190:
+		_hstr_25194:
 			byte "PYTHONPATH", 0
-		_hstr_25272:
+		_hstr_25276:
 			byte "VIRTUAL_ENV", 0
-		_hstr_25283:
+		_hstr_25287:
 			byte "/lib/python3.12/site-packages", 0
-		_hstr_26016:
+		_hstr_26020:
 			byte "locals", 0
-		_hstr_26024:
+		_hstr_26028:
 			byte "vars", 0
-		_hstr_26033:
+		_hstr_26037:
 			byte "dir", 0
-		_hstr_26042:
+		_hstr_26046:
 			byte "eval", 0
-		_hstr_26051:
+		_hstr_26055:
 			byte "exec", 0
-		_hstr_26060:
+		_hstr_26064:
 			byte "super", 0
-		_hstr_26069:
+		_hstr_26073:
 			byte "_getframe", 0
 		end
 		// @hydro-provenance v1
 		// @hydro-tool ver=0.1.0 commit=dev blake3=7c9d16e937e4c750869e39af970f9db5636d4b7c0ed5dad8417c28ffdff53945 target=portable
-		// @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=7bc76d8c5520cac4ffae7119e0329523ccf4d9ba2ac0dd5132199df18996706c
-		// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=b06fb7bcc819d974399760068bde8ea914bf931dd895ec5eeca36010594bb5e1
+		// @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=2ac7fd83c29f596a41a1ab4a5c4d7f8bc1029748af91210eaf89180873da9600
+		// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=6714c35a40e5757d4f27c3f01cb8901383a4b2b28afef14edb2c2e43695bbec8
 		// @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=8042697b58ad273cf06625f996fb4850c51b6133685aad3e72cc2bad539e3488
 		// @hydro-input kind=asm path=std/math_f64.asm ver=1.0.0 blake3=7ba7e1bf3485eec78f467e8b45172b84264f8a0948fe7a03bac9b788eac79ace
 		// @hydro-input kind=asm path=std/mem.asm ver=1.0.0 blake3=fd1f6813a4ebc53f61a3d3b344443c6f9a4699fafd712cd1757ffbb641b735e3

@@ -1025,10 +1025,19 @@ end
 
 function _vm_call_func_spec(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpec): u64
 	local stop_depth = vm.frame_top
-	local gv, ok_p = _push_func_frame_spec(vm, fn, cs)
+	local co = fn.code
+	local imm = co.imm
+	local gv: u64 = 0
+	local ok_p = false
+	if (cs.kw_cnt > 0 or (cs.kw_dict as u64) ~= 0 or imm.kwonly_cnt > 0) and (imm.flags & core.CODE_FLAG_VARARGS) == 0 and cs.pos_argc <= (imm.arg_count as u32) and stop_depth + vm.jit_rec_depth < vm.max_call_depth then
+		local gvs, oks = _push_func_frame_slow(vm, fn, cs)
+		gv = gvs; ok_p = oks
+	else
+		local gvf, okf = _push_func_frame_spec(vm, fn, cs)
+		gv = gvf; ok_p = okf
+	end
 	if not ok_p then return core.VAL_EXC end
 	if gv ~= core.VAL_UNBOUND then return gv end
-	local co = fn.code
 	if co.jit_code > 1 and vm.fuel_limit == 0 then
 		local fr = &vm.frames[stop_depth as u64]
 		local nb = fr.base
@@ -5597,6 +5606,18 @@ function _native_is_ext(id: u32): bool
 	return id == NAT_FUNC_NEW or id == NAT_MUT_INIT
 end
 
+function _dispatch_bound_native(vm: *core.VmState, nat: *core.PyNative, id: u32, args: *u64, argc: u32, line: u32): u64
+	if id < 240 then
+		return _call_native_list_dict(vm, nat, args, argc, line)
+	end
+	if id <= NAT_TUP_INDEX or id == NAT_STR_RFIND or id == NAT_STR_LSTRIP or id == NAT_STR_RSTRIP or id == NAT_STR_INDEX or id == NAT_STR_RINDEX then
+		return _call_native_methods(vm, nat, args, argc, line)
+	end
+	if id >= NAT_STR_SPLITLINES and id <= NAT_STR_EXPANDTABS then return _call_native_str_ext(vm, nat, args, argc, line) end
+	if _native_is_ext(id) then return _call_native_ext(vm, nat, args, argc, line) end
+	return _call_native_methods_other(vm, nat, args, argc, line)
+end
+
 function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: u32, line: u32): u64
 	local id = nat.native_id
 
@@ -5679,15 +5700,7 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 	// Fast O(1) range jump for bound list/dict/str/set/bytes/ext methods (id >= 200), skipping 120+ builtin branches!
 	// Route each family straight to its owner: this avoids scanning builtins or set/bytes branches.
 	if id >= 200 then
-		if id < 240 then
-			return _call_native_list_dict(vm, nat, args, argc, line)
-		end
-		if id <= NAT_TUP_INDEX or id == NAT_STR_RFIND or id == NAT_STR_LSTRIP or id == NAT_STR_RSTRIP or id == NAT_STR_INDEX or id == NAT_STR_RINDEX then
-			return _call_native_methods(vm, nat, args, argc, line)
-		end
-		if id >= NAT_STR_SPLITLINES and id <= NAT_STR_EXPANDTABS then return _call_native_str_ext(vm, nat, args, argc, line) end
-		if _native_is_ext(id) then return _call_native_ext(vm, nat, args, argc, line) end
-		return _call_native_methods_other(vm, nat, args, argc, line)
+		return _dispatch_bound_native(vm, nat, id, args, argc, line)
 	end
 
 	// Builtin exception constructors: e.g. ValueError("msg")
@@ -6849,6 +6862,70 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			end
 			core.gc_root_restore(vm, rm)
 			return core.val_from_obj(st as *core.GcHdr)
+		elseif ak == core.GC_ITER then
+			local sit = core.val_as_gc(args[0]) as *core.PyIter
+			if sit.hdr.aux == core.ITER_DICT_KEYS then
+				local d = core.val_as_gc(sit.target) as *core.PyDict
+				core.gc_root_push(vm, args[0])
+				local est = d.count
+				if sit.index > 0 and (sit.index as u32) >= d.ent_len then est = 0 end
+				local st = core.set_new_cap(vm, est, frozen)
+				if (st as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				core.gc_root_push_obj(vm, st as *core.GcHdr)
+				sit = core.val_as_gc(args[0]) as *core.PyIter
+				d = core.val_as_gc(sit.target) as *core.PyDict
+				while (sit.index as u32) < d.ent_len do
+					local ent = &d.entries[sit.index as u64]
+					sit.index += 1
+					if ent.key ~= core.VAL_UNBOUND then
+						if not core.set_add_unique_hashed(vm, st, ent.key, ent.hash) then
+							core.gc_root_restore(vm, rm)
+							return core.VAL_EXC
+						end
+					end
+				end
+				core.gc_root_restore(vm, rm)
+				return core.val_from_obj(st as *core.GcHdr)
+			elseif sit.hdr.aux == core.ITER_DICT_VALS then
+				local d = core.val_as_gc(sit.target) as *core.PyDict
+				core.gc_root_push(vm, args[0])
+				local est = d.count
+				if sit.index > 0 and (sit.index as u32) >= d.ent_len then est = 0 end
+				local st = core.set_new_cap(vm, est, frozen)
+				if (st as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				core.gc_root_push_obj(vm, st as *core.GcHdr)
+				sit = core.val_as_gc(args[0]) as *core.PyIter
+				d = core.val_as_gc(sit.target) as *core.PyDict
+				while (sit.index as u32) < d.ent_len do
+					local ent = &d.entries[sit.index as u64]
+					sit.index += 1
+					if ent.key ~= core.VAL_UNBOUND then
+						local ok_add, hashable = core.set_add(vm, st, ent.val)
+						if not hashable then core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line) end
+						if not ok_add then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+					end
+				end
+				core.gc_root_restore(vm, rm)
+				return core.val_from_obj(st as *core.GcHdr)
+			end
+		elseif ak == core.GC_GENERATOR then
+			local gn = core.val_as_gc(args[0]) as *core.PyGenerator
+			if (gn.code.imm.flags & core.CODE_FLAG_COROUTINE) == 0 then
+				core.gc_root_push(vm, args[0])
+				local st = core.set_new_cap(vm, 16, frozen)
+				if (st as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				core.gc_root_push_obj(vm, st as *core.GcHdr)
+				while true do
+					local item = _gen_resume(vm, gn, core.VAL_NONE, 1, line)
+					if item == core.VAL_STOP_ITER then break end
+					if item == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+					local ok_add, hashable = core.set_add(vm, st, item)
+					if not hashable then core.gc_root_restore(vm, rm); return core.vm_raise(vm, core.EXC_TYPE, "unhashable type" as *const u8, line) end
+					if not ok_add then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				end
+				core.gc_root_restore(vm, rm)
+				return core.val_from_obj(st as *core.GcHdr)
+			end
 		end
 		core.gc_root_push(vm, args[0])
 		local st = core.set_new(vm, frozen)
@@ -11648,8 +11725,14 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	end
 	local fdst = &vm.stack[new_base as u64]
 
-	// Initialize all named param slots to VAL_UNBOUND to detect missing & duplicate bindings
+	// 1. Bind positional args into slots 0..min(argc, fixed)-1, then VAL_UNBOUND for remaining named params
+	local copy_n = argc
+	if copy_n > fixed then copy_n = fixed end
 	local ri: u32 = 0
+	while ri < copy_n do
+		fdst[ri as u64] = pos_args[ri as u64]
+		ri += 1
+	end
 	while ri < total_named do
 		fdst[ri as u64] = core.VAL_UNBOUND
 		ri += 1
@@ -11676,15 +11759,6 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 		frame_rm = core.gc_root_mark(vm)
 		core.gc_root_push_obj(vm, fn as *core.GcHdr)
 		if (cs.kw_dict as u64) ~= 0 then core.gc_root_push_obj(vm, cs.kw_dict as *core.GcHdr) end
-	end
-
-	// 1. Bind positional args into slots 0..min(argc, fixed)-1
-	local copy_n = argc
-	if copy_n > fixed then copy_n = fixed end
-	local i: u32 = 0
-	while i < copy_n do
-		vm.stack[(new_base + i) as u64] = pos_args[i as u64]
-		i += 1
 	end
 
 	// 2. Bundle excess positional args into *args tuple
@@ -11810,7 +11884,7 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	if (fn.defaults as u64) ~= 0 then def_cnt = fn.defaults.len end
 	local def_start: u32 = 0
 	if fixed > def_cnt then def_start = fixed - def_cnt end
-	i = 0
+	local i: u32 = copy_n
 	while i < fixed do
 		if vm.stack[(new_base + i) as u64] == core.VAL_UNBOUND then
 			if i >= def_start and (fn.defaults as u64) ~= 0 and (fixed - i) <= def_cnt then
@@ -14323,7 +14397,9 @@ export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u6
 		end
 		return bi.bi_to_val(br)
 	end
-	if (core.val_is_bigint(lhs) or core.val_is_bigint(rhs)) and core.val_is_any_int(lhs) and core.val_is_any_int(rhs) then
+	local la_bi = core.val_is_bigint(lhs)
+	local rb_bi = core.val_is_bigint(rhs)
+	if (la_bi or rb_bi) and core.val_is_any_int(lhs) and core.val_is_any_int(rhs) then
 		local bop = op
 		if op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR then
 			bop = (op - comp.OP_INPLACE_ADD) + comp.OP_ADD
@@ -14332,16 +14408,17 @@ export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u6
 		end
 		local br = 0 as *core.PyBigInt
 		local have_br = false
-		if bop == comp.OP_RSHIFT then
-			if core.val_is_bigint(lhs) and core.val_is_int_or_bool(rhs) then
+		match bop
+		when comp.OP_RSHIFT then
+			if la_bi and not rb_bi then
 				local sh = core.val_as_i64(rhs)
 				if sh < 0 then return core.vm_raise(vm, core.EXC_VALUE, "negative shift count" as *const u8, 0) end
 				if sh == 0 then return lhs end
 				br = bi.bi_shr_raw(vm, core.val_as_bigint(lhs), sh as u64)
 				have_br = true
 			end
-		elseif bop == comp.OP_LSHIFT then
-			if core.val_is_bigint(lhs) and core.val_is_int_or_bool(rhs) then
+		when comp.OP_LSHIFT then
+			if la_bi and not rb_bi then
 				local sh = core.val_as_i64(rhs)
 				if sh < 0 then return core.vm_raise(vm, core.EXC_VALUE, "negative shift count" as *const u8, 0) end
 				if sh == 0 then return lhs end
@@ -14349,8 +14426,8 @@ export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u6
 				br = bi.bi_shl_raw(vm, core.val_as_bigint(lhs), sh as u64)
 				have_br = true
 			end
-		elseif bop == comp.OP_BITAND then
-			if core.val_is_bigint(lhs) and core.val_is_int_or_bool(rhs) then
+		when comp.OP_BITAND then
+			if la_bi and not rb_bi then
 				local m = core.val_as_i64(rhs)
 				if m >= 0 then
 					local ba = core.val_as_bigint(lhs)
@@ -14358,7 +14435,7 @@ export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u6
 					if ba.sign < 0 then lo = 0 - lo end
 					return core.val_from_i48((lo & (m as u64)) as i64)
 				end
-			elseif core.val_is_int_or_bool(lhs) and core.val_is_bigint(rhs) then
+			elseif not la_bi and rb_bi then
 				local m = core.val_as_i64(lhs)
 				if m >= 0 then
 					local bb = core.val_as_bigint(rhs)
@@ -14367,9 +14444,9 @@ export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u6
 					return core.val_from_i48((lo & (m as u64)) as i64)
 				end
 			end
-		elseif bop == comp.OP_ADD then
-			if core.val_is_bigint(lhs) then
-				if core.val_is_bigint(rhs) then
+		when comp.OP_ADD then
+			if la_bi then
+				if rb_bi then
 					br = bi.bi_add_raw(vm, core.val_as_bigint(lhs), core.val_as_bigint(rhs))
 					have_br = true
 				else
@@ -14378,18 +14455,18 @@ export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u6
 			else
 				return bi.bi_add_i64_val(vm, core.val_as_bigint(rhs), core.val_as_i64(lhs))
 			end
-		elseif bop == comp.OP_SUB then
-			if core.val_is_bigint(lhs) then
-				if core.val_is_bigint(rhs) then
+		when comp.OP_SUB then
+			if la_bi then
+				if rb_bi then
 					br = bi.bi_sub_raw(vm, core.val_as_bigint(lhs), core.val_as_bigint(rhs))
 					have_br = true
 				else
 					return bi.bi_add_i64_val(vm, core.val_as_bigint(lhs), -core.val_as_i64(rhs))
 				end
 			end
-		elseif bop == comp.OP_MUL then
-			if core.val_is_bigint(lhs) then
-				if core.val_is_bigint(rhs) then
+		when comp.OP_MUL then
+			if la_bi then
+				if rb_bi then
 					br = bi.bi_mul_raw(vm, core.val_as_bigint(lhs), core.val_as_bigint(rhs))
 					have_br = true
 				else
@@ -14406,24 +14483,24 @@ export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u6
 					have_br = true
 				end
 			end
-		elseif bop == comp.OP_FLOORDIV then
-			if core.val_is_bigint(lhs) and core.val_is_bigint(rhs) then
+		when comp.OP_FLOORDIV then
+			if la_bi and rb_bi then
 				local bb = core.val_as_bigint(rhs)
 				if bb.len == 0 then return core.vm_raise(vm, core.EXC_ZERO_DIV, "integer division or modulo by zero" as *const u8, 0) end
 				br = bi.bi_floordiv(vm, core.val_as_bigint(lhs), bb)
 				have_br = true
-			elseif core.val_is_bigint(lhs) and core.val_is_int_or_bool(rhs) then
+			elseif la_bi and not rb_bi then
 				local iv = core.val_as_i64(rhs)
 				if iv == 0 then return core.vm_raise(vm, core.EXC_ZERO_DIV, "integer division or modulo by zero" as *const u8, 0) end
 				return bi.bi_floordiv_i64(vm, core.val_as_bigint(lhs), iv)
 			end
-		elseif bop == comp.OP_MOD then
-			if core.val_is_bigint(lhs) and core.val_is_bigint(rhs) then
+		when comp.OP_MOD then
+			if la_bi and rb_bi then
 				local bb = core.val_as_bigint(rhs)
 				if bb.len == 0 then return core.vm_raise(vm, core.EXC_ZERO_DIV, "integer modulo by zero" as *const u8, 0) end
 				br = bi.bi_mod_floor(vm, core.val_as_bigint(lhs), bb)
 				have_br = true
-			elseif core.val_is_bigint(lhs) and core.val_is_int_or_bool(rhs) then
+			elseif la_bi and not rb_bi then
 				local iv = core.val_as_i64(rhs)
 				if iv == 0 then return core.vm_raise(vm, core.EXC_ZERO_DIV, "integer division or modulo by zero" as *const u8, 0) end
 				return bi.bi_mod_i64(vm, core.val_as_bigint(lhs), iv)
@@ -14787,7 +14864,34 @@ export function vm_jit_call_gen(vm: *core.VmState, callee: u64, args_ptr: *u64, 
 	elseif ck == core.GC_NATIVE then
 		local nat = core.val_as_gc(callee) as *core.PyNative
 		local nid = nat.native_id
-		if nid == NAT_STR and argc == 1 and core.val_is_str(args_ptr[0]) then
+		if nid == NAT_INT_BITLEN and argc == 0 then
+			return _int_bit_length(nat.self_val)
+		end
+		if nid >= 200 and nid < 1000 then
+			return _dispatch_bound_native(vm, nat, nid, args_ptr, argc, 0)
+		end
+		if nid == NAT_LEN and argc == 1 then
+			local v = args_ptr[0]
+			if core.val_is_str(v) then return core.val_from_i48(core.val_as_str(v).len as i64) end
+			if core.val_is_obj(v) then
+				local h = core.val_as_gc(v)
+				if h.kind == core.GC_LIST then return core.val_from_i48((h as *core.PyList).len as i64) end
+				if h.kind == core.GC_TUPLE then return core.val_from_i48((h as *core.PyTuple).len as i64) end
+				if h.kind == core.GC_DICT then return core.val_from_i48((h as *core.PyDict).count as i64) end
+				if h.kind == core.GC_SET or h.kind == core.GC_FROZENSET then return core.val_from_i48((h as *core.PySet).count as i64) end
+				if h.kind == core.GC_BYTES or h.kind == core.GC_BYTEARRAY then return core.val_from_i48((h as *core.PyBytes).len as i64) end
+			end
+		elseif (nid == NAT_MIN or nid == NAT_MAX) and argc == 2 and core.val_is_int_or_bool(args_ptr[0]) and core.val_is_int_or_bool(args_ptr[1]) then
+			local a0 = core.val_as_i64(args_ptr[0])
+			local a1 = core.val_as_i64(args_ptr[1])
+			if nid == NAT_MIN then
+				if a0 <= a1 then return args_ptr[0] end
+				return args_ptr[1]
+			else
+				if a0 >= a1 then return args_ptr[0] end
+				return args_ptr[1]
+			end
+		elseif nid == NAT_STR and argc == 1 and core.val_is_str(args_ptr[0]) then
 			return args_ptr[0]
 		elseif nid == NAT_ISINSTANCE and argc == 2 and core.val_obj_kind(args_ptr[0]) == core.GC_INSTANCE and core.val_obj_kind(args_ptr[1]) == core.GC_TYPE then
 			local tp = core.val_as_gc(args_ptr[1]) as *core.PyType
@@ -14798,8 +14902,6 @@ export function vm_jit_call_gen(vm: *core.VmState, callee: u64, args_ptr: *u64, 
 			end
 		elseif nid == NAT_TYPE and argc == 1 then
 			return core.val_from_obj(_val_type(vm, args_ptr[0]) as *core.GcHdr)
-		elseif nid == NAT_INT_BITLEN and argc == 0 then
-			return _int_bit_length(nat.self_val)
 		elseif nid == NAT_GETATTR and (argc == 2 or argc == 3) and core.val_is_str(args_ptr[1]) then
 			local def_val = core.VAL_NONE
 			if argc == 3 then def_val = args_ptr[2] end
@@ -15085,7 +15187,12 @@ export function vm_jit_call_method(vm: *core.VmState, base_ptr: *u64, argc: u32)
 	local args_ptr = ((base_ptr as u64) + 16) as *u64
 	if self_v == core.VAL_UNBOUND then
 		if core.val_obj_kind(meth) == core.GC_NATIVE then
-			return _call_native(vm, core.val_as_gc(meth) as *core.PyNative, args_ptr, argc, 0)
+			local nat = core.val_as_gc(meth) as *core.PyNative
+			local nid = nat.native_id
+			if nid >= 200 and nid < 1000 then
+				return _dispatch_bound_native(vm, nat, nid, args_ptr, argc, 0)
+			end
+			return _call_native(vm, nat, args_ptr, argc, 0)
 		end
 		return vm_jit_call_gen(vm, meth, args_ptr, argc)
 	end
@@ -15099,6 +15206,9 @@ export function vm_jit_call_method(vm: *core.VmState, base_ptr: *u64, argc: u32)
 		nat.self_val = self_v
 		nat.native_id = nid
 		nat.flags = 0
+		if nid >= 200 and nid < 1000 then
+			return _dispatch_bound_native(vm, &nat, nid, args_ptr, argc, 0)
+		end
 		return _call_native(vm, &nat, args_ptr, argc, 0)
 	end
 	if core.val_obj_kind(meth) == core.GC_FUNC then
@@ -15774,7 +15884,12 @@ function _jit_slow_call_kw(vm: *core.VmState, base: u32, a: u32, b: u32, c: u32,
 	cs.kw_dict = 0 as *core.PyDict
 	cs.kw_cnt = kw_cnt
 	cs.ret_reg = 0; cs.line = line
-	local res = _vm_call_sync(vm, callee, &cs)
+	local res: u64 = 0
+	if core.val_obj_kind(callee) == core.GC_FUNC then
+		res = _vm_call_func_spec(vm, core.val_as_gc(callee) as *core.PyFunc, &cs)
+	else
+		res = _vm_call_sync(vm, callee, &cs)
+	end
 	if res == core.VAL_EXC then return 1 end
 	vm.stack[(base + a) as u64] = res
 	return 0
