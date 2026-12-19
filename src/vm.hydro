@@ -1083,6 +1083,19 @@ end
 function _vm_call_sync(vm: *core.VmState, callee: u64, cs: *CallSpec): u64
 	local ck = core.val_obj_kind(callee)
 	if ck == core.GC_NATIVE then
+		if cs.kw_cnt == 0 and (cs.kw_dict as u64) == 0 then
+			local nat = core.val_as_gc(callee) as *core.PyNative
+			local nid = nat.native_id
+			if nid >= 200 and nid < 1000 then
+				return _dispatch_bound_native(vm, nat, nid, cs.pos_args, cs.pos_argc, cs.line)
+			end
+			if nid >= 1000 and nid < 10000 and vm.stdlib_call_fn ~= 0 then
+				local sca: core.StdCallArgs
+				sca.args = cs.pos_args; sca.argc = cs.pos_argc; sca.line = cs.line
+				return rt.call3(vm.stdlib_call_fn, vm as u64, nat as u64, &sca as u64)
+			end
+			return _call_native(vm, nat, cs.pos_args, cs.pos_argc, cs.line)
+		end
 		return _call_native_kw(vm, core.val_as_gc(callee) as *core.PyNative, cs)
 	elseif ck == core.GC_FUNC then
 		local fn = core.val_as_gc(callee) as *core.PyFunc
@@ -3009,7 +3022,27 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 				end
 				local frozen = (ka == core.GC_FROZENSET)
 				local est: u32 = ca
-				if op == comp.OP_BITOR or op == comp.OP_BITXOR then est = ca + cb
+				local big = 0 as *core.PySet
+				local small = 0 as *core.PySet
+				if op == comp.OP_BITOR then
+					if not a_is_dk and not b_is_dk then
+						big = sa; small = sb
+						if sb.count > sa.count then big = sb; small = sa end
+						if big.count > 0 and big.idx_cap >= 8 and (big.ent_len + small.count) <= big.ent_cap then
+							est = ((big.idx_cap - 2) * 2) / 3
+						else
+							est = ca + cb
+						end
+					elseif not a_is_dk then
+						if sa.count > 0 and sa.idx_cap >= 8 and (sa.ent_len + cb) <= sa.ent_cap then
+							est = ((sa.idx_cap - 2) * 2) / 3
+						else
+							est = ca + cb
+						end
+					else
+						est = ca + cb
+					end
+				elseif op == comp.OP_BITXOR then est = ca + cb
 				elseif op == comp.OP_BITAND and cb < est then est = cb end
 				local out = core.set_new_cap(vm, est, frozen)
 				if (out as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
@@ -3018,9 +3051,6 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 				if op == comp.OP_BITOR then
 					// First operand is unique -> zero-eq bulk copy or bulk insert!
 					if not a_is_dk and not b_is_dk then
-						local big = sa
-						local small = sb
-						if sb.count > sa.count then big = sb; small = sa end
 						if big.count > 0 and out.idx_cap == big.idx_cap and out.ent_cap >= big.ent_len then
 							mem.copy(out.indices as *u8, big.indices as *const u8, ((big.idx_cap as u64) * 4) as usize)
 							mem.copy(out.entries as *u8, big.entries as *const u8, ((big.ent_len as u64) * (sizeof(core.PySetEntry) as u64)) as usize)
@@ -11226,8 +11256,134 @@ function _gen_suspend(vm: *core.VmState, fr: *core.CallFrame, yield_reg: u32)
 	vm.frame_top -= 1
 end
 
+function _gen_resume_finish_jit(vm: *core.VmState, gn: *core.PyGenerator, stop_depth: u32, jst: i64, jrv: u64, line: u32): u64
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, gn as *core.GcHdr)
+	core.gc_root_push(vm, jrv)
+	local cfr = &vm.frames[stop_depth as u64]
+	local co = gn.code
+	if jst >= 0x40000000 then
+		cfr.pc = (((jst as u64) >> 8) & 0xFFFF) as u32
+		_gen_suspend(vm, cfr, (jst as u32) & 0xFF)
+		core.gc_root_restore(vm, rm)
+		return jrv
+	elseif jst == 0 then
+		while cfr.exc_depth > 0 do core.core_exc_pop(vm); cfr.exc_depth -= 1 end
+		local gfl = cfr.flags
+		gn.state = core.GEN_CLOSED
+		if gn.hdr.aux == 0 and (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8) end
+		gn.saved_regs = 0 as *u64
+		if (gn.exc_stack as u64) ~= 0 then core.raw_free(vm, gn.exc_stack as *u8); gn.exc_stack = 0 as *u64; gn.exc_len = 0 end
+		cfr.cells = 0 as **core.PyCell; cfr.ncells = 0; cfr.gen = 0 as *core.PyGenerator
+		vm.stack_top = cfr.base
+		vm.frame_top = stop_depth
+		core.gc_root_restore(vm, rm)
+		if gfl == 1 then return core.VAL_STOP_ITER end
+		if gfl == 2 then gn.active_exc = jrv; core.gc_barrier(vm, &gn.hdr, jrv); return core.VAL_STOP_ITER end
+		return _raise_stop_iter_val(vm, jrv, line)
+	elseif jst < 0 then
+		cfr.pc = (0 - jst) as u32
+		if not _unwind_exception(vm, stop_depth) then
+			core.gc_root_restore(vm, rm)
+			return core.VAL_EXC
+		end
+	else
+		local dpc = (jst - 1) as u32
+		cfr.pc = dpc
+		if dpc < co.imm.code_len and (co.imm.code[dpc as u64] & 0xFF) ~= comp.OP_YIELD_FROM then
+			co.deopt_count += 1
+			if co.deopt_count >= 3 then co.jit_code = 1 end
+		end
+	end
+	local rv, st = _vm_run_loop(vm, stop_depth)
+	core.gc_root_restore(vm, rm)
+	if st ~= core.STATUS_OK then return core.VAL_EXC end
+	return rv
+end
+
 // mode: 0 = send(arg_val), 1 = fast_stop next() (returns VAL_STOP_ITER), 2 = throw(arg_val), 3 = yield_from fast_stop (stores return val in gn.active_exc)
 function _gen_resume(vm: *core.VmState, gn: *core.PyGenerator, arg_val: u64, mode: u32, line: u32): u64
+	local st = gn.state
+	if mode ~= 2 and (st == core.GEN_SUSPENDED or (st == core.GEN_CREATED and arg_val == core.VAL_NONE)) and gn.exc_len == 0 and (gn.saved_regs as u64) ~= 0 and vm.fuel_limit == 0 then
+		local co = gn.code
+		local nregs = gn.nregs
+		if co.jit_code > 1 and gn.pc < co.imm.code_len and (co.imm.code[gn.pc as u64] & 0xFF) ~= comp.OP_YIELD_FROM and vm.frame_top + vm.jit_rec_depth < vm.max_call_depth and vm.frame_top < vm.frame_cap and vm.stack_top + nregs + 4 <= vm.stack_cap then
+			local new_base = vm.stack_top
+			local stop_depth = vm.frame_top
+			local dst = &vm.stack[new_base as u64]
+			local src = gn.saved_regs
+			if nregs <= 12 then
+				local ri: u32 = 0
+				while ri < nregs do dst[ri as u64] = src[ri as u64]; ri += 1 end
+			else
+				mem.copy(dst as *u8, src as *const u8, ((nregs as u64) * 8) as usize)
+			end
+			if st == core.GEN_SUSPENDED then
+				dst[gn.yield_reg as u64] = arg_val
+			end
+			local fr = &vm.frames[stop_depth as u64]
+			fr.func = gn.func
+			fr.code = co
+			fr.globals = gn.globals
+			fr.locals = 0 as *core.PyDict
+			fr.cells = gn.cells
+			fr.gen = gn
+			fr.pc = gn.pc
+			fr.base = new_base
+			fr.ret_reg = 0
+			if mode == 1 then fr.flags = 1 elseif mode == 3 then fr.flags = 2 else fr.flags = 0 end
+			fr.ncells = gn.ncells
+			fr.exc_depth = 0
+			fr.active_exc = gn.active_exc
+			gn.state = core.GEN_RUNNING
+			vm.frame_top = stop_depth + 1
+			vm.stack_top = new_base + nregs
+			vm.jit_active += 1
+			local jst, jrv = jrt.jit_invoke(co.jit_code, vm as *u8, dst, co.consts, gn.pc as u64)
+			vm.jit_active -= 1
+			local cfr = &vm.frames[stop_depth as u64]
+			if jst >= 0x40000000 and cfr.exc_depth == 0 then
+				gn.pc = (((jst as u64) >> 8) & 0xFFFF) as u32
+				gn.yield_reg = (jst as u32) & 0xFF
+				gn.active_exc = cfr.active_exc
+				local rsrc = &vm.stack[cfr.base as u64]
+				local rdst = gn.saved_regs
+				if nregs <= 12 then
+					local ri: u32 = 0
+					while ri < nregs do rdst[ri as u64] = rsrc[ri as u64]; ri += 1 end
+				else
+					mem.copy(rdst as *u8, rsrc as *const u8, ((nregs as u64) * 8) as usize)
+				end
+				core.gc_barrier_old(vm, &gn.hdr)
+				gn.state = core.GEN_SUSPENDED
+				cfr.cells = 0 as **core.PyCell
+				cfr.ncells = 0
+				cfr.gen = 0 as *core.PyGenerator
+				vm.stack_top = cfr.base
+				vm.frame_top = stop_depth
+				return jrv
+			end
+			if jst == 0 and cfr.exc_depth == 0 then
+				local gfl = cfr.flags
+				gn.state = core.GEN_CLOSED
+				if gn.hdr.aux == 0 and (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8) end
+				gn.saved_regs = 0 as *u64
+				cfr.cells = 0 as **core.PyCell
+				cfr.ncells = 0
+				cfr.gen = 0 as *core.PyGenerator
+				vm.stack_top = cfr.base
+				vm.frame_top = stop_depth
+				if gfl == 1 then return core.VAL_STOP_ITER end
+				if gfl == 2 then gn.active_exc = jrv; core.gc_barrier(vm, &gn.hdr, jrv); return core.VAL_STOP_ITER end
+				return _raise_stop_iter_val(vm, jrv, line)
+			end
+			return _gen_resume_finish_jit(vm, gn, stop_depth, jst, jrv, line)
+		end
+	end
+	return _gen_resume_slow(vm, gn, arg_val, mode, line)
+end
+
+function _gen_resume_slow(vm: *core.VmState, gn: *core.PyGenerator, arg_val: u64, mode: u32, line: u32): u64
 	local is_throw = (mode == 2)
 	local fast_stop = (mode == 1)
 	local yf_stop = (mode == 3)
@@ -11975,7 +12131,7 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, self_val: u6
 			end
 		end
 		if (tup as u64) == 0 then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
-		vm.stack[(new_base + extra_slot) as u64] = core.val_from_obj(tup as *core.GcHdr)
+		fdst[extra_slot as u64] = core.val_from_obj(tup as *core.GcHdr)
 		extra_slot += 1
 	end
 
@@ -11984,7 +12140,7 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, self_val: u6
 	if has_varkw then
 		varkw_d = core.dict_new(vm)
 		if (varkw_d as u64) == 0 then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
-		vm.stack[(new_base + extra_slot) as u64] = core.val_from_obj(varkw_d as *core.GcHdr)
+		fdst[extra_slot as u64] = core.val_from_obj(varkw_d as *core.GcHdr)
 	end
 
 	// 4. Bind keyword arguments (from inline kw_names/kw_vals AND/OR kw_dict)
@@ -12010,13 +12166,13 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, self_val: u6
 			end
 		end
 		if matched >= 0 then
-			if vm.stack[(new_base + (matched as u32)) as u64] ~= core.VAL_UNBOUND then
+			if fdst[matched as u64] ~= core.VAL_UNBOUND then
 				vm.stack_top = old_stack_top
 				if need_root then core.gc_root_restore(vm, frame_rm) end
 				core.vm_raise(vm, core.EXC_TYPE, "got multiple values for argument" as *const u8, line)
 				return core.VAL_EXC, false
 			end
-			vm.stack[(new_base + (matched as u32)) as u64] = kval
+			fdst[matched as u64] = kval
 		elseif has_varkw then
 			if not core.dict_set_str(vm, varkw_d, kname, kval) then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
 		else
@@ -12055,13 +12211,13 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, self_val: u6
 					end
 				end
 				if matched >= 0 then
-					if vm.stack[(new_base + (matched as u32)) as u64] ~= core.VAL_UNBOUND then
+					if fdst[matched as u64] ~= core.VAL_UNBOUND then
 						vm.stack_top = old_stack_top
 						if need_root then core.gc_root_restore(vm, frame_rm) end
 						core.vm_raise(vm, core.EXC_TYPE, "got multiple values for argument" as *const u8, line)
 						return core.VAL_EXC, false
 					end
-					vm.stack[(new_base + (matched as u32)) as u64] = ent.val
+					fdst[matched as u64] = ent.val
 				elseif has_varkw then
 					if not core.dict_set_hashed(vm, varkw_d, ent.key, ent.val, ent.hash) then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
 				else
@@ -12077,14 +12233,15 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, self_val: u6
 
 	// 5. Fill defaults for unbound positional params & check missing required positional args
 	local def_cnt: u32 = 0
-	if (fn.defaults as u64) ~= 0 then def_cnt = fn.defaults.len end
+	local def_items = 0 as *u64
+	if (fn.defaults as u64) ~= 0 then def_cnt = fn.defaults.len; def_items = core.tuple_items(fn.defaults) end
 	local def_start: u32 = 0
 	if fixed > def_cnt then def_start = fixed - def_cnt end
 	local i: u32 = copy_n
 	while i < fixed do
-		if vm.stack[(new_base + i) as u64] == core.VAL_UNBOUND then
-			if i >= def_start and (fn.defaults as u64) ~= 0 and (fixed - i) <= def_cnt then
-				vm.stack[(new_base + i) as u64] = core.tuple_items(fn.defaults)[(def_cnt - (fixed - i)) as u64]
+		if fdst[i as u64] == core.VAL_UNBOUND then
+			if i >= def_start and (def_items as u64) ~= 0 and (fixed - i) <= def_cnt then
+				fdst[i as u64] = def_items[(def_cnt - (fixed - i)) as u64]
 			else
 				vm.stack_top = old_stack_top
 				if need_root then core.gc_root_restore(vm, frame_rm) end
@@ -12105,21 +12262,21 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, self_val: u6
 	end
 	i = fixed
 	while i < total_named do
-		if vm.stack[(new_base + i) as u64] == core.VAL_UNBOUND then
+		if fdst[i as u64] == core.VAL_UNBOUND then
 			local filled = false
 			if (kwd as u64) ~= 0 and i < co.varname_len then
 				local vn = co.varnames[i as u64]
 				if fast_kw then
 					local ke = &kw_ents[(i - fixed) as u64]
 					if ke.key == core.val_from_str(vn) then
-						vm.stack[(new_base + i) as u64] = ke.val
+						fdst[i as u64] = ke.val
 						filled = true
 					end
 				end
 				if not filled then
 					local dv, found = core.dict_get_str(vm, kwd, vn)
 					if found then
-						vm.stack[(new_base + i) as u64] = dv
+						fdst[i as u64] = dv
 						filled = true
 					end
 				end
@@ -12154,7 +12311,7 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, self_val: u6
 				if (co.cell_slots as u64) ~= 0 and ci < co.cell_map_len then
 					local pix = co.cell_slots[ci as u64]
 					if pix ~= 0xFFFF then
-						init_val = vm.stack[(new_base + (pix as u32)) as u64]
+						init_val = fdst[pix as u64]
 					end
 				end
 				local c = core.cell_new(vm, init_val)
@@ -12186,7 +12343,7 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, self_val: u6
 		local sregs = 0 as *u64
 		if nregs > 0 then
 			sregs = ((gn as u64) + (sizeof(core.PyGenerator) as u64)) as *u64
-			mem.copy(sregs as *u8, &vm.stack[new_base as u64] as *const u8, ((nregs as u64) * 8) as usize)
+			mem.copy(sregs as *u8, fdst as *const u8, ((nregs as u64) * 8) as usize)
 		end
 		gn.func = fn
 		gn.code = co
