@@ -19,71 +19,71 @@ else
 	end
 end
 region text
-// @hydro-local run_m0_tests vm *core.VmState m0_core_test.hydro 13 1 1 0 8 7
-// @hydro-local run_m0_tests heap_ptr *u8 m0_core_test.hydro 13 1 0 0 8 7
+// @hydro-local run_m0_tests vm *core.VmState m0_core_test.hydro 13 1 0 0 8 7
+// @hydro-local run_m0_tests heap_ptr *u8 m0_core_test.hydro 13 1 1 0 8 7
 // @hydro-local run_m0_tests extra_ptr *u8 m0_core_test.hydro 13 1 2 0 8 7
 // @hydro-local run_m0_tests extra_sz u64 m0_core_test.hydro 13 0 0 24 8 3
 // @hydro-local run_m0_tests alloc_fn u64 m0_core_test.hydro 13 1 3 0 8 7
-// @hydro-local run_m0_tests neg_nan u64 m0_core_test.hydro 21 1 0 0 8 6
+// @hydro-local run_m0_tests neg_nan u64 m0_core_test.hydro 21 1 1 0 8 6
 // @hydro-local run_m0_tests pos_snan u64 m0_core_test.hydro 25 1 2 0 8 6
-// @hydro-local run_m0_tests ok1 bool m0_core_test.hydro 52 1 0 0 1 6
-// @hydro-local run_m0_tests ok2 bool m0_core_test.hydro 54 1 0 0 1 6
-// @hydro-local run_m0_tests s3 i64 m0_core_test.hydro 56 1 0 0 8 6
-// @hydro-local run_m0_tests ok3 bool m0_core_test.hydro 56 1 2 0 1 6
-// @hydro-local run_m0_tests ok4 bool m0_core_test.hydro 58 1 0 0 1 6
-// @hydro-local run_m0_tests ok5 bool m0_core_test.hydro 60 1 0 0 1 6
-// @hydro-local run_m0_tests ok6 bool m0_core_test.hydro 63 1 0 0 1 6
-// @hydro-local run_m0_tests m7 i64 m0_core_test.hydro 65 1 0 0 8 6
-// @hydro-local run_m0_tests ok7 bool m0_core_test.hydro 65 1 2 0 1 6
-// @hydro-local run_m0_tests m8 i64 m0_core_test.hydro 67 1 0 0 8 6
-// @hydro-local run_m0_tests ok8 bool m0_core_test.hydro 67 1 2 0 1 6
-// @hydro-local run_m0_tests ok9 bool m0_core_test.hydro 69 1 0 0 1 6
-// @hydro-local run_m0_tests q1 i64 m0_core_test.hydro 73 1 0 0 8 6
-// @hydro-local run_m0_tests st1 u32 m0_core_test.hydro 73 1 2 0 4 6
-// @hydro-local run_m0_tests r1 i64 m0_core_test.hydro 74 1 3 0 8 6
-// @hydro-local run_m0_tests st1m u32 m0_core_test.hydro 74 1 4 0 4 6
-// @hydro-local run_m0_tests q2 i64 m0_core_test.hydro 76 1 0 0 8 6
-// @hydro-local run_m0_tests st2 u32 m0_core_test.hydro 76 1 2 0 4 6
-// @hydro-local run_m0_tests r2 i64 m0_core_test.hydro 77 1 3 0 8 6
-// @hydro-local run_m0_tests st2m u32 m0_core_test.hydro 77 1 4 0 4 6
-// @hydro-local run_m0_tests q3 i64 m0_core_test.hydro 79 1 0 0 8 6
-// @hydro-local run_m0_tests st3 u32 m0_core_test.hydro 79 1 2 0 4 6
-// @hydro-local run_m0_tests r3 i64 m0_core_test.hydro 80 1 3 0 8 6
-// @hydro-local run_m0_tests st3m u32 m0_core_test.hydro 80 1 4 0 4 6
-// @hydro-local run_m0_tests st4 u32 m0_core_test.hydro 82 1 0 0 4 6
-// @hydro-local run_m0_tests st5 u32 m0_core_test.hydro 84 1 0 0 4 6
-// @hydro-local run_m0_tests h0 i64 m0_core_test.hydro 88 1 0 0 8 6
-// @hydro-local run_m0_tests hok0 bool m0_core_test.hydro 88 1 2 0 1 6
-// @hydro-local run_m0_tests h0f i64 m0_core_test.hydro 89 1 3 0 8 6
-// @hydro-local run_m0_tests hok0f bool m0_core_test.hydro 89 1 4 0 1 6
-// @hydro-local run_m0_tests h0b i64 m0_core_test.hydro 90 0 0 32 8 2
-// @hydro-local run_m0_tests hok0b bool m0_core_test.hydro 90 0 0 40 1 2
-// @hydro-local run_m0_tests h1 i64 m0_core_test.hydro 93 1 0 0 8 6
-// @hydro-local run_m0_tests h1f i64 m0_core_test.hydro 94 1 2 0 8 6
-// @hydro-local run_m0_tests h1b i64 m0_core_test.hydro 95 1 3 0 8 6
-// @hydro-local run_m0_tests hm1 i64 m0_core_test.hydro 98 1 0 0 8 6
-// @hydro-local run_m0_tests hm1f i64 m0_core_test.hydro 99 1 2 0 8 6
-// @hydro-local run_m0_tests hhalf i64 m0_core_test.hydro 102 1 0 0 8 6
-// @hydro-local run_m0_tests h15 i64 m0_core_test.hydro 104 1 0 0 8 6
-// @hydro-local run_m0_tests hinf i64 m0_core_test.hydro 106 1 0 0 8 6
-// @hydro-local run_m0_tests hninf i64 m0_core_test.hydro 107 1 2 0 8 6
-// @hydro-local run_m0_tests rm u32 m0_core_test.hydro 111 0 0 48 4 2
-// @hydro-local run_m0_tests d *core.PyDict m0_core_test.hydro 112 1 2 0 8 6
-// @hydro-local run_m0_tests dv u64 m0_core_test.hydro 120 1 0 0 8 6
+// @hydro-local run_m0_tests ok1 bool m0_core_test.hydro 52 1 1 0 1 6
+// @hydro-local run_m0_tests ok2 bool m0_core_test.hydro 54 1 1 0 1 6
+// @hydro-local run_m0_tests s3 i64 m0_core_test.hydro 56 0 0 32 8 2
+// @hydro-local run_m0_tests ok3 bool m0_core_test.hydro 56 1 1 0 1 6
+// @hydro-local run_m0_tests ok4 bool m0_core_test.hydro 58 1 1 0 1 6
+// @hydro-local run_m0_tests ok5 bool m0_core_test.hydro 60 1 1 0 1 6
+// @hydro-local run_m0_tests ok6 bool m0_core_test.hydro 63 1 1 0 1 6
+// @hydro-local run_m0_tests m7 i64 m0_core_test.hydro 65 0 0 40 8 2
+// @hydro-local run_m0_tests ok7 bool m0_core_test.hydro 65 1 1 0 1 6
+// @hydro-local run_m0_tests m8 i64 m0_core_test.hydro 67 0 0 48 8 2
+// @hydro-local run_m0_tests ok8 bool m0_core_test.hydro 67 1 1 0 1 6
+// @hydro-local run_m0_tests ok9 bool m0_core_test.hydro 69 1 1 0 1 6
+// @hydro-local run_m0_tests q1 i64 m0_core_test.hydro 73 0 0 56 8 2
+// @hydro-local run_m0_tests st1 u32 m0_core_test.hydro 73 1 1 0 4 6
+// @hydro-local run_m0_tests r1 i64 m0_core_test.hydro 74 0 0 64 8 2
+// @hydro-local run_m0_tests st1m u32 m0_core_test.hydro 74 1 2 0 4 6
+// @hydro-local run_m0_tests q2 i64 m0_core_test.hydro 76 0 0 72 8 2
+// @hydro-local run_m0_tests st2 u32 m0_core_test.hydro 76 1 1 0 4 6
+// @hydro-local run_m0_tests r2 i64 m0_core_test.hydro 77 0 0 80 8 2
+// @hydro-local run_m0_tests st2m u32 m0_core_test.hydro 77 1 2 0 4 6
+// @hydro-local run_m0_tests q3 i64 m0_core_test.hydro 79 0 0 88 8 2
+// @hydro-local run_m0_tests st3 u32 m0_core_test.hydro 79 1 1 0 4 6
+// @hydro-local run_m0_tests r3 i64 m0_core_test.hydro 80 0 0 96 8 2
+// @hydro-local run_m0_tests st3m u32 m0_core_test.hydro 80 1 2 0 4 6
+// @hydro-local run_m0_tests st4 u32 m0_core_test.hydro 82 1 1 0 4 6
+// @hydro-local run_m0_tests st5 u32 m0_core_test.hydro 84 1 1 0 4 6
+// @hydro-local run_m0_tests h0 i64 m0_core_test.hydro 88 0 0 104 8 2
+// @hydro-local run_m0_tests hok0 bool m0_core_test.hydro 88 1 1 0 1 6
+// @hydro-local run_m0_tests h0f i64 m0_core_test.hydro 89 0 0 112 8 2
+// @hydro-local run_m0_tests hok0f bool m0_core_test.hydro 89 1 2 0 1 6
+// @hydro-local run_m0_tests h0b i64 m0_core_test.hydro 90 0 0 120 8 2
+// @hydro-local run_m0_tests hok0b bool m0_core_test.hydro 90 1 3 0 1 6
+// @hydro-local run_m0_tests h1 i64 m0_core_test.hydro 93 0 0 128 8 2
+// @hydro-local run_m0_tests h1f i64 m0_core_test.hydro 94 0 0 136 8 2
+// @hydro-local run_m0_tests h1b i64 m0_core_test.hydro 95 0 0 144 8 2
+// @hydro-local run_m0_tests hm1 i64 m0_core_test.hydro 98 0 0 152 8 2
+// @hydro-local run_m0_tests hm1f i64 m0_core_test.hydro 99 0 0 160 8 2
+// @hydro-local run_m0_tests hhalf i64 m0_core_test.hydro 102 0 0 168 8 2
+// @hydro-local run_m0_tests h15 i64 m0_core_test.hydro 104 0 0 176 8 2
+// @hydro-local run_m0_tests hinf i64 m0_core_test.hydro 106 0 0 184 8 2
+// @hydro-local run_m0_tests hninf i64 m0_core_test.hydro 107 0 0 192 8 2
+// @hydro-local run_m0_tests rm u32 m0_core_test.hydro 111 0 0 200 4 2
+// @hydro-local run_m0_tests d *core.PyDict m0_core_test.hydro 112 1 1 0 8 6
+// @hydro-local run_m0_tests dv u64 m0_core_test.hydro 120 1 2 0 8 6
 // @hydro-local run_m0_tests df bool m0_core_test.hydro 120 1 3 0 1 6
-// @hydro-local run_m0_tests i i64 m0_core_test.hydro 124 1 0 0 8 6
-// @hydro-local run_m0_tests v u64 m0_core_test.hydro 142 1 3 0 8 6
-// @hydro-local run_m0_tests ok bool m0_core_test.hydro 142 1 4 0 1 6
+// @hydro-local run_m0_tests i i64 m0_core_test.hydro 124 0 0 208 8 2
+// @hydro-local run_m0_tests v u64 m0_core_test.hydro 142 1 2 0 8 6
+// @hydro-local run_m0_tests ok bool m0_core_test.hydro 142 1 3 0 1 6
 // @hydro-local run_m0_tests s_a *core.PyStr m0_core_test.hydro 148 1 4 0 8 6
-// @hydro-local run_m0_tests s_b *core.PyStr m0_core_test.hydro 149 1 0 0 8 6
+// @hydro-local run_m0_tests s_b *core.PyStr m0_core_test.hydro 149 1 1 0 8 6
 // @hydro-local run_m0_tests lst *core.PyList m0_core_test.hydro 154 1 2 0 8 6
-// @hydro-local run_m0_tests k u32 m0_core_test.hydro 156 1 0 0 4 6
+// @hydro-local run_m0_tests k u32 m0_core_test.hydro 156 1 1 0 4 6
 // @hydro-local run_m0_tests g *core.PyStr m0_core_test.hydro 159 1 3 0 8 6
-// @hydro-local run_m0_tests s_c *core.PyStr m0_core_test.hydro 167 1 0 0 8 6
-// @hydro-local run_m0_tests fbuf [64]u8 m0_core_test.hydro 172 0 0 56 64 2
-// @hydro-local run_m0_tests n1 u64 m0_core_test.hydro 173 1 0 0 8 6
-// @hydro-local run_m0_tests n2 u64 m0_core_test.hydro 175 1 0 0 8 6
-// @hydro-local run_m0_tests n3 u64 m0_core_test.hydro 177 1 0 0 8 6
+// @hydro-local run_m0_tests s_c *core.PyStr m0_core_test.hydro 167 1 1 0 8 6
+// @hydro-local run_m0_tests fbuf [64]u8 m0_core_test.hydro 172 0 0 216 64 2
+// @hydro-local run_m0_tests n1 u64 m0_core_test.hydro 173 1 1 0 8 6
+// @hydro-local run_m0_tests n2 u64 m0_core_test.hydro 175 1 1 0 8 6
+// @hydro-local run_m0_tests n3 u64 m0_core_test.hydro 177 1 1 0 8 6
 // @loc m0_core_test.hydro:13
 align 4
 run_m0_tests:
@@ -99,15 +99,15 @@ run_m0_tests:
 		elseif_arch aarch64
 			mov @t0, x4
 		end
-		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, e1: u64, e2: u64, l3: u64, l37: u64, l38: u64, l48: u64, l61: u8[64]), align 16
+		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, e1: u64, e2: u64, l3: u64, l9: u64, l14: u64, l16: u64, l19: u64, l21: u64, l23: u64, l25: u64, l27: u64, l29: u64, l33: u64, l35: u64, l37: u64, l39: u64, l40: u64, l41: u64, l42: u64, l43: u64, l44: u64, l45: u64, l46: u64, l47: u64, l48: u64, l52: u64, l61: u8[64]), align 16
 			r_s3 := t0
-			r_s1 := a0
-			r_s0 := a1
+			r_s0 := a0
+			r_s1 := a1
 			r_s2 := a2
 			mem64[stack + frame.l3] = a3
 			// @loc m0_core_test.hydro:14
-			a0 := r_s1
-			a1 := r_s0
+			a0 := r_s0
+			a1 := r_s1
 			movi @a2, 65536
 			invoke core.core_init
 			t0 := r0
@@ -118,12 +118,12 @@ run_m0_tests:
 				goto .L0
 			end
 			// @loc m0_core_test.hydro:17
-			a0 := r_s1
+			a0 := r_s0
 			t0 := r_s2
 			a1 := t0
 			invoke core.core_set_host_ctx
 			// @loc m0_core_test.hydro:18
-			a0 := r_s1
+			a0 := r_s0
 			a1 := r_s3
 			a2 = 0
 			invoke core.core_set_page_hooks
@@ -131,16 +131,16 @@ run_m0_tests:
 			movi @a0, 18446707436546888244
 			invoke core.val_from_f64_bits
 			t0 := r0
-			r_s0 := t0
+			r_s1 := t0
 			// @loc m0_core_test.hydro:22
-			a0 := r_s0
+			a0 := r_s1
 			invoke core.val_is_float
 			t0 := r0
 			if t0 == 0 then
 				goto .L2
 			end
 			movi @t0, 18444492273895866368
-			if r_s0 == t0 then
+			if r_s1 == t0 then
 				goto .L1
 			end
 			.L2:
@@ -170,9 +170,9 @@ run_m0_tests:
 			goto .L0
 			.L3:
 			// @loc m0_core_test.hydro:29
-			a0 := r_s1
-			a1 := r_s0
-			a2 := r_s0
+			a0 := r_s0
+			a1 := r_s1
+			a2 := r_s1
 			invoke core.val_eq
 			t0 := r0
 			if t0 ~= 0 then
@@ -181,9 +181,9 @@ run_m0_tests:
 				goto .L0
 			end
 			// @loc m0_core_test.hydro:32
-			a0 := r_s1
-			a1 := r_s0
-			a2 := r_s0
+			a0 := r_s0
+			a1 := r_s1
+			a2 := r_s1
 			invoke core.val_key_eq
 			t0 := r0
 			if t0 ~= 0 then
@@ -200,7 +200,7 @@ run_m0_tests:
 			if t0 ~= 0 then
 				goto .L7
 			end
-			a0 := r_s0
+			a0 := r_s1
 			invoke core.val_truthy
 			t0 := r0
 			if t0 ~= 0 then
@@ -212,7 +212,7 @@ run_m0_tests:
 			goto .L0
 			.L6:
 			// @loc m0_core_test.hydro:38
-			a0 := r_s1
+			a0 := r_s0
 			movi @a1, 9223372036854775808
 			a2 = 0
 			invoke core.val_eq
@@ -225,7 +225,7 @@ run_m0_tests:
 			goto .L0
 			.L8:
 			// @loc m0_core_test.hydro:41
-			t0 := r_s1
+			t0 := r_s0
 			mem64[stack + frame.e0] = t0
 			movi @t0, 9223372036854775808
 			mem64[stack + frame.e1] = t0
@@ -245,7 +245,7 @@ run_m0_tests:
 			goto .L0
 			.L9:
 			// @loc m0_core_test.hydro:44
-			t0 := r_s1
+			t0 := r_s0
 			mem64[stack + frame.e0] = t0
 			movi @t0, 18444773748872577026
 			mem64[stack + frame.e1] = t0
@@ -265,7 +265,7 @@ run_m0_tests:
 			goto .L0
 			.L10:
 			// @loc m0_core_test.hydro:47
-			a0 := r_s1
+			a0 := r_s0
 			movi @a1, 18444773748872577027
 			movi @a2, 4607182418800017408
 			invoke core.val_eq
@@ -281,9 +281,9 @@ run_m0_tests:
 			movi @a0, 140737488355327
 			a1 = 1
 			invoke core.i48_add
-			r_s0 := r1
+			r_s1 := r1
 			// @loc m0_core_test.hydro:53
-			if r_s0 ~= 0 then
+			if r_s1 ~= 0 then
 				r0 = 20
 				goto .L0
 			end
@@ -291,9 +291,9 @@ run_m0_tests:
 			movi @a0, 18446603336221196288
 			a1 = 1
 			invoke core.i48_sub
-			r_s0 := r1
+			r_s1 := r1
 			// @loc m0_core_test.hydro:55
-			if r_s0 ~= 0 then
+			if r_s1 ~= 0 then
 				r0 = 21
 				goto .L0
 			end
@@ -301,14 +301,15 @@ run_m0_tests:
 			movi @a0, 18446603336221196288
 			movi @a1, 140737488355327
 			invoke core.i48_add
-			r_s0 := r0
-			r_s2 := r1
+			mem64[stack + frame.l9] = r0
+			r_s1 := r1
 			// @loc m0_core_test.hydro:57
-			if r_s2 == 0 then
+			if r_s1 == 0 then
 				goto .L13
 			end
-			movi @t0, 18446744073709551615
-			if r_s0 == t0 then
+			t0 = mem64[stack + frame.l9]
+			movi @t1, 18446744073709551615
+			if t0 == t1 then
 				goto .L12
 			end
 			.L13:
@@ -319,18 +320,18 @@ run_m0_tests:
 			a0 = 0
 			movi @a1, 18446603336221196288
 			invoke core.i48_sub
-			r_s0 := r1
+			r_s1 := r1
 			// @loc m0_core_test.hydro:59
-			if r_s0 ~= 0 then
+			if r_s1 ~= 0 then
 				r0 = 23
 				goto .L0
 			end
 			// @loc m0_core_test.hydro:60
 			movi @a0, 18446603336221196288
 			invoke core.i48_neg
-			r_s0 := r1
+			r_s1 := r1
 			// @loc m0_core_test.hydro:61
-			if r_s0 ~= 0 then
+			if r_s1 ~= 0 then
 				r0 = 24
 				goto .L0
 			end
@@ -343,9 +344,9 @@ run_m0_tests:
 			a1 := t0
 			a0 = mem64[stack + frame.e0]
 			invoke core.i48_mul
-			r_s0 := r1
+			r_s1 := r1
 			// @loc m0_core_test.hydro:64
-			if r_s0 ~= 0 then
+			if r_s1 ~= 0 then
 				r0 = 25
 				goto .L0
 			end
@@ -353,14 +354,15 @@ run_m0_tests:
 			movi @a0, 1000000
 			movi @a1, 1000000
 			invoke core.i48_mul
-			r_s0 := r0
-			r_s2 := r1
+			mem64[stack + frame.l14] = r0
+			r_s1 := r1
 			// @loc m0_core_test.hydro:66
-			if r_s2 == 0 then
+			if r_s1 == 0 then
 				goto .L15
 			end
-			movi @t0, 1000000000000
-			if r_s0 == t0 then
+			t0 = mem64[stack + frame.l14]
+			movi @t1, 1000000000000
+			if t0 == t1 then
 				goto .L14
 			end
 			.L15:
@@ -371,14 +373,15 @@ run_m0_tests:
 			movi @a0, 18446603336221196288
 			a1 = 1
 			invoke core.i48_mul
-			r_s0 := r0
-			r_s2 := r1
+			mem64[stack + frame.l16] = r0
+			r_s1 := r1
 			// @loc m0_core_test.hydro:68
-			if r_s2 == 0 then
+			if r_s1 == 0 then
 				goto .L17
 			end
-			movi @t0, 18446603336221196288
-			if r_s0 == t0 then
+			t0 = mem64[stack + frame.l16]
+			movi @t1, 18446603336221196288
+			if t0 == t1 then
 				goto .L16
 			end
 			.L17:
@@ -389,9 +392,9 @@ run_m0_tests:
 			movi @a0, 18446603336221196288
 			movi @a1, 18446744073709551615
 			invoke core.i48_mul
-			r_s0 := r1
+			r_s1 := r1
 			// @loc m0_core_test.hydro:70
-			if r_s0 ~= 0 then
+			if r_s1 ~= 0 then
 				r0 = 28
 				goto .L0
 			end
@@ -399,28 +402,30 @@ run_m0_tests:
 			movi @a0, 18446744073709551609
 			a1 = 2
 			invoke core.i48_floordiv
-			r_s0 := r0
+			mem64[stack + frame.l19] = r0
 			t0:32 := r1:32
-			r_s2 := t0
+			r_s1 := t0
 			// @loc m0_core_test.hydro:74
 			movi @a0, 18446744073709551609
 			a1 = 2
 			invoke core.i48_mod
-			r_s3 := r0
+			mem64[stack + frame.l21] = r0
 			t0:32 := r1:32
-			r_s4 := t0
+			r_s2 := t0
 			// @loc m0_core_test.hydro:75
+			if r_s1 ~= 0 then
+				goto .L19
+			end
 			if r_s2 ~= 0 then
 				goto .L19
 			end
-			if r_s4 ~= 0 then
+			t0 = mem64[stack + frame.l19]
+			movi @t1, 18446744073709551612
+			if t0 ~= t1 then
 				goto .L19
 			end
-			movi @t0, 18446744073709551612
-			if r_s0 ~= t0 then
-				goto .L19
-			end
-			if r_s3 == 1 then
+			t0 = mem64[stack + frame.l21]
+			if t0 == 1 then
 				goto .L18
 			end
 			.L19:
@@ -431,29 +436,31 @@ run_m0_tests:
 			a0 = 7
 			movi @a1, 18446744073709551614
 			invoke core.i48_floordiv
-			r_s0 := r0
+			mem64[stack + frame.l23] = r0
 			t0:32 := r1:32
-			r_s2 := t0
+			r_s1 := t0
 			// @loc m0_core_test.hydro:77
 			a0 = 7
 			movi @a1, 18446744073709551614
 			invoke core.i48_mod
-			r_s3 := r0
+			mem64[stack + frame.l25] = r0
 			t0:32 := r1:32
-			r_s4 := t0
+			r_s2 := t0
 			// @loc m0_core_test.hydro:78
+			if r_s1 ~= 0 then
+				goto .L21
+			end
 			if r_s2 ~= 0 then
 				goto .L21
 			end
-			if r_s4 ~= 0 then
+			t0 = mem64[stack + frame.l23]
+			movi @t1, 18446744073709551612
+			if t0 ~= t1 then
 				goto .L21
 			end
-			movi @t0, 18446744073709551612
-			if r_s0 ~= t0 then
-				goto .L21
-			end
-			movi @t0, 18446744073709551615
-			if r_s3 == t0 then
+			t0 = mem64[stack + frame.l25]
+			movi @t1, 18446744073709551615
+			if t0 == t1 then
 				goto .L20
 			end
 			.L21:
@@ -464,28 +471,30 @@ run_m0_tests:
 			movi @a0, 18446744073709551609
 			movi @a1, 18446744073709551614
 			invoke core.i48_floordiv
-			r_s0 := r0
+			mem64[stack + frame.l27] = r0
 			t0:32 := r1:32
-			r_s2 := t0
+			r_s1 := t0
 			// @loc m0_core_test.hydro:80
 			movi @a0, 18446744073709551609
 			movi @a1, 18446744073709551614
 			invoke core.i48_mod
-			r_s3 := r0
+			mem64[stack + frame.l29] = r0
 			t0:32 := r1:32
-			r_s4 := t0
+			r_s2 := t0
 			// @loc m0_core_test.hydro:81
+			if r_s1 ~= 0 then
+				goto .L23
+			end
 			if r_s2 ~= 0 then
 				goto .L23
 			end
-			if r_s4 ~= 0 then
+			t0 = mem64[stack + frame.l27]
+			if t0 ~= 3 then
 				goto .L23
 			end
-			if r_s0 ~= 3 then
-				goto .L23
-			end
-			movi @t0, 18446744073709551615
-			if r_s3 == t0 then
+			t0 = mem64[stack + frame.l29]
+			movi @t1, 18446744073709551615
+			if t0 == t1 then
 				goto .L22
 			end
 			.L23:
@@ -497,9 +506,9 @@ run_m0_tests:
 			movi @a1, 18446744073709551615
 			invoke core.i48_floordiv
 			t0:32 := r1:32
-			r_s0 := t0
+			r_s1 := t0
 			// @loc m0_core_test.hydro:83
-			if r_s0 ~= 2 then
+			if r_s1 ~= 2 then
 				r0 = 33
 				goto .L0
 			end
@@ -508,14 +517,14 @@ run_m0_tests:
 			a1 = 0
 			invoke core.i48_floordiv
 			t0:32 := r1:32
-			r_s0 := t0
+			r_s1 := t0
 			// @loc m0_core_test.hydro:85
-			if r_s0 ~= 1 then
+			if r_s1 ~= 1 then
 				r0 = 34
 				goto .L0
 			end
 			// @loc m0_core_test.hydro:88
-			t0 := r_s1
+			t0 := r_s0
 			mem64[stack + frame.e0] = t0
 			a0 = 0
 			invoke core.val_from_i48
@@ -523,35 +532,36 @@ run_m0_tests:
 			a1 := t0
 			a0 = mem64[stack + frame.e0]
 			invoke core.val_hash
-			r_s0 := r0
-			r_s2 := r1
+			mem64[stack + frame.l33] = r0
+			r_s1 := r1
 			// @loc m0_core_test.hydro:89
-			a0 := r_s1
+			a0 := r_s0
 			movi @a1, 9223372036854775808
 			invoke core.val_hash
-			r_s3 := r0
-			r_s4 := r1
+			mem64[stack + frame.l35] = r0
+			r_s2 := r1
 			// @loc m0_core_test.hydro:90
-			a0 := r_s1
+			a0 := r_s0
 			movi @a1, 18444773748872577026
 			invoke core.val_hash
 			mem64[stack + frame.l37] = r0
-			mem64[stack + frame.l38] = r1
+			r_s3 := r1
 			// @loc m0_core_test.hydro:91
+			if r_s1 == 0 then
+				goto .L25
+			end
 			if r_s2 == 0 then
 				goto .L25
 			end
-			if r_s4 == 0 then
+			if r_s3 == 0 then
 				goto .L25
 			end
-			t0 = mem64[stack + frame.l38]
-			if t0 == 0 then
+			t0 = mem64[stack + frame.l33]
+			if t0 ~= 0 then
 				goto .L25
 			end
-			if r_s0 ~= 0 then
-				goto .L25
-			end
-			if r_s3 ~= 0 then
+			t0 = mem64[stack + frame.l35]
+			if t0 ~= 0 then
 				goto .L25
 			end
 			t0 = mem64[stack + frame.l37]
@@ -563,7 +573,7 @@ run_m0_tests:
 			goto .L0
 			.L24:
 			// @loc m0_core_test.hydro:93
-			t0 := r_s1
+			t0 := r_s0
 			mem64[stack + frame.e0] = t0
 			a0 = 1
 			invoke core.val_from_i48
@@ -571,25 +581,28 @@ run_m0_tests:
 			a1 := t0
 			a0 = mem64[stack + frame.e0]
 			invoke core.val_hash
-			r_s0 := r0
+			mem64[stack + frame.l39] = r0
 			// @loc m0_core_test.hydro:94
-			a0 := r_s1
+			a0 := r_s0
 			movi @a1, 4607182418800017408
 			invoke core.val_hash
-			r_s2 := r0
+			mem64[stack + frame.l40] = r0
 			// @loc m0_core_test.hydro:95
-			a0 := r_s1
+			a0 := r_s0
 			movi @a1, 18444773748872577027
 			invoke core.val_hash
-			r_s3 := r0
+			mem64[stack + frame.l41] = r0
 			// @loc m0_core_test.hydro:96
-			if r_s0 ~= 1 then
+			t0 = mem64[stack + frame.l39]
+			if t0 ~= 1 then
 				goto .L27
 			end
-			if r_s2 ~= 1 then
+			t0 = mem64[stack + frame.l40]
+			if t0 ~= 1 then
 				goto .L27
 			end
-			if r_s3 == 1 then
+			t0 = mem64[stack + frame.l41]
+			if t0 == 1 then
 				goto .L26
 			end
 			.L27:
@@ -597,7 +610,7 @@ run_m0_tests:
 			goto .L0
 			.L26:
 			// @loc m0_core_test.hydro:98
-			t0 := r_s1
+			t0 := r_s0
 			mem64[stack + frame.e0] = t0
 			movi @a0, 18446744073709551615
 			invoke core.val_from_i48
@@ -605,19 +618,21 @@ run_m0_tests:
 			a1 := t0
 			a0 = mem64[stack + frame.e0]
 			invoke core.val_hash
-			r_s0 := r0
+			mem64[stack + frame.l42] = r0
 			// @loc m0_core_test.hydro:99
-			a0 := r_s1
+			a0 := r_s0
 			movi @a1, 13830554455654793216
 			invoke core.val_hash
-			r_s2 := r0
+			mem64[stack + frame.l43] = r0
 			// @loc m0_core_test.hydro:100
-			movi @t0, 18446744073709551614
-			if r_s0 ~= t0 then
+			t0 = mem64[stack + frame.l42]
+			movi @t1, 18446744073709551614
+			if t0 ~= t1 then
 				goto .L29
 			end
-			movi @t0, 18446744073709551614
-			if r_s2 == t0 then
+			t0 = mem64[stack + frame.l43]
+			movi @t1, 18446744073709551614
+			if t0 == t1 then
 				goto .L28
 			end
 			.L29:
@@ -625,44 +640,48 @@ run_m0_tests:
 			goto .L0
 			.L28:
 			// @loc m0_core_test.hydro:102
-			a0 := r_s1
+			a0 := r_s0
 			movi @a1, 4602678819172646912
 			invoke core.val_hash
-			r_s0 := r0
+			mem64[stack + frame.l44] = r0
 			// @loc m0_core_test.hydro:103
-			movi @t0, 1152921504606846976
-			if r_s0 ~= t0 then
+			t0 := r0
+			movi @t1, 1152921504606846976
+			if t0 ~= t1 then
 				r0 = 43
 				goto .L0
 			end
 			// @loc m0_core_test.hydro:104
-			a0 := r_s1
+			a0 := r_s0
 			movi @a1, 4609434218613702656
 			invoke core.val_hash
-			r_s0 := r0
+			mem64[stack + frame.l45] = r0
 			// @loc m0_core_test.hydro:105
-			movi @t0, 1152921504606846977
-			if r_s0 ~= t0 then
+			t0 := r0
+			movi @t1, 1152921504606846977
+			if t0 ~= t1 then
 				r0 = 44
 				goto .L0
 			end
 			// @loc m0_core_test.hydro:106
-			a0 := r_s1
+			a0 := r_s0
 			movi @a1, 9218868437227405312
 			invoke core.val_hash
-			r_s0 := r0
+			mem64[stack + frame.l46] = r0
 			// @loc m0_core_test.hydro:107
-			a0 := r_s1
+			a0 := r_s0
 			movi @a1, 18442240474082181120
 			invoke core.val_hash
-			r_s2 := r0
+			mem64[stack + frame.l47] = r0
 			// @loc m0_core_test.hydro:108
-			movi @t0, 314159
-			if r_s0 ~= t0 then
+			t0 = mem64[stack + frame.l46]
+			movi @t1, 314159
+			if t0 ~= t1 then
 				goto .L31
 			end
-			movi @t0, 18446744073709237457
-			if r_s2 == t0 then
+			t0 = mem64[stack + frame.l47]
+			movi @t1, 18446744073709237457
+			if t0 == t1 then
 				goto .L30
 			end
 			.L31:
@@ -670,31 +689,31 @@ run_m0_tests:
 			goto .L0
 			.L30:
 			// @loc m0_core_test.hydro:111
-			a0 := r_s1
+			a0 := r_s0
 			invoke core.gc_root_mark
 			t0:32 := r0:32
 			mem64[stack + frame.l48] = t0
 			// @loc m0_core_test.hydro:112
-			a0 := r_s1
+			a0 := r_s0
 			invoke core.dict_new
 			t0 := r0
-			r_s2 := t0
+			r_s1 := t0
 			// @loc m0_core_test.hydro:113
-			t0 := r_s2
+			t0 := r_s1
 			if t0 == 0 then
 				r0 = 50
 				goto .L0
 			end
 			// @loc m0_core_test.hydro:114
-			a0 := r_s1
-			t0 := r_s2
+			a0 := r_s0
+			t0 := r_s1
 			a1 := t0
 			invoke core.gc_root_push_obj
 			t0 := r0
 			// @loc m0_core_test.hydro:116
-			t0 := r_s1
+			t0 := r_s0
 			mem64[stack + frame.e0] = t0
-			t0 := r_s2
+			t0 := r_s1
 			mem64[stack + frame.e1] = t0
 			a0 = 1
 			invoke core.val_from_i48
@@ -710,9 +729,9 @@ run_m0_tests:
 			invoke core.dict_set
 			t0 := r0
 			// @loc m0_core_test.hydro:117
-			t0 := r_s1
+			t0 := r_s0
 			mem64[stack + frame.e0] = t0
-			t0 := r_s2
+			t0 := r_s1
 			mem64[stack + frame.e1] = t0
 			movi @t0, 4607182418800017408
 			mem64[stack + frame.e2] = t0
@@ -726,9 +745,9 @@ run_m0_tests:
 			invoke core.dict_set
 			t0 := r0
 			// @loc m0_core_test.hydro:118
-			t0 := r_s1
+			t0 := r_s0
 			mem64[stack + frame.e0] = t0
-			t0 := r_s2
+			t0 := r_s1
 			mem64[stack + frame.e1] = t0
 			movi @t0, 18444773748872577027
 			mem64[stack + frame.e2] = t0
@@ -742,15 +761,15 @@ run_m0_tests:
 			invoke core.dict_set
 			t0 := r0
 			// @loc m0_core_test.hydro:119
-			t0 = mem32[r_s2 + 44]
+			t0 = mem32[r_s1 + 44]
 			if t0 ~= 1 then
 				r0 = 51
 				goto .L0
 			end
 			// @loc m0_core_test.hydro:120
-			t0 := r_s1
+			t0 := r_s0
 			mem64[stack + frame.e0] = t0
-			t0 := r_s2
+			t0 := r_s1
 			mem64[stack + frame.e1] = t0
 			a0 = 1
 			invoke core.val_from_i48
@@ -759,13 +778,13 @@ run_m0_tests:
 			a0 = mem64[stack + frame.e0]
 			a1 = mem64[stack + frame.e1]
 			invoke core.dict_get
-			r_s0 := r0
+			r_s2 := r0
 			r_s3 := r1
 			// @loc m0_core_test.hydro:121
 			if r_s3 == 0 then
 				goto .L33
 			end
-			a0 := r_s0
+			a0 := r_s2
 			invoke core.val_as_i64
 			t0 := r0
 			if t0 == 30 then
@@ -776,22 +795,24 @@ run_m0_tests:
 			goto .L0
 			.L32:
 			// @loc m0_core_test.hydro:124
-			r_s0 = 10
+			t0 = 10
+			mem64[stack + frame.l52] = t0
 			// @loc m0_core_test.hydro:125
 			.L34:
-			if r_s0 >=s 110 then
+			t0 = mem64[stack + frame.l52]
+			if t0 >=s 110 then
 				goto .L35
 			end
 			// @loc m0_core_test.hydro:126
-			t0 := r_s1
+			t0 := r_s0
 			mem64[stack + frame.e0] = t0
-			t0 := r_s2
+			t0 := r_s1
 			mem64[stack + frame.e1] = t0
-			a0 := r_s0
+			a0 = mem64[stack + frame.l52]
 			invoke core.val_from_i48
 			t0 := r0
 			mem64[stack + frame.e2] = t0
-			t0 := r_s0
+			t0 = mem64[stack + frame.l52]
 			t1 = 3
 			t0 *= t1
 			a0 := t0
@@ -811,32 +832,36 @@ run_m0_tests:
 			goto .L0
 			.L36:
 			// @loc m0_core_test.hydro:129
-			r_s0 += 1
+			t0 = mem64[stack + frame.l52]
+			t0 += 1
+			mem64[stack + frame.l52] = t0
 			goto .L34
 			.L35:
 			// @loc m0_core_test.hydro:131
-			t0 = mem32[r_s2 + 44]
+			t0 = mem32[r_s1 + 44]
 			if t0 ~= 101 then
 				r0 = 54
 				goto .L0
 			end
 			// @loc m0_core_test.hydro:132
-			r_s0 = 10
+			t0 = 10
+			mem64[stack + frame.l52] = t0
 			// @loc m0_core_test.hydro:133
 			.L37:
-			if r_s0 >=s 110 then
+			t0 = mem64[stack + frame.l52]
+			if t0 >=s 110 then
 				goto .L38
 			end
 			// @loc m0_core_test.hydro:134
-			t0 := r_s0
+			t0 = mem64[stack + frame.l52]
 			t0 &= 1
 			if t0 == 0 then
 				// @loc m0_core_test.hydro:135
-				t0 := r_s1
+				t0 := r_s0
 				mem64[stack + frame.e0] = t0
-				t0 := r_s2
+				t0 := r_s1
 				mem64[stack + frame.e1] = t0
-				a0 := r_s0
+				a0 = mem64[stack + frame.l52]
 				invoke core.val_from_i48
 				t0 := r0
 				a2 := t0
@@ -852,45 +877,49 @@ run_m0_tests:
 				.L39:
 			end
 			// @loc m0_core_test.hydro:137
-			r_s0 += 1
+			t0 = mem64[stack + frame.l52]
+			t0 += 1
+			mem64[stack + frame.l52] = t0
 			goto .L37
 			.L38:
 			// @loc m0_core_test.hydro:139
-			t0 = mem32[r_s2 + 44]
+			t0 = mem32[r_s1 + 44]
 			if t0 ~= 51 then
 				r0 = 56
 				goto .L0
 			end
 			// @loc m0_core_test.hydro:140
-			r_s0 = 11
+			t0 = 11
+			mem64[stack + frame.l52] = t0
 			// @loc m0_core_test.hydro:141
 			.L40:
-			if r_s0 >=s 110 then
+			t0 = mem64[stack + frame.l52]
+			if t0 >=s 110 then
 				goto .L41
 			end
 			// @loc m0_core_test.hydro:142
-			t0 := r_s1
+			t0 := r_s0
 			mem64[stack + frame.e0] = t0
-			t0 := r_s2
+			t0 := r_s1
 			mem64[stack + frame.e1] = t0
-			a0 := r_s0
+			a0 = mem64[stack + frame.l52]
 			invoke core.val_from_i48
 			t0 := r0
 			a2 := t0
 			a0 = mem64[stack + frame.e0]
 			a1 = mem64[stack + frame.e1]
 			invoke core.dict_get
-			r_s3 := r0
-			r_s4 := r1
+			r_s2 := r0
+			r_s3 := r1
 			// @loc m0_core_test.hydro:143
-			if r_s4 == 0 then
+			if r_s3 == 0 then
 				goto .L43
 			end
-			a0 := r_s3
+			a0 := r_s2
 			invoke core.val_as_i64
 			t0 := r0
 			mem64[stack + frame.e0] = t0
-			t0 := r_s0
+			t0 = mem64[stack + frame.l52]
 			t1 = 3
 			t0 *= t1
 			t1 := t0
@@ -903,11 +932,13 @@ run_m0_tests:
 			goto .L0
 			.L42:
 			// @loc m0_core_test.hydro:144
-			r_s0 += 2
+			t0 = mem64[stack + frame.l52]
+			t0 += 2
+			mem64[stack + frame.l52] = t0
 			goto .L40
 			.L41:
 			// @loc m0_core_test.hydro:148
-			a0 := r_s1
+			a0 := r_s0
 			addr @t0, _hstr_861
 			a1 := t0
 			a2 = 5
@@ -915,45 +946,45 @@ run_m0_tests:
 			t0 := r0
 			r_s4 := t0
 			// @loc m0_core_test.hydro:149
-			a0 := r_s1
+			a0 := r_s0
 			addr @t0, _hstr_871
 			a1 := t0
 			a2 = 5
 			invoke core.str_intern
 			t0 := r0
-			r_s0 := t0
+			r_s1 := t0
 			// @loc m0_core_test.hydro:150
-			if r_s4 ~= r_s0 then
+			if r_s4 ~= r_s1 then
 				r0 = 60
 				goto .L0
 			end
 			// @loc m0_core_test.hydro:151
-			a0 := r_s1
+			a0 := r_s0
 			t0 := r_s4
 			a1 := t0
 			invoke core.gc_root_push_obj
 			t0 := r0
 			// @loc m0_core_test.hydro:154
-			a0 := r_s1
+			a0 := r_s0
 			a1 = 4
 			invoke core.list_new
 			t0 := r0
 			r_s2 := t0
 			// @loc m0_core_test.hydro:155
-			a0 := r_s1
+			a0 := r_s0
 			t0 := r_s2
 			a1 := t0
 			invoke core.gc_root_push_obj
 			t0 := r0
 			// @loc m0_core_test.hydro:156
-			r_s0 = 0
+			r_s1 = 0
 			// @loc m0_core_test.hydro:157
 			.L44:
-			if r_s0 >=u 500 then
+			if r_s1 >=u 500 then
 				goto .L45
 			end
 			// @loc m0_core_test.hydro:159
-			a0 := r_s1
+			a0 := r_s0
 			addr @t0, _hstr_921
 			a1 := t0
 			invoke core.str_new_cstr
@@ -966,11 +997,11 @@ run_m0_tests:
 				goto .L0
 			end
 			// @loc m0_core_test.hydro:161
-			t0 := r_s1
+			t0 := r_s0
 			mem64[stack + frame.e0] = t0
 			t0 := r_s2
 			mem64[stack + frame.e1] = t0
-			t0 := r_s0
+			t0 := r_s1
 			a0 := t0
 			invoke core.val_from_i48
 			t0 := r0
@@ -980,11 +1011,11 @@ run_m0_tests:
 			invoke core.list_push
 			t0 := r0
 			// @loc m0_core_test.hydro:162
-			r_s0:32 += 1
+			r_s1:32 += 1
 			goto .L44
 			.L45:
 			// @loc m0_core_test.hydro:164
-			a0 := r_s1
+			a0 := r_s0
 			invoke core.gc_collect
 			// @loc m0_core_test.hydro:165
 			t0 = mem32[r_s2 + 24]
@@ -1004,20 +1035,20 @@ run_m0_tests:
 			goto .L0
 			.L46:
 			// @loc m0_core_test.hydro:167
-			a0 := r_s1
+			a0 := r_s0
 			addr @t0, _hstr_978
 			a1 := t0
 			a2 = 5
 			invoke core.str_intern
 			t0 := r0
-			r_s0 := t0
+			r_s1 := t0
 			// @loc m0_core_test.hydro:168
-			if r_s0 ~= r_s4 then
+			if r_s1 ~= r_s4 then
 				r0 = 63
 				goto .L0
 			end
 			// @loc m0_core_test.hydro:169
-			a0 := r_s1
+			a0 := r_s0
 			a1 = mem64[stack + frame.l48]
 			invoke core.gc_root_restore
 			// @loc m0_core_test.hydro:172
@@ -1032,9 +1063,9 @@ run_m0_tests:
 			a2 = 64
 			invoke core.fmt_f64_python
 			t0 := r0
-			r_s0 := t0
+			r_s1 := t0
 			// @loc m0_core_test.hydro:174
-			if r_s0 ~= 3 then
+			if r_s1 ~= 3 then
 				goto .L49
 			end
 			addr_stack @t0, frame.l61
@@ -1067,9 +1098,9 @@ run_m0_tests:
 			a2 = 64
 			invoke core.fmt_f64_python
 			t0 := r0
-			r_s0 := t0
+			r_s1 := t0
 			// @loc m0_core_test.hydro:176
-			if r_s0 ~= 3 then
+			if r_s1 ~= 3 then
 				goto .L51
 			end
 			addr_stack @t0, frame.l61
@@ -1102,9 +1133,9 @@ run_m0_tests:
 			a2 = 64
 			invoke core.fmt_f64_python
 			t0 := r0
-			r_s0 := t0
+			r_s1 := t0
 			// @loc m0_core_test.hydro:178
-			if r_s0 ~= 4 then
+			if r_s1 ~= 4 then
 				goto .L53
 			end
 			addr_stack @t0, frame.l61
@@ -1122,7 +1153,7 @@ run_m0_tests:
 			goto .L0
 			.L52:
 			// @loc m0_core_test.hydro:180
-			a0 := r_s1
+			a0 := r_s0
 			invoke core.core_destroy
 			// @loc m0_core_test.hydro:181
 			r0 = 0
@@ -1144,8 +1175,8 @@ _hstr_978:
 	byte "hello", 0
 end
 // @hydro-provenance v1
-// @hydro-tool ver=0.1.0 commit=dev blake3=7c9d16e937e4c750869e39af970f9db5636d4b7c0ed5dad8417c28ffdff53945 target=portable
-// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=052d67ea225ceb7c3573c61cfadb493d154247cd553e432e524b2b8de82652df
+// @hydro-tool ver=0.1.0 commit=dev blake3=6418cebd397fea7664a03dc9c50a3060aab315b4ccc5f4c448f9383b6a262d1d target=portable
+// @hydro-input kind=asm path=chai/core.asm ver=1.0.0 blake3=972ef6db71dee1d1c1ec376fc69ebc42642eda5a30c10c0599fecdd3cfc4adcc
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=e7e87dbae3f65bf9e39adb537b21b27ecc5e57b6d10623ec66397f0f2a3c0f87
 // @hydro-input kind=hydro path=m0_core_test.hydro ver=1.0.0 blake3=90d9ee1bcbc96fcdd1399778c5a0fc8d621b050ea2d7970a1d2a3aa9d6fd5824
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=8042697b58ad273cf06625f996fb4850c51b6133685aad3e72cc2bad539e3488

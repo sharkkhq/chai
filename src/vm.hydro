@@ -12207,6 +12207,120 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, self_val: u6
 	end
 	local fdst = &vm.stack[new_base as u64]
 
+	// Fast 1-pass bind: no *args/**kwargs/kw_dict, 1-2 kwargs, all unbound params have defaults, zero GC allocs
+	if not has_varargs and not has_varkw and (cs.kw_dict as u64) == 0 and cs.kw_cnt >= 1 and cs.kw_cnt <= 2 and argc <= fixed and imm.ncells == 0 and (imm.flags & (core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE)) == 0 and (imm.nfree == 0 or fn.free_len >= (imm.nfree as u32)) then
+		local def_cnt: u32 = 0
+		if (fn.defaults as u64) ~= 0 then def_cnt = fn.defaults.len end
+		local def_start: u32 = 0
+		if fixed > def_cnt then def_start = fixed - def_cnt end
+		if argc >= def_start and (kwonly == 0 or ((fn.kwdefaults as u64) ~= 0 and fn.kwdefaults.ent_len == kwonly and fn.kwdefaults.count == kwonly and total_named <= co.varname_len)) then
+			local ri: u32 = 0
+			if has_self ~= 0 then
+				if argc > 0 then
+					fdst[0] = self_val
+					ri = 1
+					while ri < argc do
+						fdst[ri as u64] = pos_args[(ri - 1) as u64]
+						ri += 1
+					end
+				end
+			else
+				while ri < argc do
+					fdst[ri as u64] = pos_args[ri as u64]
+					ri += 1
+				end
+			end
+			if ri < fixed then
+				local def_items = core.tuple_items(fn.defaults)
+				while ri < fixed do
+					fdst[ri as u64] = def_items[(def_cnt - (fixed - ri)) as u64]
+					ri += 1
+				end
+			end
+			local vns = co.varnames
+			local fast_ok = true
+			if kwonly > 0 then
+				local kw_ents = fn.kwdefaults.entries
+				local ki: u32 = 0
+				while ki < kwonly do
+					local ke = &kw_ents[ki as u64]
+					if ke.key ~= core.val_from_str(vns[(fixed + ki) as u64]) then
+						fast_ok = false
+						break
+					end
+					fdst[(fixed + ki) as u64] = ke.val
+					ki += 1
+				end
+			end
+			if fast_ok then
+				local fi: u32 = total_named
+				while fi + 4 <= nregs do
+					fdst[fi as u64] = core.VAL_NONE
+					fdst[(fi + 1) as u64] = core.VAL_NONE
+					fdst[(fi + 2) as u64] = core.VAL_NONE
+					fdst[(fi + 3) as u64] = core.VAL_NONE
+					fi += 4
+				end
+				while fi < nregs do
+					fdst[fi as u64] = core.VAL_NONE
+					fi += 1
+				end
+				local posonly = imm.posonly_cnt as u32
+				local varname_lim = total_named
+				if co.varname_len < varname_lim then varname_lim = co.varname_len end
+				local m0: i32 = -1
+				local kwi: u32 = 0
+				while kwi < cs.kw_cnt do
+					local kname = core.val_as_str(kw_names[kwi as u64])
+					local matched: i32 = -1
+					local pi: u32 = posonly
+					while pi < varname_lim do
+						if vns[pi as u64] == kname then matched = pi as i32; break end
+						pi += 1
+					end
+					if matched < 0 and (kname.hdr.flags & core.STR_FLAG_INTERNED) == 0 then
+						pi = posonly
+						while pi < varname_lim do
+							if core.str_eq(vns[pi as u64], kname) then matched = pi as i32; break end
+							pi += 1
+						end
+					end
+					if matched < 0 then
+						core.vm_raise(vm, core.EXC_TYPE, "got an unexpected keyword argument" as *const u8, line)
+						return core.VAL_EXC, false
+					end
+					if (matched as u32) < argc or (kwi == 1 and matched == m0) then
+						core.vm_raise(vm, core.EXC_TYPE, "got multiple values for argument" as *const u8, line)
+						return core.VAL_EXC, false
+					end
+					if kwi == 0 then m0 = matched end
+					fdst[matched as u64] = kw_vals[kwi as u64]
+					kwi += 1
+				end
+				local total_cells = imm.nfree as u32
+				local cells = 0 as **core.PyCell
+				if total_cells > 0 then cells = fn.freevars end
+				local fr = &vm.frames[vm.frame_top as u64]
+				fr.func = fn
+				fr.code = co
+				fr.globals = fn.globals
+				fr.locals = 0 as *core.PyDict
+				fr.cells = cells
+				fr.gen = 0 as *core.PyGenerator
+				fr.pc = 0
+				fr.base = new_base
+				fr.ret_reg = cs.ret_reg
+				fr.flags = 0
+				fr.ncells = total_cells
+				fr.exc_depth = 0
+				fr.active_exc = core.VAL_NONE
+				vm.frame_top += 1
+				vm.stack_top = new_base + nregs
+				return core.VAL_UNBOUND, true
+			end
+		end
+	end
+
 	// 1. Bind positional args into slots 0..min(argc, fixed)-1, then VAL_UNBOUND for remaining named params
 	local copy_n = argc
 	if copy_n > fixed then copy_n = fixed end
@@ -15837,6 +15951,115 @@ export function vm_make_lru_cache(vm: *core.VmState, fn: u64, maxsize_v: u64, ty
 	return core.val_from_obj(inst as *core.GcHdr)
 end
 
+function _vm_jit_call_stdlib(vm: *core.VmState, nat: *core.PyNative, args_ptr: *u64, argc: u32): u64
+	local sca: core.StdCallArgs
+	sca.args = args_ptr
+	sca.argc = argc
+	sca.line = 0
+	return rt.call3(vm.stdlib_call_fn, vm as u64, nat as u64, &sca as u64)
+end
+
+function _vm_jit_call_fallback(vm: *core.VmState, callee: u64, args_ptr: *u64, argc: u32): u64
+	local cs: CallSpec
+	cs.pos_args = args_ptr; cs.pos_argc = argc
+	cs.kw_names = 0 as *u64; cs.kw_vals = 0 as *u64; cs.kw_dict = 0 as *core.PyDict; cs.kw_cnt = 0
+	cs.ret_reg = 0; cs.line = 0
+	return _vm_call_sync(vm, callee, &cs)
+end
+
+function _vm_jit_call_type(vm: *core.VmState, callee: u64, tp: *core.PyType, args_ptr: *u64, argc: u32): u64
+	if tp == vm.btypes.tp_str and argc == 1 then
+		if core.val_is_str(args_ptr[0]) then return args_ptr[0] end
+		local s = val_to_str(vm, args_ptr[0], false)
+		if (s as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_str(s)
+	elseif tp == vm.type_type and argc == 1 then
+		return core.val_from_obj(_val_type(vm, args_ptr[0]) as *core.GcHdr)
+	elseif (tp.hdr.flags & core.TP_FLAG_BUILTIN_TYPE) ~= 0 and tp.builtin_id ~= 0 then
+		local nat: core.PyNative
+		nat.name = tp.name; nat.self_val = core.VAL_NONE; nat.native_id = tp.builtin_id; nat.flags = 0
+		return _call_native(vm, &nat, args_ptr, argc, 0)
+	elseif (tp.hdr.flags & core.TP_FLAG_IS_EXC) == 0 and ((tp.metaclass as u64) == 0 or tp.metaclass == vm.type_type) then
+		core.type_ensure_cache(vm, tp)
+		if tp.cached_new == core.VAL_UNBOUND and tp.builtin_id == 0 then
+			local init_fn = tp.cached_init
+			if init_fn == core.VAL_UNBOUND and argc == 0 then
+				local inst = core.inst_new(vm, tp)
+				if (inst as u64) == 0 then return core.VAL_EXC end
+				return core.val_from_obj(inst as *core.GcHdr)
+			elseif core.val_obj_kind(init_fn) == core.GC_FUNC and (core.val_as_gc(init_fn) as *core.PyFunc).code.jit_code > 1 then
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push_obj(vm, tp as *core.GcHdr)
+				local inst = core.inst_new(vm, tp)
+				if (inst as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+				local obj_val = core.val_from_obj(inst as *core.GcHdr)
+				core.gc_root_push(vm, obj_val)
+				local jrv, jhit = _vm_call_jit_direct(vm, core.val_as_gc(init_fn) as *core.PyFunc, obj_val, args_ptr, argc)
+				core.gc_root_restore(vm, rm)
+				if jhit then
+					if jrv == core.VAL_EXC then return core.VAL_EXC end
+					if jrv ~= core.VAL_NONE then return core.vm_raise(vm, core.EXC_TYPE, "__init__() should return None" as *const u8, 0) end
+					return obj_val
+				end
+			end
+		elseif core.val_obj_kind(tp.cached_new) == core.GC_FUNC and (core.val_as_gc(tp.cached_new) as *core.PyFunc).code.jit_code > 1 then
+			local init_fn = tp.cached_init
+			local no_init = (init_fn == core.VAL_UNBOUND) or (core.val_obj_kind(init_fn) == core.GC_NATIVE and (core.val_as_gc(init_fn) as *core.PyNative).native_id == NAT_NOOP_INIT)
+			if no_init then
+				local old_stk = vm.stack as u64
+				local old_stk_end = old_stk + (vm.stack_cap as u64) * 8
+				local jrv, jhit = _vm_call_jit_direct(vm, core.val_as_gc(tp.cached_new) as *core.PyFunc, callee, args_ptr, argc)
+				if jhit then
+					if jrv == core.VAL_EXC or core.val_obj_kind(jrv) ~= core.GC_INSTANCE then
+						return jrv
+					end
+					local jinst = core.val_as_gc(jrv) as *core.PyInstance
+					if jinst.cls == tp or not core.type_issubclass(jinst.cls, tp) then
+						return jrv
+					end
+					core.type_ensure_cache(vm, jinst.cls)
+					local sub_init = jinst.cls.cached_init
+					if sub_init == core.VAL_UNBOUND or (core.val_obj_kind(sub_init) == core.GC_NATIVE and (core.val_as_gc(sub_init) as *core.PyNative).native_id == NAT_NOOP_INIT) then
+						return jrv
+					end
+					local cur_stk = vm.stack as u64
+					local ap = args_ptr
+					if cur_stk ~= old_stk then
+						local apu = ap as u64
+						if apu >= old_stk and apu < old_stk_end then
+							ap = (cur_stk + (apu - old_stk)) as *u64
+						end
+					end
+					local rm = core.gc_root_mark(vm)
+					core.gc_root_push(vm, jrv)
+					local npos = argc + 1
+					local sbuf: [16]u64
+					local pbuf = &sbuf[0]
+					local heap_p = false
+					if npos > 16 then
+						pbuf = core.raw_alloc(vm, (npos as u64) * 8) as *u64
+						if (pbuf as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+						heap_p = true
+					end
+					pbuf[0] = jrv
+					if argc > 0 then mem.copy(&pbuf[1] as *u8, ap as *const u8, ((argc as u64) * 8) as usize) end
+					local ics: CallSpec
+					ics.pos_args = pbuf; ics.pos_argc = npos
+					ics.kw_names = 0 as *u64; ics.kw_vals = 0 as *u64; ics.kw_dict = 0 as *core.PyDict; ics.kw_cnt = 0
+					ics.ret_reg = 0; ics.line = 0
+					local ir = _vm_call_sync(vm, sub_init, &ics)
+					if heap_p then core.raw_free(vm, pbuf as *u8) end
+					core.gc_root_restore(vm, rm)
+					if ir == core.VAL_EXC then return core.VAL_EXC end
+					if ir ~= core.VAL_NONE then return core.vm_raise(vm, core.EXC_TYPE, "__init__() should return None" as *const u8, 0) end
+					return jrv
+				end
+			end
+		end
+	end
+	return _vm_jit_call_fallback(vm, callee, args_ptr, argc)
+end
+
 export function vm_jit_call_gen(vm: *core.VmState, callee: u64, args_ptr: *u64, argc: u32): u64
 	local ck = core.val_obj_kind(callee)
 	if ck == core.GC_FUNC then
@@ -15882,11 +16105,7 @@ export function vm_jit_call_gen(vm: *core.VmState, callee: u64, args_ptr: *u64, 
 			return _dispatch_bound_native(vm, nat, nid, args_ptr, argc, 0)
 		end
 		if nid >= 1000 and nid < 10000 and vm.stdlib_call_fn ~= 0 then
-			local sca: core.StdCallArgs
-			sca.args = args_ptr
-			sca.argc = argc
-			sca.line = 0
-			return rt.call3(vm.stdlib_call_fn, vm as u64, nat as u64, &sca as u64)
+			return _vm_jit_call_stdlib(vm, nat, args_ptr, argc)
 		end
 		if nid == NAT_LEN and argc == 1 then
 			local v = args_ptr[0]
@@ -15984,101 +16203,57 @@ export function vm_jit_call_gen(vm: *core.VmState, callee: u64, args_ptr: *u64, 
 			if jhit then return jrv end
 		end
 	elseif ck == core.GC_TYPE then
+		return _vm_jit_call_type(vm, callee, core.val_as_gc(callee) as *core.PyType, args_ptr, argc)
+	end
+	return _vm_jit_call_fallback(vm, callee, args_ptr, argc)
+end
+
+export function vm_jit_call_kw(vm: *core.VmState, call_base: *u64, c: u32): u64
+	local callee = call_base[0]
+	local kwtup = core.val_as_gc(call_base[(c + 1) as u64]) as *core.PyTuple
+	local kw_cnt = kwtup.len
+	local pos_argc = c - kw_cnt
+	local cs: CallSpec
+	cs.pos_args = &call_base[1]
+	cs.pos_argc = pos_argc
+	cs.kw_names = core.tuple_items(kwtup)
+	cs.kw_vals = &call_base[(1 + pos_argc) as u64]
+	cs.kw_dict = 0 as *core.PyDict
+	cs.kw_cnt = kw_cnt
+	cs.ret_reg = 0; cs.line = 0
+	local ck = core.val_obj_kind(callee)
+	if ck == core.GC_FUNC then
+		return _vm_call_func_spec(vm, core.val_as_gc(callee) as *core.PyFunc, core.VAL_UNBOUND, &cs)
+	elseif ck == core.GC_BOUND_METHOD then
+		local bm = core.val_as_gc(callee) as *core.PyBoundMethod
+		if core.val_obj_kind(bm.func) == core.GC_FUNC then
+			return _vm_call_func_spec(vm, core.val_as_gc(bm.func) as *core.PyFunc, bm.self_val, &cs)
+		end
+	elseif ck == core.GC_INSTANCE then
+		local inst = core.val_as_gc(callee) as *core.PyInstance
+		if (vm.btypes as u64) ~= 0 and inst.cls == vm.btypes.tp_lru_cache then
+			return _lru_cache_call(vm, inst, cs.pos_args, cs.pos_argc, &cs, 0)
+		end
+	elseif ck == core.GC_TYPE then
 		local tp = core.val_as_gc(callee) as *core.PyType
-		if tp == vm.btypes.tp_str and argc == 1 then
-			if core.val_is_str(args_ptr[0]) then return args_ptr[0] end
-			local s = val_to_str(vm, args_ptr[0], false)
-			if (s as u64) == 0 then return core.VAL_EXC end
-			return core.val_from_str(s)
-		elseif tp == vm.type_type and argc == 1 then
-			return core.val_from_obj(_val_type(vm, args_ptr[0]) as *core.GcHdr)
-		elseif (tp.hdr.flags & core.TP_FLAG_BUILTIN_TYPE) ~= 0 and tp.builtin_id ~= 0 then
-			local nat: core.PyNative
-			nat.name = tp.name; nat.self_val = core.VAL_NONE; nat.native_id = tp.builtin_id; nat.flags = 0
-			return _call_native(vm, &nat, args_ptr, argc, 0)
-		elseif (tp.hdr.flags & core.TP_FLAG_IS_EXC) == 0 and ((tp.metaclass as u64) == 0 or tp.metaclass == vm.type_type) then
+		if ((tp.metaclass as u64) == 0 or tp.metaclass == vm.type_type) and (tp.hdr.flags & (core.TP_FLAG_BUILTIN_TYPE | core.TP_FLAG_IS_EXC)) == 0 and tp.builtin_id == 0 then
 			core.type_ensure_cache(vm, tp)
-			if tp.cached_new == core.VAL_UNBOUND and tp.builtin_id == 0 then
-				local init_fn = tp.cached_init
-				if init_fn == core.VAL_UNBOUND and argc == 0 then
-					local inst = core.inst_new(vm, tp)
-					if (inst as u64) == 0 then return core.VAL_EXC end
-					return core.val_from_obj(inst as *core.GcHdr)
-				elseif core.val_obj_kind(init_fn) == core.GC_FUNC and (core.val_as_gc(init_fn) as *core.PyFunc).code.jit_code > 1 then
-					local rm = core.gc_root_mark(vm)
-					core.gc_root_push_obj(vm, tp as *core.GcHdr)
-					local inst = core.inst_new(vm, tp)
-					if (inst as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-					local obj_val = core.val_from_obj(inst as *core.GcHdr)
-					core.gc_root_push(vm, obj_val)
-					local jrv, jhit = _vm_call_jit_direct(vm, core.val_as_gc(init_fn) as *core.PyFunc, obj_val, args_ptr, argc)
-					core.gc_root_restore(vm, rm)
-					if jhit then
-						if jrv == core.VAL_EXC then return core.VAL_EXC end
-						if jrv ~= core.VAL_NONE then return core.vm_raise(vm, core.EXC_TYPE, "__init__() should return None" as *const u8, 0) end
-						return obj_val
-					end
+			if tp.cached_new == core.VAL_UNBOUND and core.val_obj_kind(tp.cached_init) == core.GC_FUNC then
+				local inst = core.inst_new(vm, tp)
+				if (inst as u64) == 0 then return core.VAL_EXC end
+				local obj_val = core.val_from_obj(inst as *core.GcHdr)
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push(vm, obj_val)
+				local ir = _vm_call_func_spec(vm, core.val_as_gc(tp.cached_init) as *core.PyFunc, obj_val, &cs)
+				core.gc_root_restore(vm, rm)
+				if ir == core.VAL_EXC then return core.VAL_EXC end
+				if ir ~= core.VAL_NONE then
+					return core.vm_raise(vm, core.EXC_TYPE, "__init__() should return None" as *const u8, 0)
 				end
-			elseif core.val_obj_kind(tp.cached_new) == core.GC_FUNC and (core.val_as_gc(tp.cached_new) as *core.PyFunc).code.jit_code > 1 then
-				local init_fn = tp.cached_init
-				local no_init = (init_fn == core.VAL_UNBOUND) or (core.val_obj_kind(init_fn) == core.GC_NATIVE and (core.val_as_gc(init_fn) as *core.PyNative).native_id == NAT_NOOP_INIT)
-				if no_init then
-					local old_stk = vm.stack as u64
-					local old_stk_end = old_stk + (vm.stack_cap as u64) * 8
-					local jrv, jhit = _vm_call_jit_direct(vm, core.val_as_gc(tp.cached_new) as *core.PyFunc, callee, args_ptr, argc)
-					if jhit then
-						if jrv == core.VAL_EXC or core.val_obj_kind(jrv) ~= core.GC_INSTANCE then
-							return jrv
-						end
-						local jinst = core.val_as_gc(jrv) as *core.PyInstance
-						if jinst.cls == tp or not core.type_issubclass(jinst.cls, tp) then
-							return jrv
-						end
-						core.type_ensure_cache(vm, jinst.cls)
-						local sub_init = jinst.cls.cached_init
-						if sub_init == core.VAL_UNBOUND or (core.val_obj_kind(sub_init) == core.GC_NATIVE and (core.val_as_gc(sub_init) as *core.PyNative).native_id == NAT_NOOP_INIT) then
-							return jrv
-						end
-						local cur_stk = vm.stack as u64
-						local ap = args_ptr
-						if cur_stk ~= old_stk then
-							local apu = ap as u64
-							if apu >= old_stk and apu < old_stk_end then
-								ap = (cur_stk + (apu - old_stk)) as *u64
-							end
-						end
-						local rm = core.gc_root_mark(vm)
-						core.gc_root_push(vm, jrv)
-						local npos = argc + 1
-						local sbuf: [16]u64
-						local pbuf = &sbuf[0]
-						local heap_p = false
-						if npos > 16 then
-							pbuf = core.raw_alloc(vm, (npos as u64) * 8) as *u64
-							if (pbuf as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-							heap_p = true
-						end
-						pbuf[0] = jrv
-						if argc > 0 then mem.copy(&pbuf[1] as *u8, ap as *const u8, ((argc as u64) * 8) as usize) end
-						local ics: CallSpec
-						ics.pos_args = pbuf; ics.pos_argc = npos
-						ics.kw_names = 0 as *u64; ics.kw_vals = 0 as *u64; ics.kw_dict = 0 as *core.PyDict; ics.kw_cnt = 0
-						ics.ret_reg = 0; ics.line = 0
-						local ir = _vm_call_sync(vm, sub_init, &ics)
-						if heap_p then core.raw_free(vm, pbuf as *u8) end
-						core.gc_root_restore(vm, rm)
-						if ir == core.VAL_EXC then return core.VAL_EXC end
-						if ir ~= core.VAL_NONE then return core.vm_raise(vm, core.EXC_TYPE, "__init__() should return None" as *const u8, 0) end
-						return jrv
-					end
-				end
+				return obj_val
 			end
 		end
 	end
-	local cs: CallSpec
-	cs.pos_args = args_ptr; cs.pos_argc = argc
-	cs.kw_names = 0 as *u64; cs.kw_vals = 0 as *u64; cs.kw_dict = 0 as *core.PyDict; cs.kw_cnt = 0
-	cs.ret_reg = 0; cs.line = 0
 	return _vm_call_sync(vm, callee, &cs)
 end
 
@@ -16856,56 +17031,8 @@ function _jit_slow_unpack_seq(vm: *core.VmState, base: u32, a: u32, b: u32, c: u
 end
 
 function _jit_slow_call_kw(vm: *core.VmState, base: u32, a: u32, b: u32, c: u32, line: u32): u64
-	local callee = vm.stack[(base + b) as u64]
-	local kwtup = core.val_as_gc(vm.stack[(base + b + c + 1) as u64]) as *core.PyTuple
-	local kw_cnt = kwtup.len
-	local pos_argc = c - kw_cnt
-	local cs: CallSpec
-	cs.pos_args = &vm.stack[(base + b + 1) as u64]
-	cs.pos_argc = pos_argc
-	cs.kw_names = core.tuple_items(kwtup)
-	cs.kw_vals = &vm.stack[(base + b + 1 + pos_argc) as u64]
-	cs.kw_dict = 0 as *core.PyDict
-	cs.kw_cnt = kw_cnt
-	cs.ret_reg = 0; cs.line = line
-	local res: u64 = 0
-	local ck = core.val_obj_kind(callee)
-	if ck == core.GC_FUNC then
-		res = _vm_call_func_spec(vm, core.val_as_gc(callee) as *core.PyFunc, core.VAL_UNBOUND, &cs)
-	elseif ck == core.GC_BOUND_METHOD then
-		local bm = core.val_as_gc(callee) as *core.PyBoundMethod
-		if core.val_obj_kind(bm.func) == core.GC_FUNC then
-			res = _vm_call_func_spec(vm, core.val_as_gc(bm.func) as *core.PyFunc, bm.self_val, &cs)
-		else
-			res = _vm_call_sync(vm, callee, &cs)
-		end
-	elseif ck == core.GC_TYPE then
-		local tp = core.val_as_gc(callee) as *core.PyType
-		if ((tp.metaclass as u64) == 0 or tp.metaclass == vm.type_type) and (tp.hdr.flags & (core.TP_FLAG_BUILTIN_TYPE | core.TP_FLAG_IS_EXC)) == 0 and tp.builtin_id == 0 then
-			core.type_ensure_cache(vm, tp)
-			if tp.cached_new == core.VAL_UNBOUND and core.val_obj_kind(tp.cached_init) == core.GC_FUNC then
-				local inst = core.inst_new(vm, tp)
-				if (inst as u64) == 0 then return 1 end
-				local obj_val = core.val_from_obj(inst as *core.GcHdr)
-				local rm = core.gc_root_mark(vm)
-				core.gc_root_push(vm, obj_val)
-				local ir = _vm_call_func_spec(vm, core.val_as_gc(tp.cached_init) as *core.PyFunc, obj_val, &cs)
-				core.gc_root_restore(vm, rm)
-				if ir == core.VAL_EXC then return 1 end
-				if ir ~= core.VAL_NONE then
-					core.vm_raise(vm, core.EXC_TYPE, "__init__() should return None" as *const u8, line)
-					return 1
-				end
-				res = obj_val
-			else
-				res = _vm_call_sync(vm, callee, &cs)
-			end
-		else
-			res = _vm_call_sync(vm, callee, &cs)
-		end
-	else
-		res = _vm_call_sync(vm, callee, &cs)
-	end
+	local _ = line
+	local res = vm_jit_call_kw(vm, &vm.stack[(base + b) as u64], c)
 	if res == core.VAL_EXC then return 1 end
 	vm.stack[(base + a) as u64] = res
 	return 0

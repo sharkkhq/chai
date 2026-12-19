@@ -2989,6 +2989,13 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 			_emit_load_method_ic(&e, slot, a, b, c)
 		elseif op == comp.OP_CALL_METHOD then
 			_emit_call_fast_jit(&e, a, b, c, true)
+		elseif op == comp.OP_CALL_KW then
+			_mov_rr(&e, X_RDI, X_RBX)
+			_lea_disp(&e, X_RSI, X_R12, (b * 8) as i32)
+			_mov_imm32(&e, X_RDX, c)
+			_call_helper(&e, offsetof(core.JitHelpers, call_kw) as i32)
+			_emit_check_exc(&e)
+			_str64(&e, X_RAX, X_R12, (a * 8) as i32)
 		elseif op == comp.OP_LOAD_UNBOUND then
 			_lea_disp(&e, X_RAX, X_R15, 5) // VAL_UNBOUND
 			_str64(&e, X_RAX, X_R12, (a * 8) as i32)

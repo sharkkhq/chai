@@ -254,6 +254,10 @@ chai_init:
 			addr @a2, vm.vm_jit_fast_exc
 			invoke core.core_set_jit_helper
 			a0 := vm_p
+			a1 = 19
+			addr @a2, vm.vm_jit_call_kw
+			invoke core.core_set_jit_helper
+			a0 := vm_p
 			invoke _chai_bind_jit
 			r0 = 0
 		.done:

@@ -6892,7 +6892,7 @@ _parse_fstr_parts:
 // @hydro-local _parse_atom p *Parser parser.hydro 1172 1 0 0 8 7
 // @hydro-local _parse_atom k u32 parser.hydro 1173 0 0 8 4 2
 // @hydro-local _parse_atom line u32 parser.hydro 1174 1 1 0 4 6
-// @hydro-local _parse_atom v i64 parser.hydro 1176 1 3 0 8 6
+// @hydro-local _parse_atom v i64 parser.hydro 1176 0 0 16 8 2
 // @hydro-local _parse_atom id u32 parser.hydro 1178 1 2 0 4 6
 // @hydro-local _parse_atom bv u64 parser.hydro 1182 1 3 0 8 6
 // @hydro-local _parse_atom id u32 parser.hydro 1184 1 2 0 4 6
@@ -6902,7 +6902,7 @@ _parse_fstr_parts:
 // @hydro-local _parse_atom id u32 parser.hydro 1196 1 2 0 4 6
 // @hydro-local _parse_atom s *core.PyStr parser.hydro 1202 1 2 0 8 6
 // @hydro-local _parse_atom id u32 parser.hydro 1211 1 3 0 4 6
-// @hydro-local _parse_atom mark u32 parser.hydro 1216 0 0 16 4 2
+// @hydro-local _parse_atom mark u32 parser.hydro 1216 0 0 24 4 2
 // @hydro-local _parse_atom lid u32 parser.hydro 1217 1 3 0 4 6
 // @hydro-local _parse_atom ps *core.PyStr parser.hydro 1222 1 3 0 8 6
 // @hydro-local _parse_atom pline u32 parser.hydro 1223 1 2 0 4 6
@@ -6913,7 +6913,7 @@ _parse_fstr_parts:
 // @hydro-local _parse_atom st u32 parser.hydro 1236 1 3 0 4 6
 // @hydro-local _parse_atom cnt u32 parser.hydro 1236 1 4 0 4 6
 // @hydro-local _parse_atom fid u32 parser.hydro 1237 1 2 0 4 6
-// @hydro-local _parse_atom mark u32 parser.hydro 1241 0 0 24 4 2
+// @hydro-local _parse_atom mark u32 parser.hydro 1241 0 0 32 4 2
 // @hydro-local _parse_atom ps *core.PyStr parser.hydro 1244 1 3 0 8 6
 // @hydro-local _parse_atom pline u32 parser.hydro 1245 1 2 0 4 6
 // @hydro-local _parse_atom id2 u32 parser.hydro 1247 1 2 0 4 6
@@ -6923,7 +6923,7 @@ _parse_fstr_parts:
 // @hydro-local _parse_atom st u32 parser.hydro 1258 1 3 0 4 6
 // @hydro-local _parse_atom cnt u32 parser.hydro 1258 1 4 0 4 6
 // @hydro-local _parse_atom fid u32 parser.hydro 1259 1 2 0 4 6
-// @hydro-local _parse_atom bv u64 parser.hydro 1263 0 0 32 8 2
+// @hydro-local _parse_atom bv u64 parser.hydro 1263 0 0 40 8 2
 // @hydro-local _parse_atom ba *core.PyBytes parser.hydro 1267 1 2 0 8 6
 // @hydro-local _parse_atom bb *core.PyBytes parser.hydro 1268 1 4 0 8 6
 // @hydro-local _parse_atom nb *core.PyBytes parser.hydro 1269 1 3 0 8 6
@@ -6934,32 +6934,32 @@ _parse_fstr_parts:
 // @hydro-local _parse_atom id u32 parser.hydro 1296 1 2 0 4 6
 // @hydro-local _parse_atom first u32 parser.hydro 1305 1 3 0 4 6
 // @hydro-local _parse_atom cst u32 parser.hydro 1307 1 4 0 4 6
-// @hydro-local _parse_atom ccnt u32 parser.hydro 1307 0 0 40 4 2
+// @hydro-local _parse_atom ccnt u32 parser.hydro 1307 0 0 48 4 2
 // @hydro-local _parse_atom gid u32 parser.hydro 1309 1 2 0 4 6
 // @hydro-local _parse_atom mark u32 parser.hydro 1318 1 2 0 4 6
 // @hydro-local _parse_atom st u32 parser.hydro 1326 1 4 0 4 6
-// @hydro-local _parse_atom cnt u32 parser.hydro 1326 0 0 48 4 2
+// @hydro-local _parse_atom cnt u32 parser.hydro 1326 0 0 56 4 2
 // @hydro-local _parse_atom id u32 parser.hydro 1327 1 2 0 4 6
 // @hydro-local _parse_atom first u32 parser.hydro 1339 1 3 0 4 6
 // @hydro-local _parse_atom cst u32 parser.hydro 1342 1 4 0 4 6
-// @hydro-local _parse_atom ccnt u32 parser.hydro 1342 0 0 56 4 2
+// @hydro-local _parse_atom ccnt u32 parser.hydro 1342 0 0 64 4 2
 // @hydro-local _parse_atom id u32 parser.hydro 1344 1 2 0 4 6
 // @hydro-local _parse_atom mark u32 parser.hydro 1352 1 2 0 4 6
 // @hydro-local _parse_atom st u32 parser.hydro 1360 1 3 0 4 6
 // @hydro-local _parse_atom cnt u32 parser.hydro 1360 1 4 0 4 6
 // @hydro-local _parse_atom id u32 parser.hydro 1361 1 2 0 4 6
-// @hydro-local _parse_atom mark u32 parser.hydro 1372 0 0 64 4 2
+// @hydro-local _parse_atom mark u32 parser.hydro 1372 0 0 72 4 2
 // @hydro-local _parse_atom pairs u32 parser.hydro 1373 1 2 0 4 6
 // @hydro-local _parse_atom key u32 parser.hydro 1380 1 3 0 4 6
 // @hydro-local _parse_atom val u32 parser.hydro 1382 1 4 0 4 6
 // @hydro-local _parse_atom st u32 parser.hydro 1395 1 4 0 4 6
 // @hydro-local _parse_atom id u32 parser.hydro 1396 1 3 0 4 6
-// @hydro-local _parse_atom first u32 parser.hydro 1400 0 0 72 4 2
+// @hydro-local _parse_atom first u32 parser.hydro 1400 0 0 80 4 2
 // @hydro-local _parse_atom first_v u32 parser.hydro 1404 1 3 0 4 6
 // @hydro-local _parse_atom cst u32 parser.hydro 1406 1 4 0 4 6
-// @hydro-local _parse_atom ccnt u32 parser.hydro 1406 0 0 80 4 2
+// @hydro-local _parse_atom ccnt u32 parser.hydro 1406 0 0 88 4 2
 // @hydro-local _parse_atom id u32 parser.hydro 1408 1 2 0 4 6
-// @hydro-local _parse_atom mark u32 parser.hydro 1417 0 0 88 4 2
+// @hydro-local _parse_atom mark u32 parser.hydro 1417 0 0 96 4 2
 // @hydro-local _parse_atom pairs u32 parser.hydro 1420 1 2 0 4 6
 // @hydro-local _parse_atom key u32 parser.hydro 1429 1 3 0 4 6
 // @hydro-local _parse_atom val u32 parser.hydro 1431 1 4 0 4 6
@@ -6980,7 +6980,7 @@ _parse_atom:
 		let r0 @ abi.ret0, r1 @ abi.ret1
 		let t0 @ abi.t0, t1 @ abi.t1
 		let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, l1: u64, l13: u64, l24: u64, l34: u64, l45: u64, l49: u64, l53: u64, l59: u64, l65: u64, l68: u64, l70: u64), outargs 48, align 16
+		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, l1: u64, l3: u64, l13: u64, l24: u64, l34: u64, l45: u64, l49: u64, l53: u64, l59: u64, l65: u64, l68: u64, l70: u64), outargs 48, align 16
 			r_s0 := a0
 			// @loc parser.hydro:1173
 			t0 := r_s0
@@ -6999,7 +6999,7 @@ _parse_atom:
 				t0 := r_s0
 				t0 += 24
 				t0 = mem64[t0 + 8]
-				r_s3 := t0
+				mem64[stack + frame.l3] = t0
 				// @loc parser.hydro:1177
 				a0 := r_s0
 				invoke _advance
@@ -7023,7 +7023,7 @@ _parse_atom:
 					t0 += t1
 					t0 += 40
 					mem64[stack + frame.e0] = t0
-					t0 := r_s3
+					t0 = mem64[stack + frame.l3]
 					t1 = mem64[stack + frame.e0]
 					mem64[t1] = t0
 				end
@@ -16769,10 +16769,10 @@ _hstr_14833:
 	byte "expected 'def', 'for', or 'with' after 'async'", 0
 end
 // @hydro-provenance v1
-// @hydro-tool ver=0.1.0 commit=dev blake3=7c9d16e937e4c750869e39af970f9db5636d4b7c0ed5dad8417c28ffdff53945 target=portable
+// @hydro-tool ver=0.1.0 commit=dev blake3=6418cebd397fea7664a03dc9c50a3060aab315b4ccc5f4c448f9383b6a262d1d target=portable
 // @hydro-input kind=hydro path=bigint.hydro ver=1.0.0 blake3=74a03fb6f2afb5de61be58983637c5d7ee3e9981af32429a82136dca74a7e859
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=e7e87dbae3f65bf9e39adb537b21b27ecc5e57b6d10623ec66397f0f2a3c0f87
-// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=4966e1147e88f7c7cc55886f131130f12ab3fc5f3cd8ce6bfd6aaccbc4c24621
+// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=71f6bc3532ea45926dc15d21c2a997a0d8ed7f0ea87cdda2b3402ead384ca6a1
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=7f1b5fc92a12c8c32c2edaa43c8b16d3173b00c15a68e2ab5655aa9c828c9caf
 // @hydro-input kind=hydro path=parser.hydro ver=1.0.0 blake3=e1fcfc936e495d890634845bf0da710620859f1f7375b78eb74e3afc61343a9b
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=8042697b58ad273cf06625f996fb4850c51b6133685aad3e72cc2bad539e3488
