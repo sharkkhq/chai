@@ -523,6 +523,7 @@ export struct PyInstance
 	ext_slots: *u64
 	// followed inline by slots: [INLINE_SLOTS]u64 (64 bytes)
 end
+const assert(offsetof(PyInstance, ext_slots) == 48)
 
 export struct PyBoundMethod
 	hdr:      GcHdr

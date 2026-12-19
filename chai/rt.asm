@@ -1404,16 +1404,21 @@ gc_sweep_young_fast:
 						end
 					end
 				else
-					// Fast inline sweep for small GC_LIST(3)/GC_DICT(5)/GC_SET(14)/GC_FROZENSET(15): single sub-ptr at offset 16!
+					// Fast inline sweep for small GC_LIST(3)/GC_DICT(5)/GC_SET(14)/GC_FROZENSET(15) (sub-ptr at +16)
+					// and GC_INSTANCE(10) (ext_slots sub-ptr at +48, verified by const assert(offsetof(PyInstance, ext_slots) == 48))!
 					t0 = mem8[cur + _GcHdr.kind]
 					match t0
-					when 3, 5, 14, 15 then
+					when 3, 5, 14, 15, 10 then
+						if t0 == 10 then
+							a2 = mem64[cur + 48]
+						else
+							a2 = mem64[cur + 16]
+						end
 						a1 := cur
 						a1 -= 16
 						t0 = mem64[a1]
 						t0 &= -16
 						if t0 <=u 208 then
-							a2 = mem64[cur + 16]
 							if a2 == 0 then
 								freed += t0
 								t0 >>= 4
