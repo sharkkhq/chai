@@ -3294,6 +3294,37 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 			end
 			return core.val_from_obj(nb as *core.GcHdr)
 		end
+		// Tuple repetition: t * n or n * t
+		if (ka == core.GC_TUPLE and core.val_is_int_or_bool(b)) or (core.val_is_int_or_bool(a) and kb == core.GC_TUPLE) then
+			local tv = a
+			local cnt: i64 = 0
+			if ka == core.GC_TUPLE then tv = a; cnt = core.val_as_i64(b)
+			else tv = b; cnt = core.val_as_i64(a) end
+			local tp = core.val_as_gc(tv) as *core.PyTuple
+			if cnt <= 0 or tp.len == 0 then
+				return core.val_from_obj(vm.empty_tuple as *core.GcHdr)
+			end
+			local ucnt = cnt as u64
+			local tlen = tp.len as u64
+			if ucnt > (0x0FFFFFFF / tlen) then return core.vm_raise(vm, core.EXC_MEMORY, "repeated tuple too long" as *const u8, line) end
+			local rm = core.gc_root_mark(vm)
+			core.gc_root_push(vm, tv)
+			local nt = core.tuple_new(vm, (ucnt * tlen) as u32)
+			core.gc_root_restore(vm, rm)
+			if (nt as u64) == 0 then return core.VAL_EXC end
+			local src_it = core.tuple_items(tp)
+			local dst_it = core.tuple_items(nt)
+			local i: u64 = 0
+			while i < ucnt do
+				local j: u64 = 0
+				while j < tlen do
+					dst_it[i * tlen + j] = src_it[j]
+					j += 1
+				end
+				i += 1
+			end
+			return core.val_from_obj(nt as *core.GcHdr)
+		end
 	end
 
 	// Custom instance binary dunder dispatch (+ reflected __r*__ on NotImplemented)

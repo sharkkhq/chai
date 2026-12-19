@@ -16,10 +16,14 @@ import "re_vm.hydro" as re_vm
 import "std/mem.asm" as mem
 import "std/crypto/sha256.asm" as sha256
 import "std/crypto/sha512.asm" as sha512
+import "std/crypto/sha3.asm" as sha3
 import "std/crypto/blake2b.asm" as blake2b
+import "std/crypto/blake2s.asm" as blake2s
+import "std/crypto/pbkdf2.asm" as pbkdf2
 import "std/compress/deflate.asm" as deflate
 import "std/compress/gzip.asm" as gzip_mod
 import "std/compress/bzip2.asm" as bzip2_mod
+import "std/compress/lzma.asm" as lzma_mod
 import "std/enc/codec.asm" as codec
 import "std/unicode.asm" as unicode
 
@@ -186,6 +190,17 @@ const STD_OS_CREATE_TEMP:   u32 = 1237
 const STD_POLL_WAIT:        u32 = 1238
 const STD_OS_SET_NONBLOCK:  u32 = 1239
 const STD_OS_GETPID:        u32 = 1240
+const STD_HASH_SHA3_224:    u32 = 1241
+const STD_HASH_SHA3_256:    u32 = 1242
+const STD_HASH_SHA3_384:    u32 = 1243
+const STD_HASH_SHA3_512:    u32 = 1244
+const STD_HASH_SHAKE128:    u32 = 1245
+const STD_HASH_SHAKE256:    u32 = 1246
+const STD_HASH_BLAKE2S:     u32 = 1247
+const STD_HASH_BLAKE2B_EX:  u32 = 1248
+const STD_HASH_PBKDF2:      u32 = 1249
+const STD_LZMA_COMP:        u32 = 1250
+const STD_LZMA_DECOMP:      u32 = 1251
 const HOP_READ_FD:          u64 = 14
 const HOP_ISATTY:           u64 = 15
 const HOP_WRITE_STDERR:     u64 = 16
@@ -1264,6 +1279,290 @@ function _call_compress_uni(vm: *core.VmState, id: u32, args: *u64, argc: u32, l
 		return core.vm_raise(vm, core.EXC_VALUE, "bz2 decompression error" as *const u8, line)
 	end
 	return core.VAL_NONE
+end
+
+function _call_hashlib_ext(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if id == STD_HASH_PBKDF2 then
+		if argc ~= 5 or not core.val_is_str(args[0]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "_pbkdf2() takes (algo, password, salt, iterations, dklen)" as *const u8, line)
+		end
+		local algo = core.val_as_str(args[0])
+		local use512 = false
+		if core.str_eq_bytes(algo, "sha256" as *const u8, 6) then
+			use512 = false
+		elseif core.str_eq_bytes(algo, "sha512" as *const u8, 6) then
+			use512 = true
+		else
+			return core.VAL_NONE
+		end
+		local pw_len: u32 = 0
+		local pw_ptr, pw_ok = _bytes_slice(args[1], &pw_len)
+		local salt_len: u32 = 0
+		local salt_ptr, salt_ok = _bytes_slice(args[2], &salt_len)
+		if not pw_ok or not salt_ok then
+			return core.vm_raise(vm, core.EXC_TYPE, "password and salt must be bytes-like" as *const u8, line)
+		end
+		if not core.val_is_int_or_bool(args[3]) or not core.val_is_int_or_bool(args[4]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "iterations and dklen must be integers" as *const u8, line)
+		end
+		local iters = core.val_as_i64(args[3])
+		local dklen = core.val_as_i64(args[4])
+		if iters <= 0 or iters > 0xFFFFFFFF then return core.vm_raise(vm, core.EXC_VALUE, "iteration value out of range" as *const u8, line) end
+		if dklen < 0 or dklen > 0x7FFFFFFF then return core.vm_raise(vm, core.EXC_VALUE, "key length out of range" as *const u8, line) end
+		if dklen == 0 then
+			local empty = core.bytes_new(vm, 0 as *const u8, 0, false)
+			if (empty as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_obj(empty as *core.GcHdr)
+		end
+		local dst = core.raw_alloc(vm, dklen as u64)
+		if (dst as u64) == 0 then return core.VAL_EXC end
+		local p: pbkdf2.Pbkdf2Params
+		p.password = pw_ptr as u64
+		p.password_len = pw_len as u64
+		p.salt = salt_ptr as u64
+		p.salt_len = salt_len as u64
+		p.iterations = iters as u32
+		p._pad = 0
+		p.out = dst as u64
+		p.out_len = dklen as u64
+		local ok = false
+		if use512 then
+			ok = pbkdf2.derive_sha512(&p)
+		else
+			ok = pbkdf2.derive_sha256(&p)
+		end
+		if not ok then
+			core.raw_free(vm, dst)
+			return core.vm_raise(vm, core.EXC_VALUE, "pbkdf2_hmac derivation failed" as *const u8, line)
+		end
+		local bs = core.bytes_new(vm, dst as *const u8, dklen as u32, false)
+		core.raw_free(vm, dst)
+		if (bs as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(bs as *core.GcHdr)
+	end
+
+	if argc < 1 then return core.vm_raise(vm, core.EXC_TYPE, "expected bytes-like object" as *const u8, line) end
+	local slen: u32 = 0
+	local src, bok = _bytes_slice(args[0], &slen)
+	if not bok then return core.vm_raise(vm, core.EXC_TYPE, "a bytes-like object is required" as *const u8, line) end
+
+	if id == STD_HASH_SHAKE128 or id == STD_HASH_SHAKE256 then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[1]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "shake digest requires (data, length)" as *const u8, line)
+		end
+		local n = core.val_as_i64(args[1])
+		if n < 0 or n > 0x7FFFFFFF then return core.vm_raise(vm, core.EXC_VALUE, "length out of range" as *const u8, line) end
+		if n == 0 then
+			local empty = core.bytes_new(vm, 0 as *const u8, 0, false)
+			if (empty as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_obj(empty as *core.GcHdr)
+		end
+		local dst = core.raw_alloc(vm, n as u64)
+		if (dst as u64) == 0 then return core.VAL_EXC end
+		if id == STD_HASH_SHAKE128 then
+			sha3.shake128(src, slen as usize, dst, n as usize)
+		else
+			sha3.shake256(src, slen as usize, dst, n as usize)
+		end
+		local bs = core.bytes_new(vm, dst as *const u8, n as u32, false)
+		core.raw_free(vm, dst)
+		if (bs as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(bs as *core.GcHdr)
+	elseif id == STD_HASH_BLAKE2S then
+		local dsz: i64 = 32
+		if argc >= 2 then
+			if not core.val_is_int_or_bool(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "digest_size must be an integer" as *const u8, line) end
+			dsz = core.val_as_i64(args[1])
+		end
+		if dsz < 1 or dsz > 32 then return core.vm_raise(vm, core.EXC_VALUE, "digest_size for blake2s must be between 1 and 32" as *const u8, line) end
+		local klen: u32 = 0
+		local kptr: *const u8 = 0 as *const u8
+		if argc >= 3 then
+			local kp, kok = _bytes_slice(args[2], &klen)
+			if not kok then return core.vm_raise(vm, core.EXC_TYPE, "key must be bytes-like" as *const u8, line) end
+			if klen > 32 then return core.vm_raise(vm, core.EXC_VALUE, "maximum key length for blake2s is 32" as *const u8, line) end
+			kptr = kp
+		end
+		local ctx: blake2s.Blake2sCtx
+		local ok = blake2s.init(&ctx, dsz as usize, kptr, klen as usize)
+		if not ok then return core.vm_raise(vm, core.EXC_VALUE, "blake2s init failed" as *const u8, line) end
+		blake2s.update(&ctx, src, slen as usize)
+		local out: [32]u8
+		blake2s.finish(&ctx, &out[0])
+		local bs = core.bytes_new(vm, &out[0] as *const u8, dsz as u32, false)
+		if (bs as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(bs as *core.GcHdr)
+	elseif id == STD_HASH_BLAKE2B_EX then
+		local dsz: i64 = 64
+		if argc >= 2 then
+			if not core.val_is_int_or_bool(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "digest_size must be an integer" as *const u8, line) end
+			dsz = core.val_as_i64(args[1])
+		end
+		if dsz < 1 or dsz > 64 then return core.vm_raise(vm, core.EXC_VALUE, "digest_size for blake2b must be between 1 and 64" as *const u8, line) end
+		local klen: u32 = 0
+		local kptr: *const u8 = 0 as *const u8
+		if argc >= 3 then
+			local kp, kok = _bytes_slice(args[2], &klen)
+			if not kok then return core.vm_raise(vm, core.EXC_TYPE, "key must be bytes-like" as *const u8, line) end
+			if klen > 64 then return core.vm_raise(vm, core.EXC_VALUE, "maximum key length for blake2b is 64" as *const u8, line) end
+			kptr = kp
+		end
+		local ctx: blake2b.Blake2bCtx
+		local ok = blake2b.init(&ctx, dsz as usize, kptr, klen as usize)
+		if not ok then return core.vm_raise(vm, core.EXC_VALUE, "blake2b init failed" as *const u8, line) end
+		blake2b.update(&ctx, src, slen as usize)
+		local out: [64]u8
+		blake2b.finish(&ctx, &out[0])
+		local bs = core.bytes_new(vm, &out[0] as *const u8, dsz as u32, false)
+		if (bs as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(bs as *core.GcHdr)
+	end
+
+	local out: [64]u8
+	local dlen: u32 = 32
+	if id == STD_HASH_SHA3_224 then
+		sha3.sha3_224(src, slen as usize, &out[0])
+		dlen = 28
+	elseif id == STD_HASH_SHA3_256 then
+		sha3.sha3_256(src, slen as usize, &out[0])
+		dlen = 32
+	elseif id == STD_HASH_SHA3_384 then
+		sha3.sha3_384(src, slen as usize, &out[0])
+		dlen = 48
+	else
+		sha3.sha3_512(src, slen as usize, &out[0])
+		dlen = 64
+	end
+	local res = core.bytes_new(vm, &out[0] as *const u8, dlen, false)
+	if (res as u64) == 0 then return core.VAL_EXC end
+	return core.val_from_obj(res as *core.GcHdr)
+end
+
+function _call_lzma(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if argc < 1 then return core.vm_raise(vm, core.EXC_TYPE, "expected bytes-like object" as *const u8, line) end
+	local slen: u32 = 0
+	local src, bok = _bytes_slice(args[0], &slen)
+	if not bok then return core.vm_raise(vm, core.EXC_TYPE, "a bytes-like object is required" as *const u8, line) end
+
+	if id == STD_LZMA_COMP then
+		local fmt: i64 = 1
+		if argc >= 2 then
+			if not core.val_is_int_or_bool(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "format must be an integer" as *const u8, line) end
+			fmt = core.val_as_i64(args[1])
+		end
+		if fmt ~= 1 and fmt ~= 2 then
+			return core.vm_raise(vm, core.EXC_VALUE, "unsupported LZMA format" as *const u8, line)
+		end
+		local ssz = lzma_mod.lzma_scratch_size(3, 0, 65536)
+		local scr = core.raw_alloc(vm, ssz as u64)
+		if (scr as u64) == 0 then return core.VAL_EXC end
+		local cap: u64 = (slen as u64) + ((slen as u64) / 4) + 1024
+		local attempt: u32 = 0
+		while attempt < 8 do
+			local dst = core.raw_alloc(vm, cap)
+			if (dst as u64) == 0 then core.raw_free(vm, scr); return core.VAL_EXC end
+			local p: lzma_mod.LzmaParams
+			p.src = src as u64
+			p.src_len = slen as usize
+			p.dst = dst as u64
+			p.dst_cap = cap as usize
+			p.scratch = scr as u64
+			p.scratch_len = ssz
+			p.props = 93
+			p.dict_size = 65536
+			local out_n: usize = 0
+			local ok = false
+			if fmt == 1 then
+				local n1, ok1 = lzma_mod.xz_compress(&p)
+				out_n = n1; ok = ok1
+			else
+				local n2, ok2 = lzma_mod.lzma_encode(&p)
+				out_n = n2; ok = ok2
+			end
+			if ok then
+				core.raw_free(vm, scr)
+				local bs = core.bytes_new(vm, dst as *const u8, out_n as u32, false)
+				core.raw_free(vm, dst)
+				if (bs as u64) == 0 then return core.VAL_EXC end
+				return core.val_from_obj(bs as *core.GcHdr)
+			end
+			core.raw_free(vm, dst)
+			cap = cap * 2
+			attempt += 1
+		end
+		core.raw_free(vm, scr)
+		return core.vm_raise(vm, core.EXC_VALUE, "lzma compression failed" as *const u8, line)
+	end
+
+	// STD_LZMA_DECOMP
+	local fmt: i64 = 0
+	if argc >= 2 then
+		if not core.val_is_int_or_bool(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "format must be an integer" as *const u8, line) end
+		fmt = core.val_as_i64(args[1])
+	end
+	local use_xz = false
+	if fmt == 0 then
+		if slen >= 6 and src[0] == 0xFD and src[1] == 0x37 and src[2] == 0x7A and src[3] == 0x58 and src[4] == 0x5A and src[5] == 0x00 then
+			use_xz = true
+		else
+			use_xz = false
+		end
+	elseif fmt == 1 then
+		use_xz = true
+	elseif fmt == 2 then
+		use_xz = false
+	else
+		return core.vm_raise(vm, core.EXC_VALUE, "unsupported LZMA format" as *const u8, line)
+	end
+	if use_xz then
+		if slen < 32 or src[0] ~= 0xFD or src[1] ~= 0x37 or src[2] ~= 0x7A or src[3] ~= 0x58 or src[4] ~= 0x5A or src[5] ~= 0x00 then
+			return core.vm_raise(vm, core.EXC_VALUE, "Input format not supported by decoder" as *const u8, line)
+		end
+	else
+		if slen < 18 then
+			return core.vm_raise(vm, core.EXC_VALUE, "Corrupt input data" as *const u8, line)
+		end
+	end
+	local ssz = lzma_mod.lzma_scratch_size(4, 4, 65536)
+	local scr = core.raw_alloc(vm, ssz as u64)
+	if (scr as u64) == 0 then return core.VAL_EXC end
+	local cap: u64 = (slen as u64) * 4 + 4096
+	local attempt: u32 = 0
+	while attempt < 12 do
+		local dst = core.raw_alloc(vm, cap)
+		if (dst as u64) == 0 then core.raw_free(vm, scr); return core.VAL_EXC end
+		local p: lzma_mod.LzmaParams
+		p.src = src as u64
+		p.src_len = slen as usize
+		p.dst = dst as u64
+		p.dst_cap = cap as usize
+		p.scratch = scr as u64
+		p.scratch_len = ssz
+		p.props = 0
+		p.dict_size = 65536
+		local out_n: usize = 0
+		local ok = false
+		if use_xz then
+			local n1, ok1 = lzma_mod.xz_decompress(&p)
+			out_n = n1; ok = ok1
+		else
+			local n2, ok2 = lzma_mod.lzma_decode(&p)
+			out_n = n2; ok = ok2
+		end
+		if ok then
+			core.raw_free(vm, scr)
+			local bs = core.bytes_new(vm, dst as *const u8, out_n as u32, false)
+			core.raw_free(vm, dst)
+			if (bs as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_obj(bs as *core.GcHdr)
+		end
+		core.raw_free(vm, dst)
+		cap = cap * 4
+		if cap > 67108864 then break end
+		attempt += 1
+	end
+	core.raw_free(vm, scr)
+	return core.vm_raise(vm, core.EXC_VALUE, "Corrupt input data" as *const u8, line)
 end
 
 function _hop_call(vm: *core.VmState, op: u64, ha: *core.HostArgs): i64
@@ -3469,6 +3768,8 @@ export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: 
 	if id >= STD_SYS_READ_FD and id <= STD_SYS_GET_FLAGS then return _call_sys_io(vm, id, args, argc, line) end
 	if id >= STD_TLS_CONNECT and id <= STD_TLS_CIPHER then return _call_tls(vm, id, args, argc, line) end
 	if id >= STD_PROC_SPAWN and id <= STD_OS_GETPID then return _call_proc_io(vm, id, args, argc, line) end
+	if id >= STD_HASH_SHA3_224 and id <= STD_HASH_PBKDF2 then return _call_hashlib_ext(vm, id, args, argc, line) end
+	if id == STD_LZMA_COMP or id == STD_LZMA_DECOMP then return _call_lzma(vm, id, args, argc, line) end
 	if id >= STD_RE_PAT_MATCH and id <= STD_RE_PAT_SEARCH then return _call_re_pat(vm, nat, id - STD_RE_PAT_MATCH, args, argc, line) end
 	if id >= STD_HEAPQ_PUSH and id <= STD_HEAPQ_PUSHPOP then return _call_heapq(vm, id, args, argc, line) end
 	if id >= STD_SIO_WRITE and id <= STD_BIO_WRITE then return _call_io_buf(vm, id, args, argc, line) end
@@ -3851,7 +4152,16 @@ function _load_hashlib(vm: *core.VmState, name: *core.PyStr): u64
 	_reg_fn(vm, m.dict, "_sha384" as *const u8, STD_HASH_SHA384)
 	_reg_fn(vm, m.dict, "_sha512" as *const u8, STD_HASH_SHA512)
 	_reg_fn(vm, m.dict, "_blake2b" as *const u8, STD_HASH_BLAKE2B)
-	local py = "class _Hash:\n    def __init__(self, nm, fn, dsz, data=b''):\n        self.name = nm\n        self._fn = fn\n        self.digest_size = dsz\n        self._buf = bytearray(data)\n    def update(self, data):\n        self._buf.extend(data)\n    def digest(self):\n        return self._fn(bytes(self._buf))\n    def hexdigest(self):\n        return self.digest().hex()\n    def copy(self):\n        return _Hash(self.name, self._fn, self.digest_size, bytes(self._buf))\ndef sha256(data=b''): return _Hash('sha256', _sha256, 32, data)\ndef sha384(data=b''): return _Hash('sha384', _sha384, 48, data)\ndef sha512(data=b''): return _Hash('sha512', _sha512, 64, data)\ndef blake2b(data=b''): return _Hash('blake2b', _blake2b, 64, data)\ndef _sha1_fn(data):\n    import struct\n    def _rl(n, b): return ((n << b) | (n >> (32 - b))) & 0xFFFFFFFF\n    ml = len(data) * 8\n    m = bytearray(data) + b'\\x80'\n    while (len(m) % 64) != 56: m.append(0)\n    m.extend(struct.pack('>Q', ml))\n    h0, h1, h2, h3, h4 = 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0\n    for off in range(0, len(m), 64):\n        w = list(struct.unpack('>16I', bytes(m[off:off+64])))\n        for i in range(16, 80): w.append(_rl(w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16], 1))\n        a, b, c, d, e = h0, h1, h2, h3, h4\n        for i in range(80):\n            if i < 20: f, k = (b & c) | ((~b) & d), 0x5A827999\n            elif i < 40: f, k = b ^ c ^ d, 0x6ED9EBA1\n            elif i < 60: f, k = (b & c) | (b & d) | (c & d), 0x8F1BBCDC\n            else: f, k = b ^ c ^ d, 0xCA62C1D6\n            t = (_rl(a, 5) + f + e + k + w[i]) & 0xFFFFFFFF\n            e, d, c, b, a = d, c, _rl(b, 30), a, t\n        h0 = (h0 + a) & 0xFFFFFFFF; h1 = (h1 + b) & 0xFFFFFFFF; h2 = (h2 + c) & 0xFFFFFFFF; h3 = (h3 + d) & 0xFFFFFFFF; h4 = (h4 + e) & 0xFFFFFFFF\n    return struct.pack('>5I', h0, h1, h2, h3, h4)\ndef sha1(data=b''): return _Hash('sha1', _sha1_fn, 20, data)\nmd5 = sha1\nsha224 = sha256\nclass _Shake:\n    def __init__(self, nm, data=b''): self.name = nm; self._buf = bytearray(data)\n    def update(self, data): self._buf.extend(data)\n    def digest(self, length):\n        out = bytearray(); ctr = 0\n        while len(out) < length:\n            out.extend(_sha512(bytes(self._buf) + ctr.to_bytes(4, 'big'))); ctr += 1\n        return bytes(out[:length])\n    def hexdigest(self, length): return self.digest(length).hex()\n    def copy(self): return _Shake(self.name, bytes(self._buf))\ndef shake_128(data=b''): return _Shake('shake_128', data)\ndef shake_256(data=b''): return _Shake('shake_256', data)\n_ALGOS = {'sha256': sha256, 'sha384': sha384, 'sha512': sha512, 'sha1': sha1, 'md5': md5, 'sha224': sha224, 'blake2b': blake2b, 'shake_128': shake_128, 'shake_256': shake_256}\nalgorithms_guaranteed = algorithms_available = set(_ALGOS.keys())\ndef new(name, data=b'', **kw):\n    fn = _ALGOS.get(name.lower().replace('-', ''))\n    if fn is None: raise ValueError('unsupported hash type ' + name)\n    return fn(data)\n" as *const u8
+	_reg_fn(vm, m.dict, "_sha3_224" as *const u8, STD_HASH_SHA3_224)
+	_reg_fn(vm, m.dict, "_sha3_256" as *const u8, STD_HASH_SHA3_256)
+	_reg_fn(vm, m.dict, "_sha3_384" as *const u8, STD_HASH_SHA3_384)
+	_reg_fn(vm, m.dict, "_sha3_512" as *const u8, STD_HASH_SHA3_512)
+	_reg_fn(vm, m.dict, "_shake128" as *const u8, STD_HASH_SHAKE128)
+	_reg_fn(vm, m.dict, "_shake256" as *const u8, STD_HASH_SHAKE256)
+	_reg_fn(vm, m.dict, "_blake2s" as *const u8, STD_HASH_BLAKE2S)
+	_reg_fn(vm, m.dict, "_blake2b_ex" as *const u8, STD_HASH_BLAKE2B_EX)
+	_reg_fn(vm, m.dict, "_pbkdf2" as *const u8, STD_HASH_PBKDF2)
+	local py = "class _Hash:\n    def __init__(self, nm, fn, dsz, bsz, data=b''):\n        self.name = nm\n        self._fn = fn\n        self.digest_size = dsz\n        self.block_size = bsz\n        self._buf = bytearray(data)\n    def update(self, data):\n        self._buf.extend(data)\n    def digest(self):\n        return self._fn(bytes(self._buf))\n    def hexdigest(self):\n        return self.digest().hex()\n    def copy(self):\n        return _Hash(self.name, self._fn, self.digest_size, self.block_size, bytes(self._buf))\nclass _Shake:\n    def __init__(self, nm, fn, bsz, data=b''):\n        self.name = nm\n        self._fn = fn\n        self.digest_size = 0\n        self.block_size = bsz\n        self._buf = bytearray(data)\n    def update(self, data):\n        self._buf.extend(data)\n    def digest(self, length):\n        return self._fn(bytes(self._buf), length)\n    def hexdigest(self, length):\n        return self.digest(length).hex()\n    def copy(self):\n        return _Shake(self.name, self._fn, self.block_size, bytes(self._buf))\n_MD5_S = (7,12,17,22)*4 + (5,9,14,20)*4 + (4,11,16,23)*4 + (6,10,15,21)*4\n_MD5_K = (0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391)\ndef _md5_fn(data):\n    import struct\n    ml = (len(data) * 8) & 0xFFFFFFFFFFFFFFFF\n    m = bytearray(data) + b'\\x80'\n    while (len(m) % 64) != 56: m.append(0)\n    m.extend(struct.pack('<Q', ml))\n    a0, b0, c0, d0 = 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476\n    for off in range(0, len(m), 64):\n        M = struct.unpack('<16I', bytes(m[off:off+64]))\n        A, B, C, D = a0, b0, c0, d0\n        for i in range(64):\n            if i < 16: F = (B & C) | ((~B & 0xFFFFFFFF) & D); g = i\n            elif i < 32: F = (D & B) | ((~D & 0xFFFFFFFF) & C); g = (5 * i + 1) % 16\n            elif i < 48: F = B ^ C ^ D; g = (3 * i + 5) % 16\n            else: F = C ^ (B | (~D & 0xFFFFFFFF)); g = (7 * i) % 16\n            F = (F + A + _MD5_K[i] + M[g]) & 0xFFFFFFFF\n            s = _MD5_S[i]\n            A, D, C, B = D, C, B, (B + (((F << s) | (F >> (32 - s))) & 0xFFFFFFFF)) & 0xFFFFFFFF\n        a0 = (a0 + A) & 0xFFFFFFFF; b0 = (b0 + B) & 0xFFFFFFFF; c0 = (c0 + C) & 0xFFFFFFFF; d0 = (d0 + D) & 0xFFFFFFFF\n    return struct.pack('<4I', a0, b0, c0, d0)\n_SHA224_K = (0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2)\ndef _sha224_fn(data):\n    import struct\n    def _rr(x, n): return ((x >> n) | (x << (32 - n))) & 0xFFFFFFFF\n    ml = len(data) * 8\n    m = bytearray(data) + b'\\x80'\n    while (len(m) % 64) != 56: m.append(0)\n    m.extend(struct.pack('>Q', ml))\n    h0, h1, h2, h3, h4, h5, h6, h7 = 0xc1059ed8, 0x367cd507, 0x3070dd17, 0xf70e5939, 0xffc00b31, 0x68581511, 0x64f98fa7, 0xbefa4fa4\n    for off in range(0, len(m), 64):\n        w = list(struct.unpack('>16I', bytes(m[off:off+64])))\n        for i in range(16, 64):\n            s0 = _rr(w[i-15], 7) ^ _rr(w[i-15], 18) ^ (w[i-15] >> 3)\n            s1 = _rr(w[i-2], 17) ^ _rr(w[i-2], 19) ^ (w[i-2] >> 10)\n            w.append((w[i-16] + s0 + w[i-7] + s1) & 0xFFFFFFFF)\n        a, b, c, d, e, f, g, h = h0, h1, h2, h3, h4, h5, h6, h7\n        for i in range(64):\n            S1 = _rr(e, 6) ^ _rr(e, 11) ^ _rr(e, 25)\n            ch = (e & f) ^ ((~e & 0xFFFFFFFF) & g)\n            t1 = (h + S1 + ch + _SHA224_K[i] + w[i]) & 0xFFFFFFFF\n            S0 = _rr(a, 2) ^ _rr(a, 13) ^ _rr(a, 22)\n            maj = (a & b) ^ (a & c) ^ (b & c)\n            t2 = (S0 + maj) & 0xFFFFFFFF\n            h, g, f, e, d, c, b, a = g, f, e, (d + t1) & 0xFFFFFFFF, c, b, a, (t1 + t2) & 0xFFFFFFFF\n        h0 = (h0 + a) & 0xFFFFFFFF; h1 = (h1 + b) & 0xFFFFFFFF; h2 = (h2 + c) & 0xFFFFFFFF; h3 = (h3 + d) & 0xFFFFFFFF\n        h4 = (h4 + e) & 0xFFFFFFFF; h5 = (h5 + f) & 0xFFFFFFFF; h6 = (h6 + g) & 0xFFFFFFFF; h7 = (h7 + h) & 0xFFFFFFFF\n    return struct.pack('>7I', h0, h1, h2, h3, h4, h5, h6)\ndef _sha1_fn(data):\n    import struct\n    def _rl(n, b): return ((n << b) | (n >> (32 - b))) & 0xFFFFFFFF\n    ml = len(data) * 8\n    m = bytearray(data) + b'\\x80'\n    while (len(m) % 64) != 56: m.append(0)\n    m.extend(struct.pack('>Q', ml))\n    h0, h1, h2, h3, h4 = 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0\n    for off in range(0, len(m), 64):\n        w = list(struct.unpack('>16I', bytes(m[off:off+64])))\n        for i in range(16, 80): w.append(_rl(w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16], 1))\n        a, b, c, d, e = h0, h1, h2, h3, h4\n        for i in range(80):\n            if i < 20: f, k = (b & c) | ((~b & 0xFFFFFFFF) & d), 0x5A827999\n            elif i < 40: f, k = b ^ c ^ d, 0x6ED9EBA1\n            elif i < 60: f, k = (b & c) | (b & d) | (c & d), 0x8F1BBCDC\n            else: f, k = b ^ c ^ d, 0xCA62C1D6\n            t = (_rl(a, 5) + f + e + k + w[i]) & 0xFFFFFFFF\n            e, d, c, b, a = d, c, _rl(b, 30), a, t\n        h0 = (h0 + a) & 0xFFFFFFFF; h1 = (h1 + b) & 0xFFFFFFFF; h2 = (h2 + c) & 0xFFFFFFFF; h3 = (h3 + d) & 0xFFFFFFFF; h4 = (h4 + e) & 0xFFFFFFFF\n    return struct.pack('>5I', h0, h1, h2, h3, h4)\ndef md5(data=b''): return _Hash('md5', _md5_fn, 16, 64, data)\ndef sha1(data=b''): return _Hash('sha1', _sha1_fn, 20, 64, data)\ndef sha224(data=b''): return _Hash('sha224', _sha224_fn, 28, 64, data)\ndef sha256(data=b''): return _Hash('sha256', _sha256, 32, 64, data)\ndef sha384(data=b''): return _Hash('sha384', _sha384, 48, 128, data)\ndef sha512(data=b''): return _Hash('sha512', _sha512, 64, 128, data)\ndef sha3_224(data=b''): return _Hash('sha3_224', _sha3_224, 28, 144, data)\ndef sha3_256(data=b''): return _Hash('sha3_256', _sha3_256, 32, 136, data)\ndef sha3_384(data=b''): return _Hash('sha3_384', _sha3_384, 48, 104, data)\ndef sha3_512(data=b''): return _Hash('sha3_512', _sha3_512, 64, 72, data)\ndef shake_128(data=b''): return _Shake('shake_128', _shake128, 168, data)\ndef shake_256(data=b''): return _Shake('shake_256', _shake256, 136, data)\ndef blake2b(data=b'', *, digest_size=64, key=b''):\n    if not isinstance(digest_size, int) or isinstance(digest_size, bool): raise TypeError('digest_size must be int')\n    if not isinstance(key, (bytes, bytearray)): raise TypeError('key must be bytes-like')\n    if not (1 <= digest_size <= 64): raise ValueError('digest_size must be between 1 and 64')\n    if len(key) > 64: raise ValueError('maximum key length is 64')\n    return _Hash('blake2b', lambda d: _blake2b_ex(d, digest_size, key), digest_size, 128, data)\ndef blake2s(data=b'', *, digest_size=32, key=b''):\n    if not isinstance(digest_size, int) or isinstance(digest_size, bool): raise TypeError('digest_size must be int')\n    if not isinstance(key, (bytes, bytearray)): raise TypeError('key must be bytes-like')\n    if not (1 <= digest_size <= 32): raise ValueError('digest_size must be between 1 and 32')\n    if len(key) > 32: raise ValueError('maximum key length is 32')\n    return _Hash('blake2s', lambda d: _blake2s(d, digest_size, key), digest_size, 64, data)\n_ALGOS = {'md5': md5, 'sha1': sha1, 'sha224': sha224, 'sha256': sha256, 'sha384': sha384, 'sha512': sha512, 'sha3_224': sha3_224, 'sha3_256': sha3_256, 'sha3_384': sha3_384, 'sha3_512': sha3_512, 'shake_128': shake_128, 'shake_256': shake_256, 'blake2b': blake2b, 'blake2s': blake2s}\nalgorithms_guaranteed = algorithms_available = set(_ALGOS.keys())\ndef _lookup(name):\n    lo = name.lower()\n    fn = _ALGOS.get(lo)\n    if fn is None: fn = _ALGOS.get(lo.replace('-', '_'))\n    if fn is None: fn = _ALGOS.get(lo.replace('-', ''))\n    if fn is None: raise ValueError('unsupported hash type ' + name)\n    return fn\ndef new(name, data=b'', **kw):\n    fn = _lookup(name)\n    return fn(data, **kw) if kw else fn(data)\ndef pbkdf2_hmac(hash_name, password, salt, iterations, dklen=None):\n    if iterations <= 0: raise ValueError('iteration value must be greater than 0')\n    fn = _lookup(hash_name)\n    h0 = fn()\n    if h0.digest_size == 0: raise ValueError('unsupported hash type ' + hash_name)\n    if dklen is None: dklen = h0.digest_size\n    if dklen < 0: raise ValueError('key length must be non-negative')\n    if dklen == 0: return b''\n    nm = h0.name\n    if nm in ('sha256', 'sha512'):\n        res = _pbkdf2(nm, password, salt, iterations, dklen)\n        if res is not None: return res\n    import struct\n    bs = h0.block_size; ds = h0.digest_size\n    key = bytes(password)\n    if len(key) > bs: key = fn(key).digest()\n    key = key + b'\\x00' * (bs - len(key))\n    ipad = bytes(b ^ 0x36 for b in key)\n    opad = bytes(b ^ 0x5c for b in key)\n    def _prf(msg): return fn(opad + fn(ipad + msg).digest()).digest()\n    out = bytearray(); sb = bytes(salt); blk = 1\n    while len(out) < dklen:\n        u = _prf(sb + struct.pack('>I', blk))\n        t = bytearray(u)\n        for _ in range(1, iterations):\n            u = _prf(u)\n            for i in range(ds): t[i] ^= u[i]\n        out.extend(t); blk += 1\n    return bytes(out[:dklen])\ndef file_digest(fileobj, digest, _bufsize=262144):\n    h = new(digest) if isinstance(digest, str) else digest()\n    while True:\n        chunk = fileobj.read(_bufsize)\n        if not chunk: break\n        h.update(chunk)\n    return h\n" as *const u8
 	local n: u64 = 0
 	while py[n] ~= 0 do n += 1 end
 	local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
@@ -3907,7 +4217,7 @@ function _load_time(vm: *core.VmState, name: *core.PyStr): u64
 	_reg_fn(vm, m.dict, "time_ns" as *const u8, STD_TIME_TIME_NS)
 	_reg_fn(vm, m.dict, "monotonic_ns" as *const u8, STD_TIME_MONO_NS)
 	_reg_fn(vm, m.dict, "perf_counter_ns" as *const u8, STD_TIME_MONO_NS)
-	local py = "class struct_time(tuple):\n    def __new__(cls, seq):\n        o = tuple.__new__(cls, seq)\n        o.tm_year, o.tm_mon, o.tm_mday, o.tm_hour, o.tm_min, o.tm_sec, o.tm_wday, o.tm_yday, o.tm_isdst = seq[:9]\n        return o\ndef gmtime(secs=None): return struct_time((1970, 1, 1, 0, 0, 0, 3, 1, 0))\nlocaltime = gmtime\ndef mktime(t): return 0.0\ndef strftime(fmt, t=None): return fmt\ndef sleep(s): pass\n" as *const u8
+	local py = "class struct_time(tuple):\n    def __new__(cls, seq):\n        o = tuple.__new__(cls, seq)\n        o.tm_year, o.tm_mon, o.tm_mday, o.tm_hour, o.tm_min, o.tm_sec, o.tm_wday, o.tm_yday, o.tm_isdst = seq[:9]\n        return o\ndef _is_leap(y): return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)\ndef _dby(y):\n    y -= 1; return y * 365 + y // 4 - y // 100 + y // 400\n_DIM = (0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)\n_WD_S = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')\n_WD_L = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')\n_MO_S = ('', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')\n_MO_L = ('', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December')\ndef gmtime(secs=None):\n    if secs is None: secs = time()\n    s = int(secs // 1)\n    d_off = s // 86400; rem = s - d_off * 86400\n    n = 719163 + d_off\n    y = n * 400 // 146097 + 1\n    while _dby(y) >= n: y -= 1\n    while _dby(y + 1) < n: y += 1\n    yday = n - _dby(y)\n    rd = yday; mo = 1\n    while True:\n        dm = 29 if (mo == 2 and _is_leap(y)) else _DIM[mo]\n        if rd <= dm: break\n        rd -= dm; mo += 1\n    return struct_time((y, mo, rd, rem // 3600, (rem % 3600) // 60, rem % 60, (n - 1) % 7, yday, 0))\nlocaltime = gmtime\ndef mktime(t):\n    y, mo, d, hh, mm, ss = int(t[0]), int(t[1]), int(t[2]), int(t[3]), int(t[4]), int(t[5])\n    n = _dby(y) + d\n    for k in range(1, mo): n += 29 if (k == 2 and _is_leap(y)) else _DIM[k]\n    return float((n - 719163) * 86400 + hh * 3600 + mm * 60 + ss)\ndef strftime(fmt, t=None):\n    if t is None: t = localtime()\n    y, mo, d, hh, mm, ss, wd, yd = int(t[0]), int(t[1]), int(t[2]), int(t[3]), int(t[4]), int(t[5]), int(t[6]), int(t[7])\n    out = []; i = 0; nf = len(fmt)\n    while i < nf:\n        c = fmt[i]\n        if c == '%' and i + 1 < nf:\n            k = fmt[i + 1]; i += 2\n            if k == '%': out.append('%')\n            elif k == 'Y': out.append(f'{y:04d}')\n            elif k == 'y': out.append(f'{y % 100:02d}')\n            elif k == 'm': out.append(f'{mo:02d}')\n            elif k == 'd': out.append(f'{d:02d}')\n            elif k == 'H': out.append(f'{hh:02d}')\n            elif k == 'I': h12 = hh % 12; out.append(f'{12 if h12 == 0 else h12:02d}')\n            elif k == 'p': out.append('AM' if hh < 12 else 'PM')\n            elif k == 'M': out.append(f'{mm:02d}')\n            elif k == 'S': out.append(f'{ss:02d}')\n            elif k == 'a': out.append(_WD_S[wd])\n            elif k == 'A': out.append(_WD_L[wd])\n            elif k == 'b' or k == 'h': out.append(_MO_S[mo])\n            elif k == 'B': out.append(_MO_L[mo])\n            elif k == 'w': out.append(str((wd + 1) % 7))\n            elif k == 'u': out.append(str(wd + 1))\n            elif k == 'j': out.append(f'{yd:03d}')\n            elif k == 'z': out.append('+0000')\n            elif k == 'Z': out.append('UTC')\n            elif k == 'c': out.append(f'{_WD_S[wd]} {_MO_S[mo]} {d:2d} {hh:02d}:{mm:02d}:{ss:02d} {y:04d}')\n            elif k == 'x': out.append(f'{mo:02d}/{d:02d}/{y % 100:02d}')\n            elif k == 'X': out.append(f'{hh:02d}:{mm:02d}:{ss:02d}')\n            else: out.append('%' + k)\n        else:\n            out.append(c); i += 1\n    return ''.join(out)\ndef asctime(t=None):\n    if t is None: t = localtime()\n    return f'{_WD_S[t[6]]} {_MO_S[t[1]]} {t[2]:2d} {t[3]:02d}:{t[4]:02d}:{t[5]:02d} {t[0]:04d}'\ndef ctime(secs=None): return asctime(localtime(secs))\ndef sleep(s): pass\n" as *const u8
 	local n: u64 = 0; while py[n] ~= 0 do n += 1 end
 	vm_m.vm_eval_in_dict(vm, py, n, m.dict)
 	core.gc_root_restore(vm, rm)
@@ -4123,7 +4433,7 @@ function _load_frozen_d(vm: *core.VmState, name: *core.PyStr): u64
 	elseif core.str_eq_bytes(name, "argparse" as *const u8, 8) then
 		return _exec_py_mod(vm, name, "class Namespace:\n    def __init__(self, **kw):\n        for k, v in kw.items(): setattr(self, k, v)\n    def __repr__(self): return 'Namespace(' + ', '.join(f'{k}={v!r}' for k, v in self.__dict__.items()) + ')'\nclass ArgumentParser:\n    def __init__(self, prog=None, description=None):\n        self.prog = prog; self.description = description; self._specs = []\n    def add_argument(self, *names, action='store', default=None, type=str):\n        is_opt = names[0].startswith('-')\n        dest = names[-1].lstrip('-').replace('-', '_')\n        if action == 'store_true' and default is None: default = False\n        self._specs.append((names, dest, action, default, type, is_opt))\n    def parse_args(self, args=None):\n        if args is None:\n            import sys; args = sys.argv[1:]\n        ns = Namespace()\n        opts = {}; pos = []\n        for names, dest, action, default, tp, is_opt in self._specs:\n            setattr(ns, dest, default)\n            if is_opt:\n                for nm in names: opts[nm] = (dest, action, tp)\n            else: pos.append((dest, tp))\n        i = 0; pi = 0; n = len(args)\n        while i < n:\n            a = args[i]\n            if a.startswith('-') and '=' in a:\n                k, v = a.split('=', 1)\n                dest, action, tp = opts[k]\n                setattr(ns, dest, tp(v)); i += 1\n            elif a in opts:\n                dest, action, tp = opts[a]\n                if action == 'store_true': setattr(ns, dest, True); i += 1\n                else: setattr(ns, dest, tp(args[i + 1])); i += 2\n            else:\n                dest, tp = pos[pi]; setattr(ns, dest, tp(a)); pi += 1; i += 1\n        return ns\n" as *const u8)
 	elseif core.str_eq_bytes(name, "datetime" as *const u8, 8) then
-		return _exec_py_mod(vm, name, "def _is_leap(y): return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)\ndef _days_before_year(y):\n    y -= 1; return y * 365 + y // 4 - y // 100 + y // 400\n_DIM = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]\nclass timedelta:\n    def __init__(self, days=0, seconds=0, microseconds=0, milliseconds=0, minutes=0, hours=0, weeks=0):\n        tot_us = (((((weeks * 7 + days) * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000 + milliseconds) * 1000 + microseconds\n        self.days = tot_us // 86400000000\n        rem = tot_us % 86400000000\n        self.seconds = rem // 1000000\n        self.microseconds = rem % 1000000\n    def total_seconds(self): return self.days * 86400 + self.seconds + self.microseconds / 1000000.0\n    def __add__(self, o): return timedelta(days=self.days + o.days, seconds=self.seconds + o.seconds, microseconds=self.microseconds + o.microseconds)\n    def __sub__(self, o): return timedelta(days=self.days - o.days, seconds=self.seconds - o.seconds, microseconds=self.microseconds - o.microseconds)\n    def __neg__(self): return timedelta(days=-self.days, seconds=-self.seconds, microseconds=-self.microseconds)\n    def __eq__(self, o): return isinstance(o, timedelta) and (self.days, self.seconds, self.microseconds) == (o.days, o.seconds, o.microseconds)\n    def __hash__(self): return hash((self.days, self.seconds, self.microseconds))\n    def __repr__(self): return f'datetime.timedelta(days={self.days}, seconds={self.seconds})'\nclass tzinfo:\n    def utcoffset(self, dt): return None\n    def dst(self, dt): return None\n    def tzname(self, dt): return None\nclass timezone(tzinfo):\n    def __init__(self, offset, name=None):\n        self._offset = offset; self._name = name\n    def utcoffset(self, dt): return self._offset\n    def dst(self, dt): return None\n    def tzname(self, dt):\n        if self._name is not None: return self._name\n        s = int(self._offset.total_seconds())\n        if s == 0: return 'UTC'\n        sg = '+' if s >= 0 else '-'\n        s = abs(s); h = s // 3600; m = (s % 3600) // 60\n        return f'UTC{sg}{h:02d}:{m:02d}'\n    def __eq__(self, o): return isinstance(o, timezone) and self._offset == o._offset\n    def __hash__(self): return hash(self._offset)\n    def __repr__(self): return f'datetime.timezone({self._offset!r})'\ntimezone.utc = timezone(timedelta(0), 'UTC')\nUTC = timezone.utc\nclass time:\n    def __init__(self, hour=0, minute=0, second=0, microsecond=0, tzinfo=None):\n        self.hour = hour; self.minute = minute; self.second = second; self.microsecond = microsecond; self.tzinfo = tzinfo\n    def isoformat(self):\n        s = f'{self.hour:02d}:{self.minute:02d}:{self.second:02d}'\n        if self.microsecond: s += f'.{self.microsecond:06d}'\n        return s\n    def __str__(self): return self.isoformat()\n    def __eq__(self, o): return isinstance(o, time) and (self.hour, self.minute, self.second, self.microsecond, self.tzinfo) == (o.hour, o.minute, o.second, o.microsecond, o.tzinfo)\n    def __repr__(self): return f'datetime.time({self.hour}, {self.minute}, {self.second}, {self.microsecond})'\nclass date:\n    def __init__(self, year, month, day):\n        self.year = year; self.month = month; self.day = day\n    def toordinal(self):\n        d = _days_before_year(self.year) + self.day\n        for m in range(1, self.month): d += 29 if (m == 2 and _is_leap(self.year)) else _DIM[m]\n        return d\n    @classmethod\n    def fromordinal(cls, n):\n        y = n * 400 // 146097 + 1\n        while _days_before_year(y) >= n: y -= 1\n        while _days_before_year(y + 1) < n: y += 1\n        rem = n - _days_before_year(y)\n        m = 1\n        while True:\n            dm = 29 if (m == 2 and _is_leap(y)) else _DIM[m]\n            if rem <= dm: break\n            rem -= dm; m += 1\n        return cls(y, m, rem)\n    @classmethod\n    def today(cls): return cls(2026, 1, 1)\n    def isoformat(self): return f'{self.year:04d}-{self.month:02d}-{self.day:02d}'\n    def __str__(self): return self.isoformat()\n    def __add__(self, td): return date.fromordinal(self.toordinal() + td.days)\n    def __sub__(self, o): return timedelta(days=self.toordinal() - o.toordinal()) if isinstance(o, date) else date.fromordinal(self.toordinal() - o.days)\n    def __eq__(self, o): return isinstance(o, date) and (self.year, self.month, self.day) == (o.year, o.month, o.day)\n    def __lt__(self, o): return self.toordinal() < o.toordinal()\n    def __repr__(self): return f'datetime.date({self.year}, {self.month}, {self.day})'\nclass datetime(date):\n    def __init__(self, year, month, day, hour=0, minute=0, second=0, microsecond=0, tzinfo=None):\n        self.year = year; self.month = month; self.day = day\n        self.hour = hour; self.minute = minute; self.second = second; self.microsecond = microsecond; self.tzinfo = tzinfo\n    @classmethod\n    def now(cls, tz=None): return cls(2026, 1, 1, 0, 0, 0, 0, tz)\n    @classmethod\n    def utcnow(cls): return cls(2026, 1, 1, 0, 0, 0, 0)\n    @classmethod\n    def fromtimestamp(cls, ts, tz=None):\n        d = date.fromordinal(719163 + int(ts) // 86400); r = int(ts) % 86400\n        return cls(d.year, d.month, d.day, r // 3600, (r % 3600) // 60, r % 60, 0, tz)\n    def timestamp(self): return float((self.toordinal() - 719163) * 86400 + self.hour * 3600 + self.minute * 60 + self.second)\n    def strftime(self, fmt): return fmt\n    def isoformat(self, sep='T'):\n        s = f'{self.year:04d}-{self.month:02d}-{self.day:02d}{sep}{self.hour:02d}:{self.minute:02d}:{self.second:02d}'\n        if self.microsecond: s += f'.{self.microsecond:06d}'\n        if self.tzinfo is not None:\n            off = self.tzinfo.utcoffset(self)\n            if off is not None:\n                sec = int(off.total_seconds()); sg = '+' if sec >= 0 else '-'; sec = abs(sec)\n                s += f'{sg}{sec // 3600:02d}:{(sec % 3600) // 60:02d}'\n        return s\n    def __str__(self): return self.isoformat(' ')\n    def __eq__(self, o): return isinstance(o, datetime) and (self.year, self.month, self.day, self.hour, self.minute, self.second, self.microsecond, self.tzinfo) == (o.year, o.month, o.day, o.hour, o.minute, o.second, o.microsecond, o.tzinfo)\n    def __repr__(self): return f'datetime.datetime({self.year}, {self.month}, {self.day}, {self.hour}, {self.minute}, {self.second}, {self.microsecond})'\n" as *const u8)
+		return _exec_py_mod(vm, name, "import time as _time\nMINYEAR = 1; MAXYEAR = 9999\ndef _is_leap(y): return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)\ndef _days_before_year(y):\n    y -= 1; return y * 365 + y // 4 - y // 100 + y // 400\n_DIM = (0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)\ndef _dim(y, m): return 29 if (m == 2 and _is_leap(y)) else _DIM[m]\n_WD_S = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')\n_WD_L = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')\n_MO_S = ('', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')\n_MO_L = ('', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December')\ndef _ymd_to_ord(y, m, d):\n    n = _days_before_year(y) + d\n    for k in range(1, m): n += _dim(y, k)\n    return n\ndef _ord_to_ymd(n):\n    y = n * 400 // 146097 + 1\n    while _days_before_year(y) >= n: y -= 1\n    while _days_before_year(y + 1) < n: y += 1\n    rem = n - _days_before_year(y); m = 1\n    while True:\n        dm = _dim(y, m)\n        if rem <= dm: break\n        rem -= dm; m += 1\n    return y, m, rem\ndef _iso_w1_mon(y):\n    j4 = _ymd_to_ord(y, 1, 4)\n    return j4 - ((j4 - 1) % 7)\ndef _fmt_dt(fmt, y, mo, d, hh, mm, ss, us, tzinfo, obj):\n    n = _ymd_to_ord(y, mo, d)\n    wd = (n - 1) % 7\n    yd = n - _days_before_year(y)\n    out = []; i = 0; nf = len(fmt)\n    while i < nf:\n        c = fmt[i]\n        if c == '%' and i + 1 < nf:\n            k = fmt[i + 1]; i += 2\n            if k == '%': out.append('%')\n            elif k == 'Y': out.append(f'{y:04d}')\n            elif k == 'y': out.append(f'{y % 100:02d}')\n            elif k == 'm': out.append(f'{mo:02d}')\n            elif k == 'd': out.append(f'{d:02d}')\n            elif k == 'H': out.append(f'{hh:02d}')\n            elif k == 'I': h12 = hh % 12; out.append(f'{12 if h12 == 0 else h12:02d}')\n            elif k == 'p': out.append('AM' if hh < 12 else 'PM')\n            elif k == 'M': out.append(f'{mm:02d}')\n            elif k == 'S': out.append(f'{ss:02d}')\n            elif k == 'f': out.append(f'{us:06d}')\n            elif k == 'a': out.append(_WD_S[wd])\n            elif k == 'A': out.append(_WD_L[wd])\n            elif k == 'b' or k == 'h': out.append(_MO_S[mo])\n            elif k == 'B': out.append(_MO_L[mo])\n            elif k == 'w': out.append(str((wd + 1) % 7))\n            elif k == 'u': out.append(str(wd + 1))\n            elif k == 'j': out.append(f'{yd:03d}')\n            elif k == 'z':\n                if tzinfo is not None:\n                    off = tzinfo.utcoffset(obj)\n                    if off is not None:\n                        sec = int(off.total_seconds()); sg = '+' if sec >= 0 else '-'; sec = abs(sec)\n                        out.append(f'{sg}{sec // 3600:02d}{(sec % 3600) // 60:02d}')\n            elif k == 'Z':\n                if tzinfo is not None:\n                    zn = tzinfo.tzname(obj)\n                    if zn: out.append(zn)\n            elif k == 'c': out.append(f'{_WD_S[wd]} {_MO_S[mo]} {d:2d} {hh:02d}:{mm:02d}:{ss:02d} {y:04d}')\n            elif k == 'x': out.append(f'{mo:02d}/{d:02d}/{y % 100:02d}')\n            elif k == 'X': out.append(f'{hh:02d}:{mm:02d}:{ss:02d}')\n            else: out.append('%' + k)\n        else:\n            out.append(c); i += 1\n    return ''.join(out)\nclass timedelta:\n    def __init__(self, days=0, seconds=0, microseconds=0, milliseconds=0, minutes=0, hours=0, weeks=0):\n        tot = (((((weeks * 7 + days) * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000 + milliseconds) * 1000 + microseconds\n        tot_us = int(round(tot)) if isinstance(tot, float) else int(tot)\n        self.days = tot_us // 86400000000\n        rem = tot_us % 86400000000\n        self.seconds = rem // 1000000\n        self.microseconds = rem % 1000000\n    def _us(self): return (self.days * 86400 + self.seconds) * 1000000 + self.microseconds\n    def total_seconds(self): return self.days * 86400 + self.seconds + self.microseconds / 1000000.0\n    def __add__(self, o):\n        if isinstance(o, timedelta): return timedelta(microseconds=self._us() + o._us())\n        return NotImplemented\n    def __sub__(self, o):\n        if isinstance(o, timedelta): return timedelta(microseconds=self._us() - o._us())\n        return NotImplemented\n    def __neg__(self): return timedelta(microseconds=-self._us())\n    def __pos__(self): return self\n    def __abs__(self): return -self if self.days < 0 else self\n    def __mul__(self, o):\n        if isinstance(o, (int, float)): return timedelta(microseconds=int(round(self._us() * o)) if isinstance(o, float) else self._us() * o)\n        return NotImplemented\n    def __rmul__(self, o): return self.__mul__(o)\n    def __floordiv__(self, o):\n        if isinstance(o, timedelta): return self._us() // o._us()\n        if isinstance(o, int): return timedelta(microseconds=self._us() // o)\n        return NotImplemented\n    def __truediv__(self, o):\n        if isinstance(o, timedelta): return self._us() / o._us()\n        if isinstance(o, (int, float)): return timedelta(microseconds=int(round(self._us() / o)))\n        return NotImplemented\n    def __bool__(self): return self._us() != 0\n    def __eq__(self, o): return isinstance(o, timedelta) and self._us() == o._us()\n    def __lt__(self, o):\n        if isinstance(o, timedelta): return self._us() < o._us()\n        return NotImplemented\n    def __le__(self, o):\n        if isinstance(o, timedelta): return self._us() <= o._us()\n        return NotImplemented\n    def __gt__(self, o):\n        if isinstance(o, timedelta): return self._us() > o._us()\n        return NotImplemented\n    def __ge__(self, o):\n        if isinstance(o, timedelta): return self._us() >= o._us()\n        return NotImplemented\n    def __hash__(self): return hash((self.days, self.seconds, self.microseconds))\n    def __str__(self):\n        mm, ss = divmod(self.seconds, 60); hh, mm = divmod(mm, 60)\n        s = f'{hh}:{mm:02d}:{ss:02d}'\n        if self.days: s = f'{self.days} day' + ('s' if abs(self.days) != 1 else '') + ', ' + s\n        if self.microseconds: s += f'.{self.microseconds:06d}'\n        return s\n    def __repr__(self):\n        args = []\n        if self.days: args.append(f'days={self.days}')\n        if self.seconds: args.append(f'seconds={self.seconds}')\n        if self.microseconds: args.append(f'microseconds={self.microseconds}')\n        if not args: args.append('0')\n        return 'datetime.timedelta(' + ', '.join(args) + ')'\ntimedelta.min = timedelta(-999999999)\ntimedelta.max = timedelta(days=999999999, hours=23, minutes=59, seconds=59, microseconds=999999)\ntimedelta.resolution = timedelta(microseconds=1)\nclass tzinfo:\n    def utcoffset(self, dt): return None\n    def dst(self, dt): return None\n    def tzname(self, dt): return None\nclass timezone(tzinfo):\n    def __init__(self, offset, name=None):\n        if not isinstance(offset, timedelta): raise TypeError('offset must be a timedelta')\n        self._offset = offset; self._name = name\n    def utcoffset(self, dt): return self._offset\n    def dst(self, dt): return None\n    def tzname(self, dt):\n        if self._name is not None: return self._name\n        s = int(self._offset.total_seconds())\n        if s == 0: return 'UTC'\n        sg = '+' if s >= 0 else '-'; s = abs(s)\n        h = s // 3600; m = (s % 3600) // 60; r = s % 60\n        return f'UTC{sg}{h:02d}:{m:02d}' + (f':{r:02d}' if r else '')\n    def __eq__(self, o): return isinstance(o, timezone) and self._offset == o._offset\n    def __hash__(self): return hash(self._offset)\n    def __repr__(self):\n        if self._offset == timedelta(0) and self._name in (None, 'UTC'): return 'datetime.timezone.utc'\n        return f'datetime.timezone({self._offset!r})' if self._name is None else f'datetime.timezone({self._offset!r}, {self._name!r})'\ntimezone.utc = timezone(timedelta(0), 'UTC')\nUTC = timezone.utc\ndef _parse_tz_suffix(s):\n    if not s: return None\n    if s == 'Z' or s == 'z': return timezone.utc\n    if s[0] not in '+-': raise ValueError('Invalid isoformat timezone: ' + s)\n    sg = 1 if s[0] == '+' else -1; body = s[1:]\n    if ':' in body:\n        parts = body.split(':')\n        hh = int(parts[0]); mm = int(parts[1]); ss = int(parts[2]) if len(parts) > 2 else 0\n    elif len(body) == 2:\n        hh = int(body); mm = 0; ss = 0\n    elif len(body) == 4:\n        hh = int(body[:2]); mm = int(body[2:4]); ss = 0\n    elif len(body) == 6:\n        hh = int(body[:2]); mm = int(body[2:4]); ss = int(body[4:6])\n    else: raise ValueError('Invalid isoformat timezone: ' + s)\n    return timezone(timedelta(seconds=sg * (hh * 3600 + mm * 60 + ss)))\ndef _parse_time_str(s):\n    tz = None; pos = -1\n    for idx in range(len(s)):\n        if s[idx] in 'Zz+-': pos = idx; break\n    if pos >= 0: tz = _parse_tz_suffix(s[pos:]); s = s[:pos]\n    us = 0\n    if '.' in s:\n        s, frac = s.split('.', 1)\n        us = int(frac.ljust(6, '0')[:6])\n    elif ',' in s:\n        s, frac = s.split(',', 1)\n        us = int(frac.ljust(6, '0')[:6])\n    if ':' in s:\n        p = s.split(':')\n        hh = int(p[0]); mm = int(p[1]) if len(p) > 1 else 0; ss = int(p[2]) if len(p) > 2 else 0\n    elif len(s) == 2: hh = int(s); mm = 0; ss = 0\n    elif len(s) == 4: hh = int(s[:2]); mm = int(s[2:4]); ss = 0\n    elif len(s) == 6: hh = int(s[:2]); mm = int(s[2:4]); ss = int(s[4:6])\n    else: raise ValueError('Invalid isoformat time: ' + s)\n    return hh, mm, ss, us, tz\nclass time:\n    def __init__(self, hour=0, minute=0, second=0, microsecond=0, tzinfo=None):\n        if not (0 <= hour <= 23): raise ValueError('hour must be in 0..23')\n        if not (0 <= minute <= 59): raise ValueError('minute must be in 0..59')\n        if not (0 <= second <= 59): raise ValueError('second must be in 0..59')\n        if not (0 <= microsecond <= 999999): raise ValueError('microsecond must be in 0..999999')\n        self.hour = int(hour); self.minute = int(minute); self.second = int(second); self.microsecond = int(microsecond); self.tzinfo = tzinfo\n    @classmethod\n    def fromisoformat(cls, s):\n        hh, mm, ss, us, tz = _parse_time_str(s)\n        return cls(hh, mm, ss, us, tz)\n    def replace(self, hour=None, minute=None, second=None, microsecond=None, tzinfo=True):\n        return time(self.hour if hour is None else hour, self.minute if minute is None else minute, self.second if second is None else second, self.microsecond if microsecond is None else microsecond, self.tzinfo if tzinfo is True else tzinfo)\n    def strftime(self, fmt): return _fmt_dt(fmt, 1900, 1, 1, self.hour, self.minute, self.second, self.microsecond, self.tzinfo, self)\n    def isoformat(self, timespec='auto'):\n        if timespec == 'hours': s = f'{self.hour:02d}'\n        elif timespec == 'minutes': s = f'{self.hour:02d}:{self.minute:02d}'\n        elif timespec == 'seconds': s = f'{self.hour:02d}:{self.minute:02d}:{self.second:02d}'\n        elif timespec == 'milliseconds': s = f'{self.hour:02d}:{self.minute:02d}:{self.second:02d}.{self.microsecond // 1000:03d}'\n        elif timespec == 'microseconds': s = f'{self.hour:02d}:{self.minute:02d}:{self.second:02d}.{self.microsecond:06d}'\n        else:\n            s = f'{self.hour:02d}:{self.minute:02d}:{self.second:02d}'\n            if self.microsecond: s += f'.{self.microsecond:06d}'\n        if self.tzinfo is not None:\n            off = self.tzinfo.utcoffset(None)\n            if off is not None:\n                sec = int(off.total_seconds()); sg = '+' if sec >= 0 else '-'; sec = abs(sec)\n                s += f'{sg}{sec // 3600:02d}:{(sec % 3600) // 60:02d}'\n        return s\n    def _key(self): return (self.hour, self.minute, self.second, self.microsecond)\n    def __str__(self): return self.isoformat()\n    def __eq__(self, o): return isinstance(o, time) and (self._key(), self.tzinfo) == (o._key(), o.tzinfo)\n    def __lt__(self, o): return self._key() < o._key() if isinstance(o, time) else NotImplemented\n    def __le__(self, o): return self._key() <= o._key() if isinstance(o, time) else NotImplemented\n    def __gt__(self, o): return self._key() > o._key() if isinstance(o, time) else NotImplemented\n    def __ge__(self, o): return self._key() >= o._key() if isinstance(o, time) else NotImplemented\n    def __hash__(self): return hash((self.hour, self.minute, self.second, self.microsecond, self.tzinfo))\n    def __repr__(self): return f'datetime.time({self.hour}, {self.minute}, {self.second}, {self.microsecond})'\nclass date:\n    def __init__(self, year, month, day):\n        year = int(year); month = int(month); day = int(day)\n        if not (1 <= year <= 9999): raise ValueError('year must be in 1..9999')\n        if not (1 <= month <= 12): raise ValueError('month must be in 1..12')\n        dm = _dim(year, month)\n        if not (1 <= day <= dm): raise ValueError('day is out of range for month')\n        self.year = year; self.month = month; self.day = day\n    def toordinal(self): return _ymd_to_ord(self.year, self.month, self.day)\n    @classmethod\n    def fromordinal(cls, n):\n        y, m, d = _ord_to_ymd(int(n))\n        return cls(y, m, d)\n    @classmethod\n    def fromtimestamp(cls, ts):\n        d_off = int(ts // 86400)\n        return cls.fromordinal(719163 + d_off)\n    @classmethod\n    def today(cls): return cls.fromtimestamp(_time.time())\n    @classmethod\n    def fromisoformat(cls, s):\n        if len(s) == 10 and s[4] == '-' and s[7] == '-': return cls(int(s[:4]), int(s[5:7]), int(s[8:10]))\n        if len(s) == 8 and s.isdigit(): return cls(int(s[:4]), int(s[4:6]), int(s[6:8]))\n        raise ValueError('Invalid isoformat string: ' + repr(s))\n    def weekday(self): return (self.toordinal() - 1) % 7\n    def isoweekday(self): return self.weekday() + 1\n    def isocalendar(self):\n        n = self.toordinal(); y = self.year; st = _iso_w1_mon(y)\n        if n < st: y -= 1; st = _iso_w1_mon(y)\n        elif n >= _iso_w1_mon(y + 1): y += 1; st = _iso_w1_mon(y)\n        return (y, (n - st) // 7 + 1, (n - st) % 7 + 1)\n    def replace(self, year=None, month=None, day=None):\n        return date(self.year if year is None else year, self.month if month is None else month, self.day if day is None else day)\n    def strftime(self, fmt): return _fmt_dt(fmt, self.year, self.month, self.day, 0, 0, 0, 0, None, self)\n    def isoformat(self): return f'{self.year:04d}-{self.month:02d}-{self.day:02d}'\n    def ctime(self): return f'{_WD_S[self.weekday()]} {_MO_S[self.month]} {self.day:2d} 00:00:00 {self.year:04d}'\n    def __str__(self): return self.isoformat()\n    def __add__(self, td):\n        if isinstance(td, timedelta): return date.fromordinal(self.toordinal() + td.days)\n        return NotImplemented\n    def __radd__(self, td): return self.__add__(td)\n    def __sub__(self, o):\n        if isinstance(o, timedelta): return date.fromordinal(self.toordinal() - o.days)\n        if isinstance(o, date): return timedelta(days=self.toordinal() - o.toordinal())\n        return NotImplemented\n    def __eq__(self, o): return type(o) is date and (self.year, self.month, self.day) == (o.year, o.month, o.day)\n    def __lt__(self, o): return self.toordinal() < o.toordinal() if type(o) is date else NotImplemented\n    def __le__(self, o): return self.toordinal() <= o.toordinal() if type(o) is date else NotImplemented\n    def __gt__(self, o): return self.toordinal() > o.toordinal() if type(o) is date else NotImplemented\n    def __ge__(self, o): return self.toordinal() >= o.toordinal() if type(o) is date else NotImplemented\n    def __hash__(self): return hash((self.year, self.month, self.day))\n    def __repr__(self): return f'datetime.date({self.year}, {self.month}, {self.day})'\ndate.min = date(1, 1, 1); date.max = date(9999, 12, 31); date.resolution = timedelta(days=1)\nclass datetime(date):\n    def __init__(self, year, month, day, hour=0, minute=0, second=0, microsecond=0, tzinfo=None):\n        super().__init__(year, month, day)\n        if not (0 <= hour <= 23): raise ValueError('hour must be in 0..23')\n        if not (0 <= minute <= 59): raise ValueError('minute must be in 0..59')\n        if not (0 <= second <= 59): raise ValueError('second must be in 0..59')\n        if not (0 <= microsecond <= 999999): raise ValueError('microsecond must be in 0..999999')\n        self.hour = int(hour); self.minute = int(minute); self.second = int(second); self.microsecond = int(microsecond); self.tzinfo = tzinfo\n    @classmethod\n    def now(cls, tz=None): return cls.fromtimestamp(_time.time(), tz)\n    @classmethod\n    def today(cls): return cls.now()\n    @classmethod\n    def utcnow(cls): return cls.utcfromtimestamp(_time.time())\n    @classmethod\n    def _from_us(cls, tot_us, tz=None):\n        d_off = tot_us // 86400000000; rem_us = tot_us % 86400000000\n        y, m, d = _ord_to_ymd(719163 + d_off)\n        sec = rem_us // 1000000; us = rem_us % 1000000\n        return cls(y, m, d, sec // 3600, (sec % 3600) // 60, sec % 60, us, tz)\n    @classmethod\n    def utcfromtimestamp(cls, ts):\n        tot_us = int(round(ts * 1000000))\n        return cls._from_us(tot_us, None)\n    @classmethod\n    def fromtimestamp(cls, ts, tz=None):\n        tot_us = int(round(ts * 1000000))\n        if tz is not None:\n            off = tz.utcoffset(None)\n            if off is not None: tot_us += off._us()\n        return cls._from_us(tot_us, tz)\n    @classmethod\n    def combine(cls, d, t, tzinfo=True):\n        tz = t.tzinfo if tzinfo is True else tzinfo\n        return cls(d.year, d.month, d.day, t.hour, t.minute, t.second, t.microsecond, tz)\n    @classmethod\n    def fromisoformat(cls, s):\n        sep = -1\n        for ch in ('T', 't', ' '):\n            idx = s.find(ch)\n            if idx >= 0: sep = idx; break\n        if sep < 0:\n            d = date.fromisoformat(s)\n            return cls(d.year, d.month, d.day)\n        d = date.fromisoformat(s[:sep])\n        hh, mm, ss, us, tz = _parse_time_str(s[sep + 1:])\n        return cls(d.year, d.month, d.day, hh, mm, ss, us, tz)\n    @classmethod\n    def strptime(cls, date_string, fmt):\n        s = date_string; si = 0; ns = len(s); fi = 0; nf = len(fmt)\n        y = 1900; mo = 1; d = 1; hh = 0; mm = 0; ss = 0; us = 0; tz = None; ampm = None; h12 = None\n        def _read_digits(mn, mx):\n            nonlocal si\n            st = si\n            while si < ns and (si - st) < mx and s[si].isdigit(): si += 1\n            if (si - st) < mn: raise ValueError(f'time data {date_string!r} does not match format {fmt!r}')\n            return int(s[st:si])\n        def _read_name(names):\n            nonlocal si\n            rem = s[si:].lower()\n            for idx, nm in enumerate(names):\n                if nm and rem.startswith(nm.lower()): si += len(nm); return idx\n            raise ValueError(f'time data {date_string!r} does not match format {fmt!r}')\n        while fi < nf:\n            c = fmt[fi]\n            if c == '%' and fi + 1 < nf:\n                k = fmt[fi + 1]; fi += 2\n                if k == '%':\n                    if si >= ns or s[si] != '%': raise ValueError('format mismatch')\n                    si += 1\n                elif k == 'Y': y = _read_digits(4, 4)\n                elif k == 'y':\n                    yy = _read_digits(2, 2)\n                    y = 2000 + yy if yy <= 68 else 1900 + yy\n                elif k == 'm': mo = _read_digits(1, 2)\n                elif k == 'd': d = _read_digits(1, 2)\n                elif k == 'H': hh = _read_digits(1, 2)\n                elif k == 'I': h12 = _read_digits(1, 2)\n                elif k == 'p':\n                    rem = s[si:si+2].upper()\n                    if rem in ('AM', 'PM'): ampm = rem; si += 2\n                    else: raise ValueError('invalid AM/PM')\n                elif k == 'M': mm = _read_digits(1, 2)\n                elif k == 'S': ss = _read_digits(1, 2)\n                elif k == 'f':\n                    st = si\n                    while si < ns and (si - st) < 6 and s[si].isdigit(): si += 1\n                    if si == st: raise ValueError('invalid microseconds')\n                    us = int(s[st:si].ljust(6, '0'))\n                elif k == 'a': _read_name(_WD_S)\n                elif k == 'A': _read_name(_WD_L)\n                elif k == 'b' or k == 'h': mo = _read_name(_MO_S)\n                elif k == 'B': mo = _read_name(_MO_L)\n                elif k == 'z':\n                    if si < ns and s[si] in 'Zz': tz = timezone.utc; si += 1\n                    elif si < ns and s[si] in '+-':\n                        sg = 1 if s[si] == '+' else -1; si += 1\n                        zh = _read_digits(2, 2)\n                        if si < ns and s[si] == ':': si += 1\n                        zm = _read_digits(2, 2)\n                        zs = 0\n                        if si < ns and s[si] == ':': si += 1; zs = _read_digits(2, 2)\n                        tz = timezone(timedelta(seconds=sg * (zh * 3600 + zm * 60 + zs)))\n                    else: raise ValueError('invalid %z')\n                elif k == 'Z':\n                    st = si\n                    while si < ns and s[si].isalpha(): si += 1\n                    zn = s[st:si].upper()\n                    if zn in ('UTC', 'GMT'): tz = timezone.utc\n                    else: raise ValueError('time data does not match format (%Z)')\n                else: raise ValueError('unsupported directive: %' + k)\n            elif c.isspace():\n                fi += 1\n                while si < ns and s[si].isspace(): si += 1\n            else:\n                if si >= ns or s[si] != c: raise ValueError(f'time data {date_string!r} does not match format {fmt!r}')\n                si += 1; fi += 1\n        if si != ns: raise ValueError(f'unconverted data remains: {s[si:]!r}')\n        if h12 is not None:\n            if not (1 <= h12 <= 12): raise ValueError('hour must be in 1..12')\n            if ampm == 'PM': hh = 12 if h12 == 12 else h12 + 12\n            elif ampm == 'AM': hh = 0 if h12 == 12 else h12\n            else: hh = h12\n        return cls(y, mo, d, hh, mm, ss, us, tz)\n    def date(self): return date(self.year, self.month, self.day)\n    def time(self): return time(self.hour, self.minute, self.second, self.microsecond)\n    def replace(self, year=None, month=None, day=None, hour=None, minute=None, second=None, microsecond=None, tzinfo=True):\n        return datetime(self.year if year is None else year, self.month if month is None else month, self.day if day is None else day, self.hour if hour is None else hour, self.minute if minute is None else minute, self.second if second is None else second, self.microsecond if microsecond is None else microsecond, self.tzinfo if tzinfo is True else tzinfo)\n    def _utc_us(self):\n        u = ((self.toordinal() - 719163) * 86400 + self.hour * 3600 + self.minute * 60 + self.second) * 1000000 + self.microsecond\n        if self.tzinfo is not None:\n            off = self.tzinfo.utcoffset(self)\n            if off is not None: u -= off._us()\n        return u\n    def _local_us(self): return ((self.toordinal() - 719163) * 86400 + self.hour * 3600 + self.minute * 60 + self.second) * 1000000 + self.microsecond\n    def _is_aware(self): return self.tzinfo is not None and self.tzinfo.utcoffset(self) is not None\n    def astimezone(self, tz=None):\n        if tz is None: tz = timezone.utc\n        u = self._utc_us()\n        off = tz.utcoffset(None)\n        if off is not None: u += off._us()\n        return datetime._from_us(u, tz)\n    def timestamp(self): return self._utc_us() / 1000000.0\n    def strftime(self, fmt): return _fmt_dt(fmt, self.year, self.month, self.day, self.hour, self.minute, self.second, self.microsecond, self.tzinfo, self)\n    def ctime(self): return f'{_WD_S[self.weekday()]} {_MO_S[self.month]} {self.day:2d} {self.hour:02d}:{self.minute:02d}:{self.second:02d} {self.year:04d}'\n    def isoformat(self, sep='T', timespec='auto'):\n        dstr = f'{self.year:04d}-{self.month:02d}-{self.day:02d}'\n        tstr = time(self.hour, self.minute, self.second, self.microsecond, self.tzinfo).isoformat(timespec)\n        return dstr + sep + tstr\n    def __str__(self): return self.isoformat(' ')\n    def __add__(self, td):\n        if isinstance(td, timedelta): return datetime._from_us(self._local_us() + td._us(), self.tzinfo)\n        return NotImplemented\n    def __radd__(self, td): return self.__add__(td)\n    def __sub__(self, o):\n        if isinstance(o, timedelta): return datetime._from_us(self._local_us() - o._us(), self.tzinfo)\n        if isinstance(o, datetime):\n            if self._is_aware() != o._is_aware(): raise TypeError('can\\'t subtract offset-naive and offset-aware datetimes')\n            return timedelta(microseconds=self._utc_us() - o._utc_us())\n        return NotImplemented\n    def __eq__(self, o):\n        if not isinstance(o, datetime): return False\n        if self._is_aware() != o._is_aware(): return False\n        return self._utc_us() == o._utc_us()\n    def _cmp_us(self, o):\n        if not isinstance(o, datetime): return None\n        if self._is_aware() != o._is_aware(): raise TypeError('can\\'t compare offset-naive and offset-aware datetimes')\n        return self._utc_us() - o._utc_us()\n    def __lt__(self, o):\n        d = self._cmp_us(o); return NotImplemented if d is None else d < 0\n    def __le__(self, o):\n        d = self._cmp_us(o); return NotImplemented if d is None else d <= 0\n    def __gt__(self, o):\n        d = self._cmp_us(o); return NotImplemented if d is None else d > 0\n    def __ge__(self, o):\n        d = self._cmp_us(o); return NotImplemented if d is None else d >= 0\n    def __hash__(self): return hash(self._utc_us())\n    def __repr__(self): return f'datetime.datetime({self.year}, {self.month}, {self.day}, {self.hour}, {self.minute}, {self.second}, {self.microsecond})'\ndatetime.min = datetime(1, 1, 1); datetime.max = datetime(9999, 12, 31, 23, 59, 59, 999999); datetime.resolution = timedelta(microseconds=1)\n" as *const u8)
 	elseif core.str_eq_bytes(name, "unittest" as *const u8, 8) then
 		return _exec_py_mod(vm, name, "class _RaisesCM:\n    def __init__(self, exc): self.exc = exc; self.exception = None\n    def __enter__(self): return self\n    def __exit__(self, et, ev, tb):\n        if et is None: raise AssertionError('Expected exception not raised')\n        if issubclass(et, self.exc): self.exception = ev; return True\n        return False\nclass TestCase:\n    def setUp(self): pass\n    def tearDown(self): pass\n    def assertEqual(self, a, b, msg=None):\n        if a != b: raise AssertionError(msg or f'{a!r} != {b!r}')\n    def assertNotEqual(self, a, b, msg=None):\n        if a == b: raise AssertionError(msg or f'{a!r} == {b!r}')\n    def assertTrue(self, x, msg=None):\n        if not x: raise AssertionError(msg or f'{x!r} is not true')\n    def assertFalse(self, x, msg=None):\n        if x: raise AssertionError(msg or f'{x!r} is not false')\n    def assertIs(self, a, b): assert a is b\n    def assertIsNone(self, x): assert x is None\n    def assertIn(self, a, b): assert a in b\n    def assertAlmostEqual(self, a, b, places=7):\n        if round(abs(a - b), places) != 0: raise AssertionError(f'{a!r} != {b!r} within {places} places')\n    def assertRaises(self, exc): return _RaisesCM(exc)\n" as *const u8)
 	elseif core.str_eq_bytes(name, "types" as *const u8, 5) then
@@ -4292,6 +4602,19 @@ function _load_frozen_d(vm: *core.VmState, name: *core.PyStr): u64
 		core.gc_root_restore(vm, rm)
 		if st ~= core.STATUS_OK then return core.VAL_EXC end
 		return core.val_from_obj(m as *core.GcHdr)
+	elseif core.str_eq_bytes(name, "lzma" as *const u8, 4) then
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		_reg_fn(vm, m.dict, "_comp" as *const u8, STD_LZMA_COMP)
+		_reg_fn(vm, m.dict, "_decomp" as *const u8, STD_LZMA_DECOMP)
+		local py = "import builtins as _b\nFORMAT_AUTO = 0\nFORMAT_XZ = 1\nFORMAT_ALONE = 2\nFORMAT_RAW = 3\nCHECK_NONE = 0\nCHECK_CRC32 = 1\nCHECK_CRC64 = 4\nCHECK_SHA256 = 10\nPRESET_DEFAULT = 6\nPRESET_EXTREME = 0x80000000\nclass LZMAError(Exception): pass\ndef compress(data, format=FORMAT_XZ, check=-1, preset=None, filters=None):\n    try: return _comp(data, format)\n    except ValueError as e: raise LZMAError(str(e))\ndef decompress(data, format=FORMAT_AUTO, memlimit=None, filters=None):\n    try: return _decomp(data, format)\n    except ValueError as e: raise LZMAError(str(e))\nclass LZMACompressor:\n    def __init__(self, format=FORMAT_XZ, check=-1, preset=None, filters=None):\n        self._fmt = format; self._buf = bytearray(); self._flushed = False\n    def compress(self, data):\n        if self._flushed: raise ValueError('Compressor has been flushed')\n        self._buf.extend(data); return b''\n    def flush(self):\n        if self._flushed: raise ValueError('Repeated call to flush()')\n        self._flushed = True\n        return compress(bytes(self._buf), self._fmt)\nclass LZMADecompressor:\n    def __init__(self, format=FORMAT_AUTO, memlimit=None, filters=None):\n        self._fmt = format; self.eof = False; self.needs_input = True; self.unused_data = b''; self._buf = bytearray()\n    def decompress(self, data, max_length=-1):\n        if self.eof: raise EOFError('Already at end of stream')\n        self._buf.extend(data)\n        out = decompress(bytes(self._buf), self._fmt)\n        self.eof = True; self.needs_input = False\n        return out\nclass LZMAFile:\n    def __init__(self, filename=None, mode='rb', *, format=None, check=-1, preset=None, filters=None):\n        self._fn = filename; self._mode = mode\n        self._fmt = FORMAT_XZ if format is None else format\n        self._buf = bytearray(); self._closed = False\n    def read(self, size=-1):\n        if hasattr(self._fn, 'read'): raw = self._fn.read()\n        else:\n            with _b.open(self._fn, 'rb') as f: raw = f.read()\n        d = decompress(raw, FORMAT_AUTO if self._fmt == FORMAT_XZ else self._fmt)\n        if size is not None and size >= 0: d = d[:size]\n        return d.decode('utf-8') if 't' in self._mode else d\n    def write(self, data):\n        if isinstance(data, str): data = data.encode('utf-8')\n        self._buf.extend(data); return len(data)\n    def close(self):\n        if self._closed: return\n        self._closed = True\n        if 'w' in self._mode:\n            c = compress(bytes(self._buf), self._fmt)\n            if hasattr(self._fn, 'write'): self._fn.write(c)\n            else:\n                with _b.open(self._fn, 'wb') as f: f.write(c)\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\ndef open(filename, mode='rb', *, format=None, check=-1, preset=None, filters=None, encoding=None, errors=None, newline=None):\n    return LZMAFile(filename, mode, format=format, check=check, preset=preset, filters=filters)\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
 	elseif core.str_eq_bytes(name, "unicodedata" as *const u8, 11) then
 		local rm = core.gc_root_mark(vm)
 		local m = core.module_new(vm, name)
@@ -4366,7 +4689,7 @@ function _load_frozen_os(vm: *core.VmState, name: *core.PyStr): u64
 	elseif core.str_eq_bytes(name, "email" as *const u8, 5) then
 		return _exec_py_mod(vm, name, "__path__ = []\n" as *const u8)
 	elseif core.str_eq_bytes(name, "email.utils" as *const u8, 11) then
-		return _exec_py_mod(vm, name, "import datetime, time\ndef formatdate(timeval=None, localtime=False, usegmt=False):\n    return 'Thu, 01 Jan 1970 00:00:00 ' + ('GMT' if usegmt else '+0000')\ndef parsedate_to_datetime(s): return datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)\ndef parsedate_tz(s): return None\ndef mktime_tz(t): return 0\ndef quote(s): return s.replace('\\\\', '\\\\\\\\').replace('\"', '\\\\\"')\ndef unquote(s):\n    if len(s) >= 2 and ((s[0] == '\"' and s[-1] == '\"') or (s[0] == '<' and s[-1] == '>')): return s[1:-1]\n    return s\n" as *const u8)
+		return _exec_py_mod(vm, name, "import datetime, time\n_DAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')\n_MONTHS = ('', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')\n_MON_MAP = {'jan':1,'feb':2,'mar':3,'apr':4,'may':5,'jun':6,'jul':7,'aug':8,'sep':9,'oct':10,'nov':11,'dec':12}\n_TZ_MAP = {'utc':0,'gmt':0,'ut':0,'z':0,'est':-18000,'edt':-14400,'cst':-21600,'cdt':-18000,'mst':-25200,'mdt':-21600,'pst':-28800,'pdt':-25200}\ndef format_datetime(dt, usegmt=False):\n    if dt.tzinfo is None:\n        if usegmt: raise ValueError('usegmt option requires a UTC datetime')\n        tz = '-0000'\n    else:\n        off = dt.tzinfo.utcoffset(dt)\n        if off is None:\n            if usegmt: raise ValueError('usegmt option requires a UTC datetime')\n            tz = '-0000'\n        else:\n            s = int(off.total_seconds())\n            if usegmt:\n                if s != 0: raise ValueError('usegmt option requires a UTC datetime')\n                tz = 'GMT'\n            else:\n                sg = '+' if s >= 0 else '-'; s = abs(s)\n                tz = f'{sg}{s // 3600:02d}{(s % 3600) // 60:02d}'\n    return f'{_DAYS[dt.weekday()]}, {dt.day:02d} {_MONTHS[dt.month]} {dt.year:04d} {dt.hour:02d}:{dt.minute:02d}:{dt.second:02d} {tz}'\ndef formatdate(timeval=None, localtime=False, usegmt=False):\n    if timeval is None: timeval = time.time()\n    dt = datetime.datetime.fromtimestamp(timeval, datetime.timezone.utc) if (usegmt or localtime) else datetime.datetime.utcfromtimestamp(timeval)\n    return format_datetime(dt, usegmt=usegmt)\ndef parsedate_tz(s):\n    if not s or not isinstance(s, str): return None\n    s = s.strip()\n    if ',' in s:\n        parts = s.split(',', 1)\n        if len(parts[0].strip()) <= 9: s = parts[1].strip()\n    toks = s.split()\n    if len(toks) < 4: return None\n    try:\n        d = int(toks[0])\n        mo = _MON_MAP.get(toks[1].lower()[:3])\n        if mo is None: return None\n        y = int(toks[2])\n        if y < 50: y += 2000\n        elif y < 100: y += 1900\n        tp = toks[3].split(':')\n        hh = int(tp[0]); mm = int(tp[1]) if len(tp) > 1 else 0; ss = int(tp[2]) if len(tp) > 2 else 0\n        tz = None\n        if len(toks) >= 5:\n            t = toks[4]\n            if (t[0] in '+-') and len(t) == 5 and t[1:].isdigit():\n                sg = 1 if t[0] == '+' else -1\n                tz = sg * (int(t[1:3]) * 3600 + int(t[3:5]) * 60)\n            else:\n                tz = _TZ_MAP.get(t.lower())\n        return (y, mo, d, hh, mm, ss, 0, 1, -1, tz)\n    except Exception:\n        return None\ndef parsedate(s):\n    t = parsedate_tz(s)\n    return t[:9] if t is not None else None\ndef parsedate_to_datetime(s):\n    t = parsedate_tz(s)\n    if t is None: raise ValueError('Invalid date string: ' + repr(s))\n    y, mo, d, hh, mm, ss, _, _, _, tz = t\n    if tz is None or (tz == 0 and '-0000' in s): return datetime.datetime(y, mo, d, hh, mm, ss)\n    return datetime.datetime(y, mo, d, hh, mm, ss, tzinfo=datetime.timezone(datetime.timedelta(seconds=tz)))\ndef mktime_tz(t):\n    if t[9] is None: return time.mktime(t[:9])\n    dt = datetime.datetime(t[0], t[1], t[2], t[3], t[4], t[5], tzinfo=datetime.timezone(datetime.timedelta(seconds=t[9])))\n    return dt.timestamp()\ndef parseaddr(addr):\n    if not addr: return ('', '')\n    s = addr.strip()\n    lt = s.find('<'); gt = s.rfind('>')\n    if lt >= 0 and gt > lt:\n        nm = unquote(s[:lt].strip())\n        return (nm, s[lt + 1:gt].strip())\n    return ('', s)\ndef formataddr(pair):\n    nm, addr = pair\n    if nm:\n        if any(c in nm for c in '\"\\\\,;<>'): nm = '\"' + quote(nm) + '\"'\n        return f'{nm} <{addr}>'\n    return addr\ndef quote(s): return s.replace('\\\\', '\\\\\\\\').replace('\"', '\\\\\"')\ndef unquote(s):\n    if len(s) >= 2 and ((s[0] == '\"' and s[-1] == '\"') or (s[0] == '<' and s[-1] == '>')): return s[1:-1]\n    return s\n" as *const u8)
 	elseif core.str_eq_bytes(name, "email.message" as *const u8, 13) then
 		return _exec_py_mod(vm, name, "class Message:\n    def __init__(self): self._headers = []; self._payload = None\n    def __setitem__(self, k, v): self._headers.append((k, v))\n    def __getitem__(self, k):\n        kl = k.lower()\n        for hk, hv in self._headers:\n            if hk.lower() == kl: return hv\n        return None\n    def get(self, k, failobj=None): v = self[k]; return failobj if v is None else v\n    def get_all(self, k, failobj=None):\n        kl = k.lower(); res = [hv for hk, hv in self._headers if hk.lower() == kl]\n        return res if res else failobj\n    def items(self): return list(self._headers)\n    def get_content_type(self): return (self.get('content-type') or 'text/plain').split(';')[0].strip().lower()\n    def get_params(self, failobj=None): return []\n    def get_param(self, param, failobj=None): return failobj\nEmailMessage = Message\n" as *const u8)
 	elseif core.str_eq_bytes(name, "email.parser" as *const u8, 12) then

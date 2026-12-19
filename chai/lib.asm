@@ -32,13 +32,20 @@ import "std/mem.asm" as mem
 import "std/fmt_float.asm" as fmtf
 import "std/crypto/sha256.asm" as sha256
 import "std/crypto/sha512.asm" as sha512
+import "std/crypto/sha3.asm" as sha3
 import "std/crypto/blake2b.asm" as blake2b
+import "std/crypto/blake2s.asm" as blake2s
+import "std/crypto/pbkdf2.asm" as pbkdf2
 import "std/enc/bitstream.asm" as bitstream
 import "std/enc/codec.asm" as codec
+import "std/enc/range_coder.asm" as range_coder
+import "std/enc/transforms.asm" as transforms
+import "std/hash/crc.asm" as crc_mod
 import "std/hash/crc32.asm" as crc32_mod
 import "std/compress/deflate.asm" as deflate
 import "std/compress/gzip.asm" as gzip_mod
 import "std/compress/bzip2.asm" as bzip2_mod
+import "std/compress/lzma.asm" as lzma_mod
 import "std/unicode.asm" as unicode
 import "chai/rt.asm" as rt
 import "chai/jit_rt.asm" as jrt
@@ -128,6 +135,7 @@ region rodata
 	emit rt.rodata
 	emit sha512.rodata
 	emit codec.rodata
+	emit crc_mod.rodata
 	emit crc32_mod.rodata
 	emit deflate.rodata
 	emit bzip2_mod.rodata
@@ -287,13 +295,20 @@ chai_init:
 	emit rt.text
 	emit sha256.text
 	emit sha512.text
+	emit sha3.text
 	emit blake2b.text
+	emit blake2s.text
+	emit pbkdf2.text
 	emit bitstream.text
 	emit codec.text
+	emit range_coder.text
+	emit transforms.text
+	emit crc_mod.text
 	emit crc32_mod.text
 	emit deflate.text
 	emit gzip_mod.text
 	emit bzip2_mod.text
+	emit lzma_mod.text
 	emit unicode.text
 	emit unicode.text_props
 	emit fmtf.text
