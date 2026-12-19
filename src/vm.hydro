@@ -1309,7 +1309,7 @@ function _instantiate_type(vm: *core.VmState, tp: *core.PyType, cs: *CallSpec): 
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, tp as *core.GcHdr)
 	local obj_val = core.VAL_NONE
-	core.type_ensure_cache(vm, tp)
+	if tp.cache_epoch ~= vm.type_epoch then core.type_ensure_cache(vm, tp) end
 	local new_fn = tp.cached_new
 	local has_new = (new_fn ~= core.VAL_UNBOUND)
 	local is_obj_new = has_new and core.val_obj_kind(new_fn) == core.GC_NATIVE and (core.val_as_gc(new_fn) as *core.PyNative).native_id == NAT_OBJ_NEW
@@ -1395,7 +1395,7 @@ function _instantiate_type(vm: *core.VmState, tp: *core.PyType, cs: *CallSpec): 
 	if core.val_obj_kind(obj_val) == core.GC_INSTANCE then
 		local inst = core.val_as_gc(obj_val) as *core.PyInstance
 		if inst.cls == tp or core.type_issubclass(inst.cls, tp) then
-			core.type_ensure_cache(vm, inst.cls)
+			if inst.cls.cache_epoch ~= vm.type_epoch then core.type_ensure_cache(vm, inst.cls) end
 			local init_fn = inst.cls.cached_init
 			local has_init = (init_fn ~= core.VAL_UNBOUND)
 			local is_noop = has_init and core.val_obj_kind(init_fn) == core.GC_NATIVE and (core.val_as_gc(init_fn) as *core.PyNative).native_id == NAT_NOOP_INIT
@@ -3294,7 +3294,7 @@ function _do_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32): u64
 	if core.val_obj_kind(a) == core.GC_INSTANCE or core.val_obj_kind(b) == core.GC_INSTANCE then
 		if op == comp.OP_ADD and core.val_obj_kind(a) == core.GC_INSTANCE then
 			local ia = core.val_as_gc(a) as *core.PyInstance
-			core.type_ensure_cache(vm, ia.cls)
+			if ia.cls.cache_epoch ~= vm.type_epoch then core.type_ensure_cache(vm, ia.cls) end
 			local af = ia.cls.cached_add
 			if af ~= core.VAL_UNBOUND then
 				local r = _vm_call_sync_2(vm, af, a, b, line)
@@ -4786,7 +4786,7 @@ function _do_get_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 		if h.kind == core.GC_INSTANCE then
 			local inst = h as *core.PyInstance
 			local cls = inst.cls
-			if attr.byte_len >= 8 and attr.data[0] == 95 then
+			if attr.byte_len >= 8 and attr.data[0] == 95 and attr.data[1] == 95 then
 				if core.str_eq_bytes(attr, "__class__" as *const u8, 9) then
 					return core.val_from_obj(cls as *core.GcHdr)
 				end
@@ -5045,6 +5045,40 @@ function _resolve_builtin_nid(obj: u64, attr: *core.PyStr): (u32, u32)
 				end
 			when 115 then // 's'
 				if bl == 20 and core.str_eq_bytes(attr, "symmetric_difference" as *const u8, 20) then nid = NAT_SET_SYMDIFF end
+			end
+		elseif hk == core.GC_BYTES then
+			shape_id = core.IC_SHAPE_BYTES
+			match c0
+			when 100 then // 'd'
+				if bl == 6 and core.str_eq_bytes(attr, "decode" as *const u8, 6) then nid = NAT_B_DECODE end
+			when 115 then // 's'
+				if bl == 10 and core.str_eq_bytes(attr, "startswith" as *const u8, 10) then nid = NAT_B_STARTSWITH
+				elseif bl == 5 and core.str_eq_bytes(attr, "split" as *const u8, 5) then nid = NAT_B_SPLIT
+				elseif bl == 5 and core.str_eq_bytes(attr, "strip" as *const u8, 5) then nid = NAT_B_STRIP
+				end
+			when 101 then // 'e'
+				if bl == 8 and core.str_eq_bytes(attr, "endswith" as *const u8, 8) then nid = NAT_B_ENDSWITH end
+			when 114 then // 'r'
+				if bl == 6 and core.str_eq_bytes(attr, "rstrip" as *const u8, 6) then nid = NAT_B_RSTRIP
+				elseif bl == 6 and core.str_eq_bytes(attr, "rsplit" as *const u8, 6) then nid = NAT_B_RSPLIT
+				elseif bl == 5 and core.str_eq_bytes(attr, "rfind" as *const u8, 5) then nid = NAT_B_RFIND
+				end
+			when 108 then // 'l'
+				if bl == 5 and core.str_eq_bytes(attr, "lower" as *const u8, 5) then nid = NAT_B_LOWER
+				elseif bl == 6 and core.str_eq_bytes(attr, "lstrip" as *const u8, 6) then nid = NAT_B_LSTRIP
+				end
+			when 117 then // 'u'
+				if bl == 5 and core.str_eq_bytes(attr, "upper" as *const u8, 5) then nid = NAT_B_UPPER end
+			when 102 then // 'f'
+				if bl == 4 and core.str_eq_bytes(attr, "find" as *const u8, 4) then nid = NAT_B_FIND end
+			when 106 then // 'j'
+				if bl == 4 and core.str_eq_bytes(attr, "join" as *const u8, 4) then nid = NAT_B_JOIN end
+			when 104 then // 'h'
+				if bl == 3 and core.str_eq_bytes(attr, "hex" as *const u8, 3) then nid = NAT_B_HEX end
+			when 105 then // 'i'
+				if bl == 7 and core.str_eq_bytes(attr, "isascii" as *const u8, 7) then nid = NAT_B_ISASCII end
+			when 116 then // 't'
+				if bl == 9 and core.str_eq_bytes(attr, "translate" as *const u8, 9) then nid = NAT_B_TRANSLATE end
 			end
 		elseif hk == core.GC_BIGINT then
 			if bl == 10 and c0 == 98 and core.str_eq_bytes(attr, "bit_length" as *const u8, 10) then
@@ -5517,7 +5551,7 @@ function _do_set_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, va
 		if h.kind == core.GC_INSTANCE then
 			local inst = h as *core.PyInstance
 			local cls = inst.cls
-			if attr.byte_len >= 8 and attr.data[0] == 95 then
+			if attr.byte_len >= 8 and attr.data[0] == 95 and attr.data[1] == 95 then
 				if core.str_eq_bytes(attr, "__class__" as *const u8, 9) then
 					if core.val_obj_kind(val) ~= core.GC_TYPE then
 						core.vm_raise(vm, core.EXC_TYPE, "__class__ must be set to a class" as *const u8, line)
@@ -5830,6 +5864,9 @@ function _dispatch_bound_native(vm: *core.VmState, nat: *core.PyNative, id: u32,
 	end
 	if id <= NAT_TUP_INDEX or id == NAT_STR_RFIND or id == NAT_STR_LSTRIP or id == NAT_STR_RSTRIP or id == NAT_STR_INDEX or id == NAT_STR_RINDEX then
 		return _call_native_methods(vm, nat, args, argc, line)
+	end
+	if (id >= NAT_SET_ADD and id <= NAT_BA_COPY) or id == NAT_B_RFIND or id == NAT_B_RSPLIT then
+		return _call_native_bytes_set(vm, nat, args, argc, line)
 	end
 	if id >= NAT_STR_SPLITLINES and id <= NAT_STR_EXPANDTABS then return _call_native_str_ext(vm, nat, args, argc, line) end
 	if _native_is_ext(id) then return _call_native_ext(vm, nat, args, argc, line) end
@@ -9045,6 +9082,11 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 		return core.VAL_TRUE
 	when NAT_STR_ENCODE then
 		local s = core.val_as_str(nat.self_val)
+		if s.hdr.aux == core.STR_KIND_ASCII then
+			local nb = core.bytes_new(vm, s.data as *const u8, s.byte_len, false)
+			if (nb as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_obj(nb as *core.GcHdr)
+		end
 		local is_ascii_enc = false
 		if argc >= 1 and core.val_is_str(args[0]) then
 			local enc = core.val_as_str(args[0])
@@ -9052,7 +9094,7 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 				is_ascii_enc = true
 			end
 		end
-		if is_ascii_enc and s.hdr.aux ~= core.STR_KIND_ASCII then
+		if is_ascii_enc then
 			local err_mode: u32 = 0 // 0=strict, 1=ignore, 2=replace
 			if argc >= 2 and core.val_is_str(args[1]) then
 				local es = core.val_as_str(args[1])
@@ -9833,14 +9875,20 @@ function _call_native_methods_other(vm: *core.VmState, nat: *core.PyNative, args
 		local s = _val_to_ascii(vm, args[0])
 		if (s as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_str(s)
-	when NAT_BA_COPY then
-		local ba = core.val_as_gc(nat.self_val) as *core.PyBytes
-		local nb = core.bytes_new(vm, ba.data as *const u8, ba.len, true)
-		if (nb as u64) == 0 then return core.VAL_EXC end
-		return core.val_from_obj(nb as *core.GcHdr)
 	end
 
+	return core.vm_raise(vm, core.EXC_RUNTIME, "unknown native function" as *const u8, line)
+end
+
+// ---- Bound Bytes / ByteArray & Set / Frozenset Methods (270..303 + NAT_B_RFIND, NAT_B_RSPLIT) ----
+function _call_native_bytes_set(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: u32, line: u32): u64
+	local id = nat.native_id
 	match id
+	when NAT_B_DECODE then
+		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
+		local s = core.str_new_bytes(vm, bs.data as *const u8, bs.len)
+		if (s as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_str(s)
 	// ---- Bound Set / Frozenset Methods ----
 	when NAT_SET_ADD then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "set.add() takes 1 argument" as *const u8, line) end
@@ -10316,11 +10364,6 @@ function _call_native_methods_other(vm: *core.VmState, nat: *core.PyNative, args
 		return core.val_from_bool(ans)
 
 	// ---- Bound Bytes / ByteArray Methods ----
-	when NAT_B_DECODE then
-		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
-		local s = core.str_new_bytes(vm, bs.data as *const u8, bs.len)
-		if (s as u64) == 0 then return core.VAL_EXC end
-		return core.val_from_str(s)
 	when NAT_B_HEX then
 		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
 		local sb: StrBuf
@@ -10593,6 +10636,11 @@ function _call_native_methods_other(vm: *core.VmState, nat: *core.PyNative, args
 	when NAT_BA_CLEAR then
 		(core.val_as_gc(nat.self_val) as *core.PyBytes).len = 0
 		return core.VAL_NONE
+	when NAT_BA_COPY then
+		local ba = core.val_as_gc(nat.self_val) as *core.PyBytes
+		local nb = core.bytes_new(vm, ba.data as *const u8, ba.len, true)
+		if (nb as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(nb as *core.GcHdr)
 	end
 
 	return core.vm_raise(vm, core.EXC_RUNTIME, "unknown native function" as *const u8, line)
@@ -15666,6 +15714,11 @@ function _lru_cache_call(vm: *core.VmState, inst: *core.PyInstance, args_ptr: *u
 		if core.val_is_str(key) then
 			local v1, f1 = core.dict_get_str(vm, c1, core.val_as_str(key))
 			v = v1; found = f1
+		elseif core.val_is_int_or_bool(key) then
+			local hk = core.val_as_i64(key)
+			if hk == -1 then hk = -2 end
+			local v1, f1 = core.dict_get_hashed(vm, c1, key, hk)
+			v = v1; found = f1
 		else
 			local hk, hok = core.val_hash(vm, key)
 			if not hok then
@@ -15980,7 +16033,7 @@ function _vm_jit_call_type(vm: *core.VmState, callee: u64, tp: *core.PyType, arg
 		nat.name = tp.name; nat.self_val = core.VAL_NONE; nat.native_id = tp.builtin_id; nat.flags = 0
 		return _call_native(vm, &nat, args_ptr, argc, 0)
 	elseif (tp.hdr.flags & core.TP_FLAG_IS_EXC) == 0 and ((tp.metaclass as u64) == 0 or tp.metaclass == vm.type_type) then
-		core.type_ensure_cache(vm, tp)
+		if tp.cache_epoch ~= vm.type_epoch then core.type_ensure_cache(vm, tp) end
 		if tp.cached_new == core.VAL_UNBOUND and tp.builtin_id == 0 then
 			local init_fn = tp.cached_init
 			if init_fn == core.VAL_UNBOUND and argc == 0 then
@@ -16017,7 +16070,7 @@ function _vm_jit_call_type(vm: *core.VmState, callee: u64, tp: *core.PyType, arg
 					if jinst.cls == tp or not core.type_issubclass(jinst.cls, tp) then
 						return jrv
 					end
-					core.type_ensure_cache(vm, jinst.cls)
+					if jinst.cls.cache_epoch ~= vm.type_epoch then core.type_ensure_cache(vm, jinst.cls) end
 					local sub_init = jinst.cls.cached_init
 					if sub_init == core.VAL_UNBOUND or (core.val_obj_kind(sub_init) == core.GC_NATIVE and (core.val_as_gc(sub_init) as *core.PyNative).native_id == NAT_NOOP_INIT) then
 						return jrv
@@ -16237,7 +16290,7 @@ export function vm_jit_call_kw(vm: *core.VmState, call_base: *u64, c: u32): u64
 	elseif ck == core.GC_TYPE then
 		local tp = core.val_as_gc(callee) as *core.PyType
 		if ((tp.metaclass as u64) == 0 or tp.metaclass == vm.type_type) and (tp.hdr.flags & (core.TP_FLAG_BUILTIN_TYPE | core.TP_FLAG_IS_EXC)) == 0 and tp.builtin_id == 0 then
-			core.type_ensure_cache(vm, tp)
+			if tp.cache_epoch ~= vm.type_epoch then core.type_ensure_cache(vm, tp) end
 			if tp.cached_new == core.VAL_UNBOUND and core.val_obj_kind(tp.cached_init) == core.GC_FUNC then
 				local inst = core.inst_new(vm, tp)
 				if (inst as u64) == 0 then return core.VAL_EXC end
@@ -16622,7 +16675,7 @@ function _vm_jit_slow_op_cold(vm: *core.VmState, base: u32, co: *core.PyCode, pc
 					end
 				end
 			end
-			core.type_ensure_cache(vm, inst.cls)
+			if inst.cls.cache_epoch ~= vm.type_epoch then core.type_ensure_cache(vm, inst.cls) end
 			local ma = inst.cls.cached_match_args
 			if ma == core.VAL_UNBOUND or core.val_obj_kind(ma) ~= core.GC_TUPLE then
 				core.vm_raise(vm, core.EXC_TYPE, "class accepts 0 positional sub-patterns" as *const u8, line); return 1

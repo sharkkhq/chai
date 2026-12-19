@@ -416,6 +416,7 @@ export const IC_SHAPE_DICT:   u32 = 0xFFFFFFF3
 export const IC_SHAPE_SET:    u32 = 0xFFFFFFF4
 export const IC_SHAPE_INT:    u32 = 0xFFFFFFF5
 export const IC_SHAPE_BIGINT: u32 = 0xFFFFFFF6
+export const IC_SHAPE_BYTES:  u32 = 0xFFFFFFF7
 export const NAT_ID_INT_BITLEN: u32 = 370
 
 export struct PyType

@@ -163,6 +163,8 @@ const STD_DQ_POPLEFT:    u32 = 1214
 const STD_DQ_APPENDLEFT: u32 = 1215
 const STD_DQ_POP:        u32 = 1216
 const STD_LRU_NEW:       u32 = 1217
+const STD_URL_QUOTE:     u32 = 1218
+const STD_URL_UNQUOTE:   u32 = 1219
 const STD_GC_COLLECT:    u32 = 1096
 const STD_GC_ENABLED:    u32 = 1097
 const STD_WEAKREF_NEW:   u32 = 1098
@@ -2628,6 +2630,184 @@ function _call_deque(vm: *core.VmState, nat: *core.PyNative, id: u32, args: *u64
 	return core.VAL_NONE
 end
 
+function _url_hex_val(c: u8): i32
+	if c >= 48 and c <= 57 then return (c - 48) as i32 end
+	if c >= 65 and c <= 70 then return (c - 55) as i32 end
+	if c >= 97 and c <= 102 then return (c - 87) as i32 end
+	return -1
+end
+
+function _call_url(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if id == STD_URL_QUOTE then
+		if argc < 1 or argc > 2 then
+			return core.vm_raise(vm, core.EXC_TYPE, "quote() takes 1 or 2 arguments" as *const u8, line)
+		end
+		local a0 = args[0]
+		if core.val_obj_kind(a0) == core.GC_INSTANCE then
+			local bv = (core.val_as_gc(a0) as *core.PyInstance).base_val
+			if bv ~= core.VAL_UNBOUND then a0 = bv end
+		end
+		local src_ptr = 0 as *const u8
+		local src_len: u32 = 0
+		local is_ascii_str = false
+		if core.val_is_str(a0) then
+			local s = core.val_as_str(a0)
+			src_ptr = s.data as *const u8
+			src_len = s.byte_len
+			is_ascii_str = (s.hdr.aux == core.STR_KIND_ASCII)
+		else
+			local k = core.val_obj_kind(a0)
+			if k == core.GC_BYTES or k == core.GC_BYTEARRAY then
+				local bs = core.val_as_gc(a0) as *core.PyBytes
+				src_ptr = bs.data as *const u8
+				src_len = bs.len
+			else
+				return core.vm_raise(vm, core.EXC_TYPE, "quote() expected str or bytes" as *const u8, line)
+			end
+		end
+		local safe_tbl: [256]u8
+		mem.zero(&safe_tbl[0], 256)
+		local c: u64 = 65; while c <= 90 do safe_tbl[c] = 1; c += 1 end
+		c = 97; while c <= 122 do safe_tbl[c] = 1; c += 1 end
+		c = 48; while c <= 57 do safe_tbl[c] = 1; c += 1 end
+		safe_tbl[95] = 1; safe_tbl[46] = 1; safe_tbl[45] = 1; safe_tbl[126] = 1
+		if argc >= 2 then
+			local a1 = args[1]
+			if core.val_obj_kind(a1) == core.GC_INSTANCE then
+				local bv1 = (core.val_as_gc(a1) as *core.PyInstance).base_val
+				if bv1 ~= core.VAL_UNBOUND then a1 = bv1 end
+			end
+			if core.val_is_str(a1) then
+				local ss = core.val_as_str(a1)
+				local sp = ss.data as *const u8
+				local si: u32 = 0
+				while si < ss.byte_len do
+					local b = sp[si as u64]
+					if b < 128 then safe_tbl[b as u64] = 1 end
+					si += 1
+				end
+			else
+				local sk = core.val_obj_kind(a1)
+				if sk == core.GC_BYTES or sk == core.GC_BYTEARRAY then
+					local sb = core.val_as_gc(a1) as *core.PyBytes
+					local sp = sb.data as *const u8
+					local si: u32 = 0
+					while si < sb.len do
+						local b = sp[si as u64]
+						if b < 128 then safe_tbl[b as u64] = 1 end
+						si += 1
+					end
+				else
+					return core.vm_raise(vm, core.EXC_TYPE, "quote() safe must be str or bytes" as *const u8, line)
+				end
+			end
+		else
+			safe_tbl[47] = 1
+		end
+		if src_len == 0 then return core.val_from_str(vm.empty_str) end
+		local n_esc: u32 = 0
+		local i: u32 = 0
+		while i < src_len do
+			if safe_tbl[src_ptr[i as u64] as u64] == 0 then n_esc += 1 end
+			i += 1
+		end
+		if n_esc == 0 and is_ascii_str then return a0 end
+		local out_len: u64 = (src_len as u64) + (n_esc as u64) * 2
+		if out_len > 0x7FFFFFFF then
+			return core.vm_raise(vm, core.EXC_MEMORY, "quote() output too large" as *const u8, line)
+		end
+		local rm = core.gc_root_mark(vm)
+		core.gc_root_push(vm, a0)
+		local ns = core.str_alloc_raw(vm, out_len as u32, out_len as u32, true)
+		core.gc_root_restore(vm, rm)
+		if (ns as u64) == 0 then return core.VAL_EXC end
+		if core.val_is_str(a0) then
+			src_ptr = core.val_as_str(a0).data as *const u8
+		else
+			src_ptr = (core.val_as_gc(a0) as *core.PyBytes).data as *const u8
+		end
+		if n_esc == 0 then
+			mem.copy(ns.data, src_ptr, src_len as usize)
+			return core.val_from_str(ns)
+		end
+		local dst = ns.data
+		local oi: u64 = 0
+		i = 0
+		while i < src_len do
+			local b = src_ptr[i as u64]
+			if safe_tbl[b as u64] ~= 0 then
+				dst[oi] = b
+				oi += 1
+			else
+				dst[oi] = 37
+				local hi = b >> 4
+				local lo = b & 15
+				if hi < 10 then dst[oi + 1] = 48 + hi else dst[oi + 1] = 55 + hi end
+				if lo < 10 then dst[oi + 2] = 48 + lo else dst[oi + 2] = 55 + lo end
+				oi += 3
+			end
+			i += 1
+		end
+		return core.val_from_str(ns)
+	elseif id == STD_URL_UNQUOTE then
+		if argc ~= 1 then
+			return core.vm_raise(vm, core.EXC_TYPE, "unquote() takes 1 argument" as *const u8, line)
+		end
+		local u0 = args[0]
+		if core.val_obj_kind(u0) == core.GC_INSTANCE then
+			local bv = (core.val_as_gc(u0) as *core.PyInstance).base_val
+			if bv ~= core.VAL_UNBOUND then u0 = bv end
+		end
+		if not core.val_is_str(u0) then
+			return core.vm_raise(vm, core.EXC_TYPE, "unquote() expected str" as *const u8, line)
+		end
+		local s = core.val_as_str(u0)
+		local src = s.data as *const u8
+		local blen = s.byte_len
+		local has_pct = false
+		local i: u32 = 0
+		while i < blen do
+			if src[i as u64] == 37 then has_pct = true; break end
+			i += 1
+		end
+		if not has_pct then return u0 end
+		local sbuf: [512]u8
+		local hbuf = 0 as *u8
+		local out_ptr = &sbuf[0]
+		if blen > 512 then
+			local rm = core.gc_root_mark(vm)
+			core.gc_root_push(vm, u0)
+			hbuf = core.raw_alloc(vm, blen as u64)
+			core.gc_root_restore(vm, rm)
+			if (hbuf as u64) == 0 then return core.VAL_EXC end
+			src = core.val_as_str(u0).data as *const u8
+			out_ptr = hbuf
+		end
+		local oi: u32 = 0
+		i = 0
+		while i < blen do
+			if src[i as u64] == 37 and i + 2 < blen then
+				local h1 = _url_hex_val(src[(i + 1) as u64])
+				local h2 = _url_hex_val(src[(i + 2) as u64])
+				if h1 >= 0 and h2 >= 0 then
+					out_ptr[oi as u64] = ((h1 << 4) | h2) as u8
+					oi += 1
+					i += 3
+					continue
+				end
+			end
+			out_ptr[oi as u64] = src[i as u64]
+			oi += 1
+			i += 1
+		end
+		local ns = core.str_new_bytes(vm, out_ptr as *const u8, oi)
+		if (hbuf as u64) ~= 0 then core.raw_free(vm, hbuf) end
+		if (ns as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_str(ns)
+	end
+	return core.VAL_NONE
+end
+
 export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: *core.StdCallArgs): u64
 	local id = nat.native_id
 	local args = sca.args
@@ -2638,6 +2818,7 @@ export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: 
 	if id >= STD_SIO_WRITE and id <= STD_BIO_WRITE then return _call_io_buf(vm, id, args, argc, line) end
 	if id >= STD_B64_ENC and id <= STD_HEX_DEC then return _call_codec(vm, id, args, argc, line) end
 	if id >= STD_DQ_BIND and id <= STD_DQ_POP then return _call_deque(vm, nat, id, args, argc, line) end
+	if id == STD_URL_QUOTE or id == STD_URL_UNQUOTE then return _call_url(vm, id, args, argc, line) end
 	if id == STD_LRU_NEW then
 		if argc < 1 or argc > 3 then return core.vm_raise(vm, core.EXC_TYPE, "_lru_new() takes 1 to 3 arguments" as *const u8, line) end
 		local maxsize_v = core.val_from_i48(128)
@@ -3482,7 +3663,19 @@ function _load_frozen_os(vm: *core.VmState, name: *core.PyStr): u64
 	elseif core.str_eq_bytes(name, "urllib" as *const u8, 6) then
 		return _exec_py_mod(vm, name, "__path__ = []\n" as *const u8)
 	elseif core.str_eq_bytes(name, "urllib.parse" as *const u8, 12) then
-		return _exec_py_mod(vm, name, "_SAFE = set('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~')\nuses_relative = ['ftp', 'http', 'gopher', 'nntp', 'imap', 'wais', 'file', 'https', 'shttp', 'mms', 'prospero', 'rtsp', 'rtspu', 'sftp', 'svn', 'svn+ssh', 'ws', 'wss', '']\nuses_netloc = ['ftp', 'http', 'gopher', 'nntp', 'telnet', 'imap', 'wais', 'file', 'mms', 'https', 'shttp', 'snews', 'prospero', 'rtsp', 'rtspu', 'rsync', 'svn', 'svn+ssh', 'sftp', 'nfs', 'git', 'git+ssh', 'ws', 'wss', '']\nuses_params = ['', 'ftp', 'hdl', 'prospero', 'http', 'imap', 'https', 'shttp', 'rtsp', 'rtspu', 'sip', 'sips', 'mms', 'sftp', 'tel']\nuses_query = ['', 'http', 'wais', 'imap', 'https', 'shttp', 'mms', 'gopher', 'rtsp', 'rtspu', 'sip', 'sips']\nuses_fragment = ['', 'ftp', 'hdl', 'http', 'gopher', 'news', 'nntp', 'wais', 'https', 'shttp', 'snews', 'file', 'prospero']\ndef quote(s, safe='/', encoding='utf-8', errors='strict'):\n    b = s.encode(encoding) if isinstance(s, str) else s\n    sf = _SAFE | set(safe)\n    out = []\n    for x in b:\n        c = chr(x)\n        if c in sf: out.append(c)\n        else: out.append(f'%{x:02X}')\n    return ''.join(out)\ndef quote_plus(s, safe='', encoding='utf-8', errors='strict'): return quote(s, safe + ' ', encoding, errors).replace(' ', '+')\ndef unquote(s, encoding='utf-8', errors='replace'):\n    out = bytearray(); i = 0; n = len(s)\n    while i < n:\n        if s[i] == '%' and i + 2 < n:\n            try: out.append(int(s[i+1:i+3], 16)); i += 3; continue\n            except ValueError: pass\n        out.extend(s[i].encode(encoding)); i += 1\n    return bytes(out).decode(encoding)\ndef unquote_plus(s, encoding='utf-8', errors='replace'): return unquote(s.replace('+', ' '), encoding, errors)\ndef quote_from_bytes(bs, safe='/'): return quote(bs, safe)\ndef urlencode(query, doseq=False, safe='', encoding='utf-8', errors='strict', quote_via=quote_plus):\n    items = query.items() if hasattr(query, 'items') else query\n    return '&'.join(f'{quote_via(str(k), safe, encoding, errors)}={quote_via(str(v), safe, encoding, errors)}' for k, v in items)\nclass SplitResult(tuple):\n    def __new__(cls, s, n, p, q, f):\n        o = tuple.__new__(cls, (s, n, p, q, f))\n        o.scheme = s; o.netloc = n; o.path = p; o.query = q; o.fragment = f; return o\n    def geturl(self): return urlunsplit(self)\n    @property\n    def _hp(self):\n        nl = self.netloc\n        if '@' in nl: nl = nl.rsplit('@', 1)[1]\n        return nl\n    @property\n    def hostname(self):\n        hp = self._hp\n        if not hp: return None\n        if hp.startswith('['):\n            i = hp.find(']'); return hp[1:i].lower() if i > 0 else hp.lower()\n        return hp.split(':', 1)[0].lower()\n    @property\n    def port(self):\n        hp = self._hp\n        if hp.startswith('['):\n            i = hp.find(']:'); return int(hp[i+2:]) if i > 0 and hp[i+2:] else None\n        if ':' in hp:\n            p = hp.rsplit(':', 1)[1]\n            return int(p) if p else None\n        return None\n    @property\n    def username(self):\n        if '@' not in self.netloc: return None\n        return self.netloc.rsplit('@', 1)[0].split(':', 1)[0]\n    @property\n    def password(self):\n        if '@' not in self.netloc: return None\n        ui = self.netloc.rsplit('@', 1)[0]\n        return ui.split(':', 1)[1] if ':' in ui else None\nParseResult = SplitResult\ndef urlsplit(url, scheme='', allow_fragments=True):\n    frag = ''; query = ''; netloc = ''\n    if allow_fragments and '#' in url: url, frag = url.split('#', 1)\n    if '?' in url: url, query = url.split('?', 1)\n    if '://' in url: scheme, url = url.split('://', 1); slash = url.find('/'); netloc, path = (url, '') if slash < 0 else (url[:slash], url[slash:])\n    else: path = url\n    return SplitResult(scheme.lower(), netloc, path, query, frag)\nurlparse = urlsplit\ndef urlunsplit(parts): s, n, p, q, f = parts; return (f'{s}://' if s else '') + n + p + (f'?{q}' if q else '') + (f'#{f}' if f else '')\nurlunparse = urlunsplit\ndef urljoin(base, url, allow_fragments=True):\n    if not url: return base\n    if not base: return url\n    u = urlsplit(url, '', allow_fragments)\n    if u.scheme: return url\n    b = urlsplit(base, '', allow_fragments)\n    if u.netloc: return urlunsplit((b.scheme, u.netloc, u.path, u.query, u.fragment))\n    if not u.path: return urlunsplit((b.scheme, b.netloc, b.path, u.query or b.query, u.fragment))\n    if u.path.startswith('/'): return urlunsplit((b.scheme, b.netloc, u.path, u.query, u.fragment))\n    bp = b.path.rsplit('/', 1)[0] + '/' if '/' in b.path else ''\n    return urlunsplit((b.scheme, b.netloc, bp + u.path, u.query, u.fragment))\nclass DefragResult(tuple):\n    def __new__(cls, u, f):\n        o = tuple.__new__(cls, (u, f)); o.url = u; o.fragment = f; return o\ndef urldefrag(url):\n    if '#' in url:\n        u, f = url.split('#', 1); return DefragResult(u, f)\n    return DefragResult(url, '')\ndef parse_qsl(qs, keep_blank_values=False, strict_parsing=False, encoding='utf-8', errors='replace', max_num_fields=None, separator='&'):\n    if isinstance(qs, (bytes, bytearray)): qs = qs.decode(encoding)\n    if not qs: return []\n    out = []\n    for part in qs.split(separator):\n        if not part: continue\n        if '=' in part:\n            k, v = part.split('=', 1)\n            if v or keep_blank_values: out.append((unquote_plus(k, encoding), unquote_plus(v, encoding)))\n        elif keep_blank_values: out.append((unquote_plus(part, encoding), ''))\n    return out\ndef parse_qs(qs, keep_blank_values=False, strict_parsing=False, encoding='utf-8', errors='replace', max_num_fields=None, separator='&'):\n    d = {}\n    for k, v in parse_qsl(qs, keep_blank_values, strict_parsing, encoding, errors, max_num_fields, separator):\n        d.setdefault(k, []).append(v)\n    return d\n" as *const u8)
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		core.dict_set_str(vm, vm.modules, name, core.val_from_obj(m as *core.GcHdr))
+		_reg_fn(vm, m.dict, "_url_quote" as *const u8, STD_URL_QUOTE)
+		_reg_fn(vm, m.dict, "_url_unquote" as *const u8, STD_URL_UNQUOTE)
+		local py = "_SAFE = set('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~')\nuses_relative = ['ftp', 'http', 'gopher', 'nntp', 'imap', 'wais', 'file', 'https', 'shttp', 'mms', 'prospero', 'rtsp', 'rtspu', 'sftp', 'svn', 'svn+ssh', 'ws', 'wss', '']\nuses_netloc = ['ftp', 'http', 'gopher', 'nntp', 'telnet', 'imap', 'wais', 'file', 'mms', 'https', 'shttp', 'snews', 'prospero', 'rtsp', 'rtspu', 'rsync', 'svn', 'svn+ssh', 'sftp', 'nfs', 'git', 'git+ssh', 'ws', 'wss', '']\nuses_params = ['', 'ftp', 'hdl', 'prospero', 'http', 'imap', 'https', 'shttp', 'rtsp', 'rtspu', 'sip', 'sips', 'mms', 'sftp', 'tel']\nuses_query = ['', 'http', 'wais', 'imap', 'https', 'shttp', 'mms', 'gopher', 'rtsp', 'rtspu', 'sip', 'sips']\nuses_fragment = ['', 'ftp', 'hdl', 'http', 'gopher', 'news', 'nntp', 'wais', 'https', 'shttp', 'snews', 'file', 'prospero']\ndef quote(s, safe='/', encoding='utf-8', errors='strict'):\n    if encoding == 'utf-8' or encoding is None: return _url_quote(s, safe)\n    return _url_quote(s.encode(encoding, errors) if isinstance(s, str) else s, safe)\ndef quote_plus(s, safe='', encoding='utf-8', errors='strict'): return quote(s, safe + ' ', encoding, errors).replace(' ', '+')\ndef unquote(s, encoding='utf-8', errors='replace'):\n    if isinstance(s, str) and (encoding == 'utf-8' or encoding is None): return _url_unquote(s)\n    out = bytearray(); i = 0; n = len(s)\n    while i < n:\n        if s[i] == '%' and i + 2 < n:\n            try: out.append(int(s[i+1:i+3], 16)); i += 3; continue\n            except ValueError: pass\n        out.extend(s[i].encode(encoding)); i += 1\n    return bytes(out).decode(encoding)\ndef unquote_plus(s, encoding='utf-8', errors='replace'): return unquote(s.replace('+', ' '), encoding, errors)\ndef quote_from_bytes(bs, safe='/'): return _url_quote(bs, safe)\ndef urlencode(query, doseq=False, safe='', encoding='utf-8', errors='strict', quote_via=quote_plus):\n    items = query.items() if hasattr(query, 'items') else query\n    return '&'.join(f'{quote_via(str(k), safe, encoding, errors)}={quote_via(str(v), safe, encoding, errors)}' for k, v in items)\nclass SplitResult(tuple):\n    def __new__(cls, s, n, p, q, f):\n        o = tuple.__new__(cls, (s, n, p, q, f))\n        o.scheme = s; o.netloc = n; o.path = p; o.query = q; o.fragment = f; return o\n    def geturl(self): return urlunsplit(self)\n    @property\n    def _hp(self):\n        nl = self.netloc\n        if '@' in nl: nl = nl.rsplit('@', 1)[1]\n        return nl\n    @property\n    def hostname(self):\n        hp = self._hp\n        if not hp: return None\n        if hp.startswith('['):\n            i = hp.find(']'); return hp[1:i].lower() if i > 0 else hp.lower()\n        return hp.split(':', 1)[0].lower()\n    @property\n    def port(self):\n        hp = self._hp\n        if hp.startswith('['):\n            i = hp.find(']:'); return int(hp[i+2:]) if i > 0 and hp[i+2:] else None\n        if ':' in hp:\n            p = hp.rsplit(':', 1)[1]\n            return int(p) if p else None\n        return None\n    @property\n    def username(self):\n        if '@' not in self.netloc: return None\n        return self.netloc.rsplit('@', 1)[0].split(':', 1)[0]\n    @property\n    def password(self):\n        if '@' not in self.netloc: return None\n        ui = self.netloc.rsplit('@', 1)[0]\n        return ui.split(':', 1)[1] if ':' in ui else None\nParseResult = SplitResult\ndef urlsplit(url, scheme='', allow_fragments=True):\n    frag = ''; query = ''; netloc = ''\n    if allow_fragments and '#' in url: url, frag = url.split('#', 1)\n    if '?' in url: url, query = url.split('?', 1)\n    if '://' in url: scheme, url = url.split('://', 1); slash = url.find('/'); netloc, path = (url, '') if slash < 0 else (url[:slash], url[slash:])\n    else: path = url\n    return SplitResult(scheme.lower(), netloc, path, query, frag)\nurlparse = urlsplit\ndef urlunsplit(parts): s, n, p, q, f = parts; return (f'{s}://' if s else '') + n + p + (f'?{q}' if q else '') + (f'#{f}' if f else '')\nurlunparse = urlunsplit\ndef urljoin(base, url, allow_fragments=True):\n    if not url: return base\n    if not base: return url\n    u = urlsplit(url, '', allow_fragments)\n    if u.scheme: return url\n    b = urlsplit(base, '', allow_fragments)\n    if u.netloc: return urlunsplit((b.scheme, u.netloc, u.path, u.query, u.fragment))\n    if not u.path: return urlunsplit((b.scheme, b.netloc, b.path, u.query or b.query, u.fragment))\n    if u.path.startswith('/'): return urlunsplit((b.scheme, b.netloc, u.path, u.query, u.fragment))\n    bp = b.path.rsplit('/', 1)[0] + '/' if '/' in b.path else ''\n    return urlunsplit((b.scheme, b.netloc, bp + u.path, u.query, u.fragment))\nclass DefragResult(tuple):\n    def __new__(cls, u, f):\n        o = tuple.__new__(cls, (u, f)); o.url = u; o.fragment = f; return o\ndef urldefrag(url):\n    if '#' in url:\n        u, f = url.split('#', 1); return DefragResult(u, f)\n    return DefragResult(url, '')\ndef parse_qsl(qs, keep_blank_values=False, strict_parsing=False, encoding='utf-8', errors='replace', max_num_fields=None, separator='&'):\n    if isinstance(qs, (bytes, bytearray)): qs = qs.decode(encoding)\n    if not qs: return []\n    out = []\n    for part in qs.split(separator):\n        if not part: continue\n        if '=' in part:\n            k, v = part.split('=', 1)\n            if v or keep_blank_values: out.append((unquote_plus(k, encoding), unquote_plus(v, encoding)))\n        elif keep_blank_values: out.append((unquote_plus(part, encoding), ''))\n    return out\ndef parse_qs(qs, keep_blank_values=False, strict_parsing=False, encoding='utf-8', errors='replace', max_num_fields=None, separator='&'):\n    d = {}\n    for k, v in parse_qsl(qs, keep_blank_values, strict_parsing, encoding, errors, max_num_fields, separator):\n        d.setdefault(k, []).append(v)\n    return d\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
 	elseif core.str_eq_bytes(name, "importlib" as *const u8, 9) then
 		return _exec_py_mod(vm, name, "__path__ = []\ndef import_module(name):\n    return __import__(name)\n" as *const u8)
 	elseif core.str_eq_bytes(name, "html.parser" as *const u8, 11) then
