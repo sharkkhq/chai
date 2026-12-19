@@ -457,50 +457,33 @@ export function bi_mul_raw(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigI
 		while z < out_words do ol[z] = 0; z += 1 end
 	end
 
-	// Odd top 32-bit limb of b (if any) * a[0..2*na64-1]
-	if (b.len & 1) ~= 0 and na64 > 0 then
+	// Odd top 32-bit limbs via hardware-carry rt.bi_mul_add_u64 (0 slow 32-bit loops!)
+	local a_odd = (a.len & 1) ~= 0
+	local b_odd = (b.len & 1) ~= 0
+	if a_odd and nb64 > 0 then
+		local a_top = a.limbs[(a.len - 1) as u64] as u64
+		if a_top ~= 0 then
+			rt.bi_mul_add_u64(&ol[na64], bl, nb64, a_top)
+		end
+	end
+	if b_odd and na64 > 0 then
 		local b_top = b.limbs[(b.len - 1) as u64] as u64
 		if b_top ~= 0 then
-			local ia: u64 = 0
-			while ia < na64 do
-				local p_lo, p_hi = mul_wide_u64(al[ia], b_top)
-				local pos = ia + nb64
-				local s1 = ol[pos] + p_lo
-				if s1 < p_lo then p_hi += 1 end
-				ol[pos] = s1
-				local k = pos + 1
-				local cy = p_hi
-				while cy ~= 0 do
-					local sk = ol[k] + cy
-					ol[k] = sk
-					if sk < cy then cy = 1 else cy = 0 end
-					k += 1
-				end
-				ia += 1
+			local old_top = ol[na64 + nb64]
+			rt.bi_mul_add_u64(&ol[nb64], al, na64, b_top)
+			local s = ol[na64 + nb64] + old_top
+			ol[na64 + nb64] = s
+			if s < old_top then
+				ol[na64 + nb64 + 1] += 1
 			end
 		end
 	end
-
-	// Odd top 32-bit limb of a (if any) * entire b[0..b.len-1]
-	if (a.len & 1) ~= 0 then
-		local a_top = a.limbs[(a.len - 1) as u64] as u64
-		if a_top ~= 0 then
-			local base = (a.len - 1) as u64
-			local carry: u64 = 0
-			local j: u32 = 0
-			while j < b.len do
-				local cur = (out.limbs[base + (j as u64)] as u64) + a_top * (b.limbs[j as u64] as u64) + carry
-				out.limbs[base + (j as u64)] = (cur & 0xFFFFFFFF) as u32
-				carry = cur >> 32
-				j += 1
-			end
-			local k = base + (b.len as u64)
-			while carry ~= 0 do
-				local cur = (out.limbs[k] as u64) + carry
-				out.limbs[k] = (cur & 0xFFFFFFFF) as u32
-				carry = cur >> 32
-				k += 1
-			end
+	if a_odd and b_odd then
+		local ab = (a.limbs[(a.len - 1) as u64] as u64) * (b.limbs[(b.len - 1) as u64] as u64)
+		local s2 = ol[na64 + nb64] + ab
+		ol[na64 + nb64] = s2
+		if s2 < ab then
+			ol[na64 + nb64 + 1] += 1
 		end
 	end
 

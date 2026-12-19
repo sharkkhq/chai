@@ -472,6 +472,7 @@ export struct BuiltinTypes
 	re_match_shape: u32
 	re_pat_slots:   [4]u8
 	re_pad:         u32
+	dunder_cache:   [32]*PyStr
 end
 
 export struct PyExc
@@ -639,6 +640,7 @@ export struct JitHelpers
 	for_iter_u2:  u64
 	load_method:  u64
 	call_method:  u64
+	fast_exc:     u64
 end
 
 export struct ShapeDesc
@@ -2207,6 +2209,17 @@ export function gc_collect_minor(vm: *VmState)
 	_gc_mark_obj(vm, vm.empty_tuple as *GcHdr)
 	_gc_mark_obj(vm, vm.type_object as *GcHdr)
 	_gc_mark_obj(vm, vm.type_type as *GcHdr)
+	if (vm.btypes as u64) ~= 0 then
+		local bt = vm.btypes
+		local dci: u32 = 0
+		while dci < 32 do
+			local ds = bt.dunder_cache[dci as u64]
+			if (ds as u64) ~= 0 and (ds.hdr.flags & GC_FLAG_OLD) == 0 then
+				_gc_mark_obj(vm, ds as *GcHdr)
+			end
+			dci += 1
+		end
+	end
 	_gc_mark_val(vm, vm.cur_exc)
 
 	local i: u32 = 0
@@ -2403,6 +2416,13 @@ export function gc_collect(vm: *VmState)
 				_gc_mark_obj(vm, bt.re_keys[rki as u64] as *GcHdr)
 			end
 			rki += 1
+		end
+		local dci: u32 = 0
+		while dci < 32 do
+			if (bt.dunder_cache[dci as u64] as u64) ~= 0 then
+				_gc_mark_obj(vm, bt.dunder_cache[dci as u64] as *GcHdr)
+			end
+			dci += 1
 		end
 		bt.re_match_cls = 0 as *PyType
 		bt.re_pat_shape = 0
@@ -5399,7 +5419,8 @@ export function core_set_jit_helper(vm: *VmState, slot: u32, fn_ptr: u64)
 	elseif slot == 14 then h.slow_op = fn_ptr
 	elseif slot == 15 then h.for_iter_u2 = fn_ptr
 	elseif slot == 16 then h.load_method = fn_ptr
-	elseif slot == 17 then h.call_method = fn_ptr end
+	elseif slot == 17 then h.call_method = fn_ptr
+	elseif slot == 18 then h.fast_exc = fn_ptr end
 end
 
 export function core_has_frame_introspect(co: *PyCode): bool

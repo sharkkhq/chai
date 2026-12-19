@@ -1759,7 +1759,7 @@ function _emit_call_fast_jit(e: *X64Emit, a: u32, b: u32, c: u32, is_method: boo
 	_ldr64(e, X_R8, X_RBX, offsetof(core.VmState, frames) as i32)
 	_add_rr(e, X_RSI, X_R8)
 	_str64(e, X_RCX, X_RSI, offsetof(core.CallFrame, globals) as i32)
-	_ldr64(e, X_R8, X_RDX, offsetof(core.PyFunc, freevars) as i32) // X_R8 = callee cells (for closure jit_fast_code)
+	_mov_rr(e, X_R8, X_RDX) // X_R8 = *PyFunc (for closure & try/except jit_fast_code)
 	// Switch to callee: X_R12 = child_base, X_R13 = callee_co.consts, [rbp-56] = callee stack_limit
 	_mov_rr(e, X_R12, X_R10)
 	_ldr64(e, X_R13, X_R9, offsetof(core.PyCode, consts) as i32)
@@ -2047,7 +2047,7 @@ function _emit_call_fast_jit(e: *X64Emit, a: u32, b: u32, c: u32, is_method: boo
 		_ldr64(e, X_R8, X_RBX, offsetof(core.VmState, frames) as i32)
 		_add_rr(e, X_RSI, X_R8)
 		_str64(e, X_RCX, X_RSI, offsetof(core.CallFrame, globals) as i32)
-		_ldr64(e, X_R8, X_RDX, offsetof(core.PyFunc, freevars) as i32)
+		_mov_rr(e, X_R8, X_RDX) // X_R8 = *PyFunc (for closure & try/except jit_fast_code)
 		// Switch to callee: X_R12 = child_base, X_R13 = callee_co.consts, [rbp-56] = callee stack_limit
 		_mov_rr(e, X_R12, X_R10)
 		_ldr64(e, X_R13, X_R9, offsetof(core.PyCode, consts) as i32)
@@ -2113,7 +2113,7 @@ end
 
 function _emit_call(e: *X64Emit, a: u32, b: u32, c: u32)
 	local fixed = e.co.imm.arg_count as u32
-	if e.can_self_rec ~= 0 and c == fixed then
+	if e.can_self_rec ~= 0 and e.co.imm.handler_len == 0 and c == fixed then
 		_ldr64(e, X_R8, X_R12, (b * 8) as i32)
 		_mov_rr(e, X_R9, X_R8); _shr_imm(e, X_R9, 48); _cmp_imm(e, X_R9, 0xFFFD)
 		local js1 = _jcc_ph(e, CC_NE)
@@ -2161,9 +2161,7 @@ function _emit_call(e: *X64Emit, a: u32, b: u32, c: u32)
 		_add_imm(e, X_R9, 1)
 		_str64(e, X_R9, X_RBP, -64)
 		_mov_rr(e, X_R12, X_R10)
-		if e.co.imm.nfree > 0 then
-			_ldr64(e, X_R8, X_R8, offsetof(core.PyFunc, freevars) as i32)
-		end
+		// X_R8 already holds *PyFunc for recursive closures!
 		// CALL self_fast (E8 rel32)
 		_b(e, 0xE8)
 		local call_rel = ((e.self_fast as i32) - ((e.len + 4) as i32)) as u32
@@ -2274,10 +2272,12 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 		e.compile_globals = vm.frames[(vm.frame_top - 1) as u64].globals
 	end
 	e.is_win64 = jrt.jit_abi_is_win64()
-	if all_supported and imm.handler_len == 0 and imm.kwonly_cnt == 0 and imm.ncells == 0 and (imm.flags & (core.CODE_FLAG_VARARGS | core.CODE_FLAG_VARKEYWORDS | core.CODE_FLAG_GENERATOR)) == 0 and not core.core_has_frame_introspect(co) then
+	if all_supported and imm.kwonly_cnt == 0 and imm.ncells == 0 and (imm.flags & (core.CODE_FLAG_VARARGS | core.CODE_FLAG_VARKEYWORDS | core.CODE_FLAG_GENERATOR)) == 0 and not core.core_has_frame_introspect(co) then
 		e.can_self_rec = 1
 	end
 	local fast_cells = (e.can_self_rec ~= 0 and imm.nfree > 0)
+	local has_handlers = (e.can_self_rec ~= 0 and imm.handler_len > 0)
+	local need_fn_slot = (e.can_self_rec ~= 0 and (imm.nfree > 0 or imm.handler_len > 0))
 	e.pc_off = core.raw_alloc_zero(vm, ((imm.code_len + 1) as u64) * 4) as *u32
 	if (e.pc_off as u64) == 0 then return 0 end
 
@@ -2317,8 +2317,8 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 	_imul_rr(&e, X_RAX, X_RDX)
 	_ldr64(&e, X_RDX, X_RBX, offsetof(core.VmState, frames) as i32)
 	_add_rr(&e, X_RAX, X_RDX)
-	if fast_cells then
-		_ldr64(&e, X_R8, X_RAX, offsetof(core.CallFrame, cells) as i32) // X_R8 = fr.cells for self_fast / OSR
+	if need_fn_slot then
+		_ldr64(&e, X_R8, X_RAX, offsetof(core.CallFrame, func) as i32) // X_R8 = fr.func (*PyFunc) for self_fast / OSR
 	end
 	_ldr64(&e, X_RAX, X_RAX, offsetof(core.CallFrame, globals) as i32)
 	_str64(&e, X_RAX, X_RBP, -48)
@@ -2355,7 +2355,32 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 	_b(&e, 0xC3)
 
 	// Inner exception return (X_RAX = faulting pc -> ~pc = -(pc+1), X_RDX = 0)
+	// When has_handlers is true, direct jit_fast_code child calls (base_idx ~= top_frame.base) lazily
+	// materialize a CallFrame & unwind/handle via vm_jit_fast_exc!
 	e.exc_ret = e.len
+	if has_handlers then
+		_mov_rr(&e, X_RCX, X_R12)
+		_ldr64(&e, X_RDX, X_RBX, offsetof(core.VmState, stack) as i32)
+		_sub_rr(&e, X_RCX, X_RDX)
+		_shr_imm(&e, X_RCX, 3) // X_RCX = base_idx
+		_ldr32z(&e, X_RDX, X_RBX, offsetof(core.VmState, frame_top) as i32)
+		_sub_imm(&e, X_RDX, 1)
+		_mov_imm32(&e, X_RSI, sizeof(core.CallFrame) as u32)
+		_imul_rr(&e, X_RDX, X_RSI)
+		_ldr64(&e, X_RSI, X_RBX, offsetof(core.VmState, frames) as i32)
+		_add_rr(&e, X_RDX, X_RSI)
+		_ldr32z(&e, X_RDX, X_RDX, offsetof(core.CallFrame, base) as i32)
+		_cmp_rr(&e, X_RCX, X_RDX)
+		local j_outer_exc = _jcc_ph(&e, CC_E)
+		_mov_rr(&e, X_RCX, X_RAX) // fault_pc
+		_ldr64(&e, X_RDX, X_RSP, 0) // fn (*PyFunc)
+		_mov_rr(&e, X_RSI, X_R12) // base_ptr
+		_mov_rr(&e, X_RDI, X_RBX) // vm
+		_call_helper(&e, offsetof(core.JitHelpers, fast_exc) as i32)
+		_add_imm(&e, X_RSP, 8)
+		_b(&e, 0xC3)
+		_patch_rel32_here(&e, j_outer_exc)
+	end
 	_b(&e, 0x48); _b(&e, 0xF7); _b(&e, 0xD0) // not rax
 	_mov_imm32(&e, X_RDX, 0)
 	_add_imm(&e, X_RSP, 8)
@@ -2368,8 +2393,8 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 	local epi_rel = ((e.epilogue_off as i32) - ((e.len + 4) as i32)) as u32
 	_u32(&e, epi_rel)
 	_push(&e, X_RAX)
-	if fast_cells then
-		_push(&e, X_R8) // 8B alignment slot holds callee cells!
+	if need_fn_slot then
+		_push(&e, X_R8) // 8B alignment slot holds callee *PyFunc!
 	else
 		_sub_imm(&e, X_RSP, 8)
 	end
@@ -2403,8 +2428,8 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 	// ---- Self-Recursive Fast Entry (PC 0) ----
 	e.self_fast = e.len
 	_patch_rel32_here(&e, call_main_disp)
-	if fast_cells then
-		_push(&e, X_R8) // 8B alignment slot holds callee cells (0 extra bytes!)
+	if need_fn_slot then
+		_push(&e, X_R8) // 8B alignment slot holds callee *PyFunc (0 extra bytes!)
 	else
 		_sub_imm(&e, X_RSP, 8) // keep 16-byte stack alignment inside inner frame!
 	end
@@ -2599,8 +2624,9 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 			_emit_check_nz_exc(&e)
 		elseif op == comp.OP_LOAD_DEREF or op == comp.OP_STORE_DEREF then
 			if fast_cells then
-				// 2-instruction closure cell load from inner frame slot [rsp] (100% GC-sound!)
+				// 3-instruction closure cell load from inner frame *PyFunc slot [rsp] (100% GC-sound!)
 				_ldr64(&e, X_RAX, X_RSP, 0)
+				_ldr64(&e, X_RAX, X_RAX, offsetof(core.PyFunc, freevars) as i32)
 				_ldr64(&e, X_RAX, X_RAX, (b * 8) as i32)
 			else
 				_ldr32z(&e, X_RAX, X_RBX, offsetof(core.VmState, frame_top) as i32)
