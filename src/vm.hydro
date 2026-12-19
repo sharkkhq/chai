@@ -917,7 +917,7 @@ function _vm_call_jit_direct(vm: *core.VmState, fn: *core.PyFunc, self_val: u64,
 	if co.jit_code <= 1 or vm.fuel_limit ~= 0 then return 0, false end
 	local imm = co.imm
 	if (imm.flags & (core.CODE_FLAG_VARARGS | core.CODE_FLAG_VARKEYWORDS | core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE)) ~= 0 then return 0, false end
-	if imm.kwonly_cnt ~= 0 or imm.ncells ~= 0 then return 0, false end
+	if imm.ncells ~= 0 then return 0, false end
 	local has_self: u32 = 0
 	if self_val ~= core.VAL_UNBOUND then has_self = 1 end
 	local total_argc = argc + has_self
@@ -927,6 +927,22 @@ function _vm_call_jit_direct(vm: *core.VmState, fn: *core.PyFunc, self_val: u64,
 	if missing > 0 then
 		if (fn.defaults as u64) == 0 or missing > fn.defaults.len then
 			return 0, false
+		end
+	end
+	local kwonly = imm.kwonly_cnt as u32
+	local kw_ents = 0 as *core.PyDictEntry
+	if kwonly > 0 then
+		local kwd = fn.kwdefaults
+		if (kwd as u64) == 0 or kwd.ent_len ~= kwonly or kwd.count ~= kwonly or (fixed + kwonly) > co.varname_len then
+			return 0, false
+		end
+		kw_ents = kwd.entries
+		local ki: u32 = 0
+		while ki < kwonly do
+			if kw_ents[ki as u64].key ~= core.val_from_str(co.varnames[(fixed + ki) as u64]) then
+				return 0, false
+			end
+			ki += 1
 		end
 	end
 	if fn.free_len < (imm.nfree as u32) then return 0, false end
@@ -966,6 +982,14 @@ function _vm_call_jit_direct(vm: *core.VmState, fn: *core.PyFunc, self_val: u64,
 			mi += 1
 		end
 		di += missing
+	end
+	if kwonly > 0 then
+		local ki: u32 = 0
+		while ki < kwonly do
+			dst[(di + ki) as u64] = kw_ents[ki as u64].val
+			ki += 1
+		end
+		di += kwonly
 	end
 	while di + 4 <= nregs do
 		dst[di as u64] = core.VAL_NONE
@@ -2587,8 +2611,7 @@ function _do_bigint_binop(vm: *core.VmState, op: u32, a: u64, b: u64, line: u32)
 			core.gc_root_restore(vm, rm)
 			return core.vm_raise(vm, core.EXC_ZERO_DIV, "integer division or modulo by zero" as *const u8, line)
 		end
-		local q, _ = bi.bi_divmod_floor(vm, ba, bb)
-		res = q
+		res = bi.bi_floordiv(vm, ba, bb)
 	elseif op == comp.OP_MOD then
 		if bb.len == 0 then
 			core.gc_root_restore(vm, rm)
@@ -4257,6 +4280,7 @@ export function vm_init_builtins(vm: *core.VmState)
 	bt.dunder_cache[29] = core.str_intern(vm, "__sub__" as *const u8, 7)
 	bt.dunder_cache[30] = core.str_intern(vm, "__mul__" as *const u8, 7)
 	bt.dunder_cache[31] = core.str_intern(vm, "__neg__" as *const u8, 7)
+	bt.msg_no_attr = core.str_intern(vm, "object has no attribute" as *const u8, 23)
 	core.dict_set_str(vm, vm.type_type.dict, s_init, _make_native(vm, s_init, NAT_NOOP_INIT, core.VAL_NONE))
 	core.dict_set_str(vm, vm.type_object.dict, s_init, _make_native(vm, s_init, NAT_NOOP_INIT, core.VAL_NONE))
 	local s_repr = core.str_intern(vm, "__repr__" as *const u8, 8)
@@ -11042,9 +11066,13 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	// are automatically traced by GC across dict_new / cell_new! Restored on error.
 	local old_stack_top = vm.stack_top
 	vm.stack_top = new_base + nregs
-	local frame_rm = core.gc_root_mark(vm)
-	core.gc_root_push_obj(vm, fn as *core.GcHdr)
-	if (cs.kw_dict as u64) ~= 0 then core.gc_root_push_obj(vm, cs.kw_dict as *core.GcHdr) end
+	local need_root = has_varargs or has_varkw or imm.ncells > 0 or (imm.flags & (core.CODE_FLAG_GENERATOR | core.CODE_FLAG_COROUTINE)) ~= 0
+	local frame_rm: u32 = 0
+	if need_root then
+		frame_rm = core.gc_root_mark(vm)
+		core.gc_root_push_obj(vm, fn as *core.GcHdr)
+		if (cs.kw_dict as u64) ~= 0 then core.gc_root_push_obj(vm, cs.kw_dict as *core.GcHdr) end
+	end
 
 	// 1. Bind positional args into slots 0..min(argc, fixed)-1
 	local copy_n = argc
@@ -11114,7 +11142,8 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 		end
 		if matched >= 0 then
 			if vm.stack[(new_base + (matched as u32)) as u64] ~= core.VAL_UNBOUND then
-				vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
+				vm.stack_top = old_stack_top
+				if need_root then core.gc_root_restore(vm, frame_rm) end
 				core.vm_raise(vm, core.EXC_TYPE, "got multiple values for argument" as *const u8, line)
 				return core.VAL_EXC, false
 			end
@@ -11122,7 +11151,8 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 		elseif has_varkw then
 			if not core.dict_set_str(vm, varkw_d, kname, kval) then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
 		else
-			vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
+			vm.stack_top = old_stack_top
+			if need_root then core.gc_root_restore(vm, frame_rm) end
 			core.vm_raise(vm, core.EXC_TYPE, "got an unexpected keyword argument" as *const u8, line)
 			return core.VAL_EXC, false
 		end
@@ -11136,7 +11166,8 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			local ent = &kw_d.entries[di as u64]
 			if ent.key ~= core.VAL_UNBOUND then
 				if not core.val_is_str(ent.key) then
-					vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
+					vm.stack_top = old_stack_top
+					if need_root then core.gc_root_restore(vm, frame_rm) end
 					core.vm_raise(vm, core.EXC_TYPE, "keywords must be strings" as *const u8, line)
 					return core.VAL_EXC, false
 				end
@@ -11151,7 +11182,8 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 				end
 				if matched >= 0 then
 					if vm.stack[(new_base + (matched as u32)) as u64] ~= core.VAL_UNBOUND then
-						vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
+						vm.stack_top = old_stack_top
+						if need_root then core.gc_root_restore(vm, frame_rm) end
 						core.vm_raise(vm, core.EXC_TYPE, "got multiple values for argument" as *const u8, line)
 						return core.VAL_EXC, false
 					end
@@ -11159,7 +11191,8 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 				elseif has_varkw then
 					if not core.dict_set_hashed(vm, varkw_d, ent.key, ent.val, ent.hash) then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
 				else
-					vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
+					vm.stack_top = old_stack_top
+					if need_root then core.gc_root_restore(vm, frame_rm) end
 					core.vm_raise(vm, core.EXC_TYPE, "got an unexpected keyword argument" as *const u8, line)
 					return core.VAL_EXC, false
 				end
@@ -11179,7 +11212,8 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			if i >= def_start and (fn.defaults as u64) ~= 0 and (fixed - i) <= def_cnt then
 				vm.stack[(new_base + i) as u64] = core.tuple_items(fn.defaults)[(def_cnt - (fixed - i)) as u64]
 			else
-				vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
+				vm.stack_top = old_stack_top
+				if need_root then core.gc_root_restore(vm, frame_rm) end
 				core.vm_raise(vm, core.EXC_TYPE, "missing required positional argument(s)" as *const u8, line)
 				return core.VAL_EXC, false
 			end
@@ -11188,19 +11222,37 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 	end
 
 	// 6. Fill kwdefaults for unbound kwonly params & check missing required kwonly args
+	local kwd = fn.kwdefaults
+	local kw_ents = 0 as *core.PyDictEntry
+	local fast_kw = false
+	if (kwd as u64) ~= 0 then
+		kw_ents = kwd.entries
+		fast_kw = (kwd.ent_len == kwonly and kwd.count == kwonly)
+	end
 	i = fixed
 	while i < total_named do
 		if vm.stack[(new_base + i) as u64] == core.VAL_UNBOUND then
 			local filled = false
-			if (fn.kwdefaults as u64) ~= 0 and i < co.varname_len then
-				local dv, found = core.dict_get_str(vm, fn.kwdefaults, co.varnames[i as u64])
-				if found then
-					vm.stack[(new_base + i) as u64] = dv
-					filled = true
+			if (kwd as u64) ~= 0 and i < co.varname_len then
+				local vn = co.varnames[i as u64]
+				if fast_kw then
+					local ke = &kw_ents[(i - fixed) as u64]
+					if ke.key == core.val_from_str(vn) then
+						vm.stack[(new_base + i) as u64] = ke.val
+						filled = true
+					end
+				end
+				if not filled then
+					local dv, found = core.dict_get_str(vm, kwd, vn)
+					if found then
+						vm.stack[(new_base + i) as u64] = dv
+						filled = true
+					end
 				end
 			end
 			if not filled then
-				vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm)
+				vm.stack_top = old_stack_top
+				if need_root then core.gc_root_restore(vm, frame_rm) end
 				core.vm_raise(vm, core.EXC_TYPE, "missing required keyword-only argument(s)" as *const u8, line)
 				return core.VAL_EXC, false
 			end
@@ -11217,7 +11269,11 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 			cells = fn.freevars
 		else
 			cells = core.raw_alloc_zero(vm, (total_cells as u64) * 8) as **core.PyCell
-			if (cells as u64) == 0 then vm.stack_top = old_stack_top; core.gc_root_restore(vm, frame_rm); return core.VAL_EXC, false end
+			if (cells as u64) == 0 then
+				vm.stack_top = old_stack_top
+				if need_root then core.gc_root_restore(vm, frame_rm) end
+				return core.VAL_EXC, false
+			end
 			local ci: u32 = 0
 			while ci < (imm.ncells as u32) do
 				local init_val = core.VAL_UNBOUND
@@ -11275,7 +11331,7 @@ function _push_func_frame_slow(vm: *core.VmState, fn: *core.PyFunc, cs: *CallSpe
 		core.gc_root_restore(vm, frame_rm)
 		return core.val_from_obj(gn as *core.GcHdr), true
 	end
-	core.gc_root_restore(vm, frame_rm)
+	if need_root then core.gc_root_restore(vm, frame_rm) end
 
 	local fr = &vm.frames[vm.frame_top as u64]
 	fr.func = fn
@@ -13643,6 +13699,10 @@ function _vm_jit_binop_slow(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u64
 end
 
 export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u64
+	if op == comp.OP_UNARY_NEG and core.val_is_bigint(lhs) then
+		local ba = core.val_as_bigint(lhs)
+		return bi.bi_to_val(bi.bi_copy(vm, ba, 0 - ba.sign))
+	end
 	if (core.val_is_bigint(lhs) or core.val_is_bigint(rhs)) and core.val_is_any_int(lhs) and core.val_is_any_int(rhs) then
 		local bop = op
 		if op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR then
@@ -13717,8 +13777,7 @@ export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u6
 			if core.val_is_bigint(lhs) and core.val_is_bigint(rhs) then
 				local bb = core.val_as_bigint(rhs)
 				if bb.len == 0 then return core.vm_raise(vm, core.EXC_ZERO_DIV, "integer division or modulo by zero" as *const u8, 0) end
-				local q, _ = bi.bi_divmod_floor(vm, core.val_as_bigint(lhs), bb)
-				return bi.bi_to_val(q)
+				return bi.bi_to_val(bi.bi_floordiv(vm, core.val_as_bigint(lhs), bb))
 			end
 		elseif bop == comp.OP_MOD then
 			if core.val_is_bigint(lhs) and core.val_is_bigint(rhs) then
@@ -14091,6 +14150,16 @@ export function vm_jit_call_gen(vm: *core.VmState, callee: u64, args_ptr: *u64, 
 			return core.val_from_obj(_val_type(vm, args_ptr[0]) as *core.GcHdr)
 		elseif nid == NAT_INT_BITLEN and argc == 0 then
 			return _int_bit_length(nat.self_val)
+		elseif nid == NAT_GETATTR and (argc == 2 or argc == 3) and core.val_is_str(args_ptr[1]) then
+			local def_val = core.VAL_NONE
+			if argc == 3 then def_val = args_ptr[2] end
+			local r = _do_get_attr(vm, args_ptr[0], core.val_as_str(args_ptr[1]), 0)
+			if r ~= core.VAL_EXC then return r end
+			if argc == 3 and vm.status == core.STATUS_RUNTIME_ERR and core.val_obj_kind(vm.cur_exc) == core.GC_EXC and (core.val_as_gc(vm.cur_exc) as *core.PyExc).kind == core.EXC_ATTR then
+				vm.cur_exc = core.VAL_NONE; vm.status = core.STATUS_OK
+				return def_val
+			end
+			return core.VAL_EXC
 		end
 		return _call_native(vm, nat, args_ptr, argc, 0)
 	elseif ck == core.GC_BOUND_METHOD then
@@ -14377,6 +14446,39 @@ export function vm_jit_fast_exc(vm: *core.VmState, base_ptr: *u64, fn: *core.PyF
 		vm.frame_top = stop_depth
 		vm.stack_top = saved_stack_top
 		return -1, 0
+	end
+	local co = fn.code
+	while vm.fuel_limit == 0 and co.jit_code > 1 do
+		local cfr = &vm.frames[stop_depth as u64]
+		if cfr.pc >= co.imm.code_len then break end
+		vm.jit_active += 1
+		local jst, jrv = jrt.jit_invoke(co.jit_code, vm as *u8, &vm.stack[cfr.base as u64], co.consts, cfr.pc as u64)
+		vm.jit_active -= 1
+		cfr = &vm.frames[stop_depth as u64]
+		if jst == 0 then
+			while cfr.exc_depth > 0 do
+				core.core_exc_pop(vm)
+				cfr.exc_depth -= 1
+			end
+			vm.frame_top = stop_depth
+			vm.stack_top = saved_stack_top
+			return 0, jrv
+		elseif jst < 0 then
+			cfr.pc = (0 - jst) as u32
+			if not _unwind_exception(vm, stop_depth) then
+				cfr = &vm.frames[stop_depth as u64]
+				while cfr.exc_depth > 0 do
+					core.core_exc_pop(vm)
+					cfr.exc_depth -= 1
+				end
+				vm.frame_top = stop_depth
+				vm.stack_top = saved_stack_top
+				return -1, 0
+			end
+		else
+			cfr.pc = (jst - 1) as u32
+			break
+		end
 	end
 	local rrv, rst = _vm_run_loop(vm, stop_depth)
 	vm.frame_top = stop_depth

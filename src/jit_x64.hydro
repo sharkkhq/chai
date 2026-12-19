@@ -2257,7 +2257,7 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 		co.jit_code = 1; return 0
 	end
 	local all_supported = true
-	local any_osr = false
+	local any_osr = imm.handler_len > 0
 	local attr_sites: u32 = 0
 	local has_match_pos = false
 	local pc: u32 = 0
@@ -2446,6 +2446,24 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 			end
 			pc += 1
 		end
+		local hi: u32 = 0
+		while hi < imm.handler_len do
+			local hpc = imm.handlers[hi as u64].target_pc
+			if hpc < imm.code_len then
+				local dup = false
+				local hj: u32 = 0
+				while hj < hi do
+					if imm.handlers[hj as u64].target_pc == hpc then dup = true; break end
+					hj += 1
+				end
+				if not dup then
+					_cmp_imm(&e, X_RCX, hpc as i32)
+					local jo = _jcc_ph(&e, CC_E)
+					_add_patch(&e, jo, hpc)
+				end
+			end
+			hi += 1
+		end
 	end
 	_lea_disp(&e, X_RAX, X_RCX, 1)
 	local jb = _jmp_ph(&e)
@@ -2564,6 +2582,9 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 			local j_inz = _jmp_ph(&e)
 
 			_patch_rel32_here(&e, j_slow)
+			// Canonical TAG_BIGINT ((val ^ TAG_SMALLINT) >> 48 == 0xFFFC ^ 0xFFFA == 6) is always non-zero -> truthy!
+			_cmp_imm(&e, X_RCX, 6)
+			local j_is_bi = _jcc_ph(&e, CC_E)
 			_mov_rr(&e, X_RDI, X_RBX); _mov_imm32(&e, X_RSI, comp.OP_UNARY_NOT)
 			_ldr64(&e, X_RDX, X_R12, (a * 8) as i32); _mov_imm32(&e, X_RCX, 0)
 			_call_helper(&e, offsetof(core.JitHelpers, binop) as i32)
@@ -2575,10 +2596,10 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 			_patch_rel32_here(&e, j_is_f); _patch_rel32_here(&e, j_is_n); _patch_rel32_here(&e, j_iz)
 			if op == comp.OP_JMP_FALSE then
 				local jt = _jmp_ph(&e); _add_patch(&e, jt, tgt)
-				_patch_rel32_here(&e, j_is_t); _patch_rel32_here(&e, j_inz); _patch_rel32_here(&e, j_st)
+				_patch_rel32_here(&e, j_is_t); _patch_rel32_here(&e, j_is_bi); _patch_rel32_here(&e, j_inz); _patch_rel32_here(&e, j_st)
 			else
 				local jskip = _jmp_ph(&e)
-				_patch_rel32_here(&e, j_is_t); _patch_rel32_here(&e, j_inz); _patch_rel32_here(&e, j_st)
+				_patch_rel32_here(&e, j_is_t); _patch_rel32_here(&e, j_is_bi); _patch_rel32_here(&e, j_inz); _patch_rel32_here(&e, j_st)
 				local jt = _jmp_ph(&e); _add_patch(&e, jt, tgt)
 				_patch_rel32_here(&e, jskip)
 			end
@@ -2725,6 +2746,28 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 			_call_helper(&e, offsetof(core.JitHelpers, slow_op) as i32)
 			_emit_check_nz_exc(&e)
 			_patch_rel32_here(&e, jud)
+		elseif op == comp.OP_ASSERT then
+			_ldr64(&e, X_RAX, X_R12, (a * 8) as i32)
+			_lea_disp(&e, X_RCX, X_R15, 3) // VAL_TRUE
+			_cmp_rr(&e, X_RAX, X_RCX)
+			local j_ok1 = _jcc_ph(&e, CC_E)
+			_mov_rr(&e, X_RCX, X_RAX); _xor_rr(&e, X_RCX, X_R14); _shr_imm(&e, X_RCX, 48)
+			_cmp_imm(&e, X_RCX, 6) // TAG_BIGINT (0xFFFC ^ 0xFFFA == 6): always truthy!
+			local j_ok2 = _jcc_ph(&e, CC_E)
+			_test_rr(&e, X_RCX, X_RCX)
+			local j_slow = _jcc_ph(&e, CC_NE)
+			_cmp_rr(&e, X_RAX, X_R14) // SmallInt != 0?
+			local j_ok3 = _jcc_ph(&e, CC_NE)
+			_patch_rel32_here(&e, j_slow)
+			_mov_rr(&e, X_RDI, X_RBX)
+			_mov_rr(&e, X_RSI, X_R12)
+			_mov_imm64(&e, X_RDX, co as u64)
+			_mov_imm32(&e, X_RCX, pc)
+			_call_helper(&e, offsetof(core.JitHelpers, slow_op) as i32)
+			_emit_check_nz_exc(&e)
+			_patch_rel32_here(&e, j_ok1)
+			_patch_rel32_here(&e, j_ok2)
+			_patch_rel32_here(&e, j_ok3)
 		elseif _is_jit_slow_op(op) then
 			_mov_rr(&e, X_RDI, X_RBX)
 			_mov_rr(&e, X_RSI, X_R12)

@@ -474,6 +474,9 @@ export struct BuiltinTypes
 	re_pat_slots:   [4]u8
 	re_pad:         u32
 	dunder_cache:   [32]*PyStr
+	exc_names:      [32]*PyStr
+	exc_types:      [32]*PyType
+	msg_no_attr:    *PyStr
 end
 
 export struct PyExc
@@ -2225,7 +2228,18 @@ export function gc_collect_minor(vm: *VmState)
 			if (ds as u64) ~= 0 and (ds.hdr.flags & GC_FLAG_OLD) == 0 then
 				_gc_mark_obj(vm, ds as *GcHdr)
 			end
+			local en = bt.exc_names[dci as u64]
+			if (en as u64) ~= 0 and (en.hdr.flags & GC_FLAG_OLD) == 0 then
+				_gc_mark_obj(vm, en as *GcHdr)
+			end
+			local et = bt.exc_types[dci as u64]
+			if (et as u64) ~= 0 and (et.hdr.flags & GC_FLAG_OLD) == 0 then
+				_gc_mark_obj(vm, et as *GcHdr)
+			end
 			dci += 1
+		end
+		if (bt.msg_no_attr as u64) ~= 0 and (bt.msg_no_attr.hdr.flags & GC_FLAG_OLD) == 0 then
+			_gc_mark_obj(vm, bt.msg_no_attr as *GcHdr)
 		end
 	end
 	_gc_mark_val(vm, vm.cur_exc)
@@ -2430,7 +2444,16 @@ export function gc_collect(vm: *VmState)
 			if (bt.dunder_cache[dci as u64] as u64) ~= 0 then
 				_gc_mark_obj(vm, bt.dunder_cache[dci as u64] as *GcHdr)
 			end
+			if (bt.exc_names[dci as u64] as u64) ~= 0 then
+				_gc_mark_obj(vm, bt.exc_names[dci as u64] as *GcHdr)
+			end
+			if (bt.exc_types[dci as u64] as u64) ~= 0 then
+				_gc_mark_obj(vm, bt.exc_types[dci as u64] as *GcHdr)
+			end
 			dci += 1
+		end
+		if (bt.msg_no_attr as u64) ~= 0 then
+			_gc_mark_obj(vm, bt.msg_no_attr as *GcHdr)
 		end
 		bt.re_match_cls = 0 as *PyType
 		bt.re_pat_shape = 0
@@ -5004,35 +5027,64 @@ export function exc_type_cstr(kind: u32): *const u8
 	return "Exception" as *const u8
 end
 
+function _exc_resolve_type(vm: *VmState, kind: u32): (*PyStr, *PyType)
+	if kind < 32 and (vm.btypes as u64) ~= 0 then
+		local bt = vm.btypes
+		local cached_t = bt.exc_types[kind as u64]
+		if (cached_t as u64) ~= 0 then
+			return bt.exc_names[kind as u64], cached_t
+		end
+		local cstr = exc_type_cstr(kind)
+		local nlen: u32 = 0
+		while cstr[nlen as u64] ~= 0 do nlen += 1 end
+		local tname = str_intern(vm, cstr, nlen)
+		local cls = 0 as *PyType
+		if (vm.builtins as u64) ~= 0 and (tname as u64) ~= 0 then
+			local bv, bf = dict_get_str(vm, vm.builtins, tname)
+			if bf and val_obj_kind(bv) == GC_TYPE then
+				cls = val_as_gc(bv) as *PyType
+				bt.exc_names[kind as u64] = tname
+				bt.exc_types[kind as u64] = cls
+			end
+		end
+		return tname, cls
+	end
+	local tname = str_new_cstr(vm, exc_type_cstr(kind))
+	local cls = 0 as *PyType
+	if (vm.builtins as u64) ~= 0 and (tname as u64) ~= 0 then
+		local bv, bf = dict_get_str(vm, vm.builtins, tname)
+		if bf and val_obj_kind(bv) == GC_TYPE then
+			cls = val_as_gc(bv) as *PyType
+		end
+	end
+	return tname, cls
+end
+
 export function vm_raise(vm: *VmState, kind: u32, msg_cstr: *const u8, line: u32): u64
 	local rm = gc_root_mark(vm)
-	local tname = str_new_cstr(vm, exc_type_cstr(kind))
+	local tname, cls = _exc_resolve_type(vm, kind)
 	if (tname as u64) ~= 0 then gc_root_push_obj(vm, tname as *GcHdr) end
+	if (cls as u64) ~= 0 then gc_root_push_obj(vm, cls as *GcHdr) end
 	local mstr = str_new_cstr(vm, msg_cstr)
 	if (mstr as u64) ~= 0 then gc_root_push_obj(vm, mstr as *GcHdr) end
-	local h = gc_alloc(vm, sizeof(PyExc) as u64, GC_EXC)
+	local h = gc_alloc_uninit(vm, sizeof(PyExc) as u64, GC_EXC)
 	gc_root_restore(vm, rm)
 	if (h as u64) == 0 then
 		vm.status = STATUS_OOM
 		return VAL_EXC
 	end
 	local ex = h as *PyExc
+	h.flags = GC_FLAG_LEAF
 	ex.kind = kind
 	ex.line = line
 	ex.type_name = tname
 	ex.msg = mstr
 	ex.tb = 0 as *PyStr
-	ex.cls = 0 as *PyType
+	ex.cls = cls
 	ex.args = 0 as *PyTuple
 	ex.dict = 0 as *PyDict
 	ex.cause = VAL_NONE
 	ex.context = VAL_NONE
-	if (vm.builtins as u64) ~= 0 and (tname as u64) ~= 0 then
-		local bt, bf = dict_get_str(vm, vm.builtins, tname)
-		if bf and val_obj_kind(bt) == GC_TYPE then
-			ex.cls = val_as_gc(bt) as *PyType
-		end
-	end
 	vm.cur_exc = val_from_obj(h)
 	if kind == EXC_SYNTAX then
 		vm.status = STATUS_SYNTAX_ERR
@@ -5045,33 +5097,41 @@ export function vm_raise(vm: *VmState, kind: u32, msg_cstr: *const u8, line: u32
 end
 
 export function vm_raise_str(vm: *VmState, kind: u32, mstr: *PyStr, line: u32): u64
-	local rm = gc_root_mark(vm)
-	if (mstr as u64) ~= 0 then gc_root_push_obj(vm, mstr as *GcHdr) end
-	local tname = str_new_cstr(vm, exc_type_cstr(kind))
-	if (tname as u64) ~= 0 then gc_root_push_obj(vm, tname as *GcHdr) end
-	local h = gc_alloc(vm, sizeof(PyExc) as u64, GC_EXC)
-	gc_root_restore(vm, rm)
+	local tname = 0 as *PyStr
+	local cls = 0 as *PyType
+	local h = 0 as *GcHdr
+	if kind < 32 and (vm.btypes as u64) ~= 0 and (vm.btypes.exc_types[kind as u64] as u64) ~= 0 then
+		tname = vm.btypes.exc_names[kind as u64]
+		cls = vm.btypes.exc_types[kind as u64]
+		h = rt.gc_alloc_uninit_fast(vm as *u8, sizeof(PyExc) as u64, GC_EXC) as *GcHdr
+	end
 	if (h as u64) == 0 then
-		vm.status = STATUS_OOM
-		return VAL_EXC
+		local rm = gc_root_mark(vm)
+		if (mstr as u64) ~= 0 then gc_root_push_obj(vm, mstr as *GcHdr) end
+		local t2, c2 = _exc_resolve_type(vm, kind)
+		tname = t2
+		cls = c2
+		if (tname as u64) ~= 0 then gc_root_push_obj(vm, tname as *GcHdr) end
+		if (cls as u64) ~= 0 then gc_root_push_obj(vm, cls as *GcHdr) end
+		h = gc_alloc_uninit(vm, sizeof(PyExc) as u64, GC_EXC)
+		gc_root_restore(vm, rm)
+		if (h as u64) == 0 then
+			vm.status = STATUS_OOM
+			return VAL_EXC
+		end
 	end
 	local ex = h as *PyExc
+	h.flags = GC_FLAG_LEAF
 	ex.kind = kind
 	ex.line = line
 	ex.type_name = tname
 	ex.msg = mstr
 	ex.tb = 0 as *PyStr
-	ex.cls = 0 as *PyType
+	ex.cls = cls
 	ex.args = 0 as *PyTuple
 	ex.dict = 0 as *PyDict
 	ex.cause = VAL_NONE
 	ex.context = VAL_NONE
-	if (vm.builtins as u64) ~= 0 and (tname as u64) ~= 0 then
-		local bt, bf = dict_get_str(vm, vm.builtins, tname)
-		if bf and val_obj_kind(bt) == GC_TYPE then
-			ex.cls = val_as_gc(bt) as *PyType
-		end
-	end
 	vm.cur_exc = val_from_obj(h)
 	if kind == EXC_SYNTAX then
 		vm.status = STATUS_SYNTAX_ERR

@@ -692,15 +692,36 @@ function _knuth_d_outer_u64(u: *u64, v: *const u64, q64: *u64, n64: u64, m64: u6
 	end
 end
 
+// In-place +1 to magnitude of a freshly allocated, unshared PyBigInt (zero-alloc unless all limbs carry!)
+function _bi_inc_mag_inplace(vm: *core.VmState, x: *core.PyBigInt): *core.PyBigInt
+	if x.len == 0 then
+		return bi_from_u64_signed(vm, 1, x.sign)
+	end
+	local i: u32 = 0
+	while i < x.len do
+		local s: u64 = (x.limbs[i as u64] as u64) + 1
+		x.limbs[i as u64] = (s & 0xFFFFFFFF) as u32
+		if s <= 0xFFFFFFFF then return x end
+		i += 1
+	end
+	local nlen = x.len
+	local sign = x.sign
+	local out = _bi_alloc_uninit(vm, nlen + 1, sign)
+	if (out as u64) == 0 then return 0 as *core.PyBigInt end
+	mem.zero(out.limbs as *u8, ((nlen as u64) * 4) as usize)
+	out.limbs[nlen as u64] = 1
+	return out
+end
+
 // Base-2^64 Knuth Algorithm D divmod for b.len >= 4 (zero-alloc stack buffers for <= 2048-bit dividends)
-function _divmod_mag64(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, want_q: bool): (*core.PyBigInt, *core.PyBigInt)
+function _divmod_mag64(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, want_q: bool, want_r: bool, out_rnz: *bool): (*core.PyBigInt, *core.PyBigInt)
 	local a64 = ((a.len + 1) >> 1) as u64
 	local n64 = ((b.len + 1) >> 1) as u64
 	local m64 = a64 - n64
 	local alen = a.len as u64
 	local blen = b.len as u64
 
-	local rooted = a64 > 32 or want_q
+	local rooted = a64 > 32
 	local rm: u32 = 0
 	if rooted then
 		rm = core.gc_root_mark(vm)
@@ -805,13 +826,21 @@ function _divmod_mag64(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, 
 
 	local q = 0 as *core.PyBigInt
 	if want_q then
-		q = _bi_alloc_uninit(vm, ((m64 + 1) * 2) as u32, 1)
+		q = _bi_try_alloc_fast(vm, ((m64 + 1) * 2) as u32, 1)
 		if (q as u64) == 0 then
-			if heap_uv then core.raw_free(vm, u as *u8); core.raw_free(vm, vbuf as *u8) end
-			core.gc_root_restore(vm, rm)
-			return 0 as *core.PyBigInt, 0 as *core.PyBigInt
+			local rmq: u32 = 0
+			if not rooted then
+				rmq = core.gc_root_mark(vm)
+				core.gc_root_push_obj(vm, b as *core.GcHdr) // v may alias b.limbs
+			end
+			q = _bi_alloc_uninit(vm, ((m64 + 1) * 2) as u32, 1)
+			if not rooted then core.gc_root_restore(vm, rmq) end
+			if (q as u64) == 0 then
+				if heap_uv then core.raw_free(vm, u as *u8); core.raw_free(vm, vbuf as *u8) end
+				if rooted then core.gc_root_restore(vm, rm) end
+				return 0 as *core.PyBigInt, 0 as *core.PyBigInt
+			end
 		end
-		core.gc_root_push_obj(vm, q as *core.GcHdr)
 	end
 
 	local q64 = 0 as *u64
@@ -819,24 +848,46 @@ function _divmod_mag64(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, 
 	_knuth_d_outer_u64(u, v, q64, n64, m64)
 	if want_q then _bi_trim(q) end
 
-	// Unnormalize remainder: r = u[0..n64-1] >> shift64
-	local r = _bi_alloc_uninit(vm, (n64 * 2) as u32, 1)
-	if (r as u64) ~= 0 then
-		local rl = r.limbs as *u64
-		if shift64 == 0 then
-			i = 0
-			while i < n64 do rl[i] = u[i]; i += 1 end
-		else
-			local lsh = 64 - shift64
-			i = 0
-			while i + 1 < n64 do
-				rl[i] = (u[i] >> shift64) | (u[i + 1] << lsh)
-				i += 1
+	local r = 0 as *core.PyBigInt
+	local rnz = false
+	if want_r then
+		// Unnormalize remainder: r = u[0..n64-1] >> shift64
+		r = _bi_try_alloc_fast(vm, (n64 * 2) as u32, 1)
+		if (r as u64) == 0 then
+			if want_q then
+				local rmr = core.gc_root_mark(vm)
+				core.gc_root_push_obj(vm, q as *core.GcHdr)
+				r = _bi_alloc_uninit(vm, (n64 * 2) as u32, 1)
+				core.gc_root_restore(vm, rmr)
+			else
+				r = _bi_alloc_uninit(vm, (n64 * 2) as u32, 1)
 			end
-			rl[n64 - 1] = u[n64 - 1] >> shift64
 		end
-		_bi_trim(r)
+		if (r as u64) ~= 0 then
+			local rl = r.limbs as *u64
+			if shift64 == 0 then
+				i = 0
+				while i < n64 do rl[i] = u[i]; i += 1 end
+			else
+				local lsh = 64 - shift64
+				i = 0
+				while i + 1 < n64 do
+					rl[i] = (u[i] >> shift64) | (u[i + 1] << lsh)
+					i += 1
+				end
+				rl[n64 - 1] = u[n64 - 1] >> shift64
+			end
+			_bi_trim(r)
+			rnz = r.len > 0
+		end
+	else
+		i = 0
+		while i < n64 do
+			if u[i] ~= 0 then rnz = true; break end
+			i += 1
+		end
 	end
+	if (out_rnz as u64) ~= 0 then out_rnz[0] = rnz end
 
 	if heap_uv then
 		core.raw_free(vm, u as *u8)
@@ -847,9 +898,16 @@ function _divmod_mag64(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, 
 end
 
 // Unsigned magnitude divmod: |a| = q * |b| + r (0 <= r < |b|). Assumes b.len > 0.
-function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, want_q: bool): (*core.PyBigInt, *core.PyBigInt)
+function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, want_q: bool, want_r: bool, out_rnz: *bool): (*core.PyBigInt, *core.PyBigInt)
 	local c = _cmp_mag(a, b)
 	if c < 0 then
+		local rnz = a.len > 0
+		if (out_rnz as u64) ~= 0 then out_rnz[0] = rnz end
+		if not want_r then
+			local q0 = 0 as *core.PyBigInt
+			if want_q then q0 = _bi_alloc_uninit(vm, 0, 1) end
+			return q0, 0 as *core.PyBigInt
+		end
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push_obj(vm, a as *core.GcHdr)
 		local q0 = 0 as *core.PyBigInt
@@ -863,6 +921,12 @@ function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, wa
 		return q0, r0
 	end
 	if c == 0 then
+		if (out_rnz as u64) ~= 0 then out_rnz[0] = false end
+		if not want_r then
+			local q1 = 0 as *core.PyBigInt
+			if want_q then q1 = bi_from_u64_signed(vm, 1, 1) end
+			return q1, 0 as *core.PyBigInt
+		end
 		local rm = core.gc_root_mark(vm)
 		local q1 = 0 as *core.PyBigInt
 		if want_q then
@@ -877,6 +941,28 @@ function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, wa
 	// Fast single-limb divisor path: O(n)
 	if b.len == 1 then
 		local d = b.limbs[0] as u64
+		if want_q and not want_r then
+			local q = _bi_try_alloc_fast(vm, a.len, 1)
+			if (q as u64) == 0 then
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push_obj(vm, a as *core.GcHdr)
+				q = _bi_alloc_uninit(vm, a.len, 1)
+				core.gc_root_restore(vm, rm)
+				if (q as u64) == 0 then return 0 as *core.PyBigInt, 0 as *core.PyBigInt end
+			end
+			local rem: u64 = 0
+			local i = a.len
+			while i > 0 do
+				i -= 1
+				local cur = (rem << 32) | (a.limbs[i as u64] as u64)
+				local qi, ri = divmod_u64(cur, d)
+				q.limbs[i as u64] = qi as u32
+				rem = ri
+			end
+			_bi_trim(q)
+			if (out_rnz as u64) ~= 0 then out_rnz[0] = (rem ~= 0) end
+			return q, 0 as *core.PyBigInt
+		end
 		local rm = core.gc_root_mark(vm)
 		core.gc_root_push_obj(vm, a as *core.GcHdr)
 		local q = 0 as *core.PyBigInt
@@ -895,14 +981,16 @@ function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, wa
 			rem = ri
 		end
 		if want_q then _bi_trim(q) end
-		local r = bi_from_u64_signed(vm, rem, 1)
+		if (out_rnz as u64) ~= 0 then out_rnz[0] = (rem ~= 0) end
+		local r = 0 as *core.PyBigInt
+		if want_r then r = bi_from_u64_signed(vm, rem, 1) end
 		core.gc_root_restore(vm, rm)
 		return q, r
 	end
 
 	// Base-2^64 Knuth Algorithm D for b.len >= 4 (2+ u64 words): 1 divide per 64 quotient bits!
 	if b.len >= 4 then
-		local q64, r64 = _divmod_mag64(vm, a, b, want_q)
+		local q64, r64 = _divmod_mag64(vm, a, b, want_q, want_r, out_rnz)
 		return q64, r64
 	end
 
@@ -974,25 +1062,37 @@ function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, wa
 	if want_q then ql = q.limbs end
 	_knuth_d_outer(u, v, ql, n, m)
 
-	// Unnormalize remainder: r = u[0..n-1] >> shift
-	local r = _bi_alloc_uninit(vm, n, 1)
-	if (r as u64) ~= 0 then
-		if shift == 0 then
-			mem.copy(r.limbs as *u8, u as *const u8, ((n as u64) * 4) as usize)
-		else
-			local lsh = (32 - shift) as u64
-			local rsh = shift as u64
-			local i: u32 = 0
-			while i < n do
-				local lo = (u[i as u64] as u64) >> rsh
-				local hi: u64 = 0
-				if i + 1 < n then hi = ((u[(i + 1) as u64] as u64) << lsh) & 0xFFFFFFFF end
-				r.limbs[i as u64] = (lo | hi) as u32
-				i += 1
+	local r = 0 as *core.PyBigInt
+	local rnz = false
+	if want_r then
+		// Unnormalize remainder: r = u[0..n-1] >> shift
+		r = _bi_alloc_uninit(vm, n, 1)
+		if (r as u64) ~= 0 then
+			if shift == 0 then
+				mem.copy(r.limbs as *u8, u as *const u8, ((n as u64) * 4) as usize)
+			else
+				local lsh = (32 - shift) as u64
+				local rsh = shift as u64
+				local i: u32 = 0
+				while i < n do
+					local lo = (u[i as u64] as u64) >> rsh
+					local hi: u64 = 0
+					if i + 1 < n then hi = ((u[(i + 1) as u64] as u64) << lsh) & 0xFFFFFFFF end
+					r.limbs[i as u64] = (lo | hi) as u32
+					i += 1
+				end
 			end
+			_bi_trim(r)
+			rnz = r.len > 0
 		end
-		_bi_trim(r)
+	else
+		local i: u32 = 0
+		while i < n do
+			if u[i as u64] ~= 0 then rnz = true; break end
+			i += 1
+		end
 	end
+	if (out_rnz as u64) ~= 0 then out_rnz[0] = rnz end
 	if want_q then _bi_trim(q) end
 	if heap_uv then
 		core.raw_free(vm, u as *u8)
@@ -1000,6 +1100,26 @@ function _divmod_mag(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt, wa
 	end
 	core.gc_root_restore(vm, rm)
 	return q, r
+end
+
+// Exact Python floor quotient: a // b (zero remainder allocation, in-place +1 carry!)
+export function bi_floordiv(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt): *core.PyBigInt
+	if b.len == 0 then return 0 as *core.PyBigInt end
+	if a.len == 0 then return _bi_alloc_uninit(vm, 0, 1) end
+	local same_sign = (a.sign == b.sign)
+	local rnz = false
+	local q, _ = _divmod_mag(vm, a, b, true, false, &rnz)
+	if (q as u64) == 0 then return 0 as *core.PyBigInt end
+	if same_sign then
+		q.sign = 1
+		return q
+	end
+	if rnz then
+		q = _bi_inc_mag_inplace(vm, q)
+		if (q as u64) == 0 then return 0 as *core.PyBigInt end
+	end
+	if q.len == 0 then q.sign = 1 else q.sign = -1 end
+	return q
 end
 
 // Exact Python floor remainder: a % b (zero quotient allocation!)
@@ -1011,7 +1131,7 @@ export function bi_mod_floor(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBi
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, a as *core.GcHdr)
 	core.gc_root_push_obj(vm, b as *core.GcHdr)
-	local _, r = _divmod_mag(vm, a, b, false)
+	local _, r = _divmod_mag(vm, a, b, false, true, 0 as *bool)
 	if (r as u64) == 0 then
 		core.gc_root_restore(vm, rm)
 		return 0 as *core.PyBigInt
@@ -1033,7 +1153,7 @@ export function bi_divmod_floor(vm: *core.VmState, a: *core.PyBigInt, b: *core.P
 	local rm = core.gc_root_mark(vm)
 	core.gc_root_push_obj(vm, a as *core.GcHdr)
 	core.gc_root_push_obj(vm, b as *core.GcHdr)
-	local q, r = _divmod_mag(vm, a, b, true)
+	local q, r = _divmod_mag(vm, a, b, true, true, 0 as *bool)
 	if (q as u64) == 0 or (r as u64) == 0 then
 		core.gc_root_restore(vm, rm)
 		return 0 as *core.PyBigInt, 0 as *core.PyBigInt
@@ -1151,15 +1271,8 @@ export function bi_shr_raw(vm: *core.VmState, a: *core.PyBigInt, shift: u64): *c
 		end
 	end
 	if a.sign < 0 and lost_bits then
-		local rm2 = core.gc_root_mark(vm)
-		core.gc_root_push_obj(vm, out as *core.GcHdr)
-		local one = bi_from_u64_signed(vm, 1, 1)
-		if (one as u64) == 0 then
-			core.gc_root_restore(vm, rm2)
-			return 0 as *core.PyBigInt
-		end
-		out = _add_mag(vm, out, one, -1)
-		core.gc_root_restore(vm, rm2)
+		out = _bi_inc_mag_inplace(vm, out)
+		if (out as u64) ~= 0 then out.sign = -1 end
 	end
 	return out
 end
@@ -1591,16 +1704,17 @@ export function bi_truediv_f64(vm: *core.VmState, a: *core.PyBigInt, b: *core.Py
 		if (den as u64) == 0 then core.gc_root_restore(vm, rm); return 0, false end
 		core.gc_root_push_obj(vm, den as *core.GcHdr)
 	end
-	local q, r = _divmod_mag(vm, num, den, true)
+	local rnz = false
+	local q, _ = _divmod_mag(vm, num, den, true, false, &rnz)
 	core.gc_root_restore(vm, rm)
-	if (q as u64) == 0 or (r as u64) == 0 then return 0, false end
+	if (q as u64) == 0 then return 0, false end
 
 	// Assemble q (fits in <= 56 bits -> <= 2 limbs)
 	local qval: u64 = 0
 	if q.len > 0 then qval = q.limbs[0] as u64 end
 	if q.len > 1 then qval |= (q.limbs[1] as u64) << 32 end
 	local rem_nz: u64 = 0
-	if r.len > 0 then rem_nz = 1 end
+	if rnz then rem_nz = 1 end
 
 	// Normalize qval into [2^53, 2^54) with sticky bit
 	local exp: i64 = -shift

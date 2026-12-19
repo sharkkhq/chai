@@ -2220,7 +2220,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	end
 	// Check if all ops are supported (enables direct native self-recursion!)
 	local all_supported = true
-	local any_osr = false
+	local any_osr = imm.handler_len > 0
 	local attr_sites: u32 = 0
 	local has_match_pos = false
 	local pc: u32 = 0
@@ -2400,6 +2400,24 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			end
 			pc += 1
 		end
+		local hi: u32 = 0
+		while hi < imm.handler_len do
+			local hpc = imm.handlers[hi as u64].target_pc
+			if hpc < imm.code_len then
+				local dup = false
+				local hj: u32 = 0
+				while hj < hi do
+					if imm.handlers[hj as u64].target_pc == hpc then dup = true; break end
+					hj += 1
+				end
+				if not dup then
+					_cmp_imm(&e, 3, hpc)
+					local jo = _bcond_placeholder(&e, CC_EQ)
+					_add_patch(&e, jo, hpc, PK_BCON, CC_EQ)
+				end
+			end
+			hi += 1
+		end
 	end
 	_add_imm(&e, 0, 3, 1)
 	local jb_inner = _b_placeholder(&e)
@@ -2567,6 +2585,9 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 
 			// Slow truthiness via OP_UNARY_NOT helper (returns VAL_FALSE if truthy, VAL_TRUE if falsy!)
 			_patch_b19_here(&e, j_slow)
+			// Canonical TAG_BIGINT ((val ^ TAG_SMALLINT) >> 48 == 0xFFFC ^ 0xFFFA == 6) is always non-zero -> truthy!
+			_cmp_imm(&e, 10, 6)
+			local j_is_bi = _bcond_placeholder(&e, CC_EQ)
 			_mov_rr(&e, 0, 19)
 			_movz(&e, 1, comp.OP_UNARY_NOT, 0)
 			_ldr64(&e, 2, 20, a * 8)
@@ -2585,6 +2606,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			else
 				local jskip = _b_placeholder(&e)
 				_patch_b19_here(&e, j_is_t)
+				_patch_b19_here(&e, j_is_bi)
 				_patch_b_here(&e, j_int_nz)
 				_patch_b19_here(&e, j_st)
 				local jt = _b_placeholder(&e)
@@ -2593,6 +2615,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			end
 			if op == comp.OP_JMP_FALSE then
 				_patch_b19_here(&e, j_is_t)
+				_patch_b19_here(&e, j_is_bi)
 				_patch_b_here(&e, j_int_nz)
 				_patch_b19_here(&e, j_st)
 			end
@@ -2743,6 +2766,28 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			_call_helper(&e, offsetof(core.JitHelpers, slow_op) as u32)
 			_emit_check_nz_exc(&e)
 			_patch_b_here(&e, jud)
+		elseif op == comp.OP_ASSERT then
+			_ldr64(&e, 9, 20, a * 8)
+			_add_imm(&e, 10, 23, 1) // VAL_TRUE
+			_cmp_rr(&e, 9, 10)
+			local j_ok1 = _bcond_placeholder(&e, CC_EQ)
+			_eor_rr(&e, 10, 9, 22)
+			_lsr_imm(&e, 10, 10, 48)
+			_cmp_imm(&e, 10, 6) // TAG_BIGINT (0xFFFC ^ 0xFFFA == 6): always truthy!
+			local j_ok2 = _bcond_placeholder(&e, CC_EQ)
+			local j_slow = _cbz_placeholder(&e, 10, true) // CBNZ -> not SmallInt
+			_cmp_rr(&e, 9, 22) // SmallInt != 0?
+			local j_ok3 = _bcond_placeholder(&e, CC_NE)
+			_patch_b19_here(&e, j_slow)
+			_mov_rr(&e, 0, 19)
+			_mov_rr(&e, 1, 20)
+			_mov_imm64(&e, 2, co as u64)
+			_movz(&e, 3, pc, 0)
+			_call_helper(&e, offsetof(core.JitHelpers, slow_op) as u32)
+			_emit_check_nz_exc(&e)
+			_patch_b19_here(&e, j_ok1)
+			_patch_b19_here(&e, j_ok2)
+			_patch_b19_here(&e, j_ok3)
 		elseif _is_jit_slow_op(op) then
 			_mov_rr(&e, 0, 19)
 			_mov_rr(&e, 1, 20)
