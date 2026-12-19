@@ -480,6 +480,7 @@ export struct BuiltinTypes
 	exc_names:      [32]*PyStr
 	exc_types:      [32]*PyType
 	msg_no_attr:    *PyStr
+	tp_lru_cache:   *PyType
 end
 
 export struct PyExc
@@ -2260,6 +2261,9 @@ export function gc_collect_minor(vm: *VmState)
 		if (bt.msg_no_attr as u64) ~= 0 and (bt.msg_no_attr.hdr.flags & GC_FLAG_OLD) == 0 then
 			_gc_mark_obj(vm, bt.msg_no_attr as *GcHdr)
 		end
+		if (bt.tp_lru_cache as u64) ~= 0 and (bt.tp_lru_cache.hdr.flags & GC_FLAG_OLD) == 0 then
+			_gc_mark_obj(vm, bt.tp_lru_cache as *GcHdr)
+		end
 	end
 	_gc_mark_val(vm, vm.cur_exc)
 
@@ -2473,6 +2477,9 @@ export function gc_collect(vm: *VmState)
 		end
 		if (bt.msg_no_attr as u64) ~= 0 then
 			_gc_mark_obj(vm, bt.msg_no_attr as *GcHdr)
+		end
+		if (bt.tp_lru_cache as u64) ~= 0 then
+			_gc_mark_obj(vm, bt.tp_lru_cache as *GcHdr)
 		end
 		bt.re_match_cls = 0 as *PyType
 		bt.re_pat_shape = 0
