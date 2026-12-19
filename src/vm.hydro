@@ -7745,6 +7745,16 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			if (nb as u64) == 0 then return core.VAL_EXC end
 			return core.val_from_obj(nb as *core.GcHdr)
 		end
+		if ak == core.GC_INSTANCE and not is_mut then
+			local inst = core.val_as_gc(a0) as *core.PyInstance
+			local m, ok = _lookup_dunder(vm, inst.cls, "__bytes__" as *const u8, 9)
+			if ok then
+				local r = _vm_call_sync_1(vm, m, a0, line)
+				if r == core.VAL_EXC then return core.VAL_EXC end
+				if core.val_obj_kind(r) == core.GC_BYTES then return r end
+				return core.vm_raise(vm, core.EXC_TYPE, "__bytes__ returned non-bytes" as *const u8, line)
+			end
+		end
 		local rm = core.gc_root_mark(vm)
 		local nb = core.bytes_new(vm, 0 as *const u8, 0, is_mut)
 		if (nb as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end

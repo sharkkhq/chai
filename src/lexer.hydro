@@ -428,9 +428,17 @@ function _lex_string(lex: *Lexer, tok: *Token, quote: u8, is_raw: bool, is_bytes
 						tok.kind = TOK_ERROR
 						return false
 					end
-					if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
-					lex.tmp_buf[out_len] = ((h1 << 4) | h2) as u8
-					out_len += 1
+					local bv = ((h1 << 4) | h2) as u8
+					if not is_bytes and bv >= 128 then
+						if not _tmp_ensure(lex, out_len + 2) then tok.kind = TOK_ERROR; return false end
+						lex.tmp_buf[out_len] = (0xC0 | (bv >> 6)) as u8
+						lex.tmp_buf[out_len + 1] = (0x80 | (bv & 0x3F)) as u8
+						out_len += 2
+					else
+						if not _tmp_ensure(lex, out_len + 1) then tok.kind = TOK_ERROR; return false end
+						lex.tmp_buf[out_len] = bv
+						out_len += 1
+					end
 					lex.pos += 2
 				elseif (nxt == 117 or nxt == 85) and not is_bytes then // \uXXXX or \UXXXXXXXX
 					local nd: u64 = 4
