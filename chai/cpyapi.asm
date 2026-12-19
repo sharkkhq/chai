@@ -7381,8 +7381,8 @@ end
 // @hydro-input kind=hydro path=cbc.hydro ver=1.0.0 blake3=d020b29e0e1fc5f6e72da410af26232804c2c4806dbc2a82639bc3fbadf47b4b
 // @hydro-input kind=asm path=chai/jit_rt.asm ver=1.0.0 blake3=68610e392a3af1a3b6667de327412f181a51de25dcf76c785a2ad7f53500c1a7
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=f76149bf3fb6ed99d5e708f6ba78eb05ffeeb1f6834df6384f160573957acb65
-// @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=3e71faf104dc29a5497a0c7cbfde9e3fa29d5fb17a85154054253622699c74de
-// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=1f73edce693c3a522e06c2e073889e1c47047ecfaf9a3c80fee897239505e461
+// @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=c217245ac8ffd524cd51981ec66b1b65d142c9bbd4f43762ef8febafe68a37cd
+// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=236f1617aa71519f992a63b9b15dbc314e6cd3dfc52d0bdab7ff1d204c5543e7
 // @hydro-input kind=hydro path=cpyapi.hydro ver=0.0.0 blake3=988c4bbd3aafcac08728ae5d799360f7df2216c7628c4e29dd4ecb4a0e5e1129
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=7f1b5fc92a12c8c32c2edaa43c8b16d3173b00c15a68e2ab5655aa9c828c9caf
 // @hydro-input kind=hydro path=parser.hydro ver=1.0.0 blake3=e1fcfc936e495d890634845bf0da710620859f1f7375b78eb74e3afc61343a9b
@@ -7390,5 +7390,5 @@ end
 // @hydro-input kind=asm path=std/math_f64.asm ver=1.0.0 blake3=7ba7e1bf3485eec78f467e8b45172b84264f8a0948fe7a03bac9b788eac79ace
 // @hydro-input kind=asm path=std/mem.asm ver=1.0.0 blake3=fd1f6813a4ebc53f61a3d3b344443c6f9a4699fafd712cd1757ffbb641b735e3
 // @hydro-input kind=asm path=std/simd/scan.asm ver=1.0.0 blake3=f7d2f65e5b6ec668a2cfe5774fc85a8bded97133884b3fc124d9d1595d32fd6e
-// @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=aadcca5eca3e7c38b33ba83c72b13ca980c0beae231289eb3732619e382a1d29
+// @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=ccd44a18c676507b791f74ddd91aaa5c83961bb2402cdd7094d42bac4b81ba26
 // @hydro-provenance-end

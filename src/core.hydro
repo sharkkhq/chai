@@ -6323,6 +6323,11 @@ export function core_set_cli_flags(vm: *VmState, flags: u32, opt_level: u32)
 		vm.gc_gen.cli_flags = flags
 		vm.gc_gen.cli_opt = opt_level
 	end
+	if (vm.builtins as u64) ~= 0 then
+		local dbg_val = VAL_TRUE
+		if opt_level > 0 then dbg_val = VAL_FALSE end
+		dict_set_str(vm, vm.builtins, str_intern(vm, "__debug__" as *const u8, 9), dbg_val)
+	end
 	if (flags & (CLI_FLAG_ISOLATED | CLI_FLAG_SAFE_PATH)) ~= 0 and (vm.sys_path as u64) ~= 0 then
 		// -I / -P: remove default "." / "" CWD entry from sys.path
 		vm.sys_path.len = 0

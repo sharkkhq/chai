@@ -4624,7 +4624,9 @@ export function vm_init_builtins(vm: *core.VmState)
 	_reg_unbound(vm, bt.tp_str, "split" as *const u8, 5); _reg_unbound(vm, bt.tp_str, "rsplit" as *const u8, 6); _reg_unbound(vm, bt.tp_str, "strip" as *const u8, 5)
 	_reg_unbound(vm, bt.tp_str, "lstrip" as *const u8, 6); _reg_unbound(vm, bt.tp_str, "rstrip" as *const u8, 6)
 	_reg_unbound(vm, bt.tp_str, "isidentifier" as *const u8, 12); _reg_unbound(vm, bt.tp_str, "isascii" as *const u8, 7)
-	core.dict_set_str(vm, vm.builtins, core.str_intern(vm, "__debug__" as *const u8, 9), core.VAL_TRUE)
+	local dbg_val = core.VAL_TRUE
+	if (vm.gc_gen as u64) ~= 0 and vm.gc_gen.cli_opt > 0 then dbg_val = core.VAL_FALSE end
+	core.dict_set_str(vm, vm.builtins, core.str_intern(vm, "__debug__" as *const u8, 9), dbg_val)
 	_reg_unbound(vm, bt.tp_str, "lower" as *const u8, 5); _reg_unbound(vm, bt.tp_str, "upper" as *const u8, 5)
 	_reg_unbound(vm, bt.tp_str, "format" as *const u8, 6); _reg_unbound(vm, bt.tp_str, "encode" as *const u8, 6)
 	_reg_unbound(vm, bt.tp_str, "startswith" as *const u8, 10); _reg_unbound(vm, bt.tp_str, "endswith" as *const u8, 8)
@@ -15695,8 +15697,10 @@ export function vm_run_module(vm: *core.VmState, mod_ptr: *const u8, mod_len: u6
 		if c == 46 and (i == 0 or i + 1 == mod_len or mod_ptr[i - 1] == 46) then valid = false end
 		i += 1
 	end
+	local rm_m = core.gc_root_mark(vm)
 	local mname = core.str_new_bytes(vm, mod_ptr, mod_len as u32)
-	if (mname as u64) == 0 then return core.STATUS_OOM end
+	if (mname as u64) == 0 then core.gc_root_restore(vm, rm_m); return core.STATUS_OOM end
+	core.gc_root_push_obj(vm, mname as *core.GcHdr)
 	if not valid then
 		local sb: StrBuf
 		_sb_init(&sb, vm)
@@ -15705,6 +15709,7 @@ export function vm_run_module(vm: *core.VmState, mod_ptr: *const u8, mod_len: u6
 		_sb_push(&sb, 39)
 		local ms = _sb_finish(&sb)
 		core.vm_raise_str(vm, core.EXC_MODULE_NOT_FOUND, ms, 0)
+		core.gc_root_restore(vm, rm_m)
 		return vm.status
 	end
 	// If file exists on sys.path, execute it directly in vm.globals with __name__ == "__main__"
@@ -15736,14 +15741,33 @@ export function vm_run_module(vm: *core.VmState, mod_ptr: *const u8, mod_len: u6
 						_sb_push(&sb, 0)
 						local buf_u, flen_u = rt.call3_ret2(vm.read_file_fn, vm as u64, sb.ptr as u64, sb.len - 1)
 						local flen = flen_u as i64
-						_sb_free(&sb)
 						if flen >= 0 and buf_u ~= 0 then
+							local fstr = core.str_new_bytes(vm, sb.ptr as *const u8, (sb.len - 1) as u32)
+							_sb_free(&sb)
 							core.raw_free(vm, rel)
+							if (fstr as u64) ~= 0 then core.gc_root_push_obj(vm, fstr as *core.GcHdr) end
 							core.dict_set_str(vm, vm.globals, core.str_intern(vm, "__name__" as *const u8, 8), core.val_from_str(core.str_intern(vm, "__main__" as *const u8, 8)))
+							if (fstr as u64) ~= 0 then
+								core.dict_set_str(vm, vm.globals, core.str_intern(vm, "__file__" as *const u8, 8), core.val_from_str(fstr))
+							end
+							// Set __package__: full mod_name for /__main__.py, parent prefix (or "") for .py
+							local pkg_len: u64 = mod_len
+							if attempt == 0 then
+								pkg_len = mod_len
+								while pkg_len > 0 and mod_ptr[pkg_len - 1] ~= 46 do pkg_len -= 1 end
+								if pkg_len > 0 then pkg_len -= 1 end
+							end
+							local pstr = core.str_new_bytes(vm, mod_ptr, pkg_len as u32)
+							if (pstr as u64) ~= 0 then
+								core.gc_root_push_obj(vm, pstr as *core.GcHdr)
+								core.dict_set_str(vm, vm.globals, core.str_intern(vm, "__package__" as *const u8, 11), core.val_from_str(pstr))
+							end
 							local st = vm_eval_in_dict(vm, buf_u as *const u8, flen as u64, vm.globals)
 							core.raw_free(vm, buf_u as *u8)
+							core.gc_root_restore(vm, rm_m)
 							return st
 						end
+						_sb_free(&sb)
 						attempt += 1
 					end
 				end
@@ -15752,21 +15776,38 @@ export function vm_run_module(vm: *core.VmState, mod_ptr: *const u8, mod_len: u6
 			core.raw_free(vm, rel)
 		end
 	end
-	// Fallback: import stdlib/builtin module directly; if it exposes `main()`, invoke it (e.g. `chai -m venv <dir>`)
-	local mv = _import_single(vm, mname, 0)
-	if mv == core.VAL_EXC then return vm.status end
+	// Fallback: import stdlib/builtin module (supports dotted names like json.tool, http.server) and run _main()/main()
+	local mv = _do_import_name(vm, 0 as *core.CallFrame, mname, 0, 0)
+	if mv == core.VAL_EXC then core.gc_root_restore(vm, rm_m); return vm.status end
+	if mv == core.VAL_NONE then
+		local sb: StrBuf
+		_sb_init(&sb, vm)
+		_sb_cstr(&sb, "import of " as *const u8)
+		_sb_append(&sb, mod_ptr, mod_len)
+		_sb_cstr(&sb, " halted; None in sys.modules" as *const u8)
+		local ms = _sb_finish(&sb)
+		core.vm_raise_str(vm, core.EXC_MODULE_NOT_FOUND, ms, 0)
+		core.gc_root_restore(vm, rm_m)
+		return vm.status
+	end
+	core.gc_root_push(vm, mv)
 	if core.val_obj_kind(mv) == core.GC_MODULE then
 		local md = core.val_as_gc(mv) as *core.PyModule
-		local mfn, ok_m = core.dict_get_str(vm, md.dict, core.str_intern(vm, "main" as *const u8, 4))
+		local mfn, ok_m = core.dict_get_str(vm, md.dict, core.str_intern(vm, "_main" as *const u8, 5))
+		if not ok_m then
+			local mfn2, ok2 = core.dict_get_str(vm, md.dict, core.str_intern(vm, "main" as *const u8, 4))
+			mfn = mfn2; ok_m = ok2
+		end
 		if ok_m then
 			local cs0: CallSpec
 			cs0.pos_args = 0 as *u64; cs0.pos_argc = 0
 			cs0.kw_names = 0 as *u64; cs0.kw_vals = 0 as *u64; cs0.kw_dict = 0 as *core.PyDict; cs0.kw_cnt = 0
 			cs0.ret_reg = 0; cs0.line = 0
 			local mr = _vm_call_sync(vm, mfn, &cs0)
-			if mr == core.VAL_EXC then return vm.status end
+			if mr == core.VAL_EXC then core.gc_root_restore(vm, rm_m); return vm.status end
 		end
 	end
+	core.gc_root_restore(vm, rm_m)
 	return core.STATUS_OK
 end
 

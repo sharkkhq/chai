@@ -3338,17 +3338,19 @@ function _compile_stmt(c: *Compiler, node_id: u32)
 		_emit(c, enc_abc(OP_RETURN, r, 0, 0), line)
 		c.reg_top = saved
 	elseif k == par.AST_ASSERT then
-		local saved = c.reg_top
-		local tr = _alloc_reg(c)
-		local mr = _alloc_reg(c)
-		_compile_expr(c, n.a, tr)
-		local has_m: u32 = 0
-		if n.b ~= 0 then
-			_compile_expr(c, n.b, mr)
-			has_m = 1
+		if (c.vm.gc_gen as u64) == 0 or c.vm.gc_gen.cli_opt == 0 then
+			local saved = c.reg_top
+			local tr = _alloc_reg(c)
+			local mr = _alloc_reg(c)
+			_compile_expr(c, n.a, tr)
+			local has_m: u32 = 0
+			if n.b ~= 0 then
+				_compile_expr(c, n.b, mr)
+				has_m = 1
+			end
+			_emit(c, enc_abc(OP_ASSERT, tr, mr, has_m), line)
+			c.reg_top = saved
 		end
-		_emit(c, enc_abc(OP_ASSERT, tr, mr, has_m), line)
-		c.reg_top = saved
 	elseif k == par.AST_DEL then
 		local i: u32 = 0
 		while i < n.b do
