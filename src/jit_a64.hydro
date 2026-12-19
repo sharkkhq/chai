@@ -31,7 +31,7 @@ import "comp.hydro" as comp
 import "chai/jit_rt.asm" as jrt
 import "std/mem.asm" as mem
 
-const JIT_SLAB_BYTES: u64 = 2097152 // 2 MiB bounded W^X code cache slab
+const JIT_SLAB_BYTES: u64 = 2097152 // 2 MiB default W^X code cache slab (grows uncapped via old_jit_slabs)
 
 // AArch64 condition codes
 const CC_EQ: u32 = 0
@@ -1477,15 +1477,21 @@ function _emit_load_global(e: *A64Emit, a: u32, bx: u32)
 	local shadowed_uninterned = false
 	if (e.compile_globals as u64) ~= 0 then
 		local d = e.compile_globals
+		local nlen = name.byte_len
+		local n0: u8 = 0
+		if nlen > 0 then n0 = name.data[0] end
 		local di: u32 = 0
 		while di < d.ent_len do
 			local ek = d.entries[di as u64].key
 			if ek == key_val then
 				slot = di as i32
 				break
-			elseif core.val_is_str(ek) and core.str_eq(core.val_as_str(ek), name) then
-				shadowed_uninterned = true
-				break
+			elseif core.val_is_str(ek) then
+				local es = core.val_as_str(ek)
+				if es.byte_len == nlen and (nlen == 0 or es.data[0] == n0) and core.str_eq(es, name) then
+					shadowed_uninterned = true
+					break
+				end
 			end
 			di += 1
 		end
@@ -2168,18 +2174,31 @@ end
 function _alloc_slab_block(vm: *core.VmState, nbytes: u64): *u8
 	// Align to 16 bytes
 	local aligned = (nbytes + 15) & ~15
-	if aligned > JIT_SLAB_BYTES then return 0 as *u8 end
+	local slab_sz = JIT_SLAB_BYTES
+	if aligned > slab_sz then
+		slab_sz = (aligned + 65535) & ~65535
+	end
 	if vm.jit_slab_ptr == 0 then
-		local p = jrt.jit_host_alloc(vm.jit_alloc_fn, JIT_SLAB_BYTES)
+		local p = jrt.jit_host_alloc(vm.jit_alloc_fn, slab_sz)
 		if (p as u64) == 0 then return 0 as *u8 end
 		vm.jit_slab_ptr = p as u64
-		vm.jit_slab_bytes = JIT_SLAB_BYTES
+		vm.jit_slab_bytes = slab_sz
 		vm.jit_slab_used = 0
-	end
-	if vm.jit_slab_used + aligned > vm.jit_slab_bytes then
-		// NEVER overwrite active JIT machine code while JIT frames are on the C call stack!
-		if vm.jit_active > 0 then return 0 as *u8 end
-		core.core_jit_invalidate_all(vm)
+	elseif vm.jit_slab_used + aligned > vm.jit_slab_bytes then
+		if (vm.gc_gen as u64) == 0 then return 0 as *u8 end
+		local node = core.raw_alloc(vm, sizeof(core.JitSlab) as u64) as *core.JitSlab
+		if (node as u64) == 0 then return 0 as *u8 end
+		local p = jrt.jit_host_alloc(vm.jit_alloc_fn, slab_sz)
+		if (p as u64) == 0 then
+			core.raw_free(vm, node as *u8)
+			return 0 as *u8
+		end
+		node.ptr = vm.jit_slab_ptr
+		node.bytes = vm.jit_slab_bytes
+		node.next = vm.gc_gen.old_jit_slabs
+		vm.gc_gen.old_jit_slabs = node
+		vm.jit_slab_ptr = p as u64
+		vm.jit_slab_bytes = slab_sz
 		vm.jit_slab_used = 0
 	end
 	local dst = (vm.jit_slab_ptr + vm.jit_slab_used) as *u8
@@ -2242,6 +2261,13 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	local need_fn_slot = (e.can_self_rec ~= 0 and (imm.nfree > 0 or imm.handler_len > 0))
 	e.pc_off = core.raw_alloc_zero(vm, ((imm.code_len + 1) as u64) * 4) as *u32
 	if (e.pc_off as u64) == 0 then return 0 end
+	local init_cap: u32 = imm.code_len * 24
+	if init_cap < 512 then init_cap = 512 end
+	local init_buf = core.raw_alloc(vm, (init_cap as u64) * 4) as *u32
+	if (init_buf as u64) ~= 0 then
+		e.buf = init_buf
+		e.cap = init_cap
+	end
 
 	// ---- Function Prologue (save x29, x30, x19..x28 = 12 regs = 96 bytes) ----
 	_emit(&e, 0xA9BA7BFD) // stp x29, x30, [sp, #-96]!
@@ -2808,7 +2834,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 	if (e.buf as u64) ~= 0 then core.raw_free(vm, e.buf as *u8) end
 	if (e.pc_off as u64) ~= 0 then core.raw_free(vm, e.pc_off as *u8) end
 	if (e.patches as u64) ~= 0 then core.raw_free(vm, e.patches as *u8) end
-	if code_ptr == 0 and vm.jit_active == 0 then co.jit_code = 1 end
+	if code_ptr == 0 then co.jit_code = 1 end
 	return code_ptr
 end
 

@@ -12347,7 +12347,7 @@ end
 // @hydro-provenance v1
 // @hydro-tool ver=0.1.0 commit=dev blake3=7c9d16e937e4c750869e39af970f9db5636d4b7c0ed5dad8417c28ffdff53945 target=portable
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=7bc76d8c5520cac4ffae7119e0329523ccf4d9ba2ac0dd5132199df18996706c
-// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=414dc2ae9de32e0c75a0151b3e83d5b8dcebb23db1726e16d816b4ff444d940b
+// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=248daa75251a678b6880c00a9a72750ba163a14e32222827a06a79cc27fda5fa
 // @hydro-input kind=hydro path=re_vm.hydro ver=1.0.0 blake3=b3416fe7f94aa200d8bf1846bc20c3960e6fd31d50d63f53fec6252623d80640
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=8042697b58ad273cf06625f996fb4850c51b6133685aad3e72cc2bad539e3488
 // @hydro-input kind=asm path=std/math_f64.asm ver=1.0.0 blake3=7ba7e1bf3485eec78f467e8b45172b84264f8a0948fe7a03bac9b788eac79ace

@@ -31185,12 +31185,12 @@ _hstr_29252:
 end
 // @hydro-provenance v1
 // @hydro-tool ver=0.1.0 commit=dev blake3=7c9d16e937e4c750869e39af970f9db5636d4b7c0ed5dad8417c28ffdff53945 target=portable
-// @hydro-input kind=hydro path=bigint.hydro ver=1.0.0 blake3=87769941bfd2335eda2cf38a4589e7947db34063f6faa2a807a5fbbaa25eab81
+// @hydro-input kind=hydro path=bigint.hydro ver=1.0.0 blake3=d0be79ce545a2e5554ace56f1d9b512c22b5a9d351f989200120a53d5bd3d9be
 // @hydro-input kind=hydro path=cbc.hydro ver=1.0.0 blake3=d020b29e0e1fc5f6e72da410af26232804c2c4806dbc2a82639bc3fbadf47b4b
 // @hydro-input kind=asm path=chai/jit_rt.asm ver=1.0.0 blake3=68610e392a3af1a3b6667de327412f181a51de25dcf76c785a2ad7f53500c1a7
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=7bc76d8c5520cac4ffae7119e0329523ccf4d9ba2ac0dd5132199df18996706c
 // @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=3e71faf104dc29a5497a0c7cbfde9e3fa29d5fb17a85154054253622699c74de
-// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=414dc2ae9de32e0c75a0151b3e83d5b8dcebb23db1726e16d816b4ff444d940b
+// @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=248daa75251a678b6880c00a9a72750ba163a14e32222827a06a79cc27fda5fa
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=7f1b5fc92a12c8c32c2edaa43c8b16d3173b00c15a68e2ab5655aa9c828c9caf
 // @hydro-input kind=hydro path=parser.hydro ver=1.0.0 blake3=e1fcfc936e495d890634845bf0da710620859f1f7375b78eb74e3afc61343a9b
 // @hydro-input kind=hydro path=re_vm.hydro ver=1.0.0 blake3=b3416fe7f94aa200d8bf1846bc20c3960e6fd31d50d63f53fec6252623d80640
@@ -31209,5 +31209,5 @@ end
 // @hydro-input kind=asm path=std/simd/scan.asm ver=1.0.0 blake3=f7d2f65e5b6ec668a2cfe5774fc85a8bded97133884b3fc124d9d1595d32fd6e
 // @hydro-input kind=asm path=std/unicode.asm ver=1.0.0 blake3=4d080e869c88b7bae7d0611c764a73d47c329d6d0ffd6d0c6d7739f5c36ab736
 // @hydro-input kind=hydro path=stdlib.hydro ver=1.0.0 blake3=29ea9b299ad531724732a06345fa89f04fe06698a7ed7c2174222d534a05bd24
-// @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=d9557463c1d25c487b0c8b4f1f97a539bdd015135738793065e79e3b04f0faa1
+// @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=c0f05f3a2da2da558ba5ac149915b4371ac9e4be7472301b22ab98199899feb3
 // @hydro-provenance-end

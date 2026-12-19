@@ -5271,22 +5271,24 @@ function _do_set_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, va
 					return _vm_call_sync_3(vm, sf, obj, core.val_from_str(attr), val, line) ~= core.VAL_EXC
 				end
 			end
-			local descr, has_d = core.type_lookup_mro(vm, cls, attr)
-			if has_d and _is_data_descriptor(descr) then
-				local dk = core.val_obj_kind(descr)
-				if dk == core.GC_PROPERTY then
-					local pr = core.val_as_gc(descr) as *core.PyProperty
-					if pr.fset == core.VAL_NONE then
-						core.vm_raise(vm, core.EXC_ATTR, "property has no setter" as *const u8, line)
+			if (cls.hdr.flags & core.TP_FLAG_HAS_DATA_PROP) ~= 0 then
+				local descr, has_d = core.type_lookup_mro(vm, cls, attr)
+				if has_d and _is_data_descriptor(descr) then
+					local dk = core.val_obj_kind(descr)
+					if dk == core.GC_PROPERTY then
+						local pr = core.val_as_gc(descr) as *core.PyProperty
+						if pr.fset == core.VAL_NONE then
+							core.vm_raise(vm, core.EXC_ATTR, "property has no setter" as *const u8, line)
+							return false
+						end
+						return _vm_call_sync_2(vm, pr.fset, obj, val, line) ~= core.VAL_EXC
+					elseif dk == core.GC_INSTANCE then
+						local di = core.val_as_gc(descr) as *core.PyInstance
+						local sf, ok = _lookup_dunder(vm, di.cls, "__set__" as *const u8, 7)
+						if ok then return _vm_call_sync_3(vm, sf, descr, obj, val, line) ~= core.VAL_EXC end
+						core.vm_raise(vm, core.EXC_ATTR, "attribute is read-only" as *const u8, line)
 						return false
 					end
-					return _vm_call_sync_2(vm, pr.fset, obj, val, line) ~= core.VAL_EXC
-				elseif dk == core.GC_INSTANCE then
-					local di = core.val_as_gc(descr) as *core.PyInstance
-					local sf, ok = _lookup_dunder(vm, di.cls, "__set__" as *const u8, 7)
-					if ok then return _vm_call_sync_3(vm, sf, descr, obj, val, line) ~= core.VAL_EXC end
-					core.vm_raise(vm, core.EXC_ATTR, "attribute is read-only" as *const u8, line)
-					return false
 				end
 			end
 			return core.inst_set_attr_local(vm, inst, attr, val)
@@ -5363,20 +5365,22 @@ function _do_del_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 				local df, ok = _lookup_dunder(vm, cls, "__delattr__" as *const u8, 11)
 				if ok then return _vm_call_sync_2(vm, df, obj, core.val_from_str(attr), line) ~= core.VAL_EXC end
 			end
-			local descr, has_d = core.type_lookup_mro(vm, cls, attr)
-			if has_d and _is_data_descriptor(descr) then
-				local dk = core.val_obj_kind(descr)
-				if dk == core.GC_PROPERTY then
-					local pr = core.val_as_gc(descr) as *core.PyProperty
-					if pr.fdel == core.VAL_NONE then
-						core.vm_raise(vm, core.EXC_ATTR, "property has no deleter" as *const u8, line)
-						return false
+			if (cls.hdr.flags & core.TP_FLAG_HAS_DATA_PROP) ~= 0 then
+				local descr, has_d = core.type_lookup_mro(vm, cls, attr)
+				if has_d and _is_data_descriptor(descr) then
+					local dk = core.val_obj_kind(descr)
+					if dk == core.GC_PROPERTY then
+						local pr = core.val_as_gc(descr) as *core.PyProperty
+						if pr.fdel == core.VAL_NONE then
+							core.vm_raise(vm, core.EXC_ATTR, "property has no deleter" as *const u8, line)
+							return false
+						end
+						return _vm_call_sync_1(vm, pr.fdel, obj, line) ~= core.VAL_EXC
+					elseif dk == core.GC_INSTANCE then
+						local di = core.val_as_gc(descr) as *core.PyInstance
+						local df, ok = _lookup_dunder(vm, di.cls, "__delete__" as *const u8, 10)
+						if ok then return _vm_call_sync_2(vm, df, descr, obj, line) ~= core.VAL_EXC end
 					end
-					return _vm_call_sync_1(vm, pr.fdel, obj, line) ~= core.VAL_EXC
-				elseif dk == core.GC_INSTANCE then
-					local di = core.val_as_gc(descr) as *core.PyInstance
-					local df, ok = _lookup_dunder(vm, di.cls, "__delete__" as *const u8, 10)
-					if ok then return _vm_call_sync_2(vm, df, descr, obj, line) ~= core.VAL_EXC end
 				end
 			end
 			if not core.inst_del_attr_local(vm, inst, attr) then
@@ -5619,10 +5623,12 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		return rt.call3(vm.stdlib_call_fn, vm as u64, nat as u64, &sca as u64)
 	end
 
-	// Fast O(1) range jump for bound str/set/bytes/ext methods (id >= 240), skipping 120+ builtin branches!
-	// Route each family straight to its owner: this avoids the old _call_native_methods ->
-	// _call_native_methods_other double hop (2 calls + a 16-condition cascade) for ext/memview/dunder IDs.
-	if id >= 240 then
+	// Fast O(1) range jump for bound list/dict/str/set/bytes/ext methods (id >= 200), skipping 120+ builtin branches!
+	// Route each family straight to its owner: this avoids scanning builtins or set/bytes branches.
+	if id >= 200 then
+		if id < 240 then
+			return _call_native_list_dict(vm, nat, args, argc, line)
+		end
 		if id <= NAT_TUP_INDEX or id == NAT_STR_RFIND or id == NAT_STR_LSTRIP or id == NAT_STR_RSTRIP or id == NAT_STR_INDEX or id == NAT_STR_RINDEX then
 			return _call_native_methods(vm, nat, args, argc, line)
 		end
@@ -6745,8 +6751,12 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		return core.val_from_obj(nb as *core.GcHdr)
 
 	end
+	return _call_native_methods_other(vm, nat, args, argc, line)
+end
 
-	// ---- Bound List & Dict Methods (200..227) ----
+// ---- Bound List & Dict Methods (200..239) ----
+function _call_native_list_dict(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: u32, line: u32): u64
+	local id = nat.native_id
 	match id
 	when NAT_LST_APPEND then
 		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "list.append() takes 1 argument" as *const u8, line) end
@@ -8040,7 +8050,220 @@ function _call_native_methods(vm: *core.VmState, nat: *core.PyNative, args: *u64
 				local first = true
 				local sep_blen = sep.byte_len as u64
 				local sep_clen = sep.len as u64
-				while true do
+				local drained = false
+				// Pinned JIT Generator Drain Fast Path: keep generator frame live on vm.stack
+				// across yields (ZERO saved_regs copy, ZERO CallFrame push/pop per yield!).
+				if (gn.state == core.GEN_CREATED or gn.state == core.GEN_SUSPENDED) and vm.fuel_limit == 0 and vm.jit_compile_fn ~= 0 then
+					local co = gn.code
+					if co.jit_code == 0 then
+						co.hot_count += 1
+						if co.hot_count >= 16 then
+							local _ = rt.call2(vm.jit_compile_fn, vm as u64, co as u64)
+						end
+					end
+					if co.jit_code > 1 and gn.pc < co.imm.code_len and (co.imm.code[gn.pc as u64] & 0xFF) ~= comp.OP_YIELD_FROM and vm.frame_top < vm.max_call_depth then
+						if vm.frame_top >= vm.frame_cap then
+							if not core.core_ensure_frames(vm, vm.frame_top + 1) then
+								_sb_free(&sb); core.gc_root_restore(vm, rm); return core.VAL_EXC
+							end
+						end
+						local new_base = vm.stack_top
+						local nregs = gn.nregs
+						if new_base + nregs + 4 > vm.stack_cap then
+							if not core.core_ensure_stack(vm, new_base + nregs + 4) then
+								_sb_free(&sb); core.gc_root_restore(vm, rm); return core.VAL_EXC
+							end
+						end
+						if (gn.saved_regs as u64) ~= 0 and nregs > 0 then
+							if nregs <= 12 then
+								local dst = &vm.stack[new_base as u64]
+								local src = gn.saved_regs
+								local ri: u32 = 0
+								while ri < nregs do dst[ri as u64] = src[ri as u64]; ri += 1 end
+							else
+								mem.copy(&vm.stack[new_base as u64] as *u8, gn.saved_regs as *const u8, ((nregs as u64) * 8) as usize)
+							end
+						end
+						if gn.state == core.GEN_SUSPENDED then
+							vm.stack[(new_base + gn.yield_reg) as u64] = core.VAL_NONE
+						end
+						local stop_depth = vm.frame_top
+						local fr = &vm.frames[stop_depth as u64]
+						fr.func = gn.func
+						fr.code = co
+						fr.globals = gn.globals
+						fr.locals = 0 as *core.PyDict
+						fr.cells = gn.cells
+						fr.gen = gn
+						fr.pc = gn.pc
+						fr.base = new_base
+						fr.ret_reg = 0
+						fr.flags = 1
+						fr.ncells = gn.ncells
+						fr.exc_depth = 0
+						fr.active_exc = gn.active_exc
+						if (gn.exc_stack as u64) ~= 0 and gn.exc_len > 0 then
+							local ei: u32 = 0
+							while ei < gn.exc_len do
+								if core.core_exc_push(vm, gn.exc_stack[ei as u64]) then fr.exc_depth += 1 end
+								ei += 1
+							end
+						end
+						gn.state = core.GEN_RUNNING
+						vm.frame_top = stop_depth + 1
+						vm.stack_top = new_base + nregs
+
+						while true do
+							local cfr = &vm.frames[stop_depth as u64]
+							local cur_base = cfr.base
+							vm.jit_active += 1
+							local jst, jrv = jrt.jit_invoke(co.jit_code, vm as *u8, &vm.stack[cur_base as u64], co.consts, cfr.pc as u64)
+							vm.jit_active -= 1
+							cfr = &vm.frames[stop_depth as u64]
+							if jst >= 0x40000000 then
+								local next_pc = (((jst as u64) >> 8) & 0xFFFF) as u32
+								local yreg = (jst as u32) & 0xFF
+								cfr.pc = next_pc
+								local ps, ok_s = _extract_str(jrv)
+								if not ok_s then
+									_gen_suspend(vm, cfr, yreg)
+									_sb_free(&sb)
+									core.gc_root_restore(vm, rm)
+									return core.vm_raise(vm, core.EXC_TYPE, "sequence item expected str" as *const u8, line)
+								end
+								local pblen = ps.byte_len as u64
+								local add_sep = (not first) and (sep_blen > 0)
+								local need = pblen
+								if add_sep then need += sep_blen end
+								first = false
+								if need > 0 then
+									if sb.len + need > sb.cap then
+										local ncap = sb.cap * 2
+										if ncap < 256 then ncap = 256 end
+										while ncap < sb.len + need do ncap *= 2 end
+										local rm_it = core.gc_root_mark(vm)
+										core.gc_root_push(vm, jrv)
+										local nb = core.raw_alloc(vm, ncap)
+										core.gc_root_restore(vm, rm_it)
+										if (nb as u64) == 0 then
+											_gen_suspend(vm, cfr, yreg)
+											_sb_free(&sb)
+											core.gc_root_restore(vm, rm)
+											return core.VAL_EXC
+										end
+										if sb.len > 0 then
+											mem.copy(nb, sb.ptr as *const u8, sb.len as usize)
+											core.raw_free(vm, sb.ptr)
+										end
+										sb.ptr = nb
+										sb.cap = ncap
+									end
+									if add_sep then
+										mem.copy(((sb.ptr as u64) + sb.len) as *u8, sep.data as *const u8, sep_blen as usize)
+										sb.len += sep_blen
+										tot_cp += sep_clen
+										if sep.hdr.aux ~= core.STR_KIND_ASCII then all_ascii = false end
+									end
+									if pblen > 0 then
+										mem.copy(((sb.ptr as u64) + sb.len) as *u8, ps.data as *const u8, pblen as usize)
+										sb.len += pblen
+										tot_cp += ps.len as u64
+										if ps.hdr.aux ~= core.STR_KIND_ASCII then all_ascii = false end
+									end
+								end
+								if co.jit_code <= 1 or (next_pc < co.imm.code_len and (co.imm.code[next_pc as u64] & 0xFF) == comp.OP_YIELD_FROM) then
+									_gen_suspend(vm, cfr, yreg)
+									break
+								end
+								vm.stack[(cfr.base + yreg) as u64] = core.VAL_NONE
+							elseif jst == 0 then
+								while cfr.exc_depth > 0 do core.core_exc_pop(vm); cfr.exc_depth -= 1 end
+								gn.state = core.GEN_CLOSED
+								if gn.hdr.aux == 0 and (gn.saved_regs as u64) ~= 0 then core.raw_free(vm, gn.saved_regs as *u8) end
+								gn.saved_regs = 0 as *u64
+								if (gn.exc_stack as u64) ~= 0 then core.raw_free(vm, gn.exc_stack as *u8); gn.exc_stack = 0 as *u64; gn.exc_len = 0 end
+								cfr.cells = 0 as **core.PyCell; cfr.ncells = 0; cfr.gen = 0 as *core.PyGenerator
+								vm.stack_top = cfr.base
+								vm.frame_top = stop_depth
+								drained = true
+								break
+							else
+								if jst < 0 then
+									cfr.pc = (0 - jst) as u32
+									if not _unwind_exception(vm, stop_depth) then
+										_sb_free(&sb)
+										core.gc_root_restore(vm, rm)
+										return core.VAL_EXC
+									end
+								else
+									local dpc = (jst - 1) as u32
+									cfr.pc = dpc
+									if dpc < co.imm.code_len and (co.imm.code[dpc as u64] & 0xFF) ~= comp.OP_YIELD_FROM then
+										co.deopt_count += 1
+										if co.deopt_count >= 3 then co.jit_code = 1 end
+									end
+								end
+								local item, st = _vm_run_loop(vm, stop_depth)
+								if st ~= core.STATUS_OK or item == core.VAL_EXC then
+									_sb_free(&sb)
+									core.gc_root_restore(vm, rm)
+									return core.VAL_EXC
+								end
+								if item == core.VAL_STOP_ITER then
+									drained = true
+									break
+								end
+								local ps, ok_s = _extract_str(item)
+								if not ok_s then
+									_sb_free(&sb)
+									core.gc_root_restore(vm, rm)
+									return core.vm_raise(vm, core.EXC_TYPE, "sequence item expected str" as *const u8, line)
+								end
+								local pblen = ps.byte_len as u64
+								local add_sep = (not first) and (sep_blen > 0)
+								local need = pblen
+								if add_sep then need += sep_blen end
+								first = false
+								if need > 0 then
+									if sb.len + need > sb.cap then
+										local ncap = sb.cap * 2
+										if ncap < 256 then ncap = 256 end
+										while ncap < sb.len + need do ncap *= 2 end
+										local rm_it = core.gc_root_mark(vm)
+										core.gc_root_push(vm, item)
+										local nb = core.raw_alloc(vm, ncap)
+										core.gc_root_restore(vm, rm_it)
+										if (nb as u64) == 0 then
+											_sb_free(&sb)
+											core.gc_root_restore(vm, rm)
+											return core.VAL_EXC
+										end
+										if sb.len > 0 then
+											mem.copy(nb, sb.ptr as *const u8, sb.len as usize)
+											core.raw_free(vm, sb.ptr)
+										end
+										sb.ptr = nb
+										sb.cap = ncap
+									end
+									if add_sep then
+										mem.copy(((sb.ptr as u64) + sb.len) as *u8, sep.data as *const u8, sep_blen as usize)
+										sb.len += sep_blen
+										tot_cp += sep_clen
+										if sep.hdr.aux ~= core.STR_KIND_ASCII then all_ascii = false end
+									end
+									if pblen > 0 then
+										mem.copy(((sb.ptr as u64) + sb.len) as *u8, ps.data as *const u8, pblen as usize)
+										sb.len += pblen
+										tot_cp += ps.len as u64
+										if ps.hdr.aux ~= core.STR_KIND_ASCII then all_ascii = false end
+									end
+								end
+								break
+							end
+						end
+					end
+				end
+				while not drained do
 					local item = _gen_resume(vm, gn, core.VAL_NONE, 1, line)
 					if item == core.VAL_STOP_ITER then break end
 					if item == core.VAL_EXC then
@@ -13380,12 +13603,7 @@ function _vm_jit_unary(vm: *core.VmState, op: u32, lhs: u64): u64
 	end
 end
 
-export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u64
-	if (op == comp.OP_ADD or op == comp.OP_INPLACE_ADD) and core.val_is_str(lhs) and core.val_is_str(rhs) then
-		local s = core.str_concat(vm, core.val_as_str(lhs), core.val_as_str(rhs))
-		if (s as u64) == 0 then return core.VAL_EXC end
-		return core.val_from_str(s)
-	end
+function _vm_jit_binop_slow(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u64
 	if op == comp.OP_UNARY_NEG or op == comp.OP_UNARY_POS or op == comp.OP_UNARY_INV then
 		return _vm_jit_unary(vm, op, lhs)
 	elseif op == comp.OP_UNARY_NOT then
@@ -13393,12 +13611,44 @@ export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u6
 		if not ok then return core.VAL_EXC end
 		return core.val_from_bool(not tr)
 	end
+	if op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR then
+		if core.val_obj_kind(lhs) == core.GC_INSTANCE then
+			local inst = core.val_as_gc(lhs) as *core.PyInstance
+			local idn = "" as *const u8
+			local idlen: u32 = 0
+			if op == comp.OP_INPLACE_ADD then idn = "__iadd__" as *const u8; idlen = 8
+			elseif op == comp.OP_INPLACE_SUB then idn = "__isub__" as *const u8; idlen = 8
+			elseif op == comp.OP_INPLACE_MUL then idn = "__imul__" as *const u8; idlen = 8
+			elseif op == comp.OP_INPLACE_TDIV then idn = "__itruediv__" as *const u8; idlen = 12
+			elseif op == comp.OP_INPLACE_FDIV then idn = "__ifloordiv__" as *const u8; idlen = 13
+			elseif op == comp.OP_INPLACE_MOD then idn = "__imod__" as *const u8; idlen = 8
+			elseif op == comp.OP_INPLACE_POW then idn = "__ipow__" as *const u8; idlen = 8
+			elseif op == comp.OP_INPLACE_LSH then idn = "__ilshift__" as *const u8; idlen = 11
+			elseif op == comp.OP_INPLACE_RSH then idn = "__irshift__" as *const u8; idlen = 11
+			elseif op == comp.OP_INPLACE_AND then idn = "__iand__" as *const u8; idlen = 8
+			elseif op == comp.OP_INPLACE_XOR then idn = "__ixor__" as *const u8; idlen = 8
+			elseif op == comp.OP_INPLACE_OR then idn = "__ior__" as *const u8; idlen = 7 end
+			if idlen > 0 then
+				local ifn, ok = _lookup_dunder(vm, inst.cls, idn, idlen)
+				if ok then
+					local r = _vm_call_sync_2(vm, ifn, lhs, rhs, 0)
+					if r ~= core.VAL_NOT_IMPL then return r end
+				end
+			end
+		end
+		local bop = (op - comp.OP_INPLACE_ADD) + comp.OP_ADD
+		return _do_binop(vm, bop, lhs, rhs, 0)
+	end
+	return _do_binop(vm, op, lhs, rhs, 0)
+end
+
+export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u64
 	if (core.val_is_bigint(lhs) or core.val_is_bigint(rhs)) and core.val_is_any_int(lhs) and core.val_is_any_int(rhs) then
 		local bop = op
 		if op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR then
 			bop = (op - comp.OP_INPLACE_ADD) + comp.OP_ADD
 		elseif op < comp.OP_ADD or op > comp.OP_BITOR then
-			return _do_binop(vm, op, lhs, rhs, 0)
+			return _vm_jit_binop_slow(vm, op, lhs, rhs)
 		end
 		if bop == comp.OP_RSHIFT then
 			if core.val_is_bigint(lhs) and core.val_is_int_or_bool(rhs) then
@@ -13463,6 +13713,13 @@ export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u6
 					return bi.bi_to_val(bi.bi_mul_i32_raw(vm, core.val_as_bigint(rhs), iv))
 				end
 			end
+		elseif bop == comp.OP_FLOORDIV then
+			if core.val_is_bigint(lhs) and core.val_is_bigint(rhs) then
+				local bb = core.val_as_bigint(rhs)
+				if bb.len == 0 then return core.vm_raise(vm, core.EXC_ZERO_DIV, "integer division or modulo by zero" as *const u8, 0) end
+				local q, _ = bi.bi_divmod_floor(vm, core.val_as_bigint(lhs), bb)
+				return bi.bi_to_val(q)
+			end
 		elseif bop == comp.OP_MOD then
 			if core.val_is_bigint(lhs) and core.val_is_bigint(rhs) then
 				local bb = core.val_as_bigint(rhs)
@@ -13472,35 +13729,12 @@ export function vm_jit_binop(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u6
 		end
 		return _do_bigint_binop(vm, bop, lhs, rhs, 0)
 	end
-	if op >= comp.OP_INPLACE_ADD and op <= comp.OP_INPLACE_OR then
-		if core.val_obj_kind(lhs) == core.GC_INSTANCE then
-			local inst = core.val_as_gc(lhs) as *core.PyInstance
-			local idn = "" as *const u8
-			local idlen: u32 = 0
-			if op == comp.OP_INPLACE_ADD then idn = "__iadd__" as *const u8; idlen = 8
-			elseif op == comp.OP_INPLACE_SUB then idn = "__isub__" as *const u8; idlen = 8
-			elseif op == comp.OP_INPLACE_MUL then idn = "__imul__" as *const u8; idlen = 8
-			elseif op == comp.OP_INPLACE_TDIV then idn = "__itruediv__" as *const u8; idlen = 12
-			elseif op == comp.OP_INPLACE_FDIV then idn = "__ifloordiv__" as *const u8; idlen = 13
-			elseif op == comp.OP_INPLACE_MOD then idn = "__imod__" as *const u8; idlen = 8
-			elseif op == comp.OP_INPLACE_POW then idn = "__ipow__" as *const u8; idlen = 8
-			elseif op == comp.OP_INPLACE_LSH then idn = "__ilshift__" as *const u8; idlen = 11
-			elseif op == comp.OP_INPLACE_RSH then idn = "__irshift__" as *const u8; idlen = 11
-			elseif op == comp.OP_INPLACE_AND then idn = "__iand__" as *const u8; idlen = 8
-			elseif op == comp.OP_INPLACE_XOR then idn = "__ixor__" as *const u8; idlen = 8
-			elseif op == comp.OP_INPLACE_OR then idn = "__ior__" as *const u8; idlen = 7 end
-			if idlen > 0 then
-				local ifn, ok = _lookup_dunder(vm, inst.cls, idn, idlen)
-				if ok then
-					local r = _vm_call_sync_2(vm, ifn, lhs, rhs, 0)
-					if r ~= core.VAL_NOT_IMPL then return r end
-				end
-			end
-		end
-		local bop = (op - comp.OP_INPLACE_ADD) + comp.OP_ADD
-		return _do_binop(vm, bop, lhs, rhs, 0)
+	if (op == comp.OP_ADD or op == comp.OP_INPLACE_ADD) and core.val_is_str(lhs) and core.val_is_str(rhs) then
+		local s = core.str_concat(vm, core.val_as_str(lhs), core.val_as_str(rhs))
+		if (s as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_str(s)
 	end
-	return _do_binop(vm, op, lhs, rhs, 0)
+	return _vm_jit_binop_slow(vm, op, lhs, rhs)
 end
 
 export function vm_jit_cmp(vm: *core.VmState, op: u32, lhs: u64, rhs: u64): u64
@@ -13726,8 +13960,12 @@ export function vm_jit_get_attr(vm: *core.VmState, obj: u64, attr_v: u64, ic_ptr
 		if inst.shape_id ~= 0 and (inst.dict as u64) == 0 and (inst.cls.hdr.flags & core.TP_FLAG_HAS_GETATTRIB) == 0 then
 			local sl = core.shape_lookup_slot(vm, inst.shape_id, attr)
 			if sl >= 0 then
-				local descr, has_d = core.type_lookup_mro(vm, inst.cls, attr)
-				if not (has_d and _is_data_descriptor(descr)) then
+				local is_dd = false
+				if (inst.cls.hdr.flags & core.TP_FLAG_HAS_DATA_PROP) ~= 0 then
+					local descr, has_d = core.type_lookup_mro(vm, inst.cls, attr)
+					is_dd = has_d and _is_data_descriptor(descr)
+				end
+				if not is_dd then
 					local slu = sl as u32
 					local ic = _ic_pick_slot(ic_ptr, inst.shape_id, vm.type_epoch)
 					ic.shape_id = inst.shape_id
@@ -13765,8 +14003,12 @@ export function vm_jit_set_attr(vm: *core.VmState, obj: u64, val: u64, ic_ptr: u
 			if (inst.dict as u64) == 0 and (inst.cls.hdr.flags & core.TP_FLAG_HAS_SETATTR) == 0 then
 				local sl = core.shape_lookup_slot(vm, inst.shape_id, attr)
 				if sl >= 0 then
-					local descr, has_d = core.type_lookup_mro(vm, inst.cls, attr)
-					if not (has_d and _is_data_descriptor(descr)) then
+					local is_dd = false
+					if (inst.cls.hdr.flags & core.TP_FLAG_HAS_DATA_PROP) ~= 0 then
+						local descr, has_d = core.type_lookup_mro(vm, inst.cls, attr)
+						is_dd = has_d and _is_data_descriptor(descr)
+					end
+					if not is_dd then
 						local slu = sl as u32
 						local ic = _ic_pick_slot(ic_ptr, pre_shape, vm.type_epoch)
 						ic.shape_id = pre_shape

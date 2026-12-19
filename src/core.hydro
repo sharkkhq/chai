@@ -138,6 +138,7 @@ export const TP_FLAG_NONDATA_DESC:  u16 = 128
 export const TP_FLAG_HAS_DEL:       u16 = 256
 export const GC_FLAG_FINALIZED:     u16 = 512
 export const TP_FLAG_BUILTIN_TYPE:  u16 = 1024
+export const TP_FLAG_HAS_DATA_PROP: u16 = 2048 // any class in MRO contains a property or data descriptor in its dict
 export const GC_FLAG_LEAF:          u16 = 8192  // 0x2000 (pure leaf: zero sub-allocations, fast-freed inline in minor GC!)
 export const GC_FLAG_OLD:           u16 = 16384 // 0x4000 (bit 6 of flags high byte)
 export const GC_FLAG_REM:           u16 = 32768 // 0x8000 (bit 7 of flags high byte)
@@ -687,6 +688,12 @@ export struct ShapeCacheEntry
 	pad0:     u32
 end
 
+export struct JitSlab
+	ptr:   u64
+	bytes: u64
+	next:  *JitSlab
+end
+
 export struct GcGenState
 	old_objects:  *GcHdr
 	rem_buf:      **GcHdr
@@ -707,6 +714,7 @@ export struct GcGenState
 	young_del_overflow: u32
 	gen_pad:            u32
 	med_free:           [20]u64
+	old_jit_slabs:      *JitSlab
 end
 
 export struct VmState
@@ -4650,6 +4658,28 @@ function _type_refresh_one(vm: *VmState, cls: *PyType)
 				vm.has_del_types = 1
 				if (vm.gc_gen as u64) ~= 0 then vm.gc_gen.young_del_overflow = 1 end
 			end
+			if (flags & TP_FLAG_HAS_DATA_PROP) == 0 then
+				local de = t.dict.entries
+				local dlen = t.dict.ent_len
+				local di: u32 = 0
+				while di < dlen do
+					local dv = de[di as u64].val
+					if dv ~= VAL_UNBOUND and val_is_obj(dv) then
+						local dh = val_as_gc(dv)
+						if dh.kind == GC_PROPERTY then
+							flags = flags | TP_FLAG_HAS_DATA_PROP
+							break
+						elseif dh.kind == GC_INSTANCE then
+							local dcls = (dh as *PyInstance).cls
+							if (dcls as u64) ~= 0 and (dcls.hdr.flags & TP_FLAG_DATA_DESC) ~= 0 then
+								flags = flags | TP_FLAG_HAS_DATA_PROP
+								break
+							end
+						end
+					end
+					di += 1
+				end
+			end
 		end
 		i += 1
 	end
@@ -4702,9 +4732,10 @@ export function type_refresh_flags(vm: *VmState, cls: *PyType)
 	_type_refresh_one(vm, cls)
 	// Only propagate to subclasses if TP_FLAG_* actually changed (cached_* are lazy via type_epoch)
 	if cls.hdr.flags ~= old_flags then
+		local desc_changed = ((cls.hdr.flags & TP_FLAG_DATA_DESC) ~= (old_flags & TP_FLAG_DATA_DESC))
 		local cur = vm.types_head
 		while (cur as u64) ~= 0 do
-			if cur ~= cls and type_issubclass(cur, cls) then
+			if cur ~= cls and (desc_changed or type_issubclass(cur, cls)) then
 				_type_refresh_one(vm, cur)
 			end
 			cur = cur.next_type
@@ -5147,11 +5178,24 @@ export function core_destroy(vm: *VmState)
 	if (vm as u64) == 0 then
 		return
 	end
-	if vm.jit_slab_ptr ~= 0 and vm.jit_free_fn ~= 0 then
-		local _ = rt.call2(vm.jit_free_fn, vm.jit_slab_ptr, vm.jit_slab_bytes)
-		vm.jit_slab_ptr = 0
-		vm.jit_slab_bytes = 0
-		vm.jit_slab_used = 0
+	if vm.jit_free_fn ~= 0 then
+		if vm.jit_slab_ptr ~= 0 then
+			local _ = rt.call2(vm.jit_free_fn, vm.jit_slab_ptr, vm.jit_slab_bytes)
+			vm.jit_slab_ptr = 0
+			vm.jit_slab_bytes = 0
+			vm.jit_slab_used = 0
+		end
+		if (vm.gc_gen as u64) ~= 0 then
+			local js = vm.gc_gen.old_jit_slabs
+			while (js as u64) ~= 0 do
+				local jn = js.next
+				if js.ptr ~= 0 then
+					local _ = rt.call2(vm.jit_free_fn, js.ptr, js.bytes)
+				end
+				js = jn
+			end
+			vm.gc_gen.old_jit_slabs = 0 as *JitSlab
+		end
 	end
 	local seg = vm.segments
 	while (seg as u64) ~= 0 do
