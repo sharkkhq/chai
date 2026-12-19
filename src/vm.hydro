@@ -6486,14 +6486,22 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		return core.val_from_obj(tup as *core.GcHdr)
 
 	when NAT_DICT then
-		local d = core.dict_new(vm)
-		if (d as u64) == 0 then return core.VAL_EXC end
 		if argc == 1 then
 			local src_d_v = args[0]
 			if core.val_obj_kind(src_d_v) == core.GC_INSTANCE then
 				local bv = (core.val_as_gc(src_d_v) as *core.PyInstance).base_val
 				if bv ~= core.VAL_UNBOUND and core.val_obj_kind(bv) == core.GC_DICT then src_d_v = bv end
 			end
+			if core.val_obj_kind(src_d_v) == core.GC_DICT then
+				local nd = core.dict_copy(vm, core.val_as_gc(src_d_v) as *core.PyDict)
+				if (nd as u64) == 0 then return core.VAL_EXC end
+				return core.val_from_obj(nd as *core.GcHdr)
+			end
+		end
+		local d = core.dict_new(vm)
+		if (d as u64) == 0 then return core.VAL_EXC end
+		if argc == 1 then
+			local src_d_v = args[0]
 			if core.val_obj_kind(src_d_v) == core.GC_DICT then
 				local src = core.val_as_gc(src_d_v) as *core.PyDict
 				local rm = core.gc_root_mark(vm)
@@ -7690,20 +7698,8 @@ function _call_native_list_dict(vm: *core.VmState, nat: *core.PyNative, args: *u
 		return core.VAL_NONE
 	when NAT_DICT_COPY then
 		local src = core.val_as_gc(nat.self_val) as *core.PyDict
-		local rm = core.gc_root_mark(vm)
-		core.gc_root_push(vm, nat.self_val)
-		local nd = core.dict_new(vm)
-		if (nd as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-		core.gc_root_push_obj(vm, nd as *core.GcHdr)
-		local i: u32 = 0
-		while i < src.ent_len do
-			local ent = &src.entries[i as u64]
-			if ent.key ~= core.VAL_UNBOUND then
-				if not core.dict_set_hashed(vm, nd, ent.key, ent.val, ent.hash) then core.gc_root_restore(vm, rm); return core.VAL_EXC end
-			end
-			i += 1
-		end
-		core.gc_root_restore(vm, rm)
+		local nd = core.dict_copy(vm, src)
+		if (nd as u64) == 0 then return core.VAL_EXC end
 		return core.val_from_obj(nd as *core.GcHdr)
 	when NAT_DICT_UPDATE then
 		if argc > 1 then return core.vm_raise(vm, core.EXC_TYPE, "update expected at most 1 argument" as *const u8, line) end

@@ -3751,6 +3751,69 @@ export function dict_new(vm: *VmState): *PyDict
 	return d
 end
 
+export function dict_copy(vm: *VmState, src: *PyDict): *PyDict
+	if src.count == 0 then
+		return dict_new(vm)
+	end
+	// Fast path: when no tombstones (count == ent_len), clone the single contiguous indices+entries slab via ONE mem.copy!
+	if src.count == src.ent_len and src.idx_cap > 0 and (src.indices as u64) ~= 0 then
+		local idx_bytes = (src.idx_cap as u64) * 4
+		local ent_cap_bytes = (src.ent_cap as u64) * (sizeof(PyDictEntry) as u64)
+		local total_bytes = idx_bytes + ent_cap_bytes
+		local h = rt.gc_alloc_uninit_fast(vm as *u8, sizeof(PyDict) as u64, GC_DICT) as *GcHdr
+		if (h as u64) == 0 then
+			local rm0 = gc_root_mark(vm)
+			gc_root_push_obj(vm, src as *GcHdr)
+			h = gc_alloc_uninit(vm, sizeof(PyDict) as u64, GC_DICT)
+			gc_root_restore(vm, rm0)
+			if (h as u64) == 0 then return 0 as *PyDict end
+		end
+		local nd = h as *PyDict
+		nd.indices = 0 as *i32
+		nd.entries = 0 as *PyDictEntry
+		nd.idx_cap = 0
+		nd.ent_len = 0
+		nd.ent_cap = 0
+		nd.count = 0
+		local buf = rt.raw_alloc_fast(vm as *u8, total_bytes)
+		if (buf as u64) == 0 then
+			local rm1 = gc_root_mark(vm)
+			gc_root_push_obj(vm, src as *GcHdr)
+			gc_root_push_obj(vm, nd as *GcHdr)
+			buf = raw_alloc(vm, total_bytes)
+			gc_root_restore(vm, rm1)
+			if (buf as u64) == 0 then return 0 as *PyDict end
+		end
+		local copy_bytes = idx_bytes + (src.ent_len as u64) * (sizeof(PyDictEntry) as u64)
+		mem.copy(buf, src.indices as *const u8, copy_bytes as usize)
+		nd.indices = buf as *i32
+		nd.entries = ((buf as u64) + idx_bytes) as *PyDictEntry
+		nd.idx_cap = src.idx_cap
+		nd.ent_len = src.ent_len
+		nd.ent_cap = src.ent_cap
+		nd.count = src.count
+		return nd
+	end
+	local rm = gc_root_mark(vm)
+	gc_root_push_obj(vm, src as *GcHdr)
+	local nd = dict_new(vm)
+	if (nd as u64) == 0 then gc_root_restore(vm, rm); return 0 as *PyDict end
+	gc_root_push_obj(vm, nd as *GcHdr)
+	local i: u32 = 0
+	while i < src.ent_len do
+		local ent = &src.entries[i as u64]
+		if ent.key ~= VAL_UNBOUND then
+			if not dict_set_hashed(vm, nd, ent.key, ent.val, ent.hash) then
+				gc_root_restore(vm, rm)
+				return 0 as *PyDict
+			end
+		end
+		i += 1
+	end
+	gc_root_restore(vm, rm)
+	return nd
+end
+
 function _dict_resize_r(vm: *VmState, d: *PyDict, min_idx_cap: u32, rk: u64, rv: u64): bool
 	local nidx: u32 = 8
 	while nidx < min_idx_cap do
