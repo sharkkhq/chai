@@ -154,6 +154,7 @@ const NAT_STR_INDEX:     u32 = 402
 const NAT_STR_RINDEX:    u32 = 403
 const NAT_FUNC_NEW:      u32 = 404
 const NAT_MUT_INIT:      u32 = 405
+const NAT_SLICE_INDICES: u32 = 410
 const NAT_LRU_CALL:      u32 = 406
 const NAT_LRU_CLEAR:     u32 = 407
 const NAT_LRU_INFO:      u32 = 408
@@ -271,6 +272,7 @@ end
 
 struct SliceSpan
 	start: i64
+	stop:  i64
 	step:  i64
 	len:   i64
 end
@@ -2604,6 +2606,7 @@ function _norm_slice(vm: *core.VmState, sl: *core.PySlice, n: i64, line: u32, ou
 		slen = ((start - stop - 1) / (-step)) + 1
 	end
 	out.start = start
+	out.stop = stop
 	out.step = step
 	out.len = slen
 	return true
@@ -5157,6 +5160,7 @@ function _do_get_attr_default(vm: *core.VmState, obj: u64, attr: *core.PyStr, li
 			if core.str_eq_bytes(attr, "start" as *const u8, 5) then return sl.start end
 			if core.str_eq_bytes(attr, "stop" as *const u8, 4) then return sl.stop end
 			if core.str_eq_bytes(attr, "step" as *const u8, 4) then return sl.step end
+			if core.str_eq_bytes(attr, "indices" as *const u8, 7) then return _make_native(vm, attr, NAT_SLICE_INDICES, obj) end
 			return core.vm_raise_str(vm, core.EXC_ATTR, attr, line)
 		elseif h.kind == core.GC_EXC then
 			local ex = h as *core.PyExc
@@ -8265,6 +8269,21 @@ function _call_native_ext(vm: *core.VmState, nat: *core.PyNative, args: *u64, ar
 		while i < mv.len do lst.items[i as u64] = core.val_from_i48(bs.data[(mv.offset + i) as u64] as i64); i += 1 end
 		lst.len = mv.len
 		return core.val_from_obj(lst as *core.GcHdr)
+	when NAT_SLICE_INDICES then
+		if argc ~= 1 or not core.val_is_int_or_bool(args[0]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "indices() takes exactly one int argument" as *const u8, line)
+		end
+		local n = core.val_as_i64(args[0])
+		if n < 0 then return core.vm_raise(vm, core.EXC_VALUE, "length should not be negative" as *const u8, line) end
+		local sp: SliceSpan
+		if not _norm_slice(vm, core.val_as_gc(nat.self_val) as *core.PySlice, n, line, &sp) then return core.VAL_EXC end
+		local t = core.tuple_new(vm, 3)
+		if (t as u64) == 0 then return core.VAL_EXC end
+		local items = core.tuple_items(t)
+		items[0] = core.val_from_i48(sp.start)
+		items[1] = core.val_from_i48(sp.stop)
+		items[2] = core.val_from_i48(sp.step)
+		return core.val_from_obj(t as *core.GcHdr)
 	when NAT_MUT_INIT then
 		// list.__init__(self, iterable=()), dict.__init__(self, ...), set.__init__(self, iterable=()) on subclasses!
 		if argc >= 1 and core.val_obj_kind(args[0]) == core.GC_INSTANCE then
@@ -10264,7 +10283,7 @@ function _call_native_methods_other(vm: *core.VmState, nat: *core.PyNative, args
 		return core.VAL_EXC
 
 	// Extended builtins / dunder slots / memview / unbound methods (identical set to _native_is_ext).
-	when core.NAT_CPY_CFUNC, NAT_DICT_SETDEF, NAT_UNBOUND_METH, NAT_CONTAINS, NAT_D_GETITEM, NAT_D_SETITEM, NAT_D_LEN, NAT_D_ITER, NAT_D_GET, NAT_INT_BITLEN, NAT_FORMAT, NAT_D_REPR, NAT_D_STR, NAT_OBJ_HASH, NAT_LST_REMOVE, NAT_STR_RSPLIT, NAT_STR_ISIDENT, NAT_DICT_POPITEM, NAT_IMPORT, NAT_EXEC, NAT_EVAL, NAT_COMPILE, NAT_GLOBALS, NAT_LOCALS, NAT_MEMVIEW, NAT_MV_TOBYTES, NAT_MV_TOLIST, NAT_MV_CAST, NAT_INT_FROMBYTES, NAT_INT_TOBYTES, NAT_B_MAKETRANS, NAT_B_TRANSLATE, NAT_FUNC_NEW, NAT_MUT_INIT then
+	when core.NAT_CPY_CFUNC, NAT_DICT_SETDEF, NAT_UNBOUND_METH, NAT_CONTAINS, NAT_D_GETITEM, NAT_D_SETITEM, NAT_D_LEN, NAT_D_ITER, NAT_D_GET, NAT_INT_BITLEN, NAT_FORMAT, NAT_D_REPR, NAT_D_STR, NAT_OBJ_HASH, NAT_LST_REMOVE, NAT_STR_RSPLIT, NAT_STR_ISIDENT, NAT_DICT_POPITEM, NAT_IMPORT, NAT_EXEC, NAT_EVAL, NAT_COMPILE, NAT_GLOBALS, NAT_LOCALS, NAT_MEMVIEW, NAT_MV_TOBYTES, NAT_MV_TOLIST, NAT_MV_CAST, NAT_INT_FROMBYTES, NAT_INT_TOBYTES, NAT_B_MAKETRANS, NAT_B_TRANSLATE, NAT_FUNC_NEW, NAT_MUT_INIT, NAT_SLICE_INDICES then
 		return _call_native_ext(vm, nat, args, argc, line)
 
 	when NAT_VARS then

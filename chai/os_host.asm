@@ -2,7 +2,7 @@
 // Targets: sysv_x64, aapcs64, darwin_a64 (and darwin_x64).
 // Emits 0 bytes on import. Regions: rodata, text.
 //
-// Public API (wired into cli/chai.asm and cli/chai_dyn.asm as host_os_dispatch 50..57):
+// Public API (wired into cli/chai.asm and cli/chai_dyn.asm as host_os_dispatch 50..66):
 //   50: proc_spawn(args_ptr: *const u64, host_envp: *const u64) -> pid or -errno
 //   51: proc_wait(pid: i64, nohang: i64) -> exit(0..255) | -2(running) | -1(err) | -(sig)-1000
 //   52: proc_kill(pid: i64, sig: i64) -> 0 or -errno
@@ -11,6 +11,15 @@
 //   55: poll_wait(args_ptr: *const u64) -> ready count or -errno
 //   56: fd_create_temp(path_cstr: *const u8) -> fd or -errno
 //   57: pipe_create(out_fds_ptr: *i64) -> 0 or -errno
+//   58: get_pid() -> pid
+//   59: os_ids(out_buf: *u64) -> 0 (stores [uid, euid, gid, egid, ppid])
+//   60: os_flock(fd: i64, op: i64) -> 0 or -errno
+//   61: os_fcntl(fd: i64, cmd: i64, arg: i64) -> ret or -errno
+//   62: os_ioctl(fd: i64, req: i64, arg: u64) -> ret or -errno
+//   63: os_rusage(who: i64, out_buf: *u8) -> 0 or -errno
+//   64: os_rlimit(res: i64, is_set: i64, lim_buf: *u64) -> 0 or -errno
+//   65: os_mmap(req_buf: *const u64) -> ptr or -errno
+//   66: os_munmap(addr: u64, length: u64) -> 0 or -errno
 //
 // NOTE: osio/osfs/osproc regions are deliberately NOT emitted here because
 //       cli/chai.asm and cli/chai_dyn.asm already emit them into the CLI image.
@@ -128,6 +137,70 @@ contract get_pid
 	inputs    none
 	outputs   abi.ret0
 	clobbers  abi.syscall_clobbers, flags
+	stack_net 0
+end
+
+// hydro: function os_ids(out_buf: *u64): i64
+contract os_ids
+	inputs    abi.arg0
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
+	stack_net 0
+end
+
+// hydro: function os_flock(fd: i64, op: i64): i64
+contract os_flock
+	inputs    abi.arg0, abi.arg1
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
+	stack_net 0
+end
+
+// hydro: function os_fcntl(fd: i64, cmd: i64, arg: i64): i64
+contract os_fcntl
+	inputs    abi.arg0, abi.arg1, abi.arg2
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
+	stack_net 0
+end
+
+// hydro: function os_ioctl(fd: i64, req: i64, arg: u64): i64
+contract os_ioctl
+	inputs    abi.arg0, abi.arg1, abi.arg2
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
+	stack_net 0
+end
+
+// hydro: function os_rusage(who: i64, out_buf: *u8): i64
+contract os_rusage
+	inputs    abi.arg0, abi.arg1
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
+	stack_net 0
+end
+
+// hydro: function os_rlimit(res: i64, is_set: i64, lim_buf: *u64): i64
+contract os_rlimit
+	inputs    abi.arg0, abi.arg1, abi.arg2
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
+	stack_net 0
+end
+
+// hydro: function os_mmap(req_buf: *const u64): i64
+contract os_mmap
+	inputs    abi.arg0
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
+	stack_net 0
+end
+
+// hydro: function os_munmap(addr: u64, length: u64): i64
+contract os_munmap
+	inputs    abi.arg0, abi.arg1
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
 	stack_net 0
 end
 
@@ -825,6 +898,364 @@ get_pid:
 		elseif_arch x86
 			mov eax, 0x2000014
 			syscall
+			ret
+		end
+	end
+
+// ---- op 59: os_ids(out_buf: *u64) -> 0 ----
+// Stores [getuid, geteuid, getgid, getegid, getppid] at out_buf[0..4].
+align 16
+os_ids:
+	if_abi linux
+		if_arch aarch64
+			mov x9, x0
+			mov x8, 174
+			svc 0
+			str x0, [x9, 0]
+			mov x8, 175
+			svc 0
+			str x0, [x9, 8]
+			mov x8, 176
+			svc 0
+			str x0, [x9, 16]
+			mov x8, 177
+			svc 0
+			str x0, [x9, 24]
+			mov x8, 173
+			svc 0
+			str x0, [x9, 32]
+			mov x0, 0
+			ret
+		elseif_arch x86
+			mov eax, 102
+			syscall
+			mov qword [rdi + 0], rax
+			mov eax, 107
+			syscall
+			mov qword [rdi + 8], rax
+			mov eax, 104
+			syscall
+			mov qword [rdi + 16], rax
+			mov eax, 108
+			syscall
+			mov qword [rdi + 24], rax
+			mov eax, 110
+			syscall
+			mov qword [rdi + 32], rax
+			xor eax, eax
+			ret
+		end
+	elseif_abi darwin
+		if_arch aarch64
+			mov x9, x0
+			mov x16, 24
+			svc 0x80
+			str x0, [x9, 0]
+			mov x16, 25
+			svc 0x80
+			str x0, [x9, 8]
+			mov x16, 47
+			svc 0x80
+			str x0, [x9, 16]
+			mov x16, 43
+			svc 0x80
+			str x0, [x9, 24]
+			mov x16, 39
+			svc 0x80
+			str x0, [x9, 32]
+			mov x0, 0
+			ret
+		elseif_arch x86
+			mov eax, 0x2000018
+			syscall
+			mov qword [rdi + 0], rax
+			mov eax, 0x2000019
+			syscall
+			mov qword [rdi + 8], rax
+			mov eax, 0x200002F
+			syscall
+			mov qword [rdi + 16], rax
+			mov eax, 0x200002B
+			syscall
+			mov qword [rdi + 24], rax
+			mov eax, 0x2000027
+			syscall
+			mov qword [rdi + 32], rax
+			xor eax, eax
+			ret
+		end
+	end
+
+// ---- op 60: os_flock(fd: i64, op: i64) -> 0 or -errno ----
+align 16
+os_flock:
+	if_abi linux
+		if_arch aarch64
+			mov x8, sys.SYS_FLOCK
+			svc 0
+			ret
+		elseif_arch x86
+			mov eax, sys.SYS_FLOCK
+			syscall
+			ret
+		end
+	elseif_abi darwin
+		if_arch aarch64
+			mov x16, dar.SYS_FLOCK
+			svc 0x80
+			b.cc .flock_ok
+			neg x0, x0
+		.flock_ok:
+			ret
+		elseif_arch x86
+			mov eax, 0x2000083
+			syscall
+			jnc .flock_ok
+			neg rax
+		.flock_ok:
+			ret
+		end
+	end
+
+// ---- op 61: os_fcntl(fd: i64, cmd: i64, arg: i64) -> ret or -errno ----
+align 16
+os_fcntl:
+	if_abi linux
+		if_arch aarch64
+			mov x8, sys.SYS_FCNTL
+			svc 0
+			ret
+		elseif_arch x86
+			mov eax, sys.SYS_FCNTL
+			syscall
+			ret
+		end
+	elseif_abi darwin
+		if_arch aarch64
+			mov x16, dar.SYS_FCNTL
+			svc 0x80
+			b.cc .fcntl_ok
+			neg x0, x0
+		.fcntl_ok:
+			ret
+		elseif_arch x86
+			mov eax, 0x200005C
+			syscall
+			jnc .fcntl_ok
+			neg rax
+		.fcntl_ok:
+			ret
+		end
+	end
+
+// ---- op 62: os_ioctl(fd: i64, req: i64, arg: u64) -> ret or -errno ----
+align 16
+os_ioctl:
+	if_abi linux
+		if_arch aarch64
+			mov x8, sys.SYS_IOCTL
+			svc 0
+			ret
+		elseif_arch x86
+			mov eax, sys.SYS_IOCTL
+			syscall
+			ret
+		end
+	elseif_abi darwin
+		if_arch aarch64
+			mov x16, dar.SYS_IOCTL
+			svc 0x80
+			b.cc .ioctl_ok
+			neg x0, x0
+		.ioctl_ok:
+			ret
+		elseif_arch x86
+			mov eax, 0x2000036
+			syscall
+			jnc .ioctl_ok
+			neg rax
+		.ioctl_ok:
+			ret
+		end
+	end
+
+// ---- op 63: os_rusage(who: i64, out_buf: *u8) -> 0 or -errno ----
+align 16
+os_rusage:
+	if_abi linux
+		if_arch aarch64
+			mov x8, 165
+			svc 0
+			ret
+		elseif_arch x86
+			mov eax, 98
+			syscall
+			ret
+		end
+	elseif_abi darwin
+		if_arch aarch64
+			mov x16, 117
+			svc 0x80
+			b.cc .rusage_ok
+			neg x0, x0
+		.rusage_ok:
+			ret
+		elseif_arch x86
+			mov eax, 0x2000075
+			syscall
+			jnc .rusage_ok
+			neg rax
+		.rusage_ok:
+			ret
+		end
+	end
+
+// ---- op 64: os_rlimit(res: i64, is_set: i64, lim_buf: *u64) -> 0 or -errno ----
+align 16
+os_rlimit:
+	if_abi linux
+		if_arch aarch64
+			cmp x1, 0
+			mov x1, x0
+			mov x0, 0
+			b.ne .rl_set
+			mov x3, x2
+			mov x2, 0
+			b .rl_call
+		.rl_set:
+			mov x3, 0
+		.rl_call:
+			mov x8, 261
+			svc 0
+			ret
+		elseif_arch x86
+			test rsi, rsi
+			mov rsi, rdi
+			jnz .rl_set
+			mov r10, rdx
+			xor edx, edx
+			jmp .rl_call
+		.rl_set:
+			xor r10d, r10d
+		.rl_call:
+			xor edi, edi
+			mov eax, 302
+			syscall
+			ret
+		end
+	elseif_abi darwin
+		if_arch aarch64
+			cmp x1, 0
+			mov x1, x2
+			mov x16, 194
+			b.eq .rl_call
+			mov x16, 195
+		.rl_call:
+			svc 0x80
+			b.cc .rl_ok
+			neg x0, x0
+		.rl_ok:
+			ret
+		elseif_arch x86
+			test rsi, rsi
+			mov rsi, rdx
+			mov eax, 0x20000C2
+			jz .rl_call
+			mov eax, 0x20000C3
+		.rl_call:
+			syscall
+			jnc .rl_ok
+			neg rax
+		.rl_ok:
+			ret
+		end
+	end
+
+// ---- op 65: os_mmap(req_buf: *const u64) -> ptr or -errno ----
+// req_buf[0]=length, [1]=prot, [2]=flags, [3]=fd, [4]=offset
+align 16
+os_mmap:
+	if_abi linux
+		if_arch aarch64
+			mov x9, x0
+			mov x0, 0
+			ldr x1, [x9, 0]
+			ldr x2, [x9, 8]
+			ldr x3, [x9, 16]
+			ldr x4, [x9, 24]
+			ldr x5, [x9, 32]
+			mov x8, sys.SYS_MMAP
+			svc 0
+			ret
+		elseif_arch x86
+			mov rsi, qword [rdi + 0]
+			mov rdx, qword [rdi + 8]
+			mov r10, qword [rdi + 16]
+			mov r8, qword [rdi + 24]
+			mov r9, qword [rdi + 32]
+			xor edi, edi
+			mov eax, sys.SYS_MMAP
+			syscall
+			ret
+		end
+	elseif_abi darwin
+		if_arch aarch64
+			mov x9, x0
+			mov x0, 0
+			ldr x1, [x9, 0]
+			ldr x2, [x9, 8]
+			ldr x3, [x9, 16]
+			ldr x4, [x9, 24]
+			ldr x5, [x9, 32]
+			mov x16, dar.SYS_MMAP
+			svc 0x80
+			b.cc .mmap_ok
+			neg x0, x0
+		.mmap_ok:
+			ret
+		elseif_arch x86
+			mov rsi, qword [rdi + 0]
+			mov rdx, qword [rdi + 8]
+			mov r10, qword [rdi + 16]
+			mov r8, qword [rdi + 24]
+			mov r9, qword [rdi + 32]
+			xor edi, edi
+			mov eax, 0x20000C5
+			syscall
+			jnc .mmap_ok
+			neg rax
+		.mmap_ok:
+			ret
+		end
+	end
+
+// ---- op 66: os_munmap(addr: u64, length: u64) -> 0 or -errno ----
+align 16
+os_munmap:
+	if_abi linux
+		if_arch aarch64
+			mov x8, sys.SYS_MUNMAP
+			svc 0
+			ret
+		elseif_arch x86
+			mov eax, sys.SYS_MUNMAP
+			syscall
+			ret
+		end
+	elseif_abi darwin
+		if_arch aarch64
+			mov x16, dar.SYS_MUNMAP
+			svc 0x80
+			b.cc .munmap_ok
+			neg x0, x0
+		.munmap_ok:
+			ret
+		elseif_arch x86
+			mov eax, 0x2000049
+			syscall
+			jnc .munmap_ok
+			neg rax
+		.munmap_ok:
 			ret
 		end
 	end

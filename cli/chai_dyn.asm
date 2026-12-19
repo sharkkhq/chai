@@ -1666,6 +1666,39 @@ host_os_dispatch:
 				invoke oshost.pipe_create
 			elseif op == 58 then
 				invoke oshost.get_pid
+			elseif op == 59 then
+				a0 = mem64[args + 0]
+				invoke oshost.os_ids
+			elseif op == 60 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				invoke oshost.os_flock
+			elseif op == 61 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				a2 = mem64[args + 16]
+				invoke oshost.os_fcntl
+			elseif op == 62 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				a2 = mem64[args + 16]
+				invoke oshost.os_ioctl
+			elseif op == 63 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				invoke oshost.os_rusage
+			elseif op == 64 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				a2 = mem64[args + 16]
+				invoke oshost.os_rlimit
+			elseif op == 65 then
+				a0 = mem64[args + 0]
+				invoke oshost.os_mmap
+			elseif op == 66 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				invoke oshost.os_munmap
 			else
 				r0 = -1
 			end

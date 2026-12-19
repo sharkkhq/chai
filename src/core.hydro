@@ -741,6 +741,13 @@ export struct ImmixBlock
 	pad0:      u64         // +56: pad to exact 64 bytes
 end
 
+export struct MmapSlot
+	addr:   u64
+	length: u64
+	prot:   u32
+	active: u32
+end
+
 export struct ImmixChunk
 	base:  u64
 	bytes: u64
@@ -783,6 +790,9 @@ export struct GcGenState
 	nursery_ext_buf:    **GcHdr
 	nursery_ext_len:    u32
 	nursery_ext_cap:    u32
+	mmap_slots:         *MmapSlot
+	mmap_cap:           u32
+	mmap_pad:           u32
 end
 
 export const CLI_FLAG_INTERACTIVE:  u32 = 1
@@ -6110,6 +6120,24 @@ export function core_destroy(vm: *VmState)
 			gg.nursery_ext_buf = 0 as **GcHdr
 			gg.nursery_ext_len = 0
 			gg.nursery_ext_cap = 0
+		end
+		if (gg.mmap_slots as u64) ~= 0 then
+			if vm.host_ops_fn ~= 0 then
+				local mi: u32 = 0
+				while mi < gg.mmap_cap do
+					local sl = &gg.mmap_slots[mi as u64]
+					if sl.active ~= 0 and sl.addr ~= 0 and sl.length > 0 then
+						local ha: HostArgs
+						ha.a0 = sl.addr; ha.a1 = sl.length; ha.a2 = 0; ha.a3 = 0
+						local _ = rt.call3(vm.host_ops_fn, vm.host_ctx, 66, (&ha) as u64)
+						sl.active = 0
+					end
+					mi += 1
+				end
+			end
+			raw_free(vm, gg.mmap_slots as *u8)
+			gg.mmap_slots = 0 as *MmapSlot
+			gg.mmap_cap = 0
 		end
 		local ch = gg.immix_chunks
 		while (ch as u64) ~= 0 do
