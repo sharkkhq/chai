@@ -6517,6 +6517,14 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			if not ok then return core.vm_raise(vm, core.EXC_VALUE, "invalid literal for int()" as *const u8, line) end
 			return out
 		end
+		if core.val_obj_kind(v) == core.GC_BYTES or core.val_obj_kind(v) == core.GC_BYTEARRAY then
+			local bs = core.val_as_gc(v) as *core.PyBytes
+			local s = core.str_new_bytes(vm, bs.data as *const u8, bs.len)
+			if (s as u64) == 0 then return core.VAL_EXC end
+			local out, ok = _parse_py_int_str(vm, s, 10)
+			if not ok then return core.vm_raise(vm, core.EXC_VALUE, "invalid literal for int()" as *const u8, line) end
+			return out
+		end
 		if core.val_obj_kind(v) == core.GC_INSTANCE then
 			local inst = core.val_as_gc(v) as *core.PyInstance
 			local m, ok = _lookup_dunder(vm, inst.cls, "__int__" as *const u8, 7)
@@ -6543,8 +6551,15 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 			if not ok then return core.vm_raise(vm, core.EXC_OVERFLOW, "int too large to convert to float" as *const u8, line) end
 			return fb
 		end
-		if core.val_is_str(v) then
-			local s = core.val_as_str(v)
+		if core.val_is_str(v) or core.val_obj_kind(v) == core.GC_BYTES or core.val_obj_kind(v) == core.GC_BYTEARRAY then
+			local s = 0 as *core.PyStr
+			if core.val_is_str(v) then
+				s = core.val_as_str(v)
+			else
+				local bs = core.val_as_gc(v) as *core.PyBytes
+				s = core.str_new_bytes(vm, bs.data as *const u8, bs.len)
+				if (s as u64) == 0 then return core.VAL_EXC end
+			end
 			if core.str_eq_bytes(s, "nan" as *const u8, 3) or core.str_eq_bytes(s, "NaN" as *const u8, 3) then return core.VAL_POS_QNAN end
 			if core.str_eq_bytes(s, "-nan" as *const u8, 4) then return core.VAL_NEG_QNAN end
 			if core.str_eq_bytes(s, "inf" as *const u8, 3) or core.str_eq_bytes(s, "+inf" as *const u8, 4) then return core.VAL_POS_INF end
@@ -16570,8 +16585,8 @@ function _do_set_subscr(vm: *core.VmState, obj: u64, idx: u64, val: u64, line: u
 		local ba = core.val_as_gc(obj) as *core.PyBytes
 		if core.val_obj_kind(idx) == core.GC_SLICE then
 			local sl = core.val_as_gc(idx) as *core.PySlice
-			local sp = _resolve_slice(sl, ba.len as i64)
-			if sp.step == 0 then core.vm_raise(vm, core.EXC_VALUE, "slice step cannot be zero" as *const u8, line); return false end
+			local sp: SliceSpan
+			if not _norm_slice(vm, sl, ba.len as i64, line, &sp) then return false end
 			local vk = core.val_obj_kind(val)
 			local rm_ba = core.gc_root_mark(vm)
 			core.gc_root_push_obj(vm, ba as *core.GcHdr)
@@ -16592,14 +16607,15 @@ function _do_set_subscr(vm: *core.VmState, obj: u64, idx: u64, val: u64, line: u
 				end
 			elseif vk == core.GC_MEMVIEW then
 				local mv = core.val_as_gc(val) as *core.PyMemView
+				local mb = core.val_as_gc(mv.target) as *core.PyBytes
 				src_len = mv.len
-				if mv.obj == ba and src_len > 0 then
+				if mb == ba and src_len > 0 then
 					tmp_src = core.raw_alloc(vm, src_len as u64)
 					if (tmp_src as u64) == 0 then core.gc_root_restore(vm, rm_ba); return false end
-					mem.copy(tmp_src, ((mv.obj.data as u64) + (mv.offset as u64)) as *const u8, src_len as usize)
+					mem.copy(tmp_src, ((mb.data as u64) + (mv.offset as u64)) as *const u8, src_len as usize)
 					src_ptr = tmp_src as *const u8
 				else
-					src_ptr = ((mv.obj.data as u64) + (mv.offset as u64)) as *const u8
+					src_ptr = ((mb.data as u64) + (mv.offset as u64)) as *const u8
 				end
 			else
 				core.gc_root_restore(vm, rm_ba)
