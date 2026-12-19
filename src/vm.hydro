@@ -16568,6 +16568,98 @@ function _do_set_subscr(vm: *core.VmState, obj: u64, idx: u64, val: u64, line: u
 		return true
 	elseif core.val_obj_kind(obj) == core.GC_BYTEARRAY then
 		local ba = core.val_as_gc(obj) as *core.PyBytes
+		if core.val_obj_kind(idx) == core.GC_SLICE then
+			local sl = core.val_as_gc(idx) as *core.PySlice
+			local sp = _resolve_slice(sl, ba.len as i64)
+			if sp.step == 0 then core.vm_raise(vm, core.EXC_VALUE, "slice step cannot be zero" as *const u8, line); return false end
+			local vk = core.val_obj_kind(val)
+			local rm_ba = core.gc_root_mark(vm)
+			core.gc_root_push_obj(vm, ba as *core.GcHdr)
+			core.gc_root_push(vm, val)
+			local src_ptr = 0 as *const u8
+			local src_len: u32 = 0
+			local tmp_src = 0 as *u8
+			if vk == core.GC_BYTES or vk == core.GC_BYTEARRAY then
+				local rhs = core.val_as_gc(val) as *core.PyBytes
+				src_len = rhs.len
+				if rhs == ba and src_len > 0 then
+					tmp_src = core.raw_alloc(vm, src_len as u64)
+					if (tmp_src as u64) == 0 then core.gc_root_restore(vm, rm_ba); return false end
+					mem.copy(tmp_src, rhs.data as *const u8, src_len as usize)
+					src_ptr = tmp_src as *const u8
+				else
+					src_ptr = rhs.data as *const u8
+				end
+			elseif vk == core.GC_MEMVIEW then
+				local mv = core.val_as_gc(val) as *core.PyMemView
+				src_len = mv.len
+				if mv.obj == ba and src_len > 0 then
+					tmp_src = core.raw_alloc(vm, src_len as u64)
+					if (tmp_src as u64) == 0 then core.gc_root_restore(vm, rm_ba); return false end
+					mem.copy(tmp_src, ((mv.obj.data as u64) + (mv.offset as u64)) as *const u8, src_len as usize)
+					src_ptr = tmp_src as *const u8
+				else
+					src_ptr = ((mv.obj.data as u64) + (mv.offset as u64)) as *const u8
+				end
+			else
+				core.gc_root_restore(vm, rm_ba)
+				core.vm_raise(vm, core.EXC_TYPE, "can assign only bytes, buffers, or iterables of ints in range(0, 256)" as *const u8, line)
+				return false
+			end
+			if sp.step == 1 then
+				local old_n = ba.len as i64
+				local del_n = sp.len
+				local rep_n = src_len as i64
+				local new_n = (old_n - del_n + rep_n) as u32
+				if new_n > ba.cap then
+					local ncap = ba.cap * 2
+					if ncap < new_n then ncap = new_n end
+					if ncap < 16 then ncap = 16 end
+					local nb = core.raw_alloc(vm, (ncap as u64) + 1)
+					if (nb as u64) == 0 then
+						if (tmp_src as u64) ~= 0 then core.raw_free(vm, tmp_src) end
+						core.gc_root_restore(vm, rm_ba); return false
+					end
+					if ba.len > 0 then mem.copy(nb, ba.data as *const u8, ba.len as usize) end
+					if (ba.data as u64) ~= 0 then core.raw_free(vm, ba.data) end
+					ba.data = nb; ba.cap = ncap
+				end
+				local tail_start = (sp.start + del_n) as u32
+				local tail_len = (old_n - (sp.start + del_n)) as u32
+				local new_tail = (sp.start + rep_n) as u32
+				if tail_len > 0 and new_tail ~= tail_start then
+					if new_tail < tail_start then
+						local ti: u32 = 0
+						while ti < tail_len do ba.data[(new_tail + ti) as u64] = ba.data[(tail_start + ti) as u64]; ti += 1 end
+					else
+						local ti = tail_len
+						while ti > 0 do ti -= 1; ba.data[(new_tail + ti) as u64] = ba.data[(tail_start + ti) as u64] end
+					end
+				end
+				if src_len > 0 then
+					mem.copy(&ba.data[sp.start as u64], src_ptr, src_len as usize)
+				end
+				ba.len = new_n
+				if (ba.data as u64) ~= 0 then ba.data[new_n as u64] = 0 end
+			else
+				if (src_len as i64) ~= sp.len then
+					if (tmp_src as u64) ~= 0 then core.raw_free(vm, tmp_src) end
+					core.gc_root_restore(vm, rm_ba)
+					core.vm_raise(vm, core.EXC_VALUE, "attempt to assign bytes of size to extended slice of different size" as *const u8, line)
+					return false
+				end
+				local pos = sp.start
+				local k: u32 = 0
+				while k < src_len do
+					ba.data[pos as u64] = src_ptr[k as u64]
+					pos += sp.step
+					k += 1
+				end
+			end
+			if (tmp_src as u64) ~= 0 then core.raw_free(vm, tmp_src) end
+			core.gc_root_restore(vm, rm_ba)
+			return true
+		end
 		if not core.val_is_int_or_bool(idx) or not core.val_is_int_or_bool(val) then
 			core.vm_raise(vm, core.EXC_TYPE, "bytearray index and value must be integers" as *const u8, line); return false
 		end
