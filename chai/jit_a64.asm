@@ -21432,7 +21432,7 @@ end
 // @hydro-input kind=hydro path=bigint.hydro ver=1.0.0 blake3=be5569a58e84a5dd1b1b54162c95fcad555d7e9878fd20539167a6501191da5a
 // @hydro-input kind=asm path=chai/jit_rt.asm ver=1.0.0 blake3=68610e392a3af1a3b6667de327412f181a51de25dcf76c785a2ad7f53500c1a7
 // @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=f76149bf3fb6ed99d5e708f6ba78eb05ffeeb1f6834df6384f160573957acb65
-// @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=c217245ac8ffd524cd51981ec66b1b65d142c9bbd4f43762ef8febafe68a37cd
+// @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=d0db98e44b358d705ee797f1f45f22689d822a8181c9943ed35d4338ea920ce5
 // @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=236f1617aa71519f992a63b9b15dbc314e6cd3dfc52d0bdab7ff1d204c5543e7
 // @hydro-input kind=hydro path=jit_a64.hydro ver=1.0.0 blake3=4f4d30faa7fbd1f5de58c931e03a4e55e7f004df3dc818ef8b57d9308d00d8df
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=b6eada2322b3054ea6199ac3dffbe3a4e7dd8a10efe67e8bb35817398ac81069

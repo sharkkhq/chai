@@ -1665,6 +1665,25 @@ function _compile_func_obj(c: *Compiler, name: *core.PyStr, node_id: u32, is_exp
 	if kw_defs > 0 then
 		_emit(c, enc_abc(OP_SET_KWDEFS, dst, kwdefs_r, 0), line)
 	end
+	// Extract Python function docstring from first ExprStmt(Str) unless -OO (cli_opt >= 2)
+	if not is_expr_body and ((c.vm.gc_gen as u64) == 0 or c.vm.gc_gen.cli_opt < 2) then
+		local bnode = &c.arena.nodes[body_id as u64]
+		if bnode.kind == par.AST_BLOCK and bnode.b > 0 then
+			local s0 = &c.arena.nodes[c.arena.items[bnode.a as u64] as u64]
+			if s0.kind == par.AST_EXPR_STMT then
+				local e0 = &c.arena.nodes[s0.a as u64]
+				if e0.kind == par.AST_STR_LIT and (e0.str_val as u64) ~= 0 then
+					local doc_k = _add_const(c, core.val_from_str(e0.str_val))
+					local attr_k = _add_const(c, core.val_from_str(core.str_intern(c.vm, "__doc__" as *const u8, 7)))
+					local doc_r = _alloc_reg(c)
+					local attr_r = _alloc_reg(c)
+					_emit(c, enc_abx(OP_LOAD_K, doc_r, doc_k), line)
+					_emit(c, enc_abx(OP_LOAD_K, attr_r, attr_k), line)
+					_emit(c, enc_abc(OP_SET_ATTR, dst, doc_r, attr_r), line)
+				end
+			end
+		end
+	end
 	c.reg_top = saved
 end
 
