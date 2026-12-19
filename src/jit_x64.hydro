@@ -512,8 +512,9 @@ function _emit_binop(e: *X64Emit, op: u32, a: u32, b: u32, c: u32)
 		j_ovf = _jmp_ph(e); has_ovf = true
 	end
 
-	// Try inline f64 fast path for ADD / SUB / MUL / TRUEDIV
+	// Try inline f64 fast path for ADD / SUB / MUL / TRUEDIV, or BigInt & i48 for BITAND
 	_patch_rel32_here(e, j_not_int)
+	local j_bdone: u32 = 0
 	if norm_op == comp.OP_ADD or norm_op == comp.OP_SUB or norm_op == comp.OP_MUL or norm_op == comp.OP_TRUEDIV then
 		_cmp_rr(e, X_RAX, X_R15)
 		local jf1 = _jcc_ph(e, CC_AE)
@@ -552,6 +553,30 @@ function _emit_binop(e: *X64Emit, op: u32, a: u32, b: u32, c: u32)
 		if j_done ~= 0 then _patch_rel32_here(e, j_done) end
 		_patch_rel32_here(e, jfdone)
 		return
+	elseif norm_op == comp.OP_BITAND then
+		// Fast path: BigInt & non-negative i48 (man & 1, man & mask)
+		_mov_rr(e, X_R8, X_RAX); _shr_imm(e, X_R8, 48); _cmp_imm(e, X_R8, 0xFFFC)
+		local jb1 = _jcc_ph(e, CC_NE)
+		_mov_rr(e, X_R8, X_RCX); _shr_imm(e, X_R8, 48); _cmp_imm(e, X_R8, 0xFFFA)
+		local jb2 = _jcc_ph(e, CC_NE)
+		_mov_rr(e, X_R9, X_RCX); _shl_imm(e, X_R9, 16); _shr_imm(e, X_R9, 16) // X_R9 = m
+		_mov_rr(e, X_R8, X_R9); _shr_imm(e, X_R8, 47); _test_rr(e, X_R8, X_R8)
+		local jb3 = _jcc_ph(e, CC_NE) // rhs < 0 -> slow path
+		_shl_imm(e, X_RAX, 16); _shr_imm(e, X_RAX, 16) // X_RAX = *PyBigInt
+		_ldr64(e, X_R10, X_RAX, offsetof(core.PyBigInt, limbs) as i32)
+		_ldr64(e, X_R10, X_R10, 0) // lo = limbs[0..1] (canonical len >= 2)
+		_ldr32z(e, X_R8, X_RAX, offsetof(core.PyBigInt, sign) as i32)
+		_shr_imm(e, X_R8, 31); _test_rr(e, X_R8, X_R8)
+		local jb_pos = _jcc_ph(e, CC_E)
+		_neg_r(e, X_R10)
+		_patch_rel32_here(e, jb_pos)
+		_and_rr(e, X_R10, X_R9)
+		_or_rr(e, X_R10, X_R14)
+		_str64(e, X_R10, X_R12, (a * 8) as i32)
+		j_bdone = _jmp_ph(e)
+		_patch_rel32_here(e, jb1)
+		_patch_rel32_here(e, jb2)
+		_patch_rel32_here(e, jb3)
 	end
 
 	if has_ovf then _patch_rel32_here(e, j_ovf) end
@@ -563,6 +588,7 @@ function _emit_binop(e: *X64Emit, op: u32, a: u32, b: u32, c: u32)
 	_emit_check_exc(e)
 	_str64(e, X_RAX, X_R12, (a * 8) as i32)
 	if j_done ~= 0 then _patch_rel32_here(e, j_done) end
+	if j_bdone ~= 0 then _patch_rel32_here(e, j_bdone) end
 end
 
 function _emit_cmp(e: *X64Emit, op: u32, a: u32, b: u32, c: u32)
@@ -1350,17 +1376,31 @@ function _emit_load_method_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
 	_mov_imm32(e, X_R11, core.IC_SHAPE_SET)
 	local j_chk_set = _jmp_ph(e)
 
-	// Non-TAG_OBJ: check TAG_STR (0xFFFB)
+	// Non-TAG_OBJ: check TAG_STR (0xFFFB), TAG_SMALLINT (0xFFFA), TAG_BIGINT (0xFFFC)
 	_patch_rel32_here(e, j_not_obj)
 	_cmp_imm(e, X_R9, 0xFFFB)
-	local jm_tag = _jcc_ph(e, CC_NE)
+	local j_not_str = _jcc_ph(e, CC_NE)
 	_mov_imm32(e, X_R11, core.IC_SHAPE_STR)
+	local j_chk_str = _jmp_ph(e)
+
+	_patch_rel32_here(e, j_not_str)
+	_cmp_imm(e, X_R9, 0xFFFA)
+	local j_not_int = _jcc_ph(e, CC_NE)
+	_mov_imm32(e, X_R11, core.IC_SHAPE_INT)
+	local j_chk_int = _jmp_ph(e)
+
+	_patch_rel32_here(e, j_not_int)
+	_cmp_imm(e, X_R9, 0xFFFC)
+	local jm_tag = _jcc_ph(e, CC_NE)
+	_mov_imm32(e, X_R11, core.IC_SHAPE_BIGINT)
 
 	// Shared IC check (2-way PIC): X_R11 = derived_shape, X_RAX = tagged R[b]
 	_patch_rel32_here(e, j_chk_inst)
 	_patch_rel32_here(e, j_chk_list)
 	_patch_rel32_here(e, j_chk_dict)
 	_patch_rel32_here(e, j_chk_set)
+	_patch_rel32_here(e, j_chk_str)
+	_patch_rel32_here(e, j_chk_int)
 	_test_rr(e, X_R11, X_R11)
 	local jm3 = _jcc_ph(e, CC_E)
 	_mov_imm64(e, X_R9, ic_addr) // X_R9 = *AttrIC (way 0)
@@ -1848,10 +1888,52 @@ function _emit_call_fast_jit(e: *X64Emit, a: u32, b: u32, c: u32, is_method: boo
 	local j_bm_d1: u32 = 0
 	local j_bm_d2: u32 = 0
 	local j_bm_d3: u32 = 0
-	local has_bm_fp = is_method and (c == 1 or c == 2)
+	local has_bm_fp = is_method and (c == 0 or c == 1 or c == 2)
 	if has_bm_fp then
 		// R[b] is NOT TAG_OBJ (still in X_R8); R[b+1] ~= VAL_UNBOUND.
 		_patch_rel32_here(e, jf1)
+		if c == 0 then
+			// Fast path 0: int.bit_length() (NAT_ID_INT_BITLEN)
+			_lea_disp(e, X_R9, X_R14, core.NAT_ID_INT_BITLEN as i32)
+			_cmp_rr(e, X_R8, X_R9)
+			local j_bl_m1 = _jcc_ph(e, CC_NE)
+			_ldr64(e, X_RAX, X_R12, ((b + 1) * 8) as i32)
+			_mov_rr(e, X_RCX, X_RAX); _shr_imm(e, X_RCX, 48)
+			// Case 1: TAG_SMALLINT (0xFFFA)
+			_cmp_imm(e, X_RCX, 0xFFFA)
+			local j_bl_not_i48 = _jcc_ph(e, CC_NE)
+			_shl_imm(e, X_RAX, 16); _sar_imm(e, X_RAX, 16)
+			_test_rr(e, X_RAX, X_RAX)
+			local j_bl_zero = _jcc_ph(e, CC_E)
+			local j_bl_pos = _jcc_ph(e, CC_G)
+			_neg_r(e, X_RAX)
+			_patch_rel32_here(e, j_bl_pos)
+			_b(e, 0x48); _b(e, 0x0F); _b(e, 0xBD); _b(e, 0xC0) // bsr rax, rax
+			_add_imm(e, X_RAX, 1)
+			_patch_rel32_here(e, j_bl_zero)
+			local j_bl_store = _jmp_ph(e)
+			// Case 2: TAG_BIGINT (0xFFFC, canonical: len >= 2 and limbs[len-1] != 0)
+			_patch_rel32_here(e, j_bl_not_i48)
+			_cmp_imm(e, X_RCX, 0xFFFC)
+			local j_bl_m2 = _jcc_ph(e, CC_NE)
+			_shl_imm(e, X_RAX, 16); _shr_imm(e, X_RAX, 16) // X_RAX = *PyBigInt
+			_ldr32z(e, X_R9, X_RAX, offsetof(core.PyBigInt, len) as i32)
+			_ldr64(e, X_R10, X_RAX, offsetof(core.PyBigInt, limbs) as i32)
+			_sub_imm(e, X_R9, 1) // X_R9 = len - 1
+			_mov_rr(e, X_RCX, X_R9); _shl_imm(e, X_RCX, 2)
+			_add_rr(e, X_R10, X_RCX)
+			_ldr32z(e, X_RCX, X_R10, 0) // ecx = limbs[len - 1]
+			_b(e, 0x0F); _b(e, 0xBD); _b(e, 0xC9) // bsr ecx, ecx
+			_add_imm(e, X_RCX, 1)
+			_mov_rr(e, X_RAX, X_R9); _shl_imm(e, X_RAX, 5)
+			_add_rr(e, X_RAX, X_RCX)
+			_patch_rel32_here(e, j_bl_store)
+			_or_rr(e, X_RAX, X_R14)
+			_str64(e, X_RAX, X_R12, (a * 8) as i32)
+			j_bm_d1 = _jmp_ph(e)
+			_patch_rel32_here(e, j_bl_m1)
+			_patch_rel32_here(e, j_bl_m2)
+		else
 		local j_la_miss1: u32 = 0
 		local j_la_miss2: u32 = 0
 		local j_la_miss3: u32 = 0
@@ -1962,6 +2044,7 @@ function _emit_call_fast_jit(e: *X64Emit, a: u32, b: u32, c: u32, is_method: boo
 		end
 		_patch_rel32_here(e, j_dg_m1); _patch_rel32_here(e, j_dg_m2); _patch_rel32_here(e, j_dg_m3)
 		_patch_rel32_here(e, j_dg_m4); _patch_rel32_here(e, j_dg_m5); _patch_rel32_here(e, j_dg_m6); _patch_rel32_here(e, j_dg_m7)
+		end
 	end
 
 	local j_bm_done: u32 = 0
@@ -2154,9 +2237,13 @@ function _emit_call_fast_jit(e: *X64Emit, a: u32, b: u32, c: u32, is_method: boo
 	_patch_rel32_here(e, jd)
 	if not is_method then _patch_rel32_here(e, j_bm_done) end
 	if has_bm_fp then
-		if c == 1 then _patch_rel32_here(e, j_bm_d1) end
-		_patch_rel32_here(e, j_bm_d2)
-		_patch_rel32_here(e, j_bm_d3)
+		if c == 0 then
+			_patch_rel32_here(e, j_bm_d1)
+		else
+			if c == 1 then _patch_rel32_here(e, j_bm_d1) end
+			_patch_rel32_here(e, j_bm_d2)
+			_patch_rel32_here(e, j_bm_d3)
+		end
 	end
 end
 

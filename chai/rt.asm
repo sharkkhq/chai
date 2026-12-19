@@ -63,6 +63,7 @@ import "std/simd/scan.asm" as scan
 // hydro: function bi_submul_u32(uj: *u32, v: *const u32, n: u64, qhat: u64): u64
 // hydro: function bi_div2by1_u64(u1: u64, u0: u64, d: u64): (u64, u64)
 // hydro: function bi_submul_u64(uj: *u64, v: *const u64, n64: u64, qhat: u64): u64
+// hydro: function bi_shl_u32(dst: *u32, src: *const u32, nlimbs: u32, bit_sh: u64): u32
 // hydro: function bi_shr_u32(dst: *u32, src: *const u32, last: u64, bit_sh: u64)
 // hydro: function bi_div1_u32(dst: *u32, src: *const u32, nlimbs: u32, d: u64): u64
 // hydro: function bi_mod1_u32(src: *const u32, nlimbs: u32, d: u64): u64
@@ -526,6 +527,13 @@ contract bi_submul_u64
 	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
 	outputs   abi.ret0
 	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+contract bi_shl_u32
+	inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+	outputs   abi.ret0
+	clobbers  abi.volatile_gp, flags
+	stack_max 0
 	stack_net 0
 end
 contract bi_shr_u32
@@ -2102,6 +2110,58 @@ bi_submul_u64:
 			pop r12
 			pop rbp
 			pop rbx
+		end
+		ret
+	end
+
+align 16
+bi_shl_u32:
+	do
+		if_arch aarch64
+			// x0 = dst, x1 = src, w2 = nlimbs, x3 = bit_sh (1..31); returns w0 = carry
+			mov w2, w2
+			mov w9, #0
+			cbz x2, .bshl_a64_done
+			mov w4, #32
+			sub w4, w4, w3
+		.bshl_a64_lp:
+			ldr w10, [x1], #4
+			lsl w11, w10, w3
+			orr w11, w11, w9
+			str w11, [x0], #4
+			lsr w9, w10, w4
+			sub x2, x2, #1
+			cbnz x2, .bshl_a64_lp
+		.bshl_a64_done:
+			mov w0, w9
+		elseif_arch x86
+			if_abi win64_x64
+				mov r10, rcx
+				mov r11, rdx
+				mov edx, r8d
+				mov rcx, r9
+			else
+				mov r10, rdi
+				mov r11, rsi
+				mov edx, edx
+			end
+			xor eax, eax
+			test rdx, rdx
+			jz .bshl_x64_done
+			xor r9d, r9d
+		.bshl_x64_lp:
+			mov eax, [r11]
+			mov r8d, eax
+			shld eax, r9d, cl
+			mov [r10], eax
+			mov r9d, r8d
+			add r11, 4
+			add r10, 4
+			dec rdx
+			jnz .bshl_x64_lp
+			xor eax, eax
+			shld eax, r9d, cl
+		.bshl_x64_done:
 		end
 		ret
 	end

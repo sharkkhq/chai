@@ -409,10 +409,13 @@ export const NAT_ID_ORD:        u32 = 17
 export const NAT_ID_LST_APPEND: u32 = 200
 export const NAT_ID_DICT_GET:   u32 = 220
 
-export const IC_SHAPE_STR:  u32 = 0xFFFFFFF1
-export const IC_SHAPE_LIST: u32 = 0xFFFFFFF2
-export const IC_SHAPE_DICT: u32 = 0xFFFFFFF3
-export const IC_SHAPE_SET:  u32 = 0xFFFFFFF4
+export const IC_SHAPE_STR:    u32 = 0xFFFFFFF1
+export const IC_SHAPE_LIST:   u32 = 0xFFFFFFF2
+export const IC_SHAPE_DICT:   u32 = 0xFFFFFFF3
+export const IC_SHAPE_SET:    u32 = 0xFFFFFFF4
+export const IC_SHAPE_INT:    u32 = 0xFFFFFFF5
+export const IC_SHAPE_BIGINT: u32 = 0xFFFFFFF6
+export const NAT_ID_INT_BITLEN: u32 = 370
 
 export struct PyType
 	hdr:               GcHdr
@@ -3577,6 +3580,7 @@ export function val_eq(vm: *VmState, a: u64, b: u64): bool
 			local ta = ha as *PyTuple
 			local tb = hb as *PyTuple
 			if ta.len ~= tb.len then return false end
+			if ta.hash_cached ~= 0 and tb.hash_cached ~= 0 and ta.hash ~= tb.hash then return false end
 			local ia = tuple_items(ta)
 			local ib = tuple_items(tb)
 			vm.eq_depth += 1

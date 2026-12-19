@@ -477,8 +477,9 @@ function _emit_binop(e: *A64Emit, pc: u32, op: u32, a: u32, b: u32, c: u32)
 		j_ovf = _b_placeholder(e); has_ovf = true
 	end
 
-	// Try inline f64 fast path for ADD / SUB / MUL / TRUEDIV
+	// Try inline f64 fast path for ADD / SUB / MUL / TRUEDIV, or BigInt & i48 for BITAND
 	_patch_b19_here(e, j_not_int)
+	local j_bdone: u32 = 0
 	if norm_op == comp.OP_ADD or norm_op == comp.OP_SUB or norm_op == comp.OP_MUL or norm_op == comp.OP_TRUEDIV then
 		_cmp_rr(e, 9, 24)
 		local jf1 = _bcond_placeholder(e, CC_HS)
@@ -519,6 +520,34 @@ function _emit_binop(e: *A64Emit, pc: u32, op: u32, a: u32, b: u32, c: u32)
 		if j_done ~= 0 then _patch_b_here(e, j_done) end
 		_patch_b_here(e, j_fdone)
 		return
+	elseif norm_op == comp.OP_BITAND then
+		// Fast path: BigInt & non-negative i48 (man & 1, man & mask)
+		_lsr_imm(e, 11, 9, 48)
+		_movz(e, 12, 0xFFFC, 0)
+		_cmp_rr(e, 11, 12)
+		local jb1 = _bcond_placeholder(e, CC_NE)
+		_lsr_imm(e, 11, 10, 48)
+		_movz(e, 12, 0xFFFA, 0)
+		_cmp_rr(e, 11, 12)
+		local jb2 = _bcond_placeholder(e, CC_NE)
+		_ubfx48(e, 12, 10) // x12 = m (low 48 bits of rhs)
+		_lsr_imm(e, 11, 12, 47)
+		local jb3 = _cbz_placeholder(e, 11, true) // rhs < 0 -> slow path
+		_ubfx48(e, 11, 9) // x11 = *PyBigInt
+		_ldr64(e, 13, 11, offsetof(core.PyBigInt, limbs) as u32)
+		_ldr64(e, 14, 13, 0) // lo = limbs[0..1] (canonical len >= 2)
+		_ldr32(e, 13, 11, offsetof(core.PyBigInt, sign) as u32)
+		_lsr_imm(e, 13, 13, 31)
+		local jb_pos = _cbz_placeholder(e, 13, false)
+		_sub_rr(e, 14, 31, 14) // neg x14, x14
+		_patch_b19_here(e, jb_pos)
+		_and_rr(e, 14, 14, 12)
+		_orr_rr(e, 14, 14, 22)
+		_str64(e, 14, 20, a * 8)
+		j_bdone = _b_placeholder(e)
+		_patch_b19_here(e, jb1)
+		_patch_b19_here(e, jb2)
+		_patch_b19_here(e, jb3)
 	end
 
 	if has_ovf then
@@ -537,6 +566,7 @@ function _emit_binop(e: *A64Emit, pc: u32, op: u32, a: u32, b: u32, c: u32)
 	_emit_check_exc(e)
 	_str64(e, 0, 20, a * 8)
 	if j_done ~= 0 then _patch_b_here(e, j_done) end
+	if j_bdone ~= 0 then _patch_b_here(e, j_bdone) end
 end
 
 function _emit_cmp(e: *A64Emit, op: u32, a: u32, b: u32, c: u32)
@@ -1381,18 +1411,34 @@ function _emit_load_method_ic(e: *A64Emit, pc: u32, a: u32, b: u32, c: u32)
 	_mov_imm64(e, 12, core.IC_SHAPE_SET as u64)
 	local j_chk_set = _b_placeholder(e)
 
-	// Non-TAG_OBJ: check TAG_STR (0xFFFB)
+	// Non-TAG_OBJ: check TAG_STR (0xFFFB), TAG_SMALLINT (0xFFFA), TAG_BIGINT (0xFFFC)
 	_patch_b19_here(e, j_not_obj)
 	_movz(e, 11, 0xFFFB, 0)
 	_cmp_rr(e, 10, 11)
-	local jm_tag = _bcond_placeholder(e, CC_NE)
+	local j_not_str = _bcond_placeholder(e, CC_NE)
 	_mov_imm64(e, 12, core.IC_SHAPE_STR as u64)
+	local j_chk_str = _b_placeholder(e)
+
+	_patch_b19_here(e, j_not_str)
+	_movz(e, 11, 0xFFFA, 0)
+	_cmp_rr(e, 10, 11)
+	local j_not_int = _bcond_placeholder(e, CC_NE)
+	_mov_imm64(e, 12, core.IC_SHAPE_INT as u64)
+	local j_chk_int = _b_placeholder(e)
+
+	_patch_b19_here(e, j_not_int)
+	_movz(e, 11, 0xFFFC, 0)
+	_cmp_rr(e, 10, 11)
+	local jm_tag = _bcond_placeholder(e, CC_NE)
+	_mov_imm64(e, 12, core.IC_SHAPE_BIGINT as u64)
 
 	// Shared IC check (2-way PIC): x12 = derived_shape, x13 = tagged R[b]
 	_patch_b_here(e, j_chk_inst)
 	_patch_b_here(e, j_chk_list)
 	_patch_b_here(e, j_chk_dict)
 	_patch_b_here(e, j_chk_set)
+	_patch_b_here(e, j_chk_str)
+	_patch_b_here(e, j_chk_int)
 	local jm3 = _cbz_placeholder(e, 12, false)
 	_mov_imm64(e, 10, ic_addr) // x10 = *AttrIC (way 0)
 	_ldr32(e, 11, 10, offsetof(core.AttrIC, shape_id) as u32)
@@ -1877,10 +1923,54 @@ function _emit_call_fast_jit(e: *A64Emit, a: u32, b: u32, c: u32, is_method: boo
 	local j_bm_d1: u32 = 0
 	local j_bm_d2: u32 = 0
 	local j_bm_d3: u32 = 0
-	local has_bm_fp = is_method and (c == 1 or c == 2)
+	local has_bm_fp = is_method and (c == 0 or c == 1 or c == 2)
 	if has_bm_fp then
 		// R[b] is NOT TAG_OBJ (still in x9); R[b+1] ~= VAL_UNBOUND.
 		_patch_b19_here(e, jf1)
+		if c == 0 then
+			// Fast path 0: int.bit_length() (NAT_ID_INT_BITLEN)
+			_add_imm(e, 10, 22, core.NAT_ID_INT_BITLEN)
+			_cmp_rr(e, 9, 10)
+			local j_bl_m1 = _bcond_placeholder(e, CC_NE)
+			_ldr64(e, 10, 20, (b + 1) * 8)
+			_lsr_imm(e, 11, 10, 48)
+			// Case 1: TAG_SMALLINT (0xFFFA)
+			_movz(e, 12, 0xFFFA, 0)
+			_cmp_rr(e, 11, 12)
+			local j_bl_not_i48 = _bcond_placeholder(e, CC_NE)
+			_sbfx48(e, 10, 10)
+			_cmp_imm(e, 10, 0)
+			local j_bl_pos = _bcond_placeholder(e, CC_GE)
+			_sub_rr(e, 10, 31, 10) // neg x10, x10
+			_patch_b19_here(e, j_bl_pos)
+			_emit(e, 0xDAC0114A) // clz x10, x10
+			_movz(e, 11, 64, 0)
+			_sub_rr(e, 10, 11, 10) // 64 - clz(abs_v)
+			local j_bl_store = _b_placeholder(e)
+			// Case 2: TAG_BIGINT (0xFFFC, canonical: len >= 2 and limbs[len-1] != 0)
+			_patch_b19_here(e, j_bl_not_i48)
+			_movz(e, 12, 0xFFFC, 0)
+			_cmp_rr(e, 11, 12)
+			local j_bl_m2 = _bcond_placeholder(e, CC_NE)
+			_ubfx48(e, 10, 10) // x10 = *PyBigInt
+			_ldr32(e, 11, 10, offsetof(core.PyBigInt, len) as u32)
+			_ldr64(e, 12, 10, offsetof(core.PyBigInt, limbs) as u32)
+			_sub_imm(e, 11, 11, 1) // x11 = len - 1
+			_lsl_imm(e, 13, 11, 2)
+			_add_rr(e, 12, 12, 13)
+			_ldr32(e, 13, 12, 0) // w13 = limbs[len - 1]
+			_emit(e, 0x5AC011AD) // clz w13, w13
+			_movz(e, 14, 32, 0)
+			_sub_rr(e, 13, 14, 13) // 32 - clz32(top)
+			_lsl_imm(e, 11, 11, 5) // (len - 1) * 32
+			_add_rr(e, 10, 11, 13)
+			_patch_b_here(e, j_bl_store)
+			_orr_rr(e, 10, 22, 10)
+			_str64(e, 10, 20, a * 8)
+			j_bm_d1 = _b_placeholder(e)
+			_patch_b19_here(e, j_bl_m1)
+			_patch_b19_here(e, j_bl_m2)
+		else
 		local j_la_miss1: u32 = 0
 		local j_la_miss2: u32 = 0
 		local j_la_miss3: u32 = 0
@@ -1999,6 +2089,7 @@ function _emit_call_fast_jit(e: *A64Emit, a: u32, b: u32, c: u32, is_method: boo
 		end
 		_patch_b19_here(e, j_dg_m1); _patch_b19_here(e, j_dg_m2); _patch_b19_here(e, j_dg_m3)
 		_patch_b19_here(e, j_dg_m4); _patch_b19_here(e, j_dg_m5); _patch_b19_here(e, j_dg_m6); _patch_b19_here(e, j_dg_m7)
+		end
 	end
 
 	if not is_method then
@@ -2106,9 +2197,13 @@ function _emit_call_fast_jit(e: *A64Emit, a: u32, b: u32, c: u32, is_method: boo
 	end
 	_patch_b_here(e, jdone)
 	if has_bm_fp then
-		if c == 1 then _patch_b_here(e, j_bm_d1) end
-		_patch_b_here(e, j_bm_d2)
-		_patch_b_here(e, j_bm_d3)
+		if c == 0 then
+			_patch_b_here(e, j_bm_d1)
+		else
+			if c == 1 then _patch_b_here(e, j_bm_d1) end
+			_patch_b_here(e, j_bm_d2)
+			_patch_b_here(e, j_bm_d3)
+		end
 	end
 end
 

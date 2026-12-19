@@ -1306,17 +1306,9 @@ export function bi_shl_raw(vm: *core.VmState, a: *core.PyBigInt, shift: u64): *c
 		mem.copy(&out.limbs[word_sh as u64] as *u8, a.limbs as *const u8, ((a.len as u64) * 4) as usize)
 		out.len = a.len + word_sh
 	else
-		local carry: u64 = 0
-		local rsh = 32 - bit_sh
-		local i: u32 = 0
-		while i < a.len do
-			local x = a.limbs[i as u64] as u64
-			out.limbs[(i + word_sh) as u64] = (((x << bit_sh) | carry) & 0xFFFFFFFF) as u32
-			carry = x >> rsh
-			i += 1
-		end
+		local carry = rt.bi_shl_u32(&out.limbs[word_sh as u64], a.limbs as *const u32, a.len, bit_sh)
 		if carry ~= 0 then
-			out.limbs[(a.len + word_sh) as u64] = carry as u32
+			out.limbs[(a.len + word_sh) as u64] = carry
 		else
 			out.len = a.len + word_sh
 		end
