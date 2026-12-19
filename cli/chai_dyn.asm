@@ -19,6 +19,7 @@ import "std/os/time.asm" as ostime
 import "std/crypto/random.asm" as osrand
 import "chai/lib.asm" as chai
 import "chai/tls_host.asm" as tlshost
+import "chai/os_host.asm" as oshost
 import "chai/cpyapi.asm" as cpy
 
 BASE            = 0x400000
@@ -1634,6 +1635,37 @@ host_os_dispatch:
 				a2 = mem64[args + 16]
 				a3 = mem64[args + 24]
 				invoke ffi.call_c
+			elseif op == 50 then
+				a0 := args
+				a1 := envp
+				invoke oshost.proc_spawn
+			elseif op == 51 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				invoke oshost.proc_wait
+			elseif op == 52 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				invoke oshost.proc_kill
+			elseif op == 53 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				a2 = mem64[args + 16]
+				invoke oshost.fd_write
+			elseif op == 54 then
+				a0 = mem64[args + 0]
+				invoke oshost.fd_close
+			elseif op == 55 then
+				a0 := args
+				invoke oshost.poll_wait
+			elseif op == 56 then
+				a0 = mem64[args + 0]
+				invoke oshost.fd_create_temp
+			elseif op == 57 then
+				a0 = mem64[args + 0]
+				invoke oshost.pipe_create
+			elseif op == 58 then
+				invoke oshost.get_pid
 			else
 				r0 = -1
 			end
@@ -1801,6 +1833,9 @@ main:
 			argc := a0
 			argv := a1
 			mem64[stack + frame.envp_p] = a2
+			// Ignore SIGPIPE (CPython parity: write to closed pipe returns -EPIPE -> BrokenPipeError)
+			a0 = 1
+			invoke oshost.sigpipe_set
 			t0 = 0
 			mem64[stack + frame.disasm] = t0
 			mem64[stack + frame.fuel] = t0
@@ -2589,6 +2624,7 @@ emit osvm.text_jit
 emit ostime.text
 emit osrand.text
 emit tlshost.text
+emit oshost.text
 
 MSG_VER1_LEN     = msg_ver1_end - msg_ver1
 MSG_VER2_LEN     = msg_ver2_end - msg_ver2
@@ -2653,6 +2689,7 @@ msg_arg_opt:   byte "Argument expected for option", 10
 msg_arg_opt_end: byte 0
 emit chai.rodata
 emit tlshost.rodata
+emit oshost.rodata
 emit cpy.rodata
 
 align 0x10000

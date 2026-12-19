@@ -175,6 +175,17 @@ const STD_TLS_SEND:         u32 = 1226
 const STD_TLS_RECV:         u32 = 1227
 const STD_TLS_CLOSE:        u32 = 1228
 const STD_TLS_CIPHER:       u32 = 1229
+const STD_PROC_SPAWN:       u32 = 1230
+const STD_PROC_WAIT:        u32 = 1231
+const STD_OS_KILL:          u32 = 1232
+const STD_OS_READ:          u32 = 1233
+const STD_OS_WRITE:         u32 = 1234
+const STD_OS_CLOSE:         u32 = 1235
+const STD_OS_PIPE:          u32 = 1236
+const STD_OS_CREATE_TEMP:   u32 = 1237
+const STD_POLL_WAIT:        u32 = 1238
+const STD_OS_SET_NONBLOCK:  u32 = 1239
+const STD_OS_GETPID:        u32 = 1240
 const HOP_READ_FD:          u64 = 14
 const HOP_ISATTY:           u64 = 15
 const HOP_WRITE_STDERR:     u64 = 16
@@ -183,6 +194,15 @@ const HOP_TLS_SEND:         u64 = 36
 const HOP_TLS_RECV:         u64 = 37
 const HOP_TLS_CLOSE:        u64 = 38
 const HOP_TLS_CIPHER:       u64 = 39
+const HOP_PROC_SPAWN:       u64 = 50
+const HOP_PROC_WAIT:        u64 = 51
+const HOP_PROC_KILL:        u64 = 52
+const HOP_FD_WRITE:         u64 = 53
+const HOP_FD_CLOSE:         u64 = 54
+const HOP_POLL_WAIT:        u64 = 55
+const HOP_FD_CREATE_TEMP:   u64 = 56
+const HOP_PIPE_CREATE:      u64 = 57
+const HOP_GETPID:           u64 = 58
 const STD_GC_COLLECT:    u32 = 1096
 const STD_GC_ENABLED:    u32 = 1097
 const STD_WEAKREF_NEW:   u32 = 1098
@@ -3084,6 +3104,363 @@ function _call_tls(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32)
 	return core.VAL_NONE
 end
 
+struct OutFds2
+	f0: i64
+	f1: i64
+end
+
+struct OutFds3
+	f0: i64
+	f1: i64
+	f2: i64
+end
+
+function _raise_builtin_exc(vm: *core.VmState, cls_cstr: *const u8, msg_cstr: *const u8, line: u32): u64
+	local rm = core.gc_root_mark(vm)
+	local cname = core.str_new_cstr(vm, cls_cstr)
+	if (cname as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, cname as *core.GcHdr)
+	local cv, found = core.dict_get_str(vm, vm.builtins, cname)
+	if not found or core.val_obj_kind(cv) ~= core.GC_TYPE then
+		core.gc_root_restore(vm, rm)
+		return core.vm_raise(vm, core.EXC_OS, msg_cstr, line)
+	end
+	local cls = core.val_as_gc(cv) as *core.PyType
+	core.gc_root_push_obj(vm, cls as *core.GcHdr)
+	local mstr = core.str_new_cstr(vm, msg_cstr)
+	if (mstr as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+	core.gc_root_push_obj(vm, mstr as *core.GcHdr)
+	local h = core.gc_alloc_uninit(vm, sizeof(core.PyExc) as u64, core.GC_EXC)
+	core.gc_root_restore(vm, rm)
+	if (h as u64) == 0 then
+		vm.status = core.STATUS_OOM
+		return core.VAL_EXC
+	end
+	local ex = h as *core.PyExc
+	h.flags = core.GC_FLAG_LEAF
+	ex.kind = core.EXC_OS
+	ex.line = line
+	ex.type_name = cls.name
+	ex.msg = mstr
+	ex.tb = 0 as *core.PyStr
+	ex.cls = cls
+	ex.args = 0 as *core.PyTuple
+	ex.dict = 0 as *core.PyDict
+	ex.cause = core.VAL_NONE
+	ex.context = core.VAL_NONE
+	vm.cur_exc = core.val_from_obj(h)
+	vm.status = core.STATUS_RUNTIME_ERR
+	return core.VAL_EXC
+end
+
+function _free_cstr_vec(vm: *core.VmState, vec: *u64, count: u32)
+	if (vec as u64) == 0 then return end
+	local i: u32 = 0
+	while i < count do
+		if vec[i as u64] ~= 0 then core.raw_free(vm, vec[i as u64] as *u8) end
+		i += 1
+	end
+	core.raw_free(vm, vec as *u8)
+end
+
+function _call_proc_io(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if vm.host_ops_fn == 0 then
+		return core.vm_raise(vm, core.EXC_OS, "host OS operation not supported in freestanding mode" as *const u8, line)
+	end
+	local ta: TlsHostArgs
+	ta.a0 = 0; ta.a1 = 0; ta.a2 = 0; ta.a3 = 0; ta.a4 = 0; ta.a5 = 0
+	if id == STD_PROC_SPAWN then
+		if argc ~= 5 or not core.val_is_str(args[0]) or core.val_obj_kind(args[1]) ~= core.GC_LIST or not core.val_is_int_or_bool(args[4]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "_proc_spawn(exe, argv, env, cwd, flags) invalid args" as *const u8, line)
+		end
+		if args[2] ~= core.VAL_NONE and core.val_obj_kind(args[2]) ~= core.GC_LIST then
+			return core.vm_raise(vm, core.EXC_TYPE, "_proc_spawn() env must be list or None" as *const u8, line)
+		end
+		if args[3] ~= core.VAL_NONE and not core.val_is_str(args[3]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "_proc_spawn() cwd must be str or None" as *const u8, line)
+		end
+		local alst = core.val_as_gc(args[1]) as *core.PyList
+		if alst.len == 0 then
+			return core.vm_raise(vm, core.EXC_VALUE, "_proc_spawn() empty argv" as *const u8, line)
+		end
+		local exe_cstr = _str_cstr_alloc(vm, core.val_as_str(args[0]))
+		if (exe_cstr as u64) == 0 then return core.VAL_EXC end
+		local argv_p = core.raw_alloc_zero(vm, ((alst.len as u64) + 1) * 8) as *u64
+		if (argv_p as u64) == 0 then
+			core.raw_free(vm, exe_cstr)
+			return core.VAL_EXC
+		end
+		local i: u32 = 0
+		while i < alst.len do
+			if not core.val_is_str(alst.items[i as u64]) then
+				_free_cstr_vec(vm, argv_p, i)
+				core.raw_free(vm, exe_cstr)
+				return core.vm_raise(vm, core.EXC_TYPE, "_proc_spawn() argv items must be str" as *const u8, line)
+			end
+			local cs = _str_cstr_alloc(vm, core.val_as_str(alst.items[i as u64]))
+			if (cs as u64) == 0 then
+				_free_cstr_vec(vm, argv_p, i)
+				core.raw_free(vm, exe_cstr)
+				return core.VAL_EXC
+			end
+			argv_p[i as u64] = cs as u64
+			i += 1
+		end
+		local envp_p = 0 as *u64
+		local env_cnt: u32 = 0
+		if args[2] ~= core.VAL_NONE then
+			local elst = core.val_as_gc(args[2]) as *core.PyList
+			env_cnt = elst.len
+			envp_p = core.raw_alloc_zero(vm, ((env_cnt as u64) + 1) * 8) as *u64
+			if (envp_p as u64) == 0 then
+				_free_cstr_vec(vm, argv_p, alst.len)
+				core.raw_free(vm, exe_cstr)
+				return core.VAL_EXC
+			end
+			local ei: u32 = 0
+			while ei < env_cnt do
+				if not core.val_is_str(elst.items[ei as u64]) then
+					_free_cstr_vec(vm, envp_p, ei)
+					_free_cstr_vec(vm, argv_p, alst.len)
+					core.raw_free(vm, exe_cstr)
+					return core.vm_raise(vm, core.EXC_TYPE, "_proc_spawn() env items must be str" as *const u8, line)
+				end
+				local ecs = _str_cstr_alloc(vm, core.val_as_str(elst.items[ei as u64]))
+				if (ecs as u64) == 0 then
+					_free_cstr_vec(vm, envp_p, ei)
+					_free_cstr_vec(vm, argv_p, alst.len)
+					core.raw_free(vm, exe_cstr)
+					return core.VAL_EXC
+				end
+				envp_p[ei as u64] = ecs as u64
+				ei += 1
+			end
+		end
+		local cwd_cstr = 0 as *u8
+		if args[3] ~= core.VAL_NONE then
+			cwd_cstr = _str_cstr_alloc(vm, core.val_as_str(args[3]))
+			if (cwd_cstr as u64) == 0 then
+				_free_cstr_vec(vm, envp_p, env_cnt)
+				_free_cstr_vec(vm, argv_p, alst.len)
+				core.raw_free(vm, exe_cstr)
+				return core.VAL_EXC
+			end
+		end
+		local ofds: OutFds3
+		ofds.f0 = -1; ofds.f1 = -1; ofds.f2 = -1
+		ta.a0 = exe_cstr as u64
+		ta.a1 = argv_p as u64
+		ta.a2 = envp_p as u64
+		ta.a3 = cwd_cstr as u64
+		ta.a4 = core.val_as_i64(args[4]) as u64
+		ta.a5 = (&ofds) as u64
+		local pid = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_PROC_SPAWN, (&ta) as u64) as i64
+		if (cwd_cstr as u64) ~= 0 then core.raw_free(vm, cwd_cstr) end
+		_free_cstr_vec(vm, envp_p, env_cnt)
+		_free_cstr_vec(vm, argv_p, alst.len)
+		core.raw_free(vm, exe_cstr)
+		if pid < 0 then
+			if pid == -2 then return core.vm_raise(vm, core.EXC_FILE_NOT_FOUND, "No such file or directory" as *const u8, line) end
+			return core.vm_raise(vm, core.EXC_OS, "process spawn failed" as *const u8, line)
+		end
+		local tup = core.tuple_new(vm, 4)
+		if (tup as u64) == 0 then return core.VAL_EXC end
+		local titems = core.tuple_items(tup)
+		titems[0] = core.val_from_i48(pid)
+		titems[1] = core.val_from_i48(ofds.f0)
+		titems[2] = core.val_from_i48(ofds.f1)
+		titems[3] = core.val_from_i48(ofds.f2)
+		return core.val_from_obj(tup as *core.GcHdr)
+	elseif id == STD_PROC_WAIT then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[0]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "_proc_wait(pid, nohang) invalid args" as *const u8, line)
+		end
+		ta.a0 = core.val_as_i64(args[0]) as u64
+		ta.a1 = 0
+		if core.val_truthy(args[1]) then ta.a1 = 1 end
+		local r = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_PROC_WAIT, (&ta) as u64) as i64
+		if r == -2 then return core.VAL_NONE end
+		if r <= -1001 then return core.val_from_i48(r + 1000) end
+		if r < 0 then return _raise_builtin_exc(vm, "ChildProcessError" as *const u8, "waitpid failed" as *const u8, line) end
+		return core.val_from_i48(r)
+	elseif id == STD_OS_KILL then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[0]) or not core.val_is_int_or_bool(args[1]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "os.kill(pid, sig) requires two int arguments" as *const u8, line)
+		end
+		ta.a0 = core.val_as_i64(args[0]) as u64
+		ta.a1 = core.val_as_i64(args[1]) as u64
+		local r = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_PROC_KILL, (&ta) as u64) as i64
+		if r == -3 then return _raise_builtin_exc(vm, "ProcessLookupError" as *const u8, "No such process" as *const u8, line) end
+		if r < 0 then return core.vm_raise(vm, core.EXC_OS, "os.kill failed" as *const u8, line) end
+		return core.VAL_NONE
+	elseif id == STD_OS_READ then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[0]) or not core.val_is_int_or_bool(args[1]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "os.read(fd, n) requires two int arguments" as *const u8, line)
+		end
+		local fd = core.val_as_i64(args[0])
+		local n = core.val_as_i64(args[1])
+		if n < 0 then return core.vm_raise(vm, core.EXC_VALUE, "os.read() count must be >= 0" as *const u8, line) end
+		if n == 0 then
+			local eb = core.bytes_new(vm, 0 as *const u8, 0, false)
+			if (eb as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_obj(eb as *core.GcHdr)
+		end
+		local cap = n
+		if cap > 16777216 then cap = 16777216 end
+		local buf = core.raw_alloc(vm, cap as u64)
+		if (buf as u64) == 0 then return core.VAL_EXC end
+		ta.a0 = fd as u64
+		ta.a1 = buf as u64
+		ta.a2 = cap as u64
+		local r = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_READ_FD, (&ta) as u64) as i64
+		if r < 0 then
+			core.raw_free(vm, buf)
+			if r == -11 or r == -35 then return _raise_builtin_exc(vm, "BlockingIOError" as *const u8, "Resource temporarily unavailable" as *const u8, line) end
+			return core.vm_raise(vm, core.EXC_OS, "os.read failed" as *const u8, line)
+		end
+		local bs = core.bytes_new(vm, buf as *const u8, r as u32, false)
+		core.raw_free(vm, buf)
+		if (bs as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(bs as *core.GcHdr)
+	elseif id == STD_OS_WRITE then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[0]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "os.write(fd, data) invalid args" as *const u8, line)
+		end
+		local slen: u32 = 0
+		local src, bok = _bytes_slice(args[1], &slen)
+		if not bok then return core.vm_raise(vm, core.EXC_TYPE, "a bytes-like object is required" as *const u8, line) end
+		if slen == 0 then return core.val_from_i48(0) end
+		ta.a0 = core.val_as_i64(args[0]) as u64
+		ta.a1 = src as u64
+		ta.a2 = slen as u64
+		local r = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_FD_WRITE, (&ta) as u64) as i64
+		if r < 0 then
+			if r == -11 or r == -35 then return _raise_builtin_exc(vm, "BlockingIOError" as *const u8, "Resource temporarily unavailable" as *const u8, line) end
+			if r == -32 then return _raise_builtin_exc(vm, "BrokenPipeError" as *const u8, "Broken pipe" as *const u8, line) end
+			return core.vm_raise(vm, core.EXC_OS, "os.write failed" as *const u8, line)
+		end
+		return core.val_from_i48(r)
+	elseif id == STD_OS_CLOSE then
+		if argc ~= 1 or not core.val_is_int_or_bool(args[0]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "os.close(fd) requires int" as *const u8, line)
+		end
+		ta.a0 = core.val_as_i64(args[0]) as u64
+		local r = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_FD_CLOSE, (&ta) as u64) as i64
+		if r < 0 then return core.vm_raise(vm, core.EXC_OS, "os.close failed" as *const u8, line) end
+		return core.VAL_NONE
+	elseif id == STD_OS_PIPE then
+		if argc ~= 0 then
+			return core.vm_raise(vm, core.EXC_TYPE, "os.pipe() takes no arguments" as *const u8, line)
+		end
+		local pfds: OutFds2
+		pfds.f0 = -1; pfds.f1 = -1
+		ta.a0 = (&pfds) as u64
+		local r = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_PIPE_CREATE, (&ta) as u64) as i64
+		if r < 0 then return core.vm_raise(vm, core.EXC_OS, "os.pipe failed" as *const u8, line) end
+		local tup = core.tuple_new(vm, 2)
+		if (tup as u64) == 0 then return core.VAL_EXC end
+		local pitems = core.tuple_items(tup)
+		pitems[0] = core.val_from_i48(pfds.f0)
+		pitems[1] = core.val_from_i48(pfds.f1)
+		return core.val_from_obj(tup as *core.GcHdr)
+	elseif id == STD_OS_CREATE_TEMP then
+		if argc ~= 1 or not core.val_is_str(args[0]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "_create_temp(path) requires str" as *const u8, line)
+		end
+		local cs = _str_cstr_alloc(vm, core.val_as_str(args[0]))
+		if (cs as u64) == 0 then return core.VAL_EXC end
+		ta.a0 = cs as u64
+		local r = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_FD_CREATE_TEMP, (&ta) as u64) as i64
+		core.raw_free(vm, cs)
+		if r == -17 then return _raise_builtin_exc(vm, "FileExistsError" as *const u8, "File exists" as *const u8, line) end
+		if r < 0 then return core.vm_raise(vm, core.EXC_OS, "create temp file failed" as *const u8, line) end
+		return core.val_from_i48(r)
+	elseif id == STD_POLL_WAIT then
+		if argc ~= 3 or core.val_obj_kind(args[0]) ~= core.GC_LIST or core.val_obj_kind(args[1]) ~= core.GC_LIST or not core.val_is_int_or_bool(args[2]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "_poll_wait(fds, events, timeout_ms) invalid args" as *const u8, line)
+		end
+		local flst = core.val_as_gc(args[0]) as *core.PyList
+		local elst = core.val_as_gc(args[1]) as *core.PyList
+		if flst.len ~= elst.len then
+			return core.vm_raise(vm, core.EXC_VALUE, "_poll_wait() fds and events length mismatch" as *const u8, line)
+		end
+		local cnt = flst.len as u64
+		local tms = core.val_as_i64(args[2])
+		if cnt == 0 then
+			if tms > 0 then
+				ta.a0 = 0; ta.a1 = 0; ta.a2 = 0; ta.a3 = tms as u64; ta.a4 = 0
+				local _ = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_POLL_WAIT, (&ta) as u64) as i64
+			end
+			local empty = core.list_new(vm, 0)
+			if (empty as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_obj(empty as *core.GcHdr)
+		end
+		local fds_buf = core.raw_alloc(vm, cnt * 8) as *i64
+		local ev_buf = core.raw_alloc(vm, cnt * 4) as *u32
+		local rev_buf = core.raw_alloc_zero(vm, cnt * 4) as *u32
+		if (fds_buf as u64) == 0 or (ev_buf as u64) == 0 or (rev_buf as u64) == 0 then
+			if (fds_buf as u64) ~= 0 then core.raw_free(vm, fds_buf as *u8) end
+			if (ev_buf as u64) ~= 0 then core.raw_free(vm, ev_buf as *u8) end
+			if (rev_buf as u64) ~= 0 then core.raw_free(vm, rev_buf as *u8) end
+			return core.VAL_EXC
+		end
+		local pi: u64 = 0
+		while pi < cnt do
+			if not core.val_is_int_or_bool(flst.items[pi]) or not core.val_is_int_or_bool(elst.items[pi]) then
+				core.raw_free(vm, fds_buf as *u8)
+				core.raw_free(vm, ev_buf as *u8)
+				core.raw_free(vm, rev_buf as *u8)
+				return core.vm_raise(vm, core.EXC_TYPE, "_poll_wait() fds and events must be int" as *const u8, line)
+			end
+			fds_buf[pi] = core.val_as_i64(flst.items[pi])
+			ev_buf[pi] = core.val_as_i64(elst.items[pi]) as u32
+			pi += 1
+		end
+		ta.a0 = fds_buf as u64
+		ta.a1 = ev_buf as u64
+		ta.a2 = cnt
+		ta.a3 = tms as u64
+		ta.a4 = rev_buf as u64
+		local r = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_POLL_WAIT, (&ta) as u64) as i64
+		core.raw_free(vm, fds_buf as *u8)
+		core.raw_free(vm, ev_buf as *u8)
+		if r < 0 then
+			core.raw_free(vm, rev_buf as *u8)
+			return core.vm_raise(vm, core.EXC_OS, "poll failed" as *const u8, line)
+		end
+		local rm = core.gc_root_mark(vm)
+		local out = core.list_new(vm, cnt as u32)
+		if (out as u64) == 0 then
+			core.raw_free(vm, rev_buf as *u8)
+			core.gc_root_restore(vm, rm)
+			return core.VAL_EXC
+		end
+		core.gc_root_push_obj(vm, out as *core.GcHdr)
+		local oi: u64 = 0
+		while oi < cnt do
+			core.list_push(vm, out, core.val_from_i48(rev_buf[oi] as i64))
+			oi += 1
+		end
+		core.raw_free(vm, rev_buf as *u8)
+		core.gc_root_restore(vm, rm)
+		return core.val_from_obj(out as *core.GcHdr)
+	elseif id == STD_OS_SET_NONBLOCK then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[0]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "os.set_blocking(fd, blocking) invalid args" as *const u8, line)
+		end
+		ta.a0 = core.val_as_i64(args[0]) as u64
+		ta.a1 = 1
+		if core.val_truthy(args[1]) then ta.a1 = 0 end
+		local r = rt.call3(vm.host_ops_fn, vm.host_ctx, core.HOP_NET_NONBLK, (&ta) as u64) as i64
+		if r < 0 then return core.vm_raise(vm, core.EXC_OS, "os.set_blocking failed" as *const u8, line) end
+		return core.VAL_NONE
+	elseif id == STD_OS_GETPID then
+		local r = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_GETPID, (&ta) as u64) as i64
+		return core.val_from_i48(r)
+	end
+	return core.VAL_NONE
+end
+
 export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: *core.StdCallArgs): u64
 	local id = nat.native_id
 	local args = sca.args
@@ -3091,6 +3468,7 @@ export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: 
 	local line = sca.line
 	if id >= STD_SYS_READ_FD and id <= STD_SYS_GET_FLAGS then return _call_sys_io(vm, id, args, argc, line) end
 	if id >= STD_TLS_CONNECT and id <= STD_TLS_CIPHER then return _call_tls(vm, id, args, argc, line) end
+	if id >= STD_PROC_SPAWN and id <= STD_OS_GETPID then return _call_proc_io(vm, id, args, argc, line) end
 	if id >= STD_RE_PAT_MATCH and id <= STD_RE_PAT_SEARCH then return _call_re_pat(vm, nat, id - STD_RE_PAT_MATCH, args, argc, line) end
 	if id >= STD_HEAPQ_PUSH and id <= STD_HEAPQ_PUSHPOP then return _call_heapq(vm, id, args, argc, line) end
 	if id >= STD_SIO_WRITE and id <= STD_BIO_WRITE then return _call_io_buf(vm, id, args, argc, line) end
@@ -3698,6 +4076,16 @@ function _load_frozen_b(vm: *core.VmState, name: *core.PyStr): u64
 		_reg_fn(vm, m.dict, "_spawn" as *const u8, STD_OS_SPAWN)
 		_reg_fn(vm, m.dict, "_which" as *const u8, STD_OS_WHICH)
 		_reg_fn(vm, m.dict, "isatty" as *const u8, STD_SYS_ISATTY)
+		_reg_fn(vm, m.dict, "pipe" as *const u8, STD_OS_PIPE)
+		_reg_fn(vm, m.dict, "read" as *const u8, STD_OS_READ)
+		_reg_fn(vm, m.dict, "write" as *const u8, STD_OS_WRITE)
+		_reg_fn(vm, m.dict, "close" as *const u8, STD_OS_CLOSE)
+		_reg_fn(vm, m.dict, "kill" as *const u8, STD_OS_KILL)
+		_reg_fn(vm, m.dict, "set_blocking" as *const u8, STD_OS_SET_NONBLOCK)
+		_reg_fn(vm, m.dict, "getpid" as *const u8, STD_OS_GETPID)
+		_reg_fn(vm, m.dict, "_proc_spawn" as *const u8, STD_PROC_SPAWN)
+		_reg_fn(vm, m.dict, "_proc_wait" as *const u8, STD_PROC_WAIT)
+		_reg_fn(vm, m.dict, "_create_temp" as *const u8, STD_OS_CREATE_TEMP)
 		local py = "import os.path as path\nname = 'posix'\nsep = '/'\naltsep = None\nextsep = '.'\npathsep = ':'\nlinesep = '\\n'\ncurdir = '.'\npardir = '..'\ndefpath = '/bin:/usr/bin'\ndevnull = '/dev/null'\n_Environ = dict\nclass PathLike:\n    @classmethod\n    def __subclasshook__(cls, sub): return hasattr(sub, '__fspath__')\n    @classmethod\n    def __class_getitem__(cls, item): return cls\ndef fspath(p):\n    if isinstance(p, (str, bytes)): return p\n    if hasattr(p, '__fspath__'): return p.__fspath__()\n    raise TypeError('expected str, bytes or os.PathLike object')\ndef fsdecode(p):\n    p = fspath(p)\n    return p.decode('utf-8') if isinstance(p, bytes) else p\ndef fsencode(p):\n    p = fspath(p)\n    return p.encode('utf-8') if isinstance(p, str) else p\ndef getenv(key, default=None): return environ.get(key, default)\ndef makedirs(p, mode=0o755, exist_ok=False):\n    p = fspath(p)\n    if path.isdir(p):\n        if not exist_ok: raise OSError('File exists: ' + p)\n        return\n    par = path.dirname(p)\n    if par and par != p and not path.exists(par): makedirs(par, mode, True)\n    mkdir(p, mode)\ndef walk(top):\n    dirs = []; files = []\n    for e in sorted(listdir(top)):\n        fp = path.join(top, e)\n        if path.isdir(fp): dirs.append(e)\n        else: files.append(e)\n    yield (top, dirs, files)\n    for d in dirs:\n        yield from walk(path.join(top, d))\ndef system(cmd):\n    rc, _, _ = _spawn(['/bin/sh', '-c', cmd], None)\n    return rc\n" as *const u8
 		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
 		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
@@ -3822,7 +4210,18 @@ function _load_frozen_d(vm: *core.VmState, name: *core.PyStr): u64
 	elseif core.str_eq_bytes(name, "marshal" as *const u8, 7) then
 		return _exec_py_mod(vm, name, "version = 4\ndef dumps(x, v=4): return b''\ndef loads(b): return None\n" as *const u8)
 	elseif core.str_eq_bytes(name, "select" as *const u8, 6) then
-		return _exec_py_mod(vm, name, "error = OSError\nPOLLIN = 1; POLLPRI = 2; POLLOUT = 4; POLLERR = 8; POLLHUP = 16\ndef select(r, w, x, timeout=None): return (list(r), list(w), [])\n" as *const u8)
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		core.dict_set_str(vm, vm.modules, name, core.val_from_obj(m as *core.GcHdr))
+		_reg_fn(vm, m.dict, "_poll_wait" as *const u8, STD_POLL_WAIT)
+		local py = "error = OSError\nPOLLIN = 1\nPOLLPRI = 2\nPOLLOUT = 4\nPOLLERR = 8\nPOLLHUP = 16\nPOLLNVAL = 32\ndef _fd(x): return x if isinstance(x, int) else x.fileno()\ndef select(rlist, wlist, xlist, timeout=None):\n    fds = []; masks = {}\n    for o in rlist:\n        f = _fd(o)\n        if f not in masks: fds.append(f); masks[f] = 0\n        masks[f] |= 1\n    for o in wlist:\n        f = _fd(o)\n        if f not in masks: fds.append(f); masks[f] = 0\n        masks[f] |= 2\n    for o in xlist:\n        f = _fd(o)\n        if f not in masks: fds.append(f); masks[f] = 0\n    if timeout is not None and timeout < 0: raise ValueError('timeout must be non-negative')\n    tms = -1 if timeout is None else int(timeout * 1000)\n    revs = _poll_wait(fds, [masks[f] for f in fds], tms)\n    rmap = {fds[i]: revs[i] for i in range(len(fds))}\n    return ([o for o in rlist if rmap.get(_fd(o), 0) & 13], [o for o in wlist if rmap.get(_fd(o), 0) & 14], [o for o in xlist if rmap.get(_fd(o), 0) & 4])\nclass _Poll:\n    def __init__(self): self._fds = {}\n    def register(self, fd, eventmask=POLLIN | POLLPRI | POLLOUT): self._fds[_fd(fd)] = eventmask\n    def modify(self, fd, eventmask):\n        f = _fd(fd)\n        if f not in self._fds: raise FileNotFoundError(f)\n        self._fds[f] = eventmask\n    def unregister(self, fd): del self._fds[_fd(fd)]\n    def poll(self, timeout=None):\n        fds = list(self._fds.keys()); evs = []\n        for f in fds:\n            em = self._fds[f]; m = 0\n            if em & (POLLIN | POLLPRI): m |= 1\n            if em & POLLOUT: m |= 2\n            evs.append(m)\n        tms = -1 if (timeout is None or timeout < 0) else int(timeout)\n        revs = _poll_wait(fds, evs, tms)\n        out = []\n        for i in range(len(fds)):\n            r = revs[i]\n            if r:\n                pm = 0\n                if r & 1: pm |= POLLIN\n                if r & 2: pm |= POLLOUT\n                if r & 4: pm |= POLLERR\n                if r & 8: pm |= POLLHUP\n                out.append((fds[i], pm))\n        return out\ndef poll(): return _Poll()\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
 	elseif core.str_eq_bytes(name, "builtins" as *const u8, 8) then
 		local md = core.gc_alloc(vm, sizeof(core.PyModule) as u64, core.GC_MODULE) as *core.PyModule
 		if (md as u64) == 0 then return core.VAL_EXC end
@@ -3914,7 +4313,7 @@ end
 
 function _load_frozen_os(vm: *core.VmState, name: *core.PyStr): u64
 	if core.str_eq_bytes(name, "subprocess" as *const u8, 10) then
-		return _exec_py_mod(vm, name, "import os\nPIPE = -1\nSTDOUT = -2\nDEVNULL = -3\nclass CalledProcessError(Exception):\n    def __init__(self, returncode, cmd, output=None, stderr=None):\n        self.returncode = returncode; self.cmd = cmd; self.output = output; self.stdout = output; self.stderr = stderr\nclass CompletedProcess:\n    def __init__(self, args, returncode, stdout=None, stderr=None):\n        self.args = args; self.returncode = returncode; self.stdout = stdout; self.stderr = stderr\n    def check_returncode(self):\n        if self.returncode != 0: raise CalledProcessError(self.returncode, self.args, self.stdout, self.stderr)\ndef run(args, stdin=None, input=None, stdout=None, stderr=None, capture_output=False, shell=False, text=False, encoding=None, check=False):\n    cmd = ['/bin/sh', '-c', args] if shell and isinstance(args, str) else (list(args) if not isinstance(args, str) else [args])\n    inp = input.encode(encoding or 'utf-8') if isinstance(input, str) else input\n    rc, out, err = os._spawn(cmd, inp)\n    if text or encoding is not None:\n        enc = encoding or 'utf-8'\n        out = out.decode(enc); err = err.decode(enc)\n    if not capture_output and stdout is None: out = None\n    if not capture_output and stderr is None: err = None\n    cp = CompletedProcess(args, rc, out, err)\n    if check: cp.check_returncode()\n    return cp\ndef check_output(args, shell=False, text=False, input=None):\n    return run(args, capture_output=True, shell=shell, text=text, input=input, check=True).stdout\n" as *const u8)
+		return _exec_py_mod(vm, name, "import os, select, time\nPIPE = -1\nSTDOUT = -2\nDEVNULL = -3\nclass SubprocessError(Exception): pass\nclass CalledProcessError(SubprocessError):\n    def __init__(self, returncode, cmd, output=None, stderr=None):\n        self.returncode = returncode; self.cmd = cmd; self.output = output; self.stdout = output; self.stderr = stderr\n        super().__init__(f'Command {cmd!r} returned non-zero exit status {returncode}.')\nclass TimeoutExpired(SubprocessError):\n    def __init__(self, cmd, timeout, output=None, stderr=None):\n        self.cmd = cmd; self.timeout = timeout; self.output = output; self.stdout = output; self.stderr = stderr\n        super().__init__(f'Command {cmd!r} timed out after {timeout} seconds')\nclass CompletedProcess:\n    def __init__(self, args, returncode, stdout=None, stderr=None):\n        self.args = args; self.returncode = returncode; self.stdout = stdout; self.stderr = stderr\n    def __repr__(self): return f'CompletedProcess(args={self.args!r}, returncode={self.returncode!r}, stdout={self.stdout!r}, stderr={self.stderr!r})'\n    def check_returncode(self):\n        if self.returncode != 0: raise CalledProcessError(self.returncode, self.args, self.stdout, self.stderr)\nclass _PipeReader:\n    def __init__(self, fd, text=False, encoding='utf-8', errors='replace'):\n        self._fd = fd; self._text = text; self._enc = encoding; self._err = errors; self.closed = False; self._buf = bytearray()\n    def fileno(self): return self._fd\n    def _read_raw(self, size=-1):\n        if self.closed: return b''\n        if size is None or size < 0:\n            chunks = [bytes(self._buf)] if self._buf else []\n            self._buf = bytearray()\n            while True:\n                c = os.read(self._fd, 65536)\n                if not c: break\n                chunks.append(c)\n            return b''.join(chunks)\n        while len(self._buf) < size:\n            c = os.read(self._fd, max(4096, size - len(self._buf)))\n            if not c: break\n            self._buf.extend(c)\n        out = bytes(self._buf[:size])\n        self._buf = bytearray(self._buf[size:])\n        return out\n    def read(self, size=-1):\n        b = self._read_raw(size)\n        return b.decode(self._enc, self._err) if self._text else b\n    def readline(self, size=-1):\n        if self.closed: return '' if self._text else b''\n        while True:\n            raw = bytes(self._buf)\n            idx = raw.find(b'\\n')\n            if idx >= 0:\n                end = idx + 1 if (size is None or size < 0 or idx + 1 <= size) else size\n                out = raw[:end]; self._buf = bytearray(raw[end:])\n                return out.decode(self._enc, self._err) if self._text else out\n            if size is not None and size >= 0 and len(raw) >= size:\n                out = raw[:size]; self._buf = bytearray(raw[size:])\n                return out.decode(self._enc, self._err) if self._text else out\n            c = os.read(self._fd, 4096)\n            if not c:\n                out = bytes(self._buf); self._buf = bytearray()\n                return out.decode(self._enc, self._err) if self._text else out\n            self._buf.extend(c)\n    def readlines(self):\n        out = []\n        while True:\n            ln = self.readline()\n            if not ln: break\n            out.append(ln)\n        return out\n    def __iter__(self): return self\n    def __next__(self):\n        ln = self.readline()\n        if not ln: raise StopIteration\n        return ln\n    def close(self):\n        if not self.closed:\n            self.closed = True\n            if self._fd >= 0:\n                try: os.close(self._fd)\n                except OSError: pass\n                self._fd = -1\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\nclass _PipeWriter:\n    def __init__(self, fd, text=False, encoding='utf-8', errors='replace'):\n        self._fd = fd; self._text = text; self._enc = encoding; self._err = errors; self.closed = False\n    def fileno(self): return self._fd\n    def write(self, data):\n        if self.closed: raise ValueError('I/O operation on closed file')\n        b = data.encode(self._enc, self._err) if isinstance(data, str) else bytes(data)\n        pos = 0; n = len(b)\n        while pos < n:\n            w = os.write(self._fd, b[pos:])\n            if w <= 0: break\n            pos += w\n        return len(data) if self._text else pos\n    def flush(self): pass\n    def close(self):\n        if not self.closed:\n            self.closed = True\n            if self._fd >= 0:\n                try: os.close(self._fd)\n                except OSError: pass\n                self._fd = -1\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\ndef _resolve_exe(exe, env):\n    if '/' in exe:\n        if not os.path.exists(exe): raise FileNotFoundError(f'[Errno 2] No such file or directory: {exe!r}')\n        return exe\n    pstr = env.get('PATH', '') if env is not None else os.environ.get('PATH', '/usr/bin:/bin')\n    for d in pstr.split(':'):\n        cand = os.path.join(d or '.', exe)\n        if os.path.isfile(cand): return cand\n    if env is None:\n        w = os._which(exe)\n        if w: return w\n    raise FileNotFoundError(f'[Errno 2] No such file or directory: {exe!r}')\nclass Popen:\n    def __init__(self, args, bufsize=-1, executable=None, stdin=None, stdout=None, stderr=None, preexec_fn=None, close_fds=True, shell=False, cwd=None, env=None, universal_newlines=None, text=None, encoding=None, errors=None):\n        self._text = bool(text or universal_newlines or encoding is not None or errors is not None)\n        self._enc = encoding or 'utf-8'; self._err = errors or 'replace'\n        if shell: cmd = ['/bin/sh', '-c', args] if isinstance(args, str) else ['/bin/sh', '-c'] + [str(a) for a in args]\n        else: cmd = [args] if isinstance(args, str) else [str(a) for a in args]\n        if not cmd: raise ValueError('empty command')\n        exe_path = _resolve_exe(str(executable) if executable is not None else cmd[0], env)\n        if cwd is not None and not os.path.isdir(str(cwd)): raise FileNotFoundError(f'No such directory: {cwd!r}')\n        pflags = 0\n        if stdin == PIPE: pflags |= 1\n        elif stdin == DEVNULL: pflags |= 16\n        if stdout == PIPE: pflags |= 2\n        elif stdout == DEVNULL: pflags |= 32\n        if stderr == STDOUT: pflags |= 8\n        elif stderr == PIPE: pflags |= 4\n        elif stderr == DEVNULL: pflags |= 64\n        env_list = [f'{k}={v}' for k, v in env.items()] if env is not None else None\n        pid, in_fd, out_fd, err_fd = os._proc_spawn(exe_path, cmd, env_list, str(cwd) if cwd is not None else None, pflags)\n        self.pid = pid; self.returncode = None; self.args = args\n        self.stdin = _PipeWriter(in_fd, self._text, self._enc, self._err) if in_fd >= 0 else None\n        self.stdout = _PipeReader(out_fd, self._text, self._enc, self._err) if out_fd >= 0 else None\n        self.stderr = _PipeReader(err_fd, self._text, self._enc, self._err) if err_fd >= 0 else None\n    def poll(self):\n        if self.returncode is not None: return self.returncode\n        rc = os._proc_wait(self.pid, 1)\n        if rc is not None: self.returncode = rc\n        return self.returncode\n    def wait(self, timeout=None):\n        if self.returncode is not None: return self.returncode\n        if timeout is None:\n            self.returncode = os._proc_wait(self.pid, 0)\n            return self.returncode\n        deadline = time.monotonic() + timeout\n        while True:\n            rc = self.poll()\n            if rc is not None: return rc\n            rem = deadline - time.monotonic()\n            if rem <= 0: raise TimeoutExpired(self.args, timeout)\n            time.sleep(min(0.01, max(0.001, rem)))\n    def communicate(self, input=None, timeout=None):\n        deadline = (time.monotonic() + timeout) if timeout is not None else None\n        in_bytes = None\n        if input is not None: in_bytes = input.encode(self._enc, self._err) if isinstance(input, str) else bytes(input)\n        in_pos = 0\n        out_chunks = [] if self.stdout is not None else None\n        err_chunks = [] if self.stderr is not None else None\n        if self.stdin is not None and not self.stdin.closed:\n            if in_bytes is None or len(in_bytes) == 0: self.stdin.close()\n            else: os.set_blocking(self.stdin._fd, False)\n        if self.stdout is not None and not self.stdout.closed:\n            if self.stdout._buf: out_chunks.append(bytes(self.stdout._buf)); self.stdout._buf = bytearray()\n            os.set_blocking(self.stdout._fd, False)\n        if self.stderr is not None and not self.stderr.closed:\n            if self.stderr._buf: err_chunks.append(bytes(self.stderr._buf)); self.stderr._buf = bytearray()\n            os.set_blocking(self.stderr._fd, False)\n        while True:\n            rlist = []; wlist = []\n            if self.stdout is not None and not self.stdout.closed: rlist.append(self.stdout._fd)\n            if self.stderr is not None and not self.stderr.closed: rlist.append(self.stderr._fd)\n            if self.stdin is not None and not self.stdin.closed: wlist.append(self.stdin._fd)\n            if not rlist and not wlist: break\n            rem = None\n            if deadline is not None:\n                rem = max(0.0, deadline - time.monotonic())\n            rr, wr, _ = select.select(rlist, wlist, [], rem)\n            if not rr and not wr:\n                if deadline is not None and time.monotonic() >= deadline:\n                    raise TimeoutExpired(self.args, timeout, output=(b''.join(out_chunks) if out_chunks is not None else None), stderr=(b''.join(err_chunks) if err_chunks is not None else None))\n                continue\n            if self.stdin is not None and not self.stdin.closed and self.stdin._fd in wr:\n                try:\n                    w = os.write(self.stdin._fd, in_bytes[in_pos:in_pos + 8192])\n                    in_pos += w\n                    if in_pos >= len(in_bytes): self.stdin.close()\n                except BlockingIOError: pass\n                except (BrokenPipeError, OSError): self.stdin.close()\n            if self.stdout is not None and not self.stdout.closed and self.stdout._fd in rr:\n                try:\n                    c = os.read(self.stdout._fd, 65536)\n                    if not c: self.stdout.close()\n                    else: out_chunks.append(c)\n                except BlockingIOError: pass\n                except OSError: self.stdout.close()\n            if self.stderr is not None and not self.stderr.closed and self.stderr._fd in rr:\n                try:\n                    c = os.read(self.stderr._fd, 65536)\n                    if not c: self.stderr.close()\n                    else: err_chunks.append(c)\n                except BlockingIOError: pass\n                except OSError: self.stderr.close()\n        rem = max(0.0, deadline - time.monotonic()) if deadline is not None else None\n        self.wait(timeout=rem)\n        out_data = b''.join(out_chunks) if out_chunks is not None else None\n        err_data = b''.join(err_chunks) if err_chunks is not None else None\n        if self._text:\n            if out_data is not None: out_data = out_data.decode(self._enc, self._err)\n            if err_data is not None: err_data = err_data.decode(self._enc, self._err)\n        return (out_data, err_data)\n    def send_signal(self, sig):\n        if self.returncode is None: os.kill(self.pid, sig)\n    def terminate(self): self.send_signal(15)\n    def kill(self): self.send_signal(9)\n    def __enter__(self): return self\n    def __exit__(self, *a):\n        if self.stdout is not None: self.stdout.close()\n        if self.stderr is not None: self.stderr.close()\n        if self.stdin is not None: self.stdin.close()\n        self.wait()\n        return False\ndef run(args, *, stdin=None, input=None, stdout=None, stderr=None, capture_output=False, shell=False, cwd=None, timeout=None, check=False, encoding=None, errors=None, text=None, env=None, universal_newlines=None):\n    if input is not None:\n        if stdin is not None: raise ValueError('stdin and input arguments may not both be used.')\n        stdin = PIPE\n    if capture_output:\n        if stdout is not None or stderr is not None: raise ValueError('stdout and stderr arguments may not be used with capture_output.')\n        stdout = PIPE; stderr = PIPE\n    p = Popen(args, stdin=stdin, stdout=stdout, stderr=stderr, shell=shell, cwd=cwd, env=env, universal_newlines=universal_newlines, text=text, encoding=encoding, errors=errors)\n    try:\n        out, err = p.communicate(input, timeout=timeout)\n    except TimeoutExpired as exc:\n        p.kill()\n        try: p.communicate()\n        except Exception: p.wait()\n        raise exc\n    except BaseException:\n        p.kill(); p.wait(); raise\n    cp = CompletedProcess(args, p.returncode, out, err)\n    if check: cp.check_returncode()\n    return cp\ndef call(args, *a, timeout=None, **kw): return run(args, timeout=timeout, **kw).returncode\ndef check_call(args, *a, **kw): return run(args, check=True, **kw).returncode\ndef check_output(args, *, input=None, stderr=None, shell=False, cwd=None, encoding=None, errors=None, universal_newlines=None, timeout=None, text=None, env=None):\n    return run(args, input=input, stdout=PIPE, stderr=stderr, shell=shell, cwd=cwd, encoding=encoding, errors=errors, universal_newlines=universal_newlines, timeout=timeout, text=text, env=env, check=True).stdout\n" as *const u8)
 	elseif core.str_eq_bytes(name, "socket" as *const u8, 6) then
 		local rm = core.gc_root_mark(vm)
 		local m = core.module_new(vm, name)
@@ -3941,7 +4340,7 @@ function _load_frozen_os(vm: *core.VmState, name: *core.PyStr): u64
 	elseif core.str_eq_bytes(name, "shutil" as *const u8, 6) then
 		return _exec_py_mod(vm, name, "import os\ndef copyfile(src, dst):\n    with open(src, 'rb') as f: data = f.read()\n    with open(dst, 'wb') as f: f.write(data)\n    return dst\ndef copy(src, dst):\n    if os.path.isdir(dst): dst = os.path.join(dst, os.path.basename(src))\n    return copyfile(src, dst)\ndef rmtree(path, ignore_errors=False):\n    try:\n        for e in os.listdir(path):\n            fp = os.path.join(path, e)\n            if os.path.isdir(fp): rmtree(fp, ignore_errors)\n            else: os.remove(fp)\n        os.rmdir(path)\n    except Exception:\n        if not ignore_errors: raise\ndef move(src, dst):\n    if os.path.isdir(dst): dst = os.path.join(dst, os.path.basename(src))\n    os.rename(src, dst); return dst\ndef which(cmd): return os._which(cmd)\n" as *const u8)
 	elseif core.str_eq_bytes(name, "tempfile" as *const u8, 8) then
-		return _exec_py_mod(vm, name, "import os, secrets, shutil\ndef gettempdir(): return os.environ.get('TMPDIR', '/tmp')\ndef mkdtemp(suffix='', prefix='tmp', dir=None):\n    base = dir or gettempdir()\n    p = os.path.join(base, prefix + secrets.token_hex(6) + suffix)\n    os.makedirs(p, exist_ok=True)\n    return p\nclass TemporaryDirectory:\n    def __init__(self, suffix='', prefix='tmp', dir=None): self.name = mkdtemp(suffix, prefix, dir)\n    def cleanup(self): shutil.rmtree(self.name, ignore_errors=True)\n    def __enter__(self): return self.name\n    def __exit__(self, *a): self.cleanup(); return False\ndef TemporaryFile(mode='w+b', *a, **kw):\n    import io\n    return io.BytesIO() if 'b' in mode else io.StringIO()\nNamedTemporaryFile = TemporaryFile\nSpooledTemporaryFile = TemporaryFile\n" as *const u8)
+		return _exec_py_mod(vm, name, "import os, secrets, shutil\ndef gettempdir(): return os.environ.get('TMPDIR', '/tmp')\ndef mkdtemp(suffix='', prefix='tmp', dir=None):\n    base = dir or gettempdir()\n    suf = '' if suffix is None else suffix\n    pre = 'tmp' if prefix is None else prefix\n    for _ in range(1000):\n        p = os.path.join(base, pre + secrets.token_hex(6) + suf)\n        try:\n            os.mkdir(p, 0o700)\n            return p\n        except OSError:\n            if os.path.exists(p): continue\n            raise\n    raise FileExistsError('No usable temporary directory name found')\ndef mkstemp(suffix='', prefix='tmp', dir=None, text=False):\n    base = dir or gettempdir()\n    suf = '' if suffix is None else suffix\n    pre = 'tmp' if prefix is None else prefix\n    for _ in range(1000):\n        p = os.path.join(base, pre + secrets.token_hex(6) + suf)\n        try:\n            fd = os._create_temp(p)\n            return (fd, p)\n        except FileExistsError:\n            continue\n    raise FileExistsError('No usable temporary file name found')\nclass TemporaryDirectory:\n    def __init__(self, suffix='', prefix='tmp', dir=None): self.name = mkdtemp(suffix, prefix, dir)\n    def cleanup(self): shutil.rmtree(self.name, ignore_errors=True)\n    def __enter__(self): return self.name\n    def __exit__(self, *a): self.cleanup(); return False\nclass _TempFile:\n    def __init__(self, mode='w+b', encoding=None, suffix=None, prefix=None, dir=None, delete=True, delete_on_close=True):\n        fd, path = mkstemp(suffix=suffix, prefix=prefix, dir=dir)\n        os.close(fd)\n        self.name = path\n        self._delete = delete\n        self._delete_on_close = delete_on_close\n        self._unlinked = False\n        self.file = open(path, mode, encoding=encoding or 'utf-8')\n    @property\n    def closed(self): return self.file.closed\n    def read(self, *a): return self.file.read(*a)\n    def readline(self):\n        if hasattr(self.file._s, 'readline'): return self.file.readline()\n        b = self.file._s._buf; p = self.file._s._pos\n        i = bytes(b).find(b'\\n', p)\n        if i < 0: r = bytes(b[p:]); self.file._s._pos = len(b); return r\n        r = bytes(b[p:i + 1]); self.file._s._pos = i + 1; return r\n    def readlines(self):\n        out = []\n        while True:\n            ln = self.readline()\n            if not ln: break\n            out.append(ln)\n        return out\n    def write(self, data): return self.file.write(data)\n    def writelines(self, lines): return self.file.writelines(lines)\n    def seek(self, p, w=0): return self.file.seek(p, w) if hasattr(self.file, 'seek') else self.file._s.seek(p, w)\n    def tell(self): return self.file.tell() if hasattr(self.file, 'tell') else self.file._s.tell()\n    def flush(self): return self.file.flush()\n    def __iter__(self): return self\n    def __next__(self):\n        ln = self.readline()\n        if not ln: raise StopIteration\n        return ln\n    def _unlink(self):\n        if self._delete and not self._unlinked:\n            self._unlinked = True\n            try: os.remove(self.name)\n            except OSError: pass\n    def close(self):\n        if not self.file.closed: self.file.close()\n        if self._delete_on_close: self._unlink()\n    def __enter__(self): return self\n    def __exit__(self, *a):\n        self.close(); self._unlink(); return False\ndef NamedTemporaryFile(mode='w+b', buffering=-1, encoding=None, newline=None, suffix=None, prefix=None, dir=None, delete=True, delete_on_close=True):\n    return _TempFile(mode=mode, encoding=encoding, suffix=suffix, prefix=prefix, dir=dir, delete=delete, delete_on_close=delete_on_close)\ndef TemporaryFile(mode='w+b', buffering=-1, encoding=None, newline=None, suffix=None, prefix=None, dir=None):\n    return _TempFile(mode=mode, encoding=encoding, suffix=suffix, prefix=prefix, dir=dir, delete=True, delete_on_close=True)\ndef SpooledTemporaryFile(max_size=0, mode='w+b', buffering=-1, encoding=None, newline=None, suffix=None, prefix=None, dir=None):\n    return _TempFile(mode=mode, encoding=encoding, suffix=suffix, prefix=prefix, dir=dir, delete=True, delete_on_close=True)\n" as *const u8)
 	elseif core.str_eq_bytes(name, "http" as *const u8, 4) then
 		return _exec_py_mod(vm, name, "__path__ = []\nclass HTTPStatus(int):\n    def __new__(cls, value, phrase='', description=''):\n        o = int.__new__(cls, value); o.value = value; o.phrase = phrase; o.description = description; return o\n    def __repr__(self): return f'<HTTPStatus.{self.name}: {self.value}>'\n_CODES = [(100,'CONTINUE','Continue'),(101,'SWITCHING_PROTOCOLS','Switching Protocols'),(200,'OK','OK'),(201,'CREATED','Created'),(202,'ACCEPTED','Accepted'),(204,'NO_CONTENT','No Content'),(206,'PARTIAL_CONTENT','Partial Content'),(301,'MOVED_PERMANENTLY','Moved Permanently'),(302,'FOUND','Found'),(303,'SEE_OTHER','See Other'),(304,'NOT_MODIFIED','Not Modified'),(307,'TEMPORARY_REDIRECT','Temporary Redirect'),(308,'PERMANENT_REDIRECT','Permanent Redirect'),(400,'BAD_REQUEST','Bad Request'),(401,'UNAUTHORIZED','Unauthorized'),(403,'FORBIDDEN','Forbidden'),(404,'NOT_FOUND','Not Found'),(405,'METHOD_NOT_ALLOWED','Method Not Allowed'),(406,'NOT_ACCEPTABLE','Not Acceptable'),(408,'REQUEST_TIMEOUT','Request Timeout'),(409,'CONFLICT','Conflict'),(410,'GONE','Gone'),(411,'LENGTH_REQUIRED','Length Required'),(412,'PRECONDITION_FAILED','Precondition Failed'),(413,'REQUEST_ENTITY_TOO_LARGE','Request Entity Too Large'),(415,'UNSUPPORTED_MEDIA_TYPE','Unsupported Media Type'),(416,'REQUESTED_RANGE_NOT_SATISFIABLE','Requested Range Not Satisfiable'),(418,'IM_A_TEAPOT','I\\'m a Teapot'),(422,'UNPROCESSABLE_ENTITY','Unprocessable Entity'),(429,'TOO_MANY_REQUESTS','Too Many Requests'),(500,'INTERNAL_SERVER_ERROR','Internal Server Error'),(501,'NOT_IMPLEMENTED','Not Implemented'),(502,'BAD_GATEWAY','Bad Gateway'),(503,'SERVICE_UNAVAILABLE','Service Unavailable'),(504,'GATEWAY_TIMEOUT','Gateway Timeout')]\n_BY_CODE = {}\nfor _c, _n, _p in _CODES:\n    _s = HTTPStatus(_c, _p); _s.name = _n; setattr(HTTPStatus, _n, _s); _BY_CODE[_c] = _s\nHTTPStatus._value2member_map_ = _BY_CODE\n" as *const u8)
 	elseif core.str_eq_bytes(name, "urllib" as *const u8, 6) then
@@ -4014,7 +4413,9 @@ function _load_frozen_os(vm: *core.VmState, name: *core.PyStr): u64
 	elseif core.str_eq_bytes(name, "uuid" as *const u8, 4) then
 		return _exec_py_mod(vm, name, "import os\nclass UUID:\n    def __init__(self, hex=None, bytes=None, int=None):\n        if bytes is not None: self._int = int.from_bytes(bytes, 'big') if hasattr(int, 'from_bytes') else __import__('builtins').int.from_bytes(bytes, 'big')\n        elif int is not None: self._int = int\n        else: self._int = __import__('builtins').int(hex.replace('-', '').replace('{', '').replace('}', ''), 16)\n    @property\n    def hex(self): return f'{self._int:032x}'\n    @property\n    def int(self): return self._int\n    @property\n    def bytes(self): return self._int.to_bytes(16, 'big')\n    def __str__(self):\n        h = self.hex; return f'{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}'\n    def __repr__(self): return f'UUID({str(self)!r})'\n    def __eq__(self, o): return isinstance(o, UUID) and self._int == o._int\n    def __hash__(self): return hash(self._int)\ndef uuid4():\n    b = bytearray(os.urandom(16))\n    b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80\n    return UUID(bytes=bytes(b))\nuuid1 = uuid4\nNAMESPACE_DNS = UUID('6ba7b810-9dad-11d1-80b4-00c04fd430c8')\nNAMESPACE_URL = UUID('6ba7b811-9dad-11d1-80b4-00c04fd430c8')\n" as *const u8)
 	elseif core.str_eq_bytes(name, "selectors" as *const u8, 9) then
-		return _exec_py_mod(vm, name, "from collections import namedtuple\nEVENT_READ = 1; EVENT_WRITE = 2\nSelectorKey = namedtuple('SelectorKey', ['fileobj', 'fd', 'events', 'data'])\nclass BaseSelector:\n    def __init__(self): self._map = {}\n    def register(self, fileobj, events, data=None):\n        fd = fileobj if isinstance(fileobj, int) else fileobj.fileno()\n        k = SelectorKey(fileobj, fd, events, data); self._map[fd] = k; return k\n    def unregister(self, fileobj):\n        fd = fileobj if isinstance(fileobj, int) else fileobj.fileno()\n        return self._map.pop(fd)\n    def get_map(self): return self._map\n    def select(self, timeout=None): return [(k, k.events) for k in self._map.values()]\n    def close(self): self._map.clear()\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\nSelectSelector = PollSelector = EpollSelector = DefaultSelector = BaseSelector\n" as *const u8)
+		return _exec_py_mod(vm, name, "import select as _select\nfrom collections import namedtuple\nEVENT_READ = 1; EVENT_WRITE = 2\nSelectorKey = namedtuple('SelectorKey', ['fileobj', 'fd', 'events', 'data'])\nclass BaseSelector:\n    def __init__(self): self._map = {}\n    def _fd(self, fileobj): return fileobj if isinstance(fileobj, int) else fileobj.fileno()\n    def register(self, fileobj, events, data=None):\n        fd = self._fd(fileobj)\n        if fd in self._map: raise KeyError(f'{fileobj!r} (FD {fd}) is already registered')\n        k = SelectorKey(fileobj, fd, events, data); self._map[fd] = k; return k\n    def unregister(self, fileobj):\n        fd = self._fd(fileobj)\n        return self._map.pop(fd)\n    def modify(self, fileobj, events, data=None):\n        fd = self._fd(fileobj)\n        if fd not in self._map: raise KeyError(f'{fileobj!r} is not registered')\n        k = SelectorKey(fileobj, fd, events, data); self._map[fd] = k; return k\n    def get_key(self, fileobj):\n        return self._map[self._fd(fileobj)]\n    def get_map(self): return self._map\n    def select(self, timeout=None):\n        rlist = [fd for fd, k in self._map.items() if k.events & EVENT_READ]\n        wlist = [fd for fd, k in self._map.items() if k.events & EVENT_WRITE]\n        r, w, _ = _select.select(rlist, wlist, [], timeout)\n        rset = set(r); wset = set(w); ready = []\n        for fd in rset | wset:\n            k = self._map.get(fd)\n            if k is not None:\n                ev = (EVENT_READ if fd in rset else 0) | (EVENT_WRITE if fd in wset else 0)\n                ready.append((k, ev))\n        return ready\n    def close(self): self._map.clear()\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\nSelectSelector = PollSelector = EpollSelector = DefaultSelector = BaseSelector\n" as *const u8)
+	elseif core.str_eq_bytes(name, "signal" as *const u8, 6) then
+		return _exec_py_mod(vm, name, "import os\nSIGHUP = 1; SIGINT = 2; SIGQUIT = 3; SIGILL = 4; SIGTRAP = 5; SIGABRT = 6; SIGBUS = 7; SIGFPE = 8; SIGKILL = 9; SIGUSR1 = 10; SIGSEGV = 11; SIGUSR2 = 12; SIGPIPE = 13; SIGALRM = 14; SIGTERM = 15; SIGCHLD = 17; SIGCONT = 18; SIGSTOP = 19; SIGTSTP = 20\nSIG_DFL = 0; SIG_IGN = 1; NSIG = 65\n_NAMES = {1: 'Hangup', 2: 'Interrupt', 3: 'Quit', 4: 'Illegal instruction', 5: 'Trace/breakpoint trap', 6: 'Aborted', 7: 'Bus error', 8: 'Floating point exception', 9: 'Killed', 10: 'User defined signal 1', 11: 'Segmentation fault', 12: 'User defined signal 2', 13: 'Broken pipe', 14: 'Alarm clock', 15: 'Terminated', 17: 'Child exited', 18: 'Continued', 19: 'Stopped (signal)', 20: 'Stopped'}\ndef default_int_handler(signum, frame): raise KeyboardInterrupt()\n_handlers = {SIGINT: default_int_handler}\ndef signal(signalnum, handler):\n    if not isinstance(signalnum, int) or signalnum <= 0 or signalnum >= NSIG: raise ValueError('signal number out of range')\n    if signalnum in (SIGKILL, SIGSTOP): raise OSError('Invalid argument')\n    prev = _handlers.get(signalnum, SIG_DFL); _handlers[signalnum] = handler; return prev\ndef getsignal(signalnum):\n    if not isinstance(signalnum, int) or signalnum <= 0 or signalnum >= NSIG: raise ValueError('signal number out of range')\n    return _handlers.get(signalnum, SIG_DFL)\ndef raise_signal(signalnum): os.kill(os.getpid(), signalnum)\ndef valid_signals(): return set(_NAMES.keys())\ndef strsignal(signalnum): return _NAMES.get(signalnum, None)\n" as *const u8)
 	elseif core.str_eq_bytes(name, "decimal" as *const u8, 7) then
 		return _exec_py_mod(vm, name, "ROUND_HALF_EVEN = 'ROUND_HALF_EVEN'; ROUND_HALF_UP = 'ROUND_HALF_UP'; ROUND_DOWN = 'ROUND_DOWN'; ROUND_UP = 'ROUND_UP'; ROUND_FLOOR = 'ROUND_FLOOR'; ROUND_CEILING = 'ROUND_CEILING'\nclass DecimalException(ArithmeticError): pass\nclass InvalidOperation(DecimalException): pass\nclass DivisionByZero(DecimalException, ZeroDivisionError): pass\nclass Overflow(DecimalException): pass\nclass Decimal:\n    def __init__(self, value='0'):\n        if isinstance(value, Decimal): self._v = value._v; self._s = value._s\n        else: self._s = str(value); self._v = float(self._s)\n    def __float__(self): return self._v\n    def __int__(self): return int(self._v)\n    def __str__(self): return self._s\n    def __repr__(self): return f'Decimal({self._s!r})'\n    def __eq__(self, o): return self._v == (o._v if isinstance(o, Decimal) else float(o))\n    def __lt__(self, o): return self._v < (o._v if isinstance(o, Decimal) else float(o))\n    def __le__(self, o): return self._v <= (o._v if isinstance(o, Decimal) else float(o))\n    def __gt__(self, o): return self._v > (o._v if isinstance(o, Decimal) else float(o))\n    def __ge__(self, o): return self._v >= (o._v if isinstance(o, Decimal) else float(o))\n    def __add__(self, o): return Decimal(self._v + (o._v if isinstance(o, Decimal) else float(o)))\n    def __sub__(self, o): return Decimal(self._v - (o._v if isinstance(o, Decimal) else float(o)))\n    def __mul__(self, o): return Decimal(self._v * (o._v if isinstance(o, Decimal) else float(o)))\n    def __truediv__(self, o): return Decimal(self._v / (o._v if isinstance(o, Decimal) else float(o)))\n    def __mod__(self, o): return Decimal(self._v % (o._v if isinstance(o, Decimal) else float(o)))\n    def __neg__(self): return Decimal(-self._v)\n    def __abs__(self): return Decimal(abs(self._v))\n    def __hash__(self): return hash(self._v)\nclass Context:\n    def __init__(self, prec=28, rounding=ROUND_HALF_EVEN): self.prec = prec; self.rounding = rounding\n_ctx = Context()\ndef getcontext(): return _ctx\n" as *const u8)
 	elseif core.str_eq_bytes(name, "atexit" as *const u8, 6) then
