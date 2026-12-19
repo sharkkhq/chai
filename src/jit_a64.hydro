@@ -73,6 +73,7 @@ struct A64Emit
 	patch_cap:      u32
 	epilogue_w:     u32
 	exc_ret_w:      u32
+	prop_stub_w:    u32
 	self_fast_w:    u32
 	can_self_rec:   u32
 	nregs:          u32
@@ -1288,9 +1289,48 @@ function _emit_get_attr_ic(e: *A64Emit, pc: u32, a: u32, b: u32, c: u32)
 	local jm8 = _bcond_placeholder(e, CC_EQ)
 	_str64(e, 11, 20, a * 8)
 	local jhit = _b_placeholder(e)
+	// @property AttrIC miss-only fast path (ZERO overhead on normal instance-slot hits!):
+	// At jm4: x9=*PyInstance, x12=inst.shape_id (!=0), x10=&ic[1], x11=ic[1].shape_id
+	_patch_b19_here(e, jm4)
+	_movz(e, 13, 0x8000, 1)
+	_orr_rr(e, 12, 12, 13) // x12 = prop_sid = inst.shape_id | 0x80000000
+	_cmp_rr32(e, 11, 12)
+	local j_pmatch = _bcond_placeholder(e, CC_EQ)
+	_sub_imm(e, 10, 10, sizeof(core.AttrIC) as u32) // way 0
+	_ldr32(e, 11, 10, offsetof(core.AttrIC, shape_id) as u32)
+	_cmp_rr32(e, 11, 12)
+	local jp1 = _bcond_placeholder(e, CC_NE)
+	_patch_b19_here(e, j_pmatch)
+	_ldr32(e, 11, 10, offsetof(core.AttrIC, slot_off) as u32)
+	_movz(e, 13, 0xFFFE, 0)
+	_movk(e, 13, 0xFFFF, 1)
+	_cmp_rr32(e, 11, 13) // IC_SLOT_PROP == 0xFFFFFFFE
+	local jp2 = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 11, 10, offsetof(core.AttrIC, key_val) as u32)
+	_ldr64(e, 12, 20, c * 8)
+	_cmp_rr(e, 11, 12)
+	local jp3 = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 11, 9, offsetof(core.PyInstance, dict) as u32)
+	local jp4 = _cbz_placeholder(e, 11, true)
+	_ldr32(e, 11, 10, offsetof(core.AttrIC, type_epoch) as u32)
+	_ldr32(e, 12, 19, offsetof(core.VmState, type_epoch) as u32)
+	_cmp_rr32(e, 11, 12)
+	local jp5 = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 0, 10, offsetof(core.AttrIC, req_key) as u32) // x0 = pr.fget (tagged Val)
+	_ldr64(e, 1, 20, b * 8)                                 // x1 = obj (tagged Val)
+	local bl_prop = ((e.prop_stub_w as i32) - (e.len as i32)) as u32
+	_emit(e, 0x94000000 | (bl_prop & 0x03FFFFFF)) // bl prop_fast_stub
+	local j_prop_nz = _cbz_placeholder(e, 0, true)
+	_str64(e, 1, 20, a * 8)
+	local j_prop_hit = _b_placeholder(e)
+	_patch_b19_here(e, j_prop_nz)
+	_cmp_imm(e, 0, 2)
+	local jp6 = _bcond_placeholder(e, CC_EQ)
+	_emit_exc_jump(e)
 	// Slow path: call vm_jit_get_attr(vm, obj, attr, ic_addr)
-	_patch_b19_here(e, jm1); _patch_b19_here(e, jm2); _patch_b19_here(e, jm3); _patch_b19_here(e, jm4)
+	_patch_b19_here(e, jm1); _patch_b19_here(e, jm2); _patch_b19_here(e, jm3)
 	_patch_b19_here(e, jm5); _patch_b19_here(e, jm6); _patch_b19_here(e, jm7); _patch_b19_here(e, jm8); _patch_b19_here(e, jm9)
+	_patch_b19_here(e, jp1); _patch_b19_here(e, jp2); _patch_b19_here(e, jp3); _patch_b19_here(e, jp4); _patch_b19_here(e, jp5); _patch_b19_here(e, jp6)
 	_mov_rr(e, 0, 19)
 	_ldr64(e, 1, 20, b * 8)
 	_ldr64(e, 2, 20, c * 8)
@@ -1299,6 +1339,7 @@ function _emit_get_attr_ic(e: *A64Emit, pc: u32, a: u32, b: u32, c: u32)
 	_emit_check_exc(e)
 	_str64(e, 0, 20, a * 8)
 	_patch_b_here(e, jhit)
+	_patch_b_here(e, j_prop_hit)
 end
 
 function _emit_load_method_ic(e: *A64Emit, pc: u32, a: u32, b: u32, c: u32)
@@ -2365,6 +2406,119 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 		_emit(&e, 0xA8C17BFD)
 	end
 	_emit(&e, 0xD65F03C0)
+
+	// Shared direct JIT-to-JIT @property getter stub (emitted once per JIT function when attr_sites > 0)
+	// Inputs:  x0 = ic.req_key (tagged Val of pr.fget), x1 = obj (tagged Val)
+	// Returns: x0 = 0 (hit, x1 = ret_val), x0 = 2 (miss -> fall back to vm_jit_get_attr), x0 < 0 (exception)
+	if attr_sites > 0 then
+		e.prop_stub_w = e.len
+		_lsr_imm(&e, 10, 0, 48)
+		_movz(&e, 11, 0xFFFD, 0)
+		_cmp_rr(&e, 10, 11)
+		local pf1 = _bcond_placeholder(&e, CC_NE)
+		_ubfx48(&e, 9, 0) // x9 = *PyFunc
+		_ldrb(&e, 10, 9, offsetof(core.GcHdr, kind) as u32)
+		_cmp_imm32(&e, 10, core.GC_FUNC as u32)
+		local pf2 = _bcond_placeholder(&e, CC_NE)
+		_ldr64(&e, 10, 9, offsetof(core.PyFunc, code) as u32) // x10 = *PyCode
+		_ldr64(&e, 16, 10, offsetof(core.PyCode, jit_fast_code) as u32) // x16 = fast entry
+		local pf3 = _cbz_placeholder(&e, 16, false)
+		_ldr64(&e, 11, 10, offsetof(core.PyCode, imm) as u32) // x11 = *PyCodeImm
+		_ldrh(&e, 12, 11, offsetof(core.PyCodeImm, arg_count) as u32)
+		_cmp_imm32(&e, 12, 1) // exact 1-arg getter def prop(self):
+		local pf4 = _bcond_placeholder(&e, CC_NE)
+		_ldrh(&e, 14, 11, offsetof(core.PyCodeImm, nfree) as u32)
+		_cmp_imm32(&e, 14, 0) // require nfree == 0 so OP_LOAD_DEREF can never deopt with status > 0
+		local pf5 = _bcond_placeholder(&e, CC_NE)
+		_ldrh(&e, 13, 11, offsetof(core.PyCodeImm, nregs) as u32) // x13 = callee_nregs
+		_ldr32(&e, 17, 19, offsetof(core.VmState, max_call_depth) as u32)
+		_cmp_rr(&e, 27, 17)
+		local pf6 = _bcond_placeholder(&e, CC_HS)
+		_ldr32(&e, 14, 19, offsetof(core.VmState, stack_top) as u32) // x14 = old_stack_top
+		_add_rr(&e, 15, 14, 13)
+		_add_imm(&e, 15, 15, 5) // +1 GC root slot for fn + 4 guard slots
+		_ldr32(&e, 17, 19, offsetof(core.VmState, stack_cap) as u32)
+		_cmp_rr(&e, 15, 17)
+		local pf7 = _bcond_placeholder(&e, CC_HI)
+		// child_base (x11) = vm.stack (x12) + old_stack_top * 8
+		_ldr64(&e, 12, 19, offsetof(core.VmState, stack) as u32)
+		_lsl_imm(&e, 15, 14, 3)
+		_add_rr(&e, 11, 12, 15)
+		_str64(&e, 1, 11, 0) // child_base[0] = obj
+		_movz(&e, 15, 1, 0)
+		local pfill_lp = e.len
+		_cmp_rr(&e, 15, 13)
+		local j_pfill_done = _bcond_placeholder(&e, CC_HS)
+		_str64_idx(&e, 24, 11, 15)
+		_add_imm(&e, 15, 15, 1)
+		local pback_w = ((pfill_lp as i32) - (e.len as i32)) as u32
+		_emit(&e, 0x14000000 | (pback_w & 0x03FFFFFF))
+		_patch_b19_here(&e, j_pfill_done)
+		// GC-ROOT fn (x0 = tagged Val) at child_base[callee_nregs]
+		_str64_idx(&e, 0, 11, 13)
+		// Advance stack_top += callee_nregs + 1, jit_rec_depth += 1, x27 += 1
+		_add_rr(&e, 15, 14, 13)
+		_add_imm(&e, 15, 15, 1)
+		_str32(&e, 15, 19, offsetof(core.VmState, stack_top) as u32)
+		_ldr32(&e, 15, 19, offsetof(core.VmState, jit_rec_depth) as u32)
+		_add_imm(&e, 15, 15, 1)
+		_str32(&e, 15, 19, offsetof(core.VmState, jit_rec_depth) as u32)
+		_add_imm(&e, 27, 27, 1)
+		// Save (x29, x30), (x21, base_byte_off), (x13=callee_nregs, x25=caller_globals) on C stack (48B = 16B aligned)
+		_sub_rr(&e, 15, 20, 12)
+		_emit(&e, 0xA9BF7BFD) // stp x29, x30, [sp, #-16]!
+		_emit(&e, 0xA9BF3FF5) // stp x21, x15, [sp, #-16]!
+		_emit(&e, 0xA9BF67ED) // stp x13, x25, [sp, #-16]!
+		// Switch to callee globals + frame, pass x0 = *PyFunc
+		_ldr64(&e, 25, 9, offsetof(core.PyFunc, globals) as u32)
+		_ldr32(&e, 14, 19, offsetof(core.VmState, frame_top) as u32)
+		_sub_imm(&e, 14, 14, 1)
+		_movz(&e, 15, sizeof(core.CallFrame) as u32, 0)
+		_mul_rr(&e, 14, 14, 15)
+		_ldr64(&e, 15, 19, offsetof(core.VmState, frames) as u32)
+		_add_rr(&e, 14, 15, 14)
+		_str64(&e, 25, 14, offsetof(core.CallFrame, globals) as u32)
+		_mov_rr(&e, 20, 11)
+		_ldr64(&e, 21, 10, offsetof(core.PyCode, consts) as u32)
+		_ldr32(&e, 15, 19, offsetof(core.VmState, stack_cap) as u32)
+		_sub_rr(&e, 15, 15, 13)
+		_sub_imm(&e, 15, 15, 4)
+		_lsl_imm(&e, 15, 15, 3)
+		_add_rr(&e, 26, 12, 15)
+		_mov_rr(&e, 0, 9) // x0 = *PyFunc
+		_blr(&e, 16)
+		// Restore caller state (preserving x0 = status, x1 = ret_val)
+		_emit(&e, 0xA8C167ED) // ldp x13, x25, [sp], #16
+		_emit(&e, 0xA8C13FF5) // ldp x21, x15, [sp], #16
+		_ldr32(&e, 14, 19, offsetof(core.VmState, frame_top) as u32)
+		_sub_imm(&e, 14, 14, 1)
+		_movz(&e, 12, sizeof(core.CallFrame) as u32, 0)
+		_mul_rr(&e, 14, 14, 12)
+		_ldr64(&e, 12, 19, offsetof(core.VmState, frames) as u32)
+		_add_rr(&e, 14, 12, 14)
+		_str64(&e, 25, 14, offsetof(core.CallFrame, globals) as u32)
+		_ldr64(&e, 14, 19, offsetof(core.VmState, stack) as u32)
+		_add_rr(&e, 20, 14, 15)
+		_ldr32(&e, 15, 19, offsetof(core.VmState, stack_cap) as u32)
+		_sub_imm(&e, 15, 15, e.nregs + 4)
+		_lsl_imm(&e, 15, 15, 3)
+		_add_rr(&e, 26, 14, 15)
+		_sub_imm(&e, 27, 27, 1)
+		_ldr32(&e, 15, 19, offsetof(core.VmState, jit_rec_depth) as u32)
+		_sub_imm(&e, 15, 15, 1)
+		_str32(&e, 15, 19, offsetof(core.VmState, jit_rec_depth) as u32)
+		_ldr32(&e, 15, 19, offsetof(core.VmState, stack_top) as u32)
+		_sub_rr(&e, 15, 15, 13)
+		_sub_imm(&e, 15, 15, 1)
+		_str32(&e, 15, 19, offsetof(core.VmState, stack_top) as u32)
+		_emit(&e, 0xA8C17BFD) // ldp x29, x30, [sp], #16
+		_emit(&e, 0xD65F03C0) // ret
+		// Miss -> return status = 2
+		_patch_b19_here(&e, pf1); _patch_b19_here(&e, pf2); _patch_b19_here(&e, pf3)
+		_patch_b19_here(&e, pf4); _patch_b19_here(&e, pf5); _patch_b19_here(&e, pf6); _patch_b19_here(&e, pf7)
+		_movz(&e, 0, 2, 0)
+		_emit(&e, 0xD65F03C0) // ret
+	end
 
 	// OSR Entry Trampoline: push (x29, lr = epilogue_w) so inner_ret_w returns cleanly to epilogue_w!
 	_patch_b19_here(&e, j_osr_branch)

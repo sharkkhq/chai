@@ -80,10 +80,11 @@ struct X64Emit
 	patches:      *X64Patch
 	patch_len:    u32
 	patch_cap:    u32
-	epilogue_off: u32
-	inner_ret:    u32
-	exc_ret:      u32
-	self_fast:    u32
+	epilogue_off:  u32
+	inner_ret:     u32
+	exc_ret:       u32
+	prop_stub_off: u32
+	self_fast:     u32
 	can_self_rec: u32
 	is_win64:     u32
 	nregs:        u32
@@ -1257,8 +1258,49 @@ function _emit_get_attr_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
 	local jm8 = _jcc_ph(e, CC_E)
 	_str64(e, X_R10, X_R12, (a * 8) as i32)
 	local jhit = _jmp_ph(e)
-	_patch_rel32_here(e, jm1); _patch_rel32_here(e, jm2); _patch_rel32_here(e, jm3); _patch_rel32_here(e, jm4)
+	// @property AttrIC miss-only fast path (ZERO overhead on normal instance-slot hits!):
+	// At jm4: X_R8=*PyInstance, X_R11=inst.shape_id (!=0), X_R9=&ic[1], X_R10=ic[1].shape_id
+	_patch_rel32_here(e, jm4)
+	_mov_imm32(e, X_RAX, 0x80000000)
+	_or_rr(e, X_R11, X_RAX) // X_R11 = prop_sid = inst.shape_id | 0x80000000
+	_cmp_rr(e, X_R10, X_R11)
+	local j_pmatch = _jcc_ph(e, CC_E)
+	_sub_imm(e, X_R9, sizeof(core.AttrIC) as i32) // way 0
+	_ldr32z(e, X_R10, X_R9, offsetof(core.AttrIC, shape_id) as i32)
+	_cmp_rr(e, X_R10, X_R11)
+	local jp1 = _jcc_ph(e, CC_NE)
+	_patch_rel32_here(e, j_pmatch)
+	_ldr32z(e, X_R10, X_R9, offsetof(core.AttrIC, slot_off) as i32)
+	_mov_imm32(e, X_RAX, 0xFFFFFFFE) // IC_SLOT_PROP
+	_cmp_rr(e, X_R10, X_RAX)
+	local jp2 = _jcc_ph(e, CC_NE)
+	_ldr64(e, X_R10, X_R9, offsetof(core.AttrIC, key_val) as i32)
+	_ldr64(e, X_R11, X_R12, (c * 8) as i32)
+	_cmp_rr(e, X_R10, X_R11)
+	local jp3 = _jcc_ph(e, CC_NE)
+	_ldr64(e, X_R10, X_R8, offsetof(core.PyInstance, dict) as i32)
+	_test_rr(e, X_R10, X_R10)
+	local jp4 = _jcc_ph(e, CC_NE)
+	_ldr32z(e, X_R10, X_R9, offsetof(core.AttrIC, type_epoch) as i32)
+	_ldr32z(e, X_R11, X_RBX, offsetof(core.VmState, type_epoch) as i32)
+	_cmp_rr(e, X_R10, X_R11)
+	local jp5 = _jcc_ph(e, CC_NE)
+	_ldr64(e, X_RDX, X_R9, offsetof(core.AttrIC, req_key) as i32) // X_RDX = pr.fget (tagged Val)
+	_ldr64(e, X_RSI, X_R12, (b * 8) as i32)                        // X_RSI = obj (tagged Val)
+	_b(e, 0xE8)
+	local prop_rel = ((e.prop_stub_off as i32) - ((e.len + 4) as i32)) as u32
+	_u32(e, prop_rel) // call prop_fast_stub
+	_test_rr(e, X_RAX, X_RAX)
+	local j_prop_nz = _jcc_ph(e, CC_NE)
+	_str64(e, X_RDX, X_R12, (a * 8) as i32)
+	local j_prop_hit = _jmp_ph(e)
+	_patch_rel32_here(e, j_prop_nz)
+	_cmp_imm(e, X_RAX, 2)
+	local jp6 = _jcc_ph(e, CC_E)
+	_emit_exc_jump(e)
+	_patch_rel32_here(e, jm1); _patch_rel32_here(e, jm2); _patch_rel32_here(e, jm3)
 	_patch_rel32_here(e, jm5); _patch_rel32_here(e, jm6); _patch_rel32_here(e, jm7); _patch_rel32_here(e, jm8); _patch_rel32_here(e, jm9)
+	_patch_rel32_here(e, jp1); _patch_rel32_here(e, jp2); _patch_rel32_here(e, jp3); _patch_rel32_here(e, jp4); _patch_rel32_here(e, jp5); _patch_rel32_here(e, jp6)
 	_mov_rr(e, X_RDI, X_RBX)
 	_ldr64(e, X_RSI, X_R12, (b * 8) as i32)
 	_ldr64(e, X_RDX, X_R12, (c * 8) as i32)
@@ -1267,6 +1309,7 @@ function _emit_get_attr_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
 	_emit_check_exc(e)
 	_str64(e, X_RAX, X_R12, (a * 8) as i32)
 	_patch_rel32_here(e, jhit)
+	_patch_rel32_here(e, j_prop_hit)
 end
 
 function _emit_load_method_ic(e: *X64Emit, pc: u32, a: u32, b: u32, c: u32)
@@ -2411,6 +2454,122 @@ export function jit_compile_x64(vm: *core.VmState, co: *core.PyCode): u64
 	_mov_imm32(&e, X_RDX, 0)
 	_add_imm(&e, X_RSP, 8)
 	_b(&e, 0xC3)
+
+	// Shared direct JIT-to-JIT @property getter stub (emitted once per JIT function when attr_sites > 0)
+	// Inputs:  X_RDX = ic.req_key (tagged Val of pr.fget), X_RSI = obj (tagged Val)
+	// Returns: X_RAX = 0 (hit, X_RDX = ret_val), X_RAX = 2 (miss -> fall back to vm_jit_get_attr), X_RAX < 0 (exception)
+	if attr_sites > 0 then
+		e.prop_stub_off = e.len
+		_mov_rr(&e, X_R8, X_RDX); _shr_imm(&e, X_R8, 48); _cmp_imm(&e, X_R8, 0xFFFD)
+		local pf1 = _jcc_ph(&e, CC_NE)
+		_mov_rr(&e, X_R8, X_RDX); _shl_imm(&e, X_R8, 16); _shr_imm(&e, X_R8, 16) // X_R8 = *PyFunc
+		_ldrbz(&e, X_R9, X_R8, offsetof(core.GcHdr, kind) as i32)
+		_cmp_imm(&e, X_R9, core.GC_FUNC as i32)
+		local pf2 = _jcc_ph(&e, CC_NE)
+		_ldr64(&e, X_R9, X_R8, offsetof(core.PyFunc, code) as i32) // X_R9 = *PyCode
+		_ldr64(&e, X_RAX, X_R9, offsetof(core.PyCode, jit_fast_code) as i32) // X_RAX = fast entry
+		_test_rr(&e, X_RAX, X_RAX)
+		local pf3 = _jcc_ph(&e, CC_E)
+		_ldr64(&e, X_R10, X_R9, offsetof(core.PyCode, imm) as i32) // X_R10 = *PyCodeImm
+		_ldr16z(&e, X_RCX, X_R10, offsetof(core.PyCodeImm, arg_count) as i32)
+		_cmp_imm(&e, X_RCX, 1) // exact 1-arg getter def prop(self):
+		local pf4 = _jcc_ph(&e, CC_NE)
+		_ldr16z(&e, X_RCX, X_R10, offsetof(core.PyCodeImm, nfree) as i32)
+		_test_rr(&e, X_RCX, X_RCX) // require nfree == 0 so OP_LOAD_DEREF can never deopt with status > 0
+		local pf5 = _jcc_ph(&e, CC_NE)
+		_ldr16z(&e, X_R11, X_R10, offsetof(core.PyCodeImm, nregs) as i32) // X_R11 = callee_nregs
+		_ldr64(&e, X_RCX, X_RBP, -64)
+		_ldr32z(&e, X_RDI, X_RBX, offsetof(core.VmState, max_call_depth) as i32)
+		_cmp_rr(&e, X_RCX, X_RDI)
+		local pf6 = _jcc_ph(&e, CC_AE)
+		_ldr32z(&e, X_R10, X_RBX, offsetof(core.VmState, stack_top) as i32) // X_R10 = old_stack_top
+		_mov_rr(&e, X_RCX, X_R10); _add_rr(&e, X_RCX, X_R11); _add_imm(&e, X_RCX, 5) // +1 GC root slot + 4 guard
+		_ldr32z(&e, X_RDI, X_RBX, offsetof(core.VmState, stack_cap) as i32)
+		_cmp_rr(&e, X_RCX, X_RDI)
+		local pf7 = _jcc_ph(&e, CC_A)
+		// child_base (X_R10) = vm.stack (X_RDI) + old_stack_top * 8; advance vm.stack_top = old + callee_nregs + 1
+		_ldr64(&e, X_RDI, X_RBX, offsetof(core.VmState, stack) as i32)
+		_mov_rr(&e, X_RCX, X_R10); _add_rr(&e, X_RCX, X_R11); _add_imm(&e, X_RCX, 1)
+		_str32(&e, X_RCX, X_RBX, offsetof(core.VmState, stack_top) as i32)
+		_shl_imm(&e, X_R10, 3); _add_rr(&e, X_R10, X_RDI)
+		_str64(&e, X_RSI, X_R10, 0) // child_base[0] = obj
+		// Fill child_base[1..callee_nregs-1] = VAL_NONE (X_R15)
+		_mov_imm32(&e, X_RCX, 1)
+		local pfill_lp = e.len
+		_cmp_rr(&e, X_RCX, X_R11)
+		local j_pfill_done = _jcc_ph(&e, CC_AE)
+		_str64_idx8(&e, X_R15, X_R10, X_RCX)
+		_add_imm(&e, X_RCX, 1)
+		_b(&e, 0xE9)
+		local pback_rel = ((pfill_lp as i32) - ((e.len + 4) as i32)) as u32
+		_u32(&e, pback_rel)
+		_patch_rel32_here(&e, j_pfill_done)
+		// GC-ROOT fn (X_RDX = tagged Val) at child_base[callee_nregs]
+		_str64_idx8(&e, X_RDX, X_R10, X_R11)
+		// Advance vm.jit_rec_depth += 1, [rbp-64] += 1
+		_ldr32z(&e, X_RCX, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+		_add_imm(&e, X_RCX, 1)
+		_str32(&e, X_RCX, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+		_ldr64(&e, X_RSI, X_RBP, -64)
+		_add_imm(&e, X_RSI, 1)
+		_str64(&e, X_RSI, X_RBP, -64)
+		// Save caller state (8B align + 4 pushes = 40B; + 8B CALL ret = 48B -> rsp%16 == 0!)
+		_mov_rr(&e, X_RSI, X_R12); _sub_rr(&e, X_RSI, X_RDI) // base_byte_off
+		_sub_imm(&e, X_RSP, 8)
+		_push(&e, X_R13)
+		_push(&e, X_RSI)
+		_push(&e, X_R11)
+		_ldr64(&e, X_RCX, X_RBP, -48)
+		_push(&e, X_RCX)
+		// Switch to callee globals + frame (X_R8 is already *PyFunc!)
+		_ldr64(&e, X_RCX, X_R8, offsetof(core.PyFunc, globals) as i32)
+		_str64(&e, X_RCX, X_RBP, -48)
+		_ldr32z(&e, X_RSI, X_RBX, offsetof(core.VmState, frame_top) as i32)
+		_sub_imm(&e, X_RSI, 1)
+		_mov_imm32(&e, X_RDX, sizeof(core.CallFrame) as u32)
+		_imul_rr(&e, X_RSI, X_RDX)
+		_ldr64(&e, X_RDX, X_RBX, offsetof(core.VmState, frames) as i32)
+		_add_rr(&e, X_RSI, X_RDX)
+		_str64(&e, X_RCX, X_RSI, offsetof(core.CallFrame, globals) as i32)
+		_mov_rr(&e, X_R12, X_R10)
+		_ldr64(&e, X_R13, X_R9, offsetof(core.PyCode, consts) as i32)
+		_ldr32z(&e, X_RDX, X_RBX, offsetof(core.VmState, stack_cap) as i32)
+		_sub_rr(&e, X_RDX, X_R11); _sub_imm(&e, X_RDX, 4); _shl_imm(&e, X_RDX, 3); _add_rr(&e, X_RDX, X_RDI)
+		_str64(&e, X_RDX, X_RBP, -56)
+		_call_r(&e, X_RAX)
+		// Restore caller state (preserving X_RAX = status, X_RDX = ret_val)
+		_pop(&e, X_RCX) // caller_globals
+		_str64(&e, X_RCX, X_RBP, -48)
+		_ldr32z(&e, X_RSI, X_RBX, offsetof(core.VmState, frame_top) as i32)
+		_sub_imm(&e, X_RSI, 1)
+		_mov_imm32(&e, X_R8, sizeof(core.CallFrame) as u32)
+		_imul_rr(&e, X_RSI, X_R8)
+		_ldr64(&e, X_R8, X_RBX, offsetof(core.VmState, frames) as i32)
+		_add_rr(&e, X_RSI, X_R8)
+		_str64(&e, X_RCX, X_RSI, offsetof(core.CallFrame, globals) as i32)
+		_pop(&e, X_R11) // callee_nregs
+		_pop(&e, X_RSI) // base_byte_off
+		_pop(&e, X_R13) // caller consts
+		_add_imm(&e, X_RSP, 8)
+		_ldr64(&e, X_RDI, X_RBX, offsetof(core.VmState, stack) as i32)
+		_mov_rr(&e, X_R12, X_RDI); _add_rr(&e, X_R12, X_RSI)
+		_ldr32z(&e, X_RCX, X_RBX, offsetof(core.VmState, stack_cap) as i32)
+		_sub_imm(&e, X_RCX, (e.nregs + 4) as i32); _shl_imm(&e, X_RCX, 3); _add_rr(&e, X_RCX, X_RDI)
+		_str64(&e, X_RCX, X_RBP, -56)
+		_ldr64(&e, X_RCX, X_RBP, -64); _sub_imm(&e, X_RCX, 1); _str64(&e, X_RCX, X_RBP, -64)
+		_ldr32z(&e, X_RCX, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+		_sub_imm(&e, X_RCX, 1)
+		_str32(&e, X_RCX, X_RBX, offsetof(core.VmState, jit_rec_depth) as i32)
+		_ldr32z(&e, X_RCX, X_RBX, offsetof(core.VmState, stack_top) as i32)
+		_sub_rr(&e, X_RCX, X_R11); _sub_imm(&e, X_RCX, 1)
+		_str32(&e, X_RCX, X_RBX, offsetof(core.VmState, stack_top) as i32)
+		_b(&e, 0xC3) // ret
+		// Miss -> return status = 2
+		_patch_rel32_here(&e, pf1); _patch_rel32_here(&e, pf2); _patch_rel32_here(&e, pf3)
+		_patch_rel32_here(&e, pf4); _patch_rel32_here(&e, pf5); _patch_rel32_here(&e, pf6); _patch_rel32_here(&e, pf7)
+		_mov_imm32(&e, X_RAX, 2)
+		_b(&e, 0xC3) // ret
+	end
 
 	// OSR Entry Trampoline: push &epilogue, sub rsp, 8 (so inner_ret lands on epilogue!)
 	_patch_rel32_here(&e, j_osr)

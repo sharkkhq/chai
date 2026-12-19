@@ -1162,6 +1162,110 @@ export function bi_mod_floor(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBi
 	return r
 end
 
+// Zero-alloc single-limb fast path for BigInt // i64 (avoids allocating temporary PyBigInt for divisor!)
+export function bi_floordiv_i64(vm: *core.VmState, a: *core.PyBigInt, d_signed: i64): u64
+	if d_signed == 0 then return core.VAL_EXC end
+	local d_sign: i32 = 1
+	local d_mag: u64 = d_signed as u64
+	if d_signed < 0 then
+		d_sign = -1
+		d_mag = (-(d_signed + 1) as u64) + 1
+	end
+	if a.len == 0 then return core.val_from_i48(0) end
+	if d_mag <= 0xFFFFFFFF then
+		local same_sign = (a.sign == d_sign)
+		local q = _bi_try_alloc_fast(vm, a.len, 1)
+		if (q as u64) == 0 then
+			local rm = core.gc_root_mark(vm)
+			core.gc_root_push_obj(vm, a as *core.GcHdr)
+			q = _bi_alloc_uninit(vm, a.len, 1)
+			core.gc_root_restore(vm, rm)
+			if (q as u64) == 0 then return core.VAL_EXC end
+		end
+		local rem: u64 = 0
+		local i = a.len
+		local al = a.limbs
+		local ql = q.limbs
+		while i > 0 do
+			i -= 1
+			local cur = (rem << 32) | (al[i as u64] as u64)
+			local qi, ri = divmod_u64(cur, d_mag)
+			ql[i as u64] = qi as u32
+			rem = ri
+		end
+		local n = q.len
+		while n > 0 and ql[(n - 1) as u64] == 0 do n -= 1 end
+		q.len = n
+		if n == 0 then q.sign = 1 end
+		if not same_sign then
+			if rem ~= 0 then
+				q = _bi_inc_mag_inplace(vm, q)
+				if (q as u64) == 0 then return core.VAL_EXC end
+			end
+			if q.len == 0 then q.sign = 1 else q.sign = -1 end
+		end
+		if q.len > 2 and q.limbs[(q.len - 1) as u64] ~= 0 then
+			return core.val_from_bigint(q)
+		end
+		return bi_to_val(q)
+	end
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, a as *core.GcHdr)
+	local b = bi_from_u64_signed(vm, d_mag, d_sign)
+	if (b as u64) == 0 then
+		core.gc_root_restore(vm, rm)
+		return core.VAL_EXC
+	end
+	core.gc_root_push_obj(vm, b as *core.GcHdr)
+	local q = bi_floordiv(vm, a, b)
+	core.gc_root_restore(vm, rm)
+	return bi_to_val(q)
+end
+
+// Zero-alloc single-limb fast path for BigInt % i64 (0 heap allocations when |d| <= 0xFFFFFFFF!)
+export function bi_mod_i64(vm: *core.VmState, a: *core.PyBigInt, d_signed: i64): u64
+	if d_signed == 0 then return core.VAL_EXC end
+	local d_sign: i32 = 1
+	local d_mag: u64 = d_signed as u64
+	if d_signed < 0 then
+		d_sign = -1
+		d_mag = (-(d_signed + 1) as u64) + 1
+	end
+	if a.len == 0 then return core.val_from_i48(0) end
+	if d_mag <= 0xFFFFFFFF then
+		local rem: u64 = 0
+		local i = a.len
+		local al = a.limbs
+		while i > 0 do
+			i -= 1
+			local cur = (rem << 32) | (al[i as u64] as u64)
+			local _, ri = divmod_u64(cur, d_mag)
+			rem = ri
+		end
+		if rem == 0 then return core.val_from_i48(0) end
+		local res: i64 = 0
+		if a.sign == d_sign then
+			res = rem as i64
+			if d_sign < 0 then res = -res end
+		else
+			local adj = (d_mag - rem) as i64
+			if d_sign < 0 then res = -adj else res = adj end
+		end
+		return core.val_from_i48(res)
+	end
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push_obj(vm, a as *core.GcHdr)
+	local b = bi_from_u64_signed(vm, d_mag, d_sign)
+	if (b as u64) == 0 then
+		core.gc_root_restore(vm, rm)
+		return core.VAL_EXC
+	end
+	core.gc_root_push_obj(vm, b as *core.GcHdr)
+	local r = bi_mod_floor(vm, a, b)
+	core.gc_root_restore(vm, rm)
+	return bi_to_val(r)
+end
+
 // Exact Python floor divmod: a = q * b + r where r has sign of b (or 0).
 export function bi_divmod_floor(vm: *core.VmState, a: *core.PyBigInt, b: *core.PyBigInt): (*core.PyBigInt, *core.PyBigInt)
 	local rm = core.gc_root_mark(vm)
