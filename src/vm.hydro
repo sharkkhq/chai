@@ -70,6 +70,12 @@ const NAT_DELATTR:     u32 = 49
 const NAT_VARS:        u32 = 50
 const NAT_DIR:         u32 = 51
 const NAT_ASCII:       u32 = 52
+const NAT_INPUT:       u32 = 53
+const NAT_QUITTER:     u32 = 54
+
+const HOP_READ_FD:      u64 = 14
+const HOP_ISATTY:       u64 = 15
+const HOP_WRITE_STDERR: u64 = 16
 
 // Bound Property Descriptor Methods (310..315)
 const NAT_PROP_GETTER:  u32 = 310
@@ -4395,8 +4401,8 @@ export function vm_init_builtins(vm: *core.VmState)
 	_reg_builtin(vm, "compile" as *const u8, NAT_COMPILE)
 	_reg_builtin(vm, "globals" as *const u8, NAT_GLOBALS)
 	_reg_builtin(vm, "locals" as *const u8, NAT_LOCALS)
-	// Lazy generator-backed `map` and `filter` builtins (supports multi-iterable map & filter(None, it))
-	local mf_src = "def map(fn, *its):\n    if not its: raise TypeError('map() must have at least two arguments')\n    for args in zip(*its): yield fn(*args)\ndef filter(fn, it):\n    if fn is None:\n        for x in it:\n            if x: yield x\n    else:\n        for x in it:\n            if fn(x): yield x\n" as *const u8
+	// Lazy generator-backed `map` and `filter` builtins + REPL helper printers (`copyright`/`credits`/`license`)
+	local mf_src = "def map(fn, *its):\n    if not its: raise TypeError('map() must have at least two arguments')\n    for args in zip(*its): yield fn(*args)\ndef filter(fn, it):\n    if fn is None:\n        for x in it:\n            if x: yield x\n    else:\n        for x in it:\n            if fn(x): yield x\nclass _Printer:\n    def __init__(self, text): self._t = text\n    def __repr__(self): return self._t\n    def __str__(self): return self._t\n    def __call__(self): print(self._t)\ncopyright = _Printer('Copyright (c) 2026 Chai Python 3.12 (Sapphire Native Runtime).')\ncredits = _Printer('Chai freestanding Python 3.12 runtime powered by Hydro & Sapphire.')\nlicense = _Printer('See LICENSE in the Chai repository for license terms.')\ndel _Printer\n" as *const u8
 	local mf_len: u64 = 0
 	while mf_src[mf_len] ~= 0 do mf_len += 1 end
 	vm_eval_in_dict(vm, mf_src, mf_len, vm.builtins)
@@ -4440,9 +4446,9 @@ export function vm_init_builtins(vm: *core.VmState)
 	_reg_builtin(vm, "delattr" as *const u8, NAT_DELATTR)
 	_reg_builtin(vm, "vars" as *const u8, NAT_VARS)
 	_reg_builtin(vm, "format" as *const u8, NAT_FORMAT)
-	local inp_src = "def input(prompt=''):\n    import sys\n    if prompt: sys.stdout.write(str(prompt))\n    ln = sys.stdin.readline()\n    if not ln: raise EOFError('EOF when reading a line')\n    return ln.rstrip('\\r\\n')\n" as *const u8
-	local inp_len: u64 = 0; while inp_src[inp_len] ~= 0 do inp_len += 1 end
-	vm_eval_in_dict(vm, inp_src, inp_len, vm.builtins)
+	_reg_builtin(vm, "input" as *const u8, NAT_INPUT)
+	_reg_builtin(vm, "exit" as *const u8, NAT_QUITTER)
+	_reg_builtin(vm, "quit" as *const u8, NAT_QUITTER)
 	_reg_builtin(vm, "dir" as *const u8, NAT_DIR)
 	_reg_builtin(vm, "ascii" as *const u8, NAT_ASCII)
 
@@ -5997,6 +6003,109 @@ function _call_native(vm: *core.VmState, nat: *core.PyNative, args: *u64, argc: 
 		end
 		core.vm_write_out(vm, &nl[0] as *const u8, 1)
 		return core.VAL_NONE
+
+	when NAT_INPUT then
+		if argc > 1 then return core.vm_raise(vm, core.EXC_TYPE, "input expected at most 1 argument" as *const u8, line) end
+		local rm = core.gc_root_mark(vm)
+		if argc == 1 then core.gc_root_push(vm, args[0]) end
+		local sys_mod = 0 as *core.PyModule
+		local sys_k = core.str_intern(vm, "sys" as *const u8, 3)
+		if (sys_k as u64) ~= 0 then
+			local smv, smf = core.dict_get_str(vm, vm.modules, sys_k)
+			if smf and core.val_obj_kind(smv) == core.GC_MODULE then
+				sys_mod = core.val_as_gc(smv) as *core.PyModule
+				core.gc_root_push_obj(vm, sys_mod as *core.GcHdr)
+			end
+		end
+		if argc == 1 then
+			local ps = val_to_str(vm, args[0], false)
+			if (ps as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+			local psv = core.val_from_str(ps)
+			core.gc_root_push(vm, psv)
+			if ps.byte_len > 0 then
+				local wrote_custom = false
+				if (sys_mod as u64) ~= 0 then
+					local out_k = core.str_intern(vm, "stdout" as *const u8, 6)
+					if (out_k as u64) ~= 0 then
+						local out_v, out_f = core.dict_get_str(vm, sys_mod.dict, out_k)
+						if out_f then
+							local is_real_out = (core.val_obj_kind(out_v) == core.GC_INSTANCE and core.str_eq_bytes((core.val_as_gc(out_v) as *core.PyInstance).cls.name, "_RealStdStream" as *const u8, 14))
+							if not is_real_out then
+								core.gc_root_push(vm, out_v)
+								local wr_k = core.str_intern(vm, "write" as *const u8, 5)
+								local wr_fn = _do_get_attr(vm, out_v, wr_k, line)
+								if wr_fn == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+								local wr_r = _vm_call_sync_1(vm, wr_fn, psv, line)
+								if wr_r == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+								wrote_custom = true
+							end
+						end
+					end
+				end
+				if not wrote_custom then
+					core.vm_write_out(vm, ps.data as *const u8, ps.byte_len as u64)
+				end
+			end
+		end
+		// Check if sys.stdin was monkey-patched (e.g. unittest.mock.patch('sys.stdin', io.StringIO(...)))
+		if (sys_mod as u64) ~= 0 then
+			local in_k = core.str_intern(vm, "stdin" as *const u8, 5)
+			if (in_k as u64) ~= 0 then
+				local in_v, in_f = core.dict_get_str(vm, sys_mod.dict, in_k)
+				if in_f then
+					local is_real_in = (core.val_obj_kind(in_v) == core.GC_INSTANCE and core.str_eq_bytes((core.val_as_gc(in_v) as *core.PyInstance).cls.name, "_RealStdin" as *const u8, 10))
+					if not is_real_in then
+						core.gc_root_push(vm, in_v)
+						local rl_k = core.str_intern(vm, "readline" as *const u8, 8)
+						local rl_fn = _do_get_attr(vm, in_v, rl_k, line)
+						if rl_fn == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+						local lv = _vm_call_sync_0(vm, rl_fn, line)
+						if lv == core.VAL_EXC then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+						core.gc_root_push(vm, lv)
+						local ls = 0 as *core.PyStr
+						if core.val_is_str(lv) then ls = core.val_as_str(lv)
+						else ls = val_to_str(vm, lv, false) end
+						if (ls as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+						core.gc_root_push_obj(vm, ls as *core.GcHdr)
+						if ls.byte_len == 0 then
+							core.gc_root_restore(vm, rm)
+							local em = core.str_intern(vm, "EOF when reading a line" as *const u8, 23)
+							return _raise_builtin_exc(vm, "EOFError" as *const u8, core.EXC_EXCEPTION, core.val_from_str(em), line)
+						end
+						local n = ls.byte_len
+						if n > 0 and ls.data[(n - 1) as u64] == 10 then n -= 1 end
+						if n > 0 and ls.data[(n - 1) as u64] == 13 then n -= 1 end
+						local out_s = core.str_new_bytes(vm, ls.data as *const u8, n)
+						core.gc_root_restore(vm, rm)
+						if (out_s as u64) == 0 then return core.VAL_EXC end
+						return core.val_from_str(out_s)
+					end
+				end
+			end
+		end
+		core.gc_root_restore(vm, rm)
+		local sb: StrBuf
+		_sb_init(&sb, vm)
+		local got = _vm_read_fd_line(vm, 0, &sb)
+		if got == 0 then
+			_sb_free(&sb)
+			local em = core.str_intern(vm, "EOF when reading a line" as *const u8, 23)
+			return _raise_builtin_exc(vm, "EOFError" as *const u8, core.EXC_EXCEPTION, core.val_from_str(em), line)
+		end
+		local n = sb.len
+		if n > 0 and sb.ptr[n - 1] == 10 then n -= 1 end
+		if n > 0 and sb.ptr[n - 1] == 13 then n -= 1 end
+		local out_s = core.str_new_bytes(vm, sb.ptr as *const u8, n as u32)
+		_sb_free(&sb)
+		if (out_s as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_str(out_s)
+
+	when NAT_QUITTER then
+		if argc > 1 then return core.vm_raise(vm, core.EXC_TYPE, "exit() takes at most 1 argument" as *const u8, line) end
+		if argc == 1 then
+			return _raise_builtin_exc(vm, "SystemExit" as *const u8, core.EXC_EXCEPTION, args[0], line)
+		end
+		return _raise_builtin_exc(vm, "SystemExit" as *const u8, core.EXC_EXCEPTION, core.VAL_UNBOUND, line)
 
 	when NAT_RANGE then
 		local start: i64 = 0
@@ -17449,6 +17558,363 @@ export function vm_format_exception(vm: *core.VmState, dst: *u8, cap: u64): u64
 	if n > 0 then mem.copy(dst, sb.ptr as *const u8, n as usize) end
 	_sb_free(&sb)
 	return n
+end
+
+function _vm_write_stderr(vm: *core.VmState, ptr: *const u8, len: u64)
+	if len == 0 then return end
+	if vm.host_ops_fn ~= 0 then
+		local ha: core.HostArgs
+		ha.a0 = ptr as u64; ha.a1 = len; ha.a2 = 0; ha.a3 = 0
+		local _ = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_WRITE_STDERR, &ha as u64)
+		return
+	end
+	if vm.write_err_fn ~= 0 then
+		local _ = rt.call3(vm.write_err_fn, vm.host_ctx, ptr as u64, len)
+		return
+	end
+	core.vm_write_out(vm, ptr, len)
+end
+
+function _vm_read_fd_line(vm: *core.VmState, fd: i64, sb: *StrBuf): u64
+	if vm.host_ops_fn == 0 then return 0 end
+	local start = sb.len
+	local ha: core.HostArgs
+	local ch: [1]u8
+	while true do
+		ha.a0 = fd as u64; ha.a1 = &ch[0] as u64; ha.a2 = 1; ha.a3 = 0
+		local got = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_READ_FD, &ha as u64) as i64
+		if got <= 0 then break end
+		if not _sb_push(sb, ch[0]) then break end
+		if ch[0] == 10 then break end
+	end
+	return sb.len - start
+end
+
+function _raise_builtin_exc(vm: *core.VmState, exc_name: *const u8, kind: u32, arg_v: u64, line: u32): u64
+	local has_arg = (arg_v ~= core.VAL_UNBOUND)
+	local exc_name_len: u32 = 0
+	while exc_name[exc_name_len as u64] ~= 0 do exc_name_len += 1 end
+	local rm = core.gc_root_mark(vm)
+	if has_arg then core.gc_root_push(vm, arg_v) end
+	local tname = core.str_intern(vm, exc_name, exc_name_len)
+	if (tname as u64) ~= 0 then core.gc_root_push_obj(vm, tname as *core.GcHdr) end
+	local mstr = vm.empty_str
+	if has_arg and arg_v ~= core.VAL_NONE then
+		local ms = val_to_str(vm, arg_v, false)
+		if (ms as u64) ~= 0 then mstr = ms end
+	end
+	if (mstr as u64) ~= 0 then core.gc_root_push_obj(vm, mstr as *core.GcHdr) end
+	local atup = vm.empty_tuple
+	if has_arg then
+		atup = core.tuple_new(vm, 1)
+		if (atup as u64) ~= 0 then
+			core.tuple_items(atup)[0] = arg_v
+			core.gc_root_push_obj(vm, atup as *core.GcHdr)
+		else
+			atup = vm.empty_tuple
+		end
+	end
+	local h = core.gc_alloc(vm, sizeof(core.PyExc) as u64, core.GC_EXC)
+	core.gc_root_restore(vm, rm)
+	if (h as u64) == 0 then vm.status = core.STATUS_OOM; return core.VAL_EXC end
+	local ex = h as *core.PyExc
+	ex.kind = kind
+	ex.line = line
+	ex.type_name = tname
+	ex.msg = mstr
+	ex.tb = 0 as *core.PyStr
+	ex.cls = 0 as *core.PyType
+	ex.args = atup
+	ex.dict = 0 as *core.PyDict
+	ex.cause = core.VAL_NONE
+	ex.context = core.VAL_NONE
+	if (tname as u64) ~= 0 then
+		local bt, bf = core.dict_get_str(vm, vm.builtins, tname)
+		if bf and core.val_obj_kind(bt) == core.GC_TYPE then
+			ex.cls = core.val_as_gc(bt) as *core.PyType
+		end
+	end
+	vm.cur_exc = core.val_from_obj(h)
+	vm.status = core.STATUS_RUNTIME_ERR
+	return core.VAL_EXC
+end
+
+export function vm_get_exit_code(vm: *core.VmState): (i32, bool)
+	if core.val_obj_kind(vm.cur_exc) ~= core.GC_EXC then return 1, false end
+	local ex = core.val_as_gc(vm.cur_exc) as *core.PyExc
+	local is_se = false
+	if (ex.type_name as u64) ~= 0 and core.str_eq_bytes(ex.type_name, "SystemExit" as *const u8, 10) then
+		is_se = true
+	elseif (ex.cls as u64) ~= 0 then
+		local se_k = core.str_intern(vm, "SystemExit" as *const u8, 10)
+		if (se_k as u64) ~= 0 then
+			local se_v, se_f = core.dict_get_str(vm, vm.builtins, se_k)
+			if se_f and core.val_obj_kind(se_v) == core.GC_TYPE then
+				local se_tp = core.val_as_gc(se_v) as *core.PyType
+				if ex.cls == se_tp or core.type_issubclass(ex.cls, se_tp) then is_se = true end
+			end
+		end
+	end
+	if not is_se then return 1, false end
+	if (ex.args as u64) == 0 or ex.args.len == 0 then return 0, true end
+	local code_v = core.tuple_items(ex.args)[0]
+	if code_v == core.VAL_NONE then return 0, true end
+	if core.val_is_int_or_bool(code_v) then
+		return (core.val_as_i64(code_v) & 255) as i32, true
+	end
+	if core.val_is_bigint(code_v) then
+		local b = core.val_as_bigint(code_v)
+		local lo: i64 = 0
+		if b.len >= 1 then lo = (b.limbs[0] & 255) as i64 end
+		if b.sign < 0 then lo = (0 - lo) & 255 end
+		return lo as i32, true
+	end
+	local rm = core.gc_root_mark(vm)
+	core.gc_root_push(vm, vm.cur_exc)
+	core.gc_root_push(vm, code_v)
+	local saved_status = vm.status
+	local saved_exc = vm.cur_exc
+	vm.status = core.STATUS_OK
+	local s = val_to_str(vm, code_v, false)
+	vm.status = saved_status
+	vm.cur_exc = saved_exc
+	local nl: [1]u8
+	nl[0] = 10
+	if (s as u64) ~= 0 then
+		_vm_write_stderr(vm, s.data as *const u8, s.byte_len as u64)
+		_vm_write_stderr(vm, &nl[0] as *const u8, 1)
+	elseif (ex.msg as u64) ~= 0 and ex.msg.byte_len > 0 then
+		_vm_write_stderr(vm, ex.msg.data as *const u8, ex.msg.byte_len as u64)
+		_vm_write_stderr(vm, &nl[0] as *const u8, 1)
+	end
+	core.gc_root_restore(vm, rm)
+	return 1, true
+end
+
+function _repl_is_blank(ptr: *const u8, len: u64): bool
+	local i: u64 = 0
+	while i < len do
+		local c = ptr[i]
+		if c ~= 32 and c ~= 9 and c ~= 13 and c ~= 10 then return false end
+		i += 1
+	end
+	return true
+end
+
+function _repl_is_blank_or_comment(ptr: *const u8, len: u64): bool
+	local i: u64 = 0
+	while i < len do
+		local c = ptr[i]
+		if c == 35 then return true end
+		if c ~= 32 and c ~= 9 and c ~= 13 and c ~= 10 then return false end
+		i += 1
+	end
+	return true
+end
+
+// Returns (bracket_depth, flags): bit 0 = in_triple_quote, bit 1 = trailing_backslash, bit 2 = trailing_colon
+function _repl_scan_state(buf: *const u8, len: u64): (i32, u32)
+	local depth: i32 = 0
+	local in_str: u8 = 0
+	local in_triple = false
+	local last_non_ws: u8 = 0
+	local i: u64 = 0
+	while i < len do
+		local c = buf[i]
+		if in_str ~= 0 then
+			if c == 92 then
+				if i + 2 < len and buf[i + 1] == 13 and buf[i + 2] == 10 then
+					i += 3
+				else
+					i += 2
+				end
+				continue
+			end
+			if in_triple then
+				if c == in_str and i + 2 < len and buf[i + 1] == in_str and buf[i + 2] == in_str then
+					in_str = 0
+					in_triple = false
+					last_non_ws = c
+					i += 3
+					continue
+				end
+			else
+				if c == in_str then
+					in_str = 0
+					last_non_ws = c
+				elseif c == 10 then
+					in_str = 0
+				end
+			end
+			i += 1
+			continue
+		end
+		if c == 35 then
+			while i < len and buf[i] ~= 10 do i += 1 end
+			continue
+		end
+		if c == 39 or c == 34 then
+			if i + 2 < len and buf[i + 1] == c and buf[i + 2] == c then
+				in_str = c
+				in_triple = true
+				i += 3
+				continue
+			end
+			in_str = c
+			in_triple = false
+			i += 1
+			continue
+		end
+		if c == 40 or c == 91 or c == 123 then
+			depth += 1
+			last_non_ws = c
+		elseif c == 41 or c == 93 or c == 125 then
+			if depth > 0 then depth -= 1 end
+			last_non_ws = c
+		elseif c ~= 32 and c ~= 9 and c ~= 13 and c ~= 10 then
+			last_non_ws = c
+		end
+		i += 1
+	end
+	local fl: u32 = 0
+	if in_str ~= 0 then fl = fl | 1 end
+	if last_non_ws == 92 then fl = fl | 2 end
+	if last_non_ws == 58 then fl = fl | 4 end
+	return depth, fl
+end
+
+function _repl_exec_buf(vm: *core.VmState, buf: *const u8, len: u64): (i32, bool)
+	vm.status = core.STATUS_OK
+	vm.cur_exc = core.VAL_NONE
+	local st: i32 = core.STATUS_OK
+	local co = comp.compile_eval_expr(vm, buf, len)
+	if (co as u64) ~= 0 then
+		local val, est = vm_exec_code(vm, co)
+		st = est
+		if st == core.STATUS_OK then
+			if val ~= core.VAL_NONE then
+				local rm = core.gc_root_mark(vm)
+				core.gc_root_push(vm, val)
+				local us = core.str_intern(vm, "_" as *const u8, 1)
+				if (us as u64) ~= 0 then core.dict_set_str(vm, vm.builtins, us, val) end
+				local rs = val_to_str(vm, val, true)
+				core.gc_root_restore(vm, rm)
+				if (rs as u64) ~= 0 then
+					core.vm_write_out(vm, rs.data as *const u8, rs.byte_len as u64)
+					local nl: [1]u8
+					nl[0] = 10
+					core.vm_write_out(vm, &nl[0] as *const u8, 1)
+					return 0, false
+				end
+				st = vm.status
+				if st == core.STATUS_OK then st = core.STATUS_RUNTIME_ERR end
+			else
+				return 0, false
+			end
+		end
+	else
+		vm.status = core.STATUS_OK
+		vm.cur_exc = core.VAL_NONE
+		st = vm_eval_in_dict(vm, buf, len, vm.globals)
+		if st == core.STATUS_OK then return 0, false end
+	end
+	local ec, is_se = vm_get_exit_code(vm)
+	if is_se then return ec, true end
+	local err_buf: [4096]u8
+	local en = vm_format_exception(vm, &err_buf[0], 4096)
+	_vm_write_stderr(vm, &err_buf[0] as *const u8, en)
+	if vm.status == core.STATUS_FUEL or vm.status == core.STATUS_OOM then
+		return 1, true
+	end
+	vm.status = core.STATUS_OK
+	vm.cur_exc = core.VAL_NONE
+	return 0, false
+end
+
+export function vm_run_repl(vm: *core.VmState, quiet: u32): i32
+	if quiet == 0 then
+		local banner = "Python 3.12.0 (Chai) on linux\nType \"help\", \"copyright\", \"credits\" or \"license\" for more information.\n" as *const u8
+		local blen: u64 = 0
+		while banner[blen] ~= 0 do blen += 1 end
+		_vm_write_stderr(vm, banner, blen)
+	end
+	local is_tty = false
+	if vm.host_ops_fn ~= 0 then
+		local ha: core.HostArgs
+		ha.a0 = 0; ha.a1 = 0; ha.a2 = 0; ha.a3 = 0
+		local tr = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_ISATTY, &ha as u64) as i64
+		if tr > 0 then is_tty = true end
+	end
+	local acc: StrBuf
+	_sb_init(&acc, vm)
+	local line_sb: StrBuf
+	_sb_init(&line_sb, vm)
+	local in_block = false
+	local is_compound = false
+	local exit_code: i32 = 0
+	local ps1 = ">>> " as *const u8
+	local ps2 = "... " as *const u8
+	while true do
+		if in_block then core.vm_write_out(vm, ps2, 4)
+		else core.vm_write_out(vm, ps1, 4) end
+		line_sb.len = 0
+		local got = _vm_read_fd_line(vm, 0, &line_sb)
+		if got == 0 then
+			if acc.len > 0 then
+				local ec, _ = _repl_exec_buf(vm, acc.ptr as *const u8, acc.len)
+				exit_code = ec
+			elseif is_tty then
+				local nl: [1]u8
+				nl[0] = 10
+				core.vm_write_out(vm, &nl[0] as *const u8, 1)
+			end
+			break
+		end
+		if not in_block then
+			if _repl_is_blank_or_comment(line_sb.ptr as *const u8, line_sb.len) then continue end
+			if not _sb_append(&acc, line_sb.ptr as *const u8, line_sb.len) then
+				exit_code = 1
+				break
+			end
+			local depth, fl = _repl_scan_state(acc.ptr as *const u8, acc.len)
+			if depth > 0 or fl ~= 0 then
+				in_block = true
+				is_compound = (depth == 0 and (fl & 4) ~= 0)
+				continue
+			end
+		else
+			if _repl_is_blank(line_sb.ptr as *const u8, line_sb.len) then
+				local depth, fl = _repl_scan_state(acc.ptr as *const u8, acc.len)
+				if depth > 0 or (fl & 3) ~= 0 then
+					if not _sb_append(&acc, line_sb.ptr as *const u8, line_sb.len) then
+						exit_code = 1
+						break
+					end
+					continue
+				end
+			else
+				if not _sb_append(&acc, line_sb.ptr as *const u8, line_sb.len) then
+					exit_code = 1
+					break
+				end
+				if is_compound then continue end
+				local depth, fl = _repl_scan_state(acc.ptr as *const u8, acc.len)
+				if depth == 0 and (fl & 4) ~= 0 then is_compound = true; continue end
+				if depth > 0 or (fl & 3) ~= 0 then continue end
+			end
+		end
+		local ec, should_exit = _repl_exec_buf(vm, acc.ptr as *const u8, acc.len)
+		acc.len = 0
+		in_block = false
+		is_compound = false
+		if should_exit then
+			exit_code = ec
+			break
+		end
+	end
+	_sb_free(&line_sb)
+	_sb_free(&acc)
+	return exit_code
 end
 
 end

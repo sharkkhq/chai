@@ -97,6 +97,10 @@ alias chai_val_from_f64_bits = core.val_from_f64_bits
 alias chai_str_new_bytes    = core.str_new_bytes
 alias chai_raw_alloc        = core.raw_alloc
 alias chai_gc_collect       = core.gc_collect
+alias chai_set_cli_flags    = core.core_set_cli_flags
+alias chai_prepend_sys_path = core.core_prepend_sys_path
+alias chai_run_repl         = vm.vm_run_repl
+alias chai_get_exit_code    = vm.vm_get_exit_code
 
 contract _chai_bind_jit
 	inputs    abi.arg0

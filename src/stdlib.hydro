@@ -165,6 +165,14 @@ const STD_DQ_POP:        u32 = 1216
 const STD_LRU_NEW:       u32 = 1217
 const STD_URL_QUOTE:     u32 = 1218
 const STD_URL_UNQUOTE:   u32 = 1219
+const STD_SYS_READ_FD:      u32 = 1220
+const STD_SYS_READLINE_FD:  u32 = 1221
+const STD_SYS_ISATTY:       u32 = 1222
+const STD_SYS_WRITE_STDERR: u32 = 1223
+const STD_SYS_GET_FLAGS:    u32 = 1224
+const HOP_READ_FD:          u64 = 14
+const HOP_ISATTY:           u64 = 15
+const HOP_WRITE_STDERR:     u64 = 16
 const STD_GC_COLLECT:    u32 = 1096
 const STD_GC_ENABLED:    u32 = 1097
 const STD_WEAKREF_NEW:   u32 = 1098
@@ -2808,11 +2816,136 @@ function _call_url(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32)
 	return core.VAL_NONE
 end
 
+function _call_sys_io(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	local ha: core.HostArgs
+	ha.a0 = 0; ha.a1 = 0; ha.a2 = 0; ha.a3 = 0
+	if id == STD_SYS_READ_FD then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[0]) or not core.val_is_int_or_bool(args[1]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "_read_fd(fd, n) requires two ints" as *const u8, line)
+		end
+		local fd = core.val_as_i64(args[0])
+		local n = core.val_as_i64(args[1])
+		if n <= 0 then n = 4096 end
+		if n > 1048576 then n = 1048576 end
+		if vm.host_ops_fn == 0 then
+			local eb = core.bytes_new(vm, 0 as *const u8, 0, false)
+			if (eb as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_obj(eb as *core.GcHdr)
+		end
+		local buf = core.raw_alloc(vm, n as u64)
+		if (buf as u64) == 0 then return core.VAL_EXC end
+		ha.a0 = fd as u64; ha.a1 = buf as u64; ha.a2 = n as u64
+		local got = _hop_call(vm, HOP_READ_FD, &ha)
+		if got <= 0 then
+			core.raw_free(vm, buf)
+			local eb = core.bytes_new(vm, 0 as *const u8, 0, false)
+			if (eb as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_obj(eb as *core.GcHdr)
+		end
+		local bs = core.bytes_new(vm, buf as *const u8, got as u32, false)
+		core.raw_free(vm, buf)
+		if (bs as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(bs as *core.GcHdr)
+	elseif id == STD_SYS_READLINE_FD then
+		if argc < 1 or argc > 2 or not core.val_is_int_or_bool(args[0]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "_readline_fd(fd, limit=-1) requires int fd" as *const u8, line)
+		end
+		local fd = core.val_as_i64(args[0])
+		local lim: i64 = -1
+		if argc == 2 and args[1] ~= core.VAL_NONE then
+			if not core.val_is_int_or_bool(args[1]) then
+				return core.vm_raise(vm, core.EXC_TYPE, "_readline_fd() limit must be int" as *const u8, line)
+			end
+			lim = core.val_as_i64(args[1])
+		end
+		if vm.host_ops_fn == 0 or lim == 0 then
+			return core.val_from_str(vm.empty_str)
+		end
+		local bb: ByteBuf
+		_bb_init(&bb, vm)
+		local ch: [1]u8
+		while true do
+			ha.a0 = fd as u64; ha.a1 = &ch[0] as u64; ha.a2 = 1; ha.a3 = 0
+			local got = _hop_call(vm, HOP_READ_FD, &ha)
+			if got <= 0 then break end
+			if not _bb_push(&bb, ch[0]) then
+				_bb_free(&bb)
+				return core.VAL_EXC
+			end
+			if ch[0] == 10 then break end
+			if lim > 0 and (bb.len as i64) >= lim then break end
+		end
+		if bb.len == 0 then
+			_bb_free(&bb)
+			return core.val_from_str(vm.empty_str)
+		end
+		local s = core.str_new_bytes(vm, bb.ptr as *const u8, bb.len as u32)
+		_bb_free(&bb)
+		if (s as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_str(s)
+	elseif id == STD_SYS_ISATTY then
+		if argc ~= 1 or not core.val_is_int_or_bool(args[0]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "isatty() requires an integer file descriptor" as *const u8, line)
+		end
+		if vm.host_ops_fn == 0 then return core.VAL_FALSE end
+		ha.a0 = core.val_as_i64(args[0]) as u64
+		local r = _hop_call(vm, HOP_ISATTY, &ha)
+		if r > 0 then return core.VAL_TRUE end
+		return core.VAL_FALSE
+	elseif id == STD_SYS_WRITE_STDERR then
+		if argc ~= 1 then
+			return core.vm_raise(vm, core.EXC_TYPE, "_write_stderr() takes 1 argument" as *const u8, line)
+		end
+		if core.val_is_str(args[0]) then
+			local s = core.val_as_str(args[0])
+			if s.byte_len > 0 then
+				if vm.host_ops_fn ~= 0 then
+					ha.a0 = s.data as u64; ha.a1 = s.byte_len as u64
+					local _ = _hop_call(vm, HOP_WRITE_STDERR, &ha)
+				elseif vm.write_err_fn ~= 0 then
+					local _ = rt.call3(vm.write_err_fn, vm.host_ctx, s.data as u64, s.byte_len as u64)
+				else
+					core.vm_write_out(vm, s.data as *const u8, s.byte_len as u64)
+				end
+			end
+			return core.val_from_i48(s.len as i64)
+		elseif core.val_obj_kind(args[0]) == core.GC_BYTES or core.val_obj_kind(args[0]) == core.GC_BYTEARRAY then
+			local bs = core.val_as_gc(args[0]) as *core.PyBytes
+			if bs.len > 0 then
+				if vm.host_ops_fn ~= 0 then
+					ha.a0 = bs.data as u64; ha.a1 = bs.len as u64
+					local _ = _hop_call(vm, HOP_WRITE_STDERR, &ha)
+				elseif vm.write_err_fn ~= 0 then
+					local _ = rt.call3(vm.write_err_fn, vm.host_ctx, bs.data as u64, bs.len as u64)
+				else
+					core.vm_write_out(vm, bs.data as *const u8, bs.len as u64)
+				end
+			end
+			return core.val_from_i48(bs.len as i64)
+		end
+		return core.vm_raise(vm, core.EXC_TYPE, "write() argument must be str or bytes" as *const u8, line)
+	elseif id == STD_SYS_GET_FLAGS then
+		local t = core.tuple_new(vm, 2)
+		if (t as u64) == 0 then return core.VAL_EXC end
+		local items = core.tuple_items(t)
+		if (vm.gc_gen as u64) ~= 0 then
+			items[0] = core.val_from_i48(vm.gc_gen.cli_flags as i64)
+			items[1] = core.val_from_i48(vm.gc_gen.cli_opt as i64)
+		else
+			items[0] = core.val_from_i48(0)
+			items[1] = core.val_from_i48(0)
+		end
+		return core.val_from_obj(t as *core.GcHdr)
+	end
+	return core.VAL_NONE
+end
+
 export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: *core.StdCallArgs): u64
 	local id = nat.native_id
 	local args = sca.args
 	local argc = sca.argc
 	local line = sca.line
+	if id >= STD_SYS_READ_FD and id <= STD_SYS_GET_FLAGS then return _call_sys_io(vm, id, args, argc, line) end
 	if id >= STD_RE_PAT_MATCH and id <= STD_RE_PAT_SEARCH then return _call_re_pat(vm, nat, id - STD_RE_PAT_MATCH, args, argc, line) end
 	if id >= STD_HEAPQ_PUSH and id <= STD_HEAPQ_PUSHPOP then return _call_heapq(vm, id, args, argc, line) end
 	if id >= STD_SIO_WRITE and id <= STD_BIO_WRITE then return _call_io_buf(vm, id, args, argc, line) end
@@ -3104,7 +3237,12 @@ function _load_sys(vm: *core.VmState, name: *core.PyStr): u64
 	_reg_fn(vm, d, "getrecursionlimit" as *const u8, STD_SYS_GETREC)
 	_reg_fn(vm, d, "setrecursionlimit" as *const u8, STD_SYS_SETREC)
 	_reg_fn(vm, d, "exc_info" as *const u8, STD_SYS_EXC_INFO)
-	local sys_py = "import io as _io\nclass _VersionInfo(tuple):\n    def __new__(cls, vals):\n        o = tuple.__new__(cls, vals)\n        o.major, o.minor, o.micro, o.releaselevel, o.serial = vals\n        return o\nversion_info = _VersionInfo((3, 12, 0, 'final', 0))\nclass _Impl:\n    def __init__(self): self.name = 'chai'; self.cache_tag = 'chai-312'; self.version = version_info; self.hexversion = 0x030c00f0\nimplementation = _Impl()\nhexversion = 0x030c00f0\nmaxunicode = 0x10FFFF\nclass _FloatInfo:\n    max = 1.7976931348623157e+308; max_exp = 1024; max_10_exp = 308; min = 2.2250738585072014e-308; min_exp = -1021; min_10_exp = -307; dig = 15; mant_dig = 53; epsilon = 2.220446049250313e-16; radix = 2; rounds = 1\nfloat_info = _FloatInfo()\nclass _HashInfo:\n    width = 64; modulus = 2305843009213693951; inf = 314159; nan = 0; imag = 1000003; algorithm = 'siphash13'; hash_bits = 64; seed_bits = 128\nhash_info = _HashInfo()\nclass _IntInfo:\n    bits_per_digit = 30; sizeof_digit = 4; default_max_str_digits = 4300; str_digits_check_threshold = 640\nint_info = _IntInfo()\nwarnoptions = []\nstdin = _io.StringIO()\nclass _RealStdStream:\n    encoding = 'utf-8'; errors = 'replace'; closed = False\n    def __init__(self, name): self.name = name\n    def write(self, s):\n        print(s, end='')\n        return len(s)\n    def writelines(self, lines):\n        for ln in lines: self.write(ln)\n    def flush(self): pass\n    def isatty(self): return False\n    def writable(self): return True\n    def readable(self): return False\nstdout = _RealStdStream('<stdout>')\nstderr = _RealStdStream('<stderr>')\nbyteorder = 'little'\nprefix = base_prefix = exec_prefix = base_exec_prefix = '/usr'\nmeta_path = []\npath_hooks = []\npath_importer_cache = {}\ndef getfilesystemencoding(): return 'utf-8'\ndef getdefaultencoding(): return 'utf-8'\ndef intern(s): return s\nclass _Frame:\n    def __init__(self, f_globals, f_lineno=1):\n        self.f_globals = f_globals; self.f_locals = f_globals; self.f_lineno = f_lineno; self.f_back = None\ndef _getframe(depth=0): return _Frame(modules.get('__main__').__dict__ if '__main__' in modules else {})\ndef exit(code=0): raise SystemExit(code)\n" as *const u8
+	_reg_fn(vm, d, "_read_fd" as *const u8, STD_SYS_READ_FD)
+	_reg_fn(vm, d, "_readline_fd" as *const u8, STD_SYS_READLINE_FD)
+	_reg_fn(vm, d, "_isatty" as *const u8, STD_SYS_ISATTY)
+	_reg_fn(vm, d, "_write_stderr" as *const u8, STD_SYS_WRITE_STDERR)
+	_reg_fn(vm, d, "_get_cli_flags" as *const u8, STD_SYS_GET_FLAGS)
+	local sys_py = "class _VersionInfo(tuple):\n    def __new__(cls, vals):\n        o = tuple.__new__(cls, vals)\n        o.major, o.minor, o.micro, o.releaselevel, o.serial = vals\n        return o\nversion_info = _VersionInfo((3, 12, 0, 'final', 0))\nclass _Impl:\n    def __init__(self): self.name = 'chai'; self.cache_tag = 'chai-312'; self.version = version_info; self.hexversion = 0x030c00f0\nimplementation = _Impl()\nhexversion = 0x030c00f0\nmaxunicode = 0x10FFFF\nclass _FloatInfo:\n    max = 1.7976931348623157e+308; max_exp = 1024; max_10_exp = 308; min = 2.2250738585072014e-308; min_exp = -1021; min_10_exp = -307; dig = 15; mant_dig = 53; epsilon = 2.220446049250313e-16; radix = 2; rounds = 1\nfloat_info = _FloatInfo()\nclass _HashInfo:\n    width = 64; modulus = 2305843009213693951; inf = 314159; nan = 0; imag = 1000003; algorithm = 'siphash13'; hash_bits = 64; seed_bits = 128\nhash_info = _HashInfo()\nclass _IntInfo:\n    bits_per_digit = 30; sizeof_digit = 4; default_max_str_digits = 4300; str_digits_check_threshold = 640\nint_info = _IntInfo()\nwarnoptions = []\nclass _RawFdReader:\n    def __init__(self, fd): self._fd = fd\n    def read(self, n=-1):\n        if n is None or n < 0:\n            chunks = []\n            while True:\n                c = _read_fd(self._fd, 8192)\n                if not c: break\n                chunks.append(c)\n            return b''.join(chunks)\n        if n == 0: return b''\n        chunks = []; rem = n\n        while rem > 0:\n            c = _read_fd(self._fd, rem if rem < 8192 else 8192)\n            if not c: break\n            chunks.append(c); rem -= len(c)\n        return b''.join(chunks)\n    def fileno(self): return self._fd\n    def isatty(self): return _isatty(self._fd)\n    def readable(self): return True\n    def writable(self): return False\n    def flush(self): pass\nclass _RawFdWriter:\n    def __init__(self, fd): self._fd = fd\n    def write(self, b):\n        if self._fd == 2: return _write_stderr(b)\n        s = b.decode('utf-8', 'replace') if isinstance(b, (bytes, bytearray)) else str(b)\n        print(s, end='')\n        return len(b)\n    def fileno(self): return self._fd\n    def isatty(self): return _isatty(self._fd)\n    def writable(self): return True\n    def readable(self): return False\n    def flush(self): pass\nclass _RealStdin:\n    encoding = 'utf-8'; errors = 'replace'; closed = False; name = '<stdin>'\n    def __init__(self): self.buffer = _RawFdReader(0)\n    def fileno(self): return 0\n    def isatty(self): return _isatty(0)\n    def readable(self): return True\n    def writable(self): return False\n    def readline(self, limit=-1):\n        if limit is None: limit = -1\n        return _readline_fd(0, limit)\n    def read(self, size=-1):\n        if size is None or size < 0:\n            return self.buffer.read(-1).decode('utf-8', 'replace')\n        if size == 0: return ''\n        return self.buffer.read(size).decode('utf-8', 'replace')\n    def readlines(self, hint=-1):\n        out = []\n        while True:\n            ln = self.readline()\n            if not ln: break\n            out.append(ln)\n        return out\n    def __iter__(self): return self\n    def __next__(self):\n        ln = self.readline()\n        if not ln: raise StopIteration\n        return ln\n    def flush(self): pass\nstdin = _RealStdin()\nclass _RealStdStream:\n    encoding = 'utf-8'; errors = 'replace'; closed = False\n    def __init__(self, name, fd):\n        self.name = name; self._fd = fd; self.buffer = _RawFdWriter(fd)\n    def fileno(self): return self._fd\n    def isatty(self): return _isatty(self._fd)\n    def write(self, s):\n        if not isinstance(s, str): raise TypeError('write() argument must be str, not ' + type(s).__name__)\n        if self._fd == 2: return _write_stderr(s)\n        print(s, end='')\n        return len(s)\n    def writelines(self, lines):\n        for ln in lines: self.write(ln)\n    def flush(self): pass\n    def writable(self): return True\n    def readable(self): return False\nstdout = _RealStdStream('<stdout>', 1)\nstderr = _RealStdStream('<stderr>', 2)\n_cf, _opt = _get_cli_flags()\nclass _Flags(tuple):\n    def __new__(cls, vals):\n        o = tuple.__new__(cls, vals)\n        (o.debug, o.inspect, o.interactive, o.optimize, o.dont_write_bytecode, o.no_user_site, o.no_site, o.ignore_environment, o.verbose, o.bytes_warning, o.quiet, o.hash_randomization, o.isolated, o.dev_mode, o.utf8_mode, o.warn_default_encoding, o.safe_path) = vals\n        return o\nflags = _Flags((0, 1 if (_cf & 1) else 0, 1 if (_cf & 1) else 0, _opt, 1 if (_cf & 2) else 0, 1 if (_cf & 24) else 0, 1 if (_cf & 32) else 0, 1 if (_cf & 12) else 0, 1 if (_cf & 256) else 0, 0, 1 if (_cf & 128) else 0, 1, 1 if (_cf & 8) else 0, False, 1, 0, bool(_cf & 72)))\ndont_write_bytecode = bool(_cf & 2)\nps1 = '>>> '\nps2 = '... '\ncopyright = 'Chai Python 3.12 (Sapphire Native Runtime)'\nbyteorder = 'little'\nprefix = base_prefix = exec_prefix = base_exec_prefix = '/usr'\nmeta_path = []\npath_hooks = []\npath_importer_cache = {}\ndef getfilesystemencoding(): return 'utf-8'\ndef getdefaultencoding(): return 'utf-8'\ndef intern(s): return s\nclass _Frame:\n    def __init__(self, f_globals, f_lineno=1):\n        self.f_globals = f_globals; self.f_locals = f_globals; self.f_lineno = f_lineno; self.f_back = None\ndef _getframe(depth=0): return _Frame(modules.get('__main__').__dict__ if '__main__' in modules else {})\ndef exit(code=0): raise SystemExit(code)\n" as *const u8
 	local sn: u64 = 0; while sys_py[sn] ~= 0 do sn += 1 end
 	vm_m.vm_eval_in_dict(vm, sys_py, sn, d)
 	core.gc_root_restore(vm, rm)
@@ -3414,6 +3552,7 @@ function _load_frozen_b(vm: *core.VmState, name: *core.PyStr): u64
 		_reg_fn(vm, m.dict, "urandom" as *const u8, STD_OS_URANDOM)
 		_reg_fn(vm, m.dict, "_spawn" as *const u8, STD_OS_SPAWN)
 		_reg_fn(vm, m.dict, "_which" as *const u8, STD_OS_WHICH)
+		_reg_fn(vm, m.dict, "isatty" as *const u8, STD_SYS_ISATTY)
 		local py = "import os.path as path\nname = 'posix'\nsep = '/'\naltsep = None\nextsep = '.'\npathsep = ':'\nlinesep = '\\n'\ncurdir = '.'\npardir = '..'\ndefpath = '/bin:/usr/bin'\ndevnull = '/dev/null'\n_Environ = dict\nclass PathLike:\n    @classmethod\n    def __subclasshook__(cls, sub): return hasattr(sub, '__fspath__')\n    @classmethod\n    def __class_getitem__(cls, item): return cls\ndef fspath(p):\n    if isinstance(p, (str, bytes)): return p\n    if hasattr(p, '__fspath__'): return p.__fspath__()\n    raise TypeError('expected str, bytes or os.PathLike object')\ndef fsdecode(p):\n    p = fspath(p)\n    return p.decode('utf-8') if isinstance(p, bytes) else p\ndef fsencode(p):\n    p = fspath(p)\n    return p.encode('utf-8') if isinstance(p, str) else p\ndef getenv(key, default=None): return environ.get(key, default)\ndef makedirs(p, mode=0o755, exist_ok=False):\n    p = fspath(p)\n    if path.isdir(p):\n        if not exist_ok: raise OSError('File exists: ' + p)\n        return\n    par = path.dirname(p)\n    if par and par != p and not path.exists(par): makedirs(par, mode, True)\n    mkdir(p, mode)\ndef walk(top):\n    dirs = []; files = []\n    for e in sorted(listdir(top)):\n        fp = path.join(top, e)\n        if path.isdir(fp): dirs.append(e)\n        else: files.append(e)\n    yield (top, dirs, files)\n    for d in dirs:\n        yield from walk(path.join(top, d))\ndef system(cmd):\n    rc, _, _ = _spawn(['/bin/sh', '-c', cmd], None)\n    return rc\n" as *const u8
 		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
 		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)

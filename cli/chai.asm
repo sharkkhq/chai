@@ -4,9 +4,13 @@
 //
 // Usage:
 //   chai -c <code>           Execute Python code string
+//   chai -m <mod> [args...]  Run library module as a script
 //   chai -                   Read and execute Python from stdin
+//   chai                      Interactive REPL on a tty, else read stdin
 //   chai <script.py>         Read and execute Python file
-//   Options: --disasm, --fuel <N>, --max-memory <N>, --version
+//   Options: CPython 3.12-compatible flags (-c -m -i -B -E -I -O -q -s -S -P
+//            -u -v -V -W -X -h -?) plus --disasm, --fuel <N>, --max-memory <N>,
+//            --version, --help, and "--" end-of-options.
 
 import "std/host_exe.asm" as host
 import "std/os/io.asm" as osio
@@ -153,6 +157,20 @@ end
 contract read_all_fd
 	inputs    abi.arg0
 	outputs   abi.ret0, abi.ret1
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+
+contract write_cstr
+	inputs    abi.arg0, abi.arg1
+	outputs   none
+	clobbers  abi.volatile_gp, flags
+	stack_net 0
+end
+
+contract push_argv_cstr
+	inputs    abi.arg0
+	outputs   none
 	clobbers  abi.volatile_gp, flags
 	stack_net 0
 end
@@ -383,6 +401,19 @@ host_os_dispatch:
 				a2 = mem64[args + 8]
 				a3 = mem64[args + 16]
 				invoke osproc.find_on_path
+			elseif op == 14 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				a2 = mem64[args + 16]
+				invoke osio.read
+			elseif op == 15 then
+				a0 = mem64[args + 0]
+				invoke osio.isatty
+			elseif op == 16 then
+				movi @a0, STDERR_FD
+				a1 = mem64[args + 0]
+				a2 = mem64[args + 8]
+				invoke osio.write_all
 			elseif op == 20 then
 				a0 = mem64[args + 0]
 				invoke osnet.resolve_ipv4
@@ -696,16 +727,54 @@ read_all_fd:
 		ret
 	end
 
+// write_cstr(fd, cstr)
+align 4
+write_cstr:
+	do
+		let fd @ abi.s0, s @ abi.s1
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+		let r0 @ abi.ret0
+		frame save abi.lr, abi.s0, abi.s1, align 16
+			fd := a0
+			s := a1
+			a0 := s
+			invoke cstr_len
+			a2 := r0
+			a1 := s
+			a0 := fd
+			invoke _write_fd
+		end
+		ret
+	end
+
+// push_argv_cstr(cstr) — append C string to sys.argv
+align 4
+push_argv_cstr:
+	do
+		let s @ abi.s0
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+		let r0 @ abi.ret0
+		frame save abi.lr, abi.s0, align 16
+			s := a0
+			a0 := s
+			invoke cstr_len
+			a2 := r0
+			a1 := s
+			addr @a0, cli_vm
+			invoke chai.chai_push_argv
+		end
+		ret
+	end
+
 // ---- Main Entry ----
 
 align 4
 main:
 	do
-		let argc @ abi.s0, argv @ abi.s1, arg_i @ abi.s2
-		let src_ptr @ abi.s3, src_len @ abi.s4
+		let argc @ abi.s0, argv @ abi.s1, arg_i @ abi.s2, j @ abi.s3, arg @ abi.s4
 		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4
-		let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0
-		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(disasm: u64, fuel: u64, max_mem: u64, from_stdin: u64, file_path: u64, mod_name: u64, envp_p: u64, argv_start: u64, heap_ptr: u64, seed0: u64, seed1: u64), align 16
+		let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(disasm: u64, fuel: u64, max_mem: u64, from_stdin: u64, file_path: u64, mod_name: u64, envp_p: u64, argv_start: u64, heap_ptr: u64, seed0: u64, seed1: u64, cli_flags: u64, cli_opt: u64, ver_cnt: u64, is_dash_c: u64, run_repl: u64, exit_code: u64, was_sys_exit: u64, stop_parse: u64, src_ptr: u64, src_len: u64), align 16
 			argc := a0
 			argv := a1
 			mem64[stack + frame.envp_p] = a2
@@ -718,221 +787,442 @@ main:
 			mem64[stack + frame.mod_name] = t0
 			mem64[stack + frame.argv_start] = t0
 			mem64[stack + frame.heap_ptr] = t0
-			src_ptr = 0
-			src_len = 0
+			mem64[stack + frame.cli_flags] = t0
+			mem64[stack + frame.cli_opt] = t0
+			mem64[stack + frame.ver_cnt] = t0
+			mem64[stack + frame.is_dash_c] = t0
+			mem64[stack + frame.run_repl] = t0
+			mem64[stack + frame.exit_code] = t0
+			mem64[stack + frame.was_sys_exit] = t0
+			mem64[stack + frame.stop_parse] = t0
+			mem64[stack + frame.src_ptr] = t0
+			mem64[stack + frame.src_len] = t0
 
+			// ---- CPython 3.12 option parser ----
 			arg_i = 1
 			while arg_i <u argc do
 				t0 := arg_i
 				t0 <<= 3
-				a0 = mem64[argv + t0]
+				arg = mem64[argv + t0]
+				t0 = mem8[arg]
 
-				addr @a1, s_flag_ver
-				invoke cstr_eq
-				if r0 ~= 0 then
-					movi @a0, STDOUT_FD
-					addr @a1, msg_version
-					movi @a2, 11
-					invoke _write_fd
-					r0 = 0
-					goto .exit
+				// Non-option: script path
+				if t0 ~= 45 then
+					mem64[stack + frame.argv_start] = arg_i
+					mem64[stack + frame.file_path] = arg
+					break
 				end
 
-				t0 := arg_i
-				t0 <<= 3
-				a0 = mem64[argv + t0]
-				addr @a1, s_flag_disasm
-				invoke cstr_eq
-				if r0 ~= 0 then
+				t1 = mem8[arg + 1]
+				// Single "-": read script from stdin
+				if t1 == 0 then
 					t0 = 1
-					mem64[stack + frame.disasm] = t0
-					arg_i += 1
-					continue
-				end
-
-				t0 := arg_i
-				t0 <<= 3
-				a0 = mem64[argv + t0]
-				addr @a1, s_flag_fuel
-				invoke cstr_eq
-				if r0 ~= 0 then
-					arg_i += 1
-					if arg_i >=u argc then
-						movi @a0, STDERR_FD
-						addr @a1, msg_usage
-						movi @a2, 60
-						invoke _write_fd
-						r0 = 2
-						goto .exit
-					end
-					t0 := arg_i
-					t0 <<= 3
-					a0 = mem64[argv + t0]
-					invoke parse_u64
-					if r1 == 0 then
-						movi @a0, STDERR_FD
-						addr @a1, msg_usage
-						movi @a2, 60
-						invoke _write_fd
-						r0 = 2
-						goto .exit
-					end
-					mem64[stack + frame.fuel] = r0
-					arg_i += 1
-					continue
-				end
-
-				t0 := arg_i
-				t0 <<= 3
-				a0 = mem64[argv + t0]
-				addr @a1, s_flag_maxmem
-				invoke cstr_eq
-				if r0 ~= 0 then
-					arg_i += 1
-					if arg_i >=u argc then
-						movi @a0, STDERR_FD
-						addr @a1, msg_usage
-						movi @a2, 60
-						invoke _write_fd
-						r0 = 2
-						goto .exit
-					end
-					t0 := arg_i
-					t0 <<= 3
-					a0 = mem64[argv + t0]
-					invoke parse_u64
-					if r1 == 0 then
-						movi @a0, STDERR_FD
-						addr @a1, msg_usage
-						movi @a2, 60
-						invoke _write_fd
-						r0 = 2
-						goto .exit
-					end
-					mem64[stack + frame.max_mem] = r0
-					arg_i += 1
-					continue
-				end
-
-				t0 := arg_i
-				t0 <<= 3
-				a0 = mem64[argv + t0]
-				addr @a1, s_flag_c
-				invoke cstr_eq
-				if r0 ~= 0 then
-					arg_i += 1
-					if arg_i >=u argc then
-						movi @a0, STDERR_FD
-						addr @a1, msg_usage
-						movi @a2, 60
-						invoke _write_fd
-						r0 = 2
-						goto .exit
-					end
-					t0 := arg_i
-					t0 <<= 3
-					src_ptr = mem64[argv + t0]
-					a0 := src_ptr
-					invoke cstr_len
-					src_len := r0
-					arg_i += 1
-					continue
-				end
-
-				t0 := arg_i
-				t0 <<= 3
-				a0 = mem64[argv + t0]
-				addr @a1, s_flag_m
-				invoke cstr_eq
-				if r0 ~= 0 then
-					arg_i += 1
-					if arg_i >=u argc then
-						movi @a0, STDERR_FD
-						addr @a1, msg_usage
-						movi @a2, 60
-						invoke _write_fd
-						r0 = 2
-						goto .exit
-					end
-					t0 := arg_i
-					t0 <<= 3
-					t0 = mem64[argv + t0]
-					mem64[stack + frame.mod_name] = t0
+					mem64[stack + frame.from_stdin] = t0
 					mem64[stack + frame.argv_start] = arg_i
 					break
 				end
 
-				t0 := arg_i
-				t0 <<= 3
-				a0 = mem64[argv + t0]
-				addr @a1, s_flag_dash
-				invoke cstr_eq
-				if r0 ~= 0 then
-					t0 = 1
-					mem64[stack + frame.from_stdin] = t0
-					arg_i += 1
-					continue
-				end
+				// Long options "--..."
+				if t1 == 45 then
+					t0 = mem8[arg + 2]
+					if t0 == 0 then
+						// "--": end of options
+						arg_i += 1
+						if arg_i <u argc then
+							t0 := arg_i
+							t0 <<= 3
+							t0 = mem64[argv + t0]
+							mem64[stack + frame.file_path] = t0
+							mem64[stack + frame.argv_start] = arg_i
+						end
+						break
+					end
 
-				// Script path (also record argv_start = arg_i for sys.argv!)
-				mem64[stack + frame.argv_start] = arg_i
-				t0 := arg_i
-				t0 <<= 3
-				t0 = mem64[argv + t0]
-				mem64[stack + frame.file_path] = t0
-				break
-			end
-
-			// Load source from stdin or file if -c and -m weren't passed
-			if src_ptr == 0 then
-			t0 = mem64[stack + frame.mod_name]
-			if t0 == 0 then
-				t0 = mem64[stack + frame.from_stdin]
-				if t0 ~= 0 then
-					movi @a0, STDIN_FD
-					invoke read_all_fd
-					if r0 == 0 then
-						r0 = 1
+					a0 := arg
+					addr @a1, s_flag_ver
+					invoke cstr_eq
+					if r0 ~= 0 then
+						movi @a0, STDOUT_FD
+						addr @a1, msg_version
+						invoke write_cstr
+						r0 = 0
 						goto .exit
 					end
-					src_ptr := r0
-					src_len := r1
-				else
-					t0 = mem64[stack + frame.file_path]
+
+					a0 := arg
+					addr @a1, s_flag_help
+					invoke cstr_eq
+					if r0 ~= 0 then
+						movi @a0, STDOUT_FD
+						addr @a1, msg_help
+						invoke write_cstr
+						r0 = 0
+						goto .exit
+					end
+
+					a0 := arg
+					addr @a1, s_flag_disasm
+					invoke cstr_eq
+					if r0 ~= 0 then
+						t0 = 1
+						mem64[stack + frame.disasm] = t0
+						arg_i += 1
+						continue
+					end
+
+					a0 := arg
+					addr @a1, s_flag_fuel
+					invoke cstr_eq
+					if r0 ~= 0 then
+						arg_i += 1
+						if arg_i >=u argc then
+							movi @a0, STDERR_FD
+							addr @a1, msg_usage
+							invoke write_cstr
+							r0 = 2
+							goto .exit
+						end
+						t0 := arg_i
+						t0 <<= 3
+						a0 = mem64[argv + t0]
+						invoke parse_u64
+						if r1 == 0 then
+							movi @a0, STDERR_FD
+							addr @a1, msg_usage
+							invoke write_cstr
+							r0 = 2
+							goto .exit
+						end
+						mem64[stack + frame.fuel] = r0
+						arg_i += 1
+						continue
+					end
+
+					a0 := arg
+					addr @a1, s_flag_maxmem
+					invoke cstr_eq
+					if r0 ~= 0 then
+						arg_i += 1
+						if arg_i >=u argc then
+							movi @a0, STDERR_FD
+							addr @a1, msg_usage
+							invoke write_cstr
+							r0 = 2
+							goto .exit
+						end
+						t0 := arg_i
+						t0 <<= 3
+						a0 = mem64[argv + t0]
+						invoke parse_u64
+						if r1 == 0 then
+							movi @a0, STDERR_FD
+							addr @a1, msg_usage
+							invoke write_cstr
+							r0 = 2
+							goto .exit
+						end
+						mem64[stack + frame.max_mem] = r0
+						arg_i += 1
+						continue
+					end
+
+					// Unknown long option
+					movi @a0, STDERR_FD
+					addr @a1, msg_unknown
+					invoke write_cstr
+					movi @a0, STDERR_FD
+					a1 := arg
+					invoke write_cstr
+					movi @a0, STDERR_FD
+					addr @a1, msg_nl
+					invoke write_cstr
+					r0 = 2
+					goto .exit
+				end
+
+				// Short option cluster ("-abc")
+				j = 1
+				repeat
+					t0 = mem8[arg + j]
 					if t0 == 0 then
+						break
+					end
+
+					if t0 == 86 then                  // V
+						t1 = mem64[stack + frame.ver_cnt]
+						t1 += 1
+						mem64[stack + frame.ver_cnt] = t1
+					elseif t0 == 104 then             // h
+						movi @a0, STDOUT_FD
+						addr @a1, msg_help
+						invoke write_cstr
+						r0 = 0
+						goto .exit
+					elseif t0 == 63 then              // ?
+						movi @a0, STDOUT_FD
+						addr @a1, msg_help
+						invoke write_cstr
+						r0 = 0
+						goto .exit
+					elseif t0 == 99 then              // c
+						t1 := arg
+						t1 += j
+						t1 = mem8[t1 + 1]
+						if t1 ~= 0 then
+							t1 := arg
+							t1 += j
+							t1 += 1
+							mem64[stack + frame.src_ptr] = t1
+							t1 := arg_i
+							t1 += 1
+							mem64[stack + frame.argv_start] = t1
+						else
+							arg_i += 1
+							if arg_i >=u argc then
+								movi @a0, STDERR_FD
+								addr @a1, msg_arg_c
+								invoke write_cstr
+								r0 = 2
+								goto .exit
+							end
+							t1 := arg_i
+							t1 <<= 3
+							t1 = mem64[argv + t1]
+							mem64[stack + frame.src_ptr] = t1
+							t1 := arg_i
+							t1 += 1
+							mem64[stack + frame.argv_start] = t1
+						end
+						t1 = 1
+						mem64[stack + frame.is_dash_c] = t1
+						mem64[stack + frame.stop_parse] = t1
+						a0 = mem64[stack + frame.src_ptr]
+						invoke cstr_len
+						mem64[stack + frame.src_len] = r0
+						break
+					elseif t0 == 109 then             // m
+						t1 := arg
+						t1 += j
+						t1 = mem8[t1 + 1]
+						if t1 ~= 0 then
+							t1 := arg
+							t1 += j
+							t1 += 1
+							mem64[stack + frame.mod_name] = t1
+							t1 := arg_i
+							t1 += 1
+							mem64[stack + frame.argv_start] = t1
+						else
+							arg_i += 1
+							if arg_i >=u argc then
+								movi @a0, STDERR_FD
+								addr @a1, msg_arg_m
+								invoke write_cstr
+								r0 = 2
+								goto .exit
+							end
+							t1 := arg_i
+							t1 <<= 3
+							t1 = mem64[argv + t1]
+							mem64[stack + frame.mod_name] = t1
+							t1 := arg_i
+							t1 += 1
+							mem64[stack + frame.argv_start] = t1
+						end
+						t1 = 1
+						mem64[stack + frame.stop_parse] = t1
+						break
+					elseif t0 == 105 then             // i
+						t1 = mem64[stack + frame.cli_flags]
+						t1 |= 1
+						mem64[stack + frame.cli_flags] = t1
+					elseif t0 == 66 then              // B
+						t1 = mem64[stack + frame.cli_flags]
+						t1 |= 2
+						mem64[stack + frame.cli_flags] = t1
+					elseif t0 == 69 then              // E
+						t1 = mem64[stack + frame.cli_flags]
+						t1 |= 4
+						mem64[stack + frame.cli_flags] = t1
+					elseif t0 == 73 then              // I
+						t1 = mem64[stack + frame.cli_flags]
+						movi @a4, 92
+						t1 |= a4
+						mem64[stack + frame.cli_flags] = t1
+					elseif t0 == 115 then             // s
+						t1 = mem64[stack + frame.cli_flags]
+						t1 |= 16
+						mem64[stack + frame.cli_flags] = t1
+					elseif t0 == 83 then              // S
+						t1 = mem64[stack + frame.cli_flags]
+						t1 |= 32
+						mem64[stack + frame.cli_flags] = t1
+					elseif t0 == 80 then              // P
+						t1 = mem64[stack + frame.cli_flags]
+						t1 |= 64
+						mem64[stack + frame.cli_flags] = t1
+					elseif t0 == 113 then             // q
+						t1 = mem64[stack + frame.cli_flags]
+						t1 |= 128
+						mem64[stack + frame.cli_flags] = t1
+					elseif t0 == 118 then             // v
+						t1 = mem64[stack + frame.cli_flags]
+						t1 |= 256
+						mem64[stack + frame.cli_flags] = t1
+					elseif t0 == 117 then             // u
+						t1 = mem64[stack + frame.cli_flags]
+						t1 |= 512
+						mem64[stack + frame.cli_flags] = t1
+					elseif t0 == 79 then              // O
+						t1 = mem64[stack + frame.cli_opt]
+						t1 += 1
+						mem64[stack + frame.cli_opt] = t1
+					elseif t0 == 87 then              // W
+						t1 := arg
+						t1 += j
+						t1 = mem8[t1 + 1]
+						if t1 == 0 then
+							arg_i += 1
+							if arg_i >=u argc then
+								movi @a0, STDERR_FD
+								addr @a1, msg_arg_w
+								invoke write_cstr
+								r0 = 2
+								goto .exit
+							end
+						end
+						break
+					elseif t0 == 88 then              // X
+						t1 := arg
+						t1 += j
+						t1 = mem8[t1 + 1]
+						if t1 == 0 then
+							arg_i += 1
+							if arg_i >=u argc then
+								movi @a0, STDERR_FD
+								addr @a1, msg_arg_x
+								invoke write_cstr
+								r0 = 2
+								goto .exit
+							end
+						end
+						break
+					else
 						movi @a0, STDERR_FD
-						addr @a1, msg_usage
-						movi @a2, 60
+						addr @a1, msg_unknown_dash
+						invoke write_cstr
+						movi @a0, STDERR_FD
+						a1 := arg
+						a1 += j
+						movi @a2, 1
 						invoke _write_fd
+						movi @a0, STDERR_FD
+						addr @a1, msg_nl
+						invoke write_cstr
 						r0 = 2
 						goto .exit
 					end
-					a0 := t0
-					invoke osfs.open_ro
-					if r0 <s 0 then
-						movi @a0, STDERR_FD
-						addr @a1, msg_open_err
-						movi @a2, 28
-						invoke _write_fd
-						r0 = 1
-						goto .exit
+					j += 1
+				until t0 == 0
+
+				// Deferred -V / -VV handling after scanning the cluster
+				t0 = mem64[stack + frame.ver_cnt]
+				if t0 ~= 0 then
+					if t0 == 1 then
+						movi @a0, STDOUT_FD
+						addr @a1, msg_version
+						invoke write_cstr
+					else
+						movi @a0, STDOUT_FD
+						addr @a1, msg_version_full
+						invoke write_cstr
 					end
-					arg_i := r0 // save fd in arg_i
-					a0 := arg_i
-					invoke read_all_fd
-					src_ptr := r0
-					src_len := r1
-					a0 := arg_i
-					invoke osfs.close
-					if src_ptr == 0 then
-						r0 = 1
-						goto .exit
+					r0 = 0
+					goto .exit
+				end
+				t0 = mem64[stack + frame.stop_parse]
+				if t0 ~= 0 then
+					break
+				end
+				arg_i += 1
+			end
+		.parse_done:
+
+			// ---- Interactive REPL vs piped stdin when no source was given ----
+			t0 = mem64[stack + frame.src_ptr]
+			if t0 == 0 then
+				t0 = mem64[stack + frame.mod_name]
+				if t0 == 0 then
+					t0 = mem64[stack + frame.file_path]
+					if t0 == 0 then
+						t0 = mem64[stack + frame.from_stdin]
+						if t0 == 0 then
+							t0 = mem64[stack + frame.cli_flags]
+							t0 &= 1
+							if t0 ~= 0 then
+								t0 = 1
+								mem64[stack + frame.run_repl] = t0
+							else
+								movi @a0, STDIN_FD
+								invoke osio.isatty
+								if r0 ~= 0 then
+									t0 = 1
+									mem64[stack + frame.run_repl] = t0
+								else
+									t0 = 1
+									mem64[stack + frame.from_stdin] = t0
+								end
+							end
+						end
 					end
 				end
 			end
+
+			// ---- Load source from stdin or file (-c and -m skipped) ----
+			t0 = mem64[stack + frame.src_ptr]
+			if t0 == 0 then
+				t0 = mem64[stack + frame.mod_name]
+				if t0 == 0 then
+					t0 = mem64[stack + frame.from_stdin]
+					if t0 ~= 0 then
+						movi @a0, STDIN_FD
+						invoke read_all_fd
+						if r0 == 0 then
+							r0 = 1
+							goto .exit
+						end
+						mem64[stack + frame.src_ptr] = r0
+						mem64[stack + frame.src_len] = r1
+					else
+						t0 = mem64[stack + frame.file_path]
+						if t0 ~= 0 then
+							a0 := t0
+							invoke osfs.open_ro
+							if r0 <s 0 then
+								movi @a0, STDERR_FD
+								addr @a1, msg_open_err
+								invoke write_cstr
+								r0 = 1
+								goto .exit
+							end
+							arg_i := r0
+							a0 := arg_i
+							invoke read_all_fd
+							mem64[stack + frame.src_ptr] = r0
+							mem64[stack + frame.src_len] = r1
+							a0 := arg_i
+							invoke osfs.close
+							t0 = mem64[stack + frame.src_ptr]
+							if t0 == 0 then
+								r0 = 1
+								goto .exit
+							end
+						end
+					end
+				end
 			end
 
-			// Allocate 1 MiB initial heap
+			// ---- Allocate 1 MiB initial heap ----
 			movi @a0, INIT_HEAP_BYTES
 			invoke osvm.alloc_rw
 			if r0 == 0 then
@@ -982,6 +1272,12 @@ main:
 			addr @a1, host_os_dispatch
 			invoke chai.chai_set_host_ops_hook
 
+			// Apply parsed CLI flags (before env vars are imported)
+			addr @a0, cli_vm
+			a1 = mem64[stack + frame.cli_flags]
+			a2 = mem64[stack + frame.cli_opt]
+			invoke chai.chai_set_cli_flags
+
 			if argc >u 0 then
 				a0 = mem64[argv + 0]
 				if a0 ~= 0 then
@@ -993,30 +1289,81 @@ main:
 				end
 			end
 
-			// Populate sys.argv (script path + script args, or ["-c"] / ["-m"])
-			arg_i = mem64[stack + frame.argv_start]
-			if arg_i >u 0 then
+			// Populate sys.argv
+			t0 = mem64[stack + frame.is_dash_c]
+			if t0 ~= 0 then
+				addr @a0, s_flag_c
+				invoke push_argv_cstr
+				arg_i = mem64[stack + frame.argv_start]
 				while arg_i <u argc do
 					t0 := arg_i
 					t0 <<= 3
 					a0 = mem64[argv + t0]
-					invoke cstr_len
-					a2 := r0
-					t0 := arg_i
-					t0 <<= 3
-					a1 = mem64[argv + t0]
-					addr @a0, cli_vm
-					invoke chai.chai_push_argv
+					invoke push_argv_cstr
 					arg_i += 1
 				end
 			else
-				addr @a0, cli_vm
-				addr @a1, s_flag_c
-				movi @a2, 2
-				invoke chai.chai_push_argv
+				t0 = mem64[stack + frame.mod_name]
+				if t0 ~= 0 then
+					a0 := t0
+					invoke push_argv_cstr
+					arg_i = mem64[stack + frame.argv_start]
+					while arg_i <u argc do
+						t0 := arg_i
+						t0 <<= 3
+						a0 = mem64[argv + t0]
+						invoke push_argv_cstr
+						arg_i += 1
+					end
+				else
+					arg_i = mem64[stack + frame.argv_start]
+					if arg_i >u 0 then
+						while arg_i <u argc do
+							t0 := arg_i
+							t0 <<= 3
+							a0 = mem64[argv + t0]
+							invoke push_argv_cstr
+							arg_i += 1
+						end
+					else
+						addr @a0, s_empty
+						invoke push_argv_cstr
+					end
+				end
 			end
 
-			// Populate os.environ (+ automatic PYTHONPATH & VIRTUAL_ENV -> sys.path!)
+			// sys.path[0] = directory containing the script (if any)
+			t0 = mem64[stack + frame.file_path]
+			if t0 ~= 0 then
+				a1 := t0
+				a2 := t0
+				a3 = 0
+				a4 = 0
+				t1 = mem8[a2]
+				while t1 ~= 0 do
+					if t1 == 47 then
+						a3 := a4
+						a3 += 1
+					elseif t1 == 92 then
+						a3 := a4
+						a3 += 1
+					end
+					a4 += 1
+					a2 += 1
+					t1 = mem8[a2]
+				end
+				if a3 >u 0 then
+					a2 := a3
+					a2 -= 1
+					if a2 == 0 then
+						a2 = 1
+					end
+					addr @a0, cli_vm
+					invoke chai.chai_prepend_sys_path
+				end
+			end
+
+			// Populate os.environ
 			arg_i = mem64[stack + frame.envp_p]
 			while arg_i ~= 0 do
 				a0 = mem64[arg_i]
@@ -1064,7 +1411,19 @@ main:
 				invoke chai.chai_set_fuel
 			end
 
-			// Evaluate module (-m) or Python source
+			// ---- Execute ----
+			t0 = mem64[stack + frame.run_repl]
+			if t0 ~= 0 then
+				addr @a0, cli_vm
+				t0 = mem64[stack + frame.cli_flags]
+				t0 >>= 7
+				t0 &= 1
+				a1 := t0
+				invoke chai.chai_run_repl
+				mem64[stack + frame.exit_code] = r0
+				goto .cleanup
+			end
+
 			t0 = mem64[stack + frame.mod_name]
 			if t0 ~= 0 then
 				a0 := t0
@@ -1073,29 +1432,53 @@ main:
 				a1 = mem64[stack + frame.mod_name]
 				addr @a0, cli_vm
 				invoke chai.chai_run_module
-				arg_i := r0
+				t0 := r0
 			else
 				addr @a0, cli_vm
-				a1 := src_ptr
-				a2 := src_len
+				a1 = mem64[stack + frame.src_ptr]
+				a2 = mem64[stack + frame.src_len]
 				a3 = mem64[stack + frame.disasm]
 				invoke chai.chai_eval
-				arg_i := r1 // status in arg_i
+				t0 := r1
 			end
 
-			if arg_i ~= 0 then
+			if t0 ~= 0 then
 				addr @a0, cli_vm
-				addr @a1, cli_err_buf
-				movi @a2, 4096
-				invoke chai.chai_format_exception
-				if r0 >u 0 then
-					a2 := r0
-					movi @a0, STDERR_FD
+				invoke chai.chai_get_exit_code
+				if r1 ~= 0 then
+					mem64[stack + frame.exit_code] = r0
+					t0 = 1
+					mem64[stack + frame.was_sys_exit] = t0
+				else
+					addr @a0, cli_vm
 					addr @a1, cli_err_buf
-					invoke _write_fd
+					movi @a2, 4096
+					invoke chai.chai_format_exception
+					if r0 >u 0 then
+						a2 := r0
+						movi @a0, STDERR_FD
+						addr @a1, cli_err_buf
+						invoke _write_fd
+					end
+					t0 = 1
+					mem64[stack + frame.exit_code] = t0
 				end
 			end
 
+			// -i: inspect interactively after running the program (unless SystemExit)
+			t0 = mem64[stack + frame.cli_flags]
+			t0 &= 1
+			if t0 ~= 0 then
+				t0 = mem64[stack + frame.was_sys_exit]
+				if t0 == 0 then
+					addr @a0, cli_vm
+					movi @a1, 1
+					invoke chai.chai_run_repl
+					mem64[stack + frame.exit_code] = r0
+				end
+			end
+
+		.cleanup:
 			addr @a0, cli_vm
 			invoke chai.chai_destroy
 
@@ -1105,11 +1488,7 @@ main:
 				invoke osvm.free
 			end
 
-			if arg_i ~= 0 then
-				r0 = 1
-			else
-				r0 = 0
-			end
+			r0 = mem64[stack + frame.exit_code]
 		.exit:
 		end
 		ret
@@ -1127,15 +1506,24 @@ emit osrand.text
 
 align 8
 s_flag_ver:    byte "--version", 0
+s_flag_help:   byte "--help", 0
 s_flag_disasm: byte "--disasm", 0
 s_flag_fuel:   byte "--fuel", 0
 s_flag_maxmem: byte "--max-memory", 0
 s_flag_c:      byte "-c", 0
-s_flag_m:      byte "-m", 0
-s_flag_dash:   byte "-", 0
-msg_version:   byte "chai 0.1.0\n", 0
-msg_usage:     byte "usage: chai [--disasm] [--fuel N] [-c code | - | script.py]\n", 0
+s_empty:       byte 0
+msg_version:   byte "Python 3.12.0 (Chai)\n", 0
+msg_version_full: byte "Python 3.12.0 (Chai 0.4.0, Sapphire native JIT)\n", 0
+msg_usage:     byte "usage: chai [options] [-c cmd | -m mod | file | -] [arg] ...\n", 0
+msg_unknown:   byte "Unknown option: ", 0
+msg_unknown_dash: byte "Unknown option: -", 0
+msg_nl:        byte "\n", 0
+msg_arg_c:     byte "Argument expected for the -c option\n", 0
+msg_arg_m:     byte "Argument expected for the -m option\n", 0
+msg_arg_w:     byte "Argument expected for the -W option\n", 0
+msg_arg_x:     byte "Argument expected for the -X option\n", 0
 msg_open_err:  byte "chai: could not open script\n", 0
+msg_help:      byte "usage: python3 [option] ... [-c cmd | -m mod | file | -] [arg] ...\n\nOptions and arguments (and corresponding environment variables):\n-c cmd     : program passed in as string (terminates option list)\n-m mod     : run library module as a script (terminates option list)\n-B         : don't write .pyc files on import\n-E         : ignore PYTHON* environment variables\n-i         : inspect interactively after running script\n-I         : isolate Python from the user's environment\n-O         : optimize generated bytecode (may be used more than once)\n-P         : don't prepend a potentially unsafe path to sys.path\n-q         : don't print version and copyright messages on interactive startup\n-s         : don't add user site directory to sys.path\n-S         : don't imply 'import site' on initialization\n-u         : force the stdout and stderr streams to be unbuffered\n-v         : verbose mode\n-V, --version  : print the Python version number and exit\n-h, --help     : print this help message and exit\n--disasm       : disassemble compiled bytecode\n--fuel N       : set instruction fuel limit\n--max-memory N : set heap memory limit\n", 0
 emit chai.rodata
 
 align host.PAGE_SIZE
