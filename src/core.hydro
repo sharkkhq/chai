@@ -139,6 +139,7 @@ export const TP_FLAG_HAS_DEL:       u16 = 256
 export const GC_FLAG_FINALIZED:     u16 = 512
 export const TP_FLAG_BUILTIN_TYPE:  u16 = 1024
 export const TP_FLAG_HAS_DATA_PROP: u16 = 2048 // any class in MRO contains a property or data descriptor in its dict
+export const TP_FLAG_HAS_GETITEM:   u16 = 4096 // any non-builtin class in MRO defines custom __getitem__ or __iter__
 export const GC_FLAG_LEAF:          u16 = 8192  // 0x2000 (pure leaf: zero sub-allocations, fast-freed inline in minor GC!)
 export const GC_FLAG_OLD:           u16 = 16384 // 0x4000 (bit 6 of flags high byte)
 export const GC_FLAG_REM:           u16 = 32768 // 0x8000 (bit 7 of flags high byte)
@@ -2818,7 +2819,19 @@ export function str_eq_bytes(s: *PyStr, ptr: *const u8, len: u32): bool
 	if len == 0 then
 		return true
 	end
-	return mem.eq(s.data as *const u8, ptr, len as usize)
+	local sd = s.data
+	if sd[0] ~= ptr[0] then
+		return false
+	end
+	if len <= 8 then
+		local i: u32 = 1
+		while i < len do
+			if sd[i as u64] ~= ptr[i as u64] then return false end
+			i += 1
+		end
+		return true
+	end
+	return mem.eq(sd as *const u8, ptr, len as usize)
 end
 
 export function str_eq(a: *PyStr, b: *PyStr): bool
@@ -4748,6 +4761,7 @@ function _type_refresh_one(vm: *VmState, cls: *PyType)
 			if t ~= vm.type_object and _dict_has_bytes(vm, t.dict, "__getattribute__" as *const u8, 16) then flags = flags | TP_FLAG_HAS_GETATTRIB end
 			if t ~= vm.type_object and _dict_has_bytes(vm, t.dict, "__setattr__" as *const u8, 11) then flags = flags | TP_FLAG_HAS_SETATTR end
 			if t ~= vm.type_object and _dict_has_bytes(vm, t.dict, "__delattr__" as *const u8, 11) then flags = flags | TP_FLAG_HAS_DELATTR end
+			if (t.hdr.flags & TP_FLAG_BUILTIN_TYPE) == 0 and (_dict_has_bytes(vm, t.dict, "__getitem__" as *const u8, 11) or _dict_has_bytes(vm, t.dict, "__iter__" as *const u8, 8)) then flags = flags | TP_FLAG_HAS_GETITEM end
 			if _dict_has_bytes(vm, t.dict, "__set__" as *const u8, 7) or _dict_has_bytes(vm, t.dict, "__delete__" as *const u8, 10) then flags = flags | TP_FLAG_DATA_DESC end
 			if _dict_has_bytes(vm, t.dict, "__get__" as *const u8, 7) then flags = flags | TP_FLAG_NONDATA_DESC end
 			if _dict_has_bytes(vm, t.dict, "__del__" as *const u8, 7) then

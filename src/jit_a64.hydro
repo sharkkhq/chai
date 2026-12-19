@@ -353,6 +353,11 @@ function _patch_b19_here(e: *A64Emit, idx: u32)
 	e.buf[idx as u64] = (e.buf[idx as u64] & 0xFF00001F) | ((rel & 0x7FFFF) << 5)
 end
 
+function _b_to(e: *A64Emit, target_w: u32)
+	local rel = ((target_w as i32) - (e.len as i32)) as u32
+	_emit(e, 0x14000000 | (rel & 0x03FFFFFF))
+end
+
 // Emit exception exit with current bytecode pc: x0 = cur_pc, b exc_ret_w (which returns ~pc = -(pc+1), x1 = 0)
 function _emit_exc_jump(e: *A64Emit)
 	_movz(e, 0, e.cur_pc & 0xFFFF, 0)
@@ -1026,6 +1031,7 @@ function _emit_get_subscr(e: *A64Emit, a: u32, b: u32, c: u32)
 	_patch_b19_here(e, j_not_lst)
 	_cmp_imm32(e, 11, core.GC_TUPLE as u32)
 	local j_not_tup = _bcond_placeholder(e, CC_NE)
+	local l_tup_fast = e.len
 	_ldr32(e, 11, 9, offsetof(core.PyTuple, len) as u32)
 	_cmp_imm(e, 10, 0)
 	local jpos2 = _bcond_placeholder(e, CC_GE)
@@ -1038,8 +1044,28 @@ function _emit_get_subscr(e: *A64Emit, a: u32, b: u32, c: u32)
 	_str64(e, 13, 20, a * 8)
 	local jd2 = _b_placeholder(e)
 
-	// GC_DICT[i48]: hash_i64(n) = (n == -1) ? -2 : n
+	// Tuple subclass fast path: GC_INSTANCE with !TP_FLAG_HAS_GETITEM and base_val == GC_TUPLE
 	_patch_b19_here(e, j_not_tup)
+	_cmp_imm32(e, 11, core.GC_INSTANCE as u32)
+	local j_not_inst = _bcond_placeholder(e, CC_NE)
+	_ldr64(e, 12, 9, offsetof(core.PyInstance, cls) as u32)
+	_ldrh(e, 12, 12, offsetof(core.GcHdr, flags) as u32)
+	_movz(e, 13, core.TP_FLAG_HAS_GETITEM as u32, 0)
+	_and_rr(e, 12, 12, 13)
+	local js_inst_gi = _cbz_placeholder(e, 12, true)
+	_ldr64(e, 9, 9, offsetof(core.PyInstance, base_val) as u32)
+	_lsr_imm(e, 12, 9, 48)
+	_movz(e, 13, 0xFFFD, 0)
+	_cmp_rr(e, 12, 13)
+	local js_inst_obj = _bcond_placeholder(e, CC_NE)
+	_ubfx48(e, 9, 9)
+	_ldrb(e, 12, 9, offsetof(core.GcHdr, kind) as u32)
+	_cmp_imm32(e, 12, core.GC_TUPLE as u32)
+	local js_inst_tup = _bcond_placeholder(e, CC_NE)
+	_b_to(e, l_tup_fast)
+
+	// GC_DICT[i48]: hash_i64(n) = (n == -1) ? -2 : n
+	_patch_b19_here(e, j_not_inst)
 	_cmp_imm32(e, 11, core.GC_DICT as u32)
 	local js_not_dict1 = _bcond_placeholder(e, CC_NE)
 	_add_imm(e, 14, 10, 1)
@@ -1123,6 +1149,9 @@ function _emit_get_subscr(e: *A64Emit, a: u32, b: u32, c: u32)
 
 	_patch_b19_here(e, js_loob)
 	_patch_b19_here(e, js_toob)
+	_patch_b19_here(e, js_inst_gi)
+	_patch_b19_here(e, js_inst_obj)
+	_patch_b19_here(e, js_inst_tup)
 	_patch_b19_here(e, js_not_dict1)
 	_patch_b19_here(e, js_not_kstr)
 	_patch_b19_here(e, js_not_dobj)
@@ -2987,7 +3016,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			_add_imm(&e, 9, 24, 5) // VAL_UNBOUND
 			_str64(&e, 9, 20, a * 8)
 		elseif op == comp.OP_UNPACK_SEQ and c <= 4 then
-			// Fast inline GC_TUPLE unpack of exact length c (e.g. enumerate 2-tuples)!
+			// Fast inline GC_TUPLE (and tuple subclass GC_INSTANCE) unpack of exact length c!
 			_ldr64(&e, 9, 20, b * 8)
 			_lsr_imm(&e, 10, 9, 48)
 			_movz(&e, 11, 0xFFFD, 0)
@@ -2997,6 +3026,7 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 			_ldrb(&e, 10, 9, offsetof(core.GcHdr, kind) as u32)
 			_cmp_imm32(&e, 10, core.GC_TUPLE as u32)
 			local ju2 = _bcond_placeholder(&e, CC_NE)
+			local l_is_tup = e.len
 			_ldr32(&e, 10, 9, offsetof(core.PyTuple, len) as u32)
 			_cmp_imm32(&e, 10, c)
 			local ju3 = _bcond_placeholder(&e, CC_NE)
@@ -3007,7 +3037,28 @@ export function jit_compile_a64(vm: *core.VmState, co: *core.PyCode): u64
 				ui += 1
 			end
 			local jud = _b_placeholder(&e)
-			_patch_b19_here(&e, ju1); _patch_b19_here(&e, ju2); _patch_b19_here(&e, ju3)
+			// Tuple subclass fast path: GC_INSTANCE with !TP_FLAG_HAS_GETITEM and base_val == GC_TUPLE
+			_patch_b19_here(&e, ju2)
+			_cmp_imm32(&e, 10, core.GC_INSTANCE as u32)
+			local ju_inst1 = _bcond_placeholder(&e, CC_NE)
+			_ldr64(&e, 10, 9, offsetof(core.PyInstance, cls) as u32)
+			_ldrh(&e, 10, 10, offsetof(core.GcHdr, flags) as u32)
+			_movz(&e, 11, core.TP_FLAG_HAS_GETITEM as u32, 0)
+			_and_rr(&e, 10, 10, 11)
+			local ju_inst2 = _cbz_placeholder(&e, 10, true)
+			_ldr64(&e, 9, 9, offsetof(core.PyInstance, base_val) as u32)
+			_lsr_imm(&e, 10, 9, 48)
+			_movz(&e, 11, 0xFFFD, 0)
+			_cmp_rr(&e, 10, 11)
+			local ju_inst3 = _bcond_placeholder(&e, CC_NE)
+			_ubfx48(&e, 9, 9)
+			_ldrb(&e, 10, 9, offsetof(core.GcHdr, kind) as u32)
+			_cmp_imm32(&e, 10, core.GC_TUPLE as u32)
+			local ju_inst4 = _bcond_placeholder(&e, CC_NE)
+			_b_to(&e, l_is_tup)
+			_patch_b19_here(&e, ju1); _patch_b19_here(&e, ju3)
+			_patch_b19_here(&e, ju_inst1); _patch_b19_here(&e, ju_inst2)
+			_patch_b19_here(&e, ju_inst3); _patch_b19_here(&e, ju_inst4)
 			_mov_rr(&e, 0, 19)
 			_mov_rr(&e, 1, 20)
 			_mov_imm64(&e, 2, co as u64)
