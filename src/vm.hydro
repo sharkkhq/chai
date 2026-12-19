@@ -10529,27 +10529,63 @@ function _call_native_bytes_set(vm: *core.VmState, nat: *core.PyNative, args: *u
 		if id == NAT_B_ENDSWITH then off = (bs.len - p.len) as u64 end
 		return core.val_from_bool(mem.eq(((bs.data as u64) + off) as *const u8, p.data as *const u8, p.len as usize))
 	when NAT_B_FIND, NAT_B_RFIND then
-		if argc ~= 1 then return core.vm_raise(vm, core.EXC_TYPE, "find() takes 1 argument" as *const u8, line) end
+		if argc < 1 or argc > 3 then return core.vm_raise(vm, core.EXC_TYPE, "find() takes 1 to 3 arguments" as *const u8, line) end
+		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
+		local slen: i64 = bs.len as i64
+		local st_i: i64 = 0
+		local en_i: i64 = slen
+		if argc >= 2 and args[1] ~= core.VAL_NONE then
+			if not core.val_is_int_or_bool(args[1]) then return core.vm_raise(vm, core.EXC_TYPE, "slice indices must be integers or None" as *const u8, line) end
+			st_i = core.val_as_i64(args[1])
+			if st_i < 0 then st_i += slen; if st_i < 0 then st_i = 0 end end
+		end
+		if argc >= 3 and args[2] ~= core.VAL_NONE then
+			if not core.val_is_int_or_bool(args[2]) then return core.vm_raise(vm, core.EXC_TYPE, "slice indices must be integers or None" as *const u8, line) end
+			en_i = core.val_as_i64(args[2])
+			if en_i < 0 then en_i += slen; if en_i < 0 then en_i = 0 end end
+		end
+		if en_i > slen then en_i = slen end
+		if st_i > slen then return core.val_from_i48(-1) end
+		if core.val_is_int_or_bool(args[0]) then
+			local bv = core.val_as_i64(args[0])
+			if bv < 0 or bv > 255 then return core.vm_raise(vm, core.EXC_VALUE, "byte must be in range(0, 256)" as *const u8, line) end
+			if st_i >= en_i then return core.val_from_i48(-1) end
+			if id == NAT_B_FIND then
+				local i: i64 = st_i
+				while i < en_i do
+					if bs.data[i as u64] == (bv as u8) then return core.val_from_i48(i) end
+					i += 1
+				end
+			else
+				local i: i64 = en_i - 1
+				while i >= st_i do
+					if bs.data[i as u64] == (bv as u8) then return core.val_from_i48(i) end
+					i -= 1
+				end
+			end
+			return core.val_from_i48(-1)
+		end
 		local pk = core.val_obj_kind(args[0])
 		if pk ~= core.GC_BYTES and pk ~= core.GC_BYTEARRAY then return core.vm_raise(vm, core.EXC_TYPE, "expected bytes-like object" as *const u8, line) end
-		local bs = core.val_as_gc(nat.self_val) as *core.PyBytes
 		local sub = core.val_as_gc(args[0]) as *core.PyBytes
 		if sub.len == 0 then
-			if id == NAT_B_RFIND then return core.val_from_i48(bs.len as i64) end
-			return core.val_from_i48(0)
+			if st_i > en_i then return core.val_from_i48(-1) end
+			if id == NAT_B_RFIND then return core.val_from_i48(en_i) end
+			return core.val_from_i48(st_i)
 		end
-		if sub.len > bs.len then return core.val_from_i48(-1) end
+		if st_i > en_i or (sub.len as i64) > (en_i - st_i) then return core.val_from_i48(-1) end
+		local max_i: i64 = en_i - (sub.len as i64)
 		if id == NAT_B_FIND then
-			local i: u32 = 0
-			while i + sub.len <= bs.len do
+			local i: i64 = st_i
+			while i <= max_i do
 				if mem.eq(((bs.data as u64) + (i as u64)) as *const u8, sub.data as *const u8, sub.len as usize) then
-					return core.val_from_i48(i as i64)
+					return core.val_from_i48(i)
 				end
 				i += 1
 			end
 		else
-			local i: i64 = (bs.len - sub.len) as i64
-			while i >= 0 do
+			local i: i64 = max_i
+			while i >= st_i do
 				if mem.eq(((bs.data as u64) + (i as u64)) as *const u8, sub.data as *const u8, sub.len as usize) then
 					return core.val_from_i48(i)
 				end

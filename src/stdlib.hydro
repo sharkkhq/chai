@@ -170,9 +170,19 @@ const STD_SYS_READLINE_FD:  u32 = 1221
 const STD_SYS_ISATTY:       u32 = 1222
 const STD_SYS_WRITE_STDERR: u32 = 1223
 const STD_SYS_GET_FLAGS:    u32 = 1224
+const STD_TLS_CONNECT:      u32 = 1225
+const STD_TLS_SEND:         u32 = 1226
+const STD_TLS_RECV:         u32 = 1227
+const STD_TLS_CLOSE:        u32 = 1228
+const STD_TLS_CIPHER:       u32 = 1229
 const HOP_READ_FD:          u64 = 14
 const HOP_ISATTY:           u64 = 15
 const HOP_WRITE_STDERR:     u64 = 16
+const HOP_TLS_CONNECT:      u64 = 35
+const HOP_TLS_SEND:         u64 = 36
+const HOP_TLS_RECV:         u64 = 37
+const HOP_TLS_CLOSE:        u64 = 38
+const HOP_TLS_CIPHER:       u64 = 39
 const STD_GC_COLLECT:    u32 = 1096
 const STD_GC_ENABLED:    u32 = 1097
 const STD_WEAKREF_NEW:   u32 = 1098
@@ -2940,12 +2950,147 @@ function _call_sys_io(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u
 	return core.VAL_NONE
 end
 
+struct TlsHostArgs
+	a0: u64
+	a1: u64
+	a2: u64
+	a3: u64
+	a4: u64
+	a5: u64
+end
+
+function _call_tls(vm: *core.VmState, id: u32, args: *u64, argc: u32, line: u32): u64
+	if vm.host_ops_fn == 0 then
+		return core.vm_raise(vm, core.EXC_OS, "TLS not supported in freestanding mode" as *const u8, line)
+	end
+	local ta: TlsHostArgs
+	ta.a0 = 0; ta.a1 = 0; ta.a2 = 0; ta.a3 = 0; ta.a4 = 0; ta.a5 = 0
+	if id == STD_TLS_CONNECT then
+		if argc ~= 4 or not core.val_is_int_or_bool(args[0]) or not core.val_is_int_or_bool(args[3]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "_tls_connect(fd, host, ca_pem, verify_flags) invalid args" as *const u8, line)
+		end
+		local host_ptr: u64 = 0
+		local host_len: u64 = 0
+		if args[1] ~= core.VAL_NONE then
+			if core.val_is_str(args[1]) then
+				local hs = core.val_as_str(args[1])
+				host_ptr = hs.data as u64
+				host_len = hs.byte_len as u64
+			else
+				local hlen: u32 = 0
+				local hp, hok = _bytes_slice(args[1], &hlen)
+				if not hok then
+					return core.vm_raise(vm, core.EXC_TYPE, "_tls_connect() hostname must be str, bytes, or None" as *const u8, line)
+				end
+				host_ptr = hp as u64
+				host_len = hlen as u64
+			end
+		end
+		local ca_ptr: u64 = 0
+		local ca_len: u64 = 0
+		if args[2] ~= core.VAL_NONE then
+			if core.val_is_str(args[2]) then
+				local cs = core.val_as_str(args[2])
+				ca_ptr = cs.data as u64
+				ca_len = cs.byte_len as u64
+			else
+				local clen: u32 = 0
+				local cp, cok = _bytes_slice(args[2], &clen)
+				if not cok then
+					return core.vm_raise(vm, core.EXC_TYPE, "_tls_connect() ca_pem must be bytes, str, or None" as *const u8, line)
+				end
+				ca_ptr = cp as u64
+				ca_len = clen as u64
+			end
+		end
+		ta.a0 = core.val_as_i64(args[0]) as u64
+		ta.a1 = host_ptr
+		ta.a2 = host_len
+		ta.a3 = ca_ptr
+		ta.a4 = ca_len
+		ta.a5 = core.val_as_i64(args[3]) as u64
+		local h = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_TLS_CONNECT, (&ta) as u64) as i64
+		if h <= 0 then return core.val_from_i48(h) end
+		if h >= core.I48_MIN and h <= core.I48_MAX then return core.val_from_i48(h) end
+		return bi.bi_to_val(bi.bi_from_u64_signed(vm, h as u64, 1))
+	elseif id == STD_TLS_SEND then
+		if argc ~= 2 then
+			return core.vm_raise(vm, core.EXC_TYPE, "_tls_send(handle, data) takes 2 arguments" as *const u8, line)
+		end
+		local hv, hok = _val_to_u64_addr(args[0])
+		if not hok then return core.vm_raise(vm, core.EXC_TYPE, "invalid TLS handle" as *const u8, line) end
+		local slen: u32 = 0
+		local src, bok = _bytes_slice(args[1], &slen)
+		if not bok then return core.vm_raise(vm, core.EXC_TYPE, "a bytes-like object is required" as *const u8, line) end
+		if slen == 0 then return core.val_from_i48(0) end
+		ta.a0 = hv
+		ta.a1 = src as u64
+		ta.a2 = slen as u64
+		local r = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_TLS_SEND, (&ta) as u64) as i64
+		if r < 0 then return core.vm_raise(vm, core.EXC_OS, "TLS send failed" as *const u8, line) end
+		return core.val_from_i48(r)
+	elseif id == STD_TLS_RECV then
+		if argc ~= 2 or not core.val_is_int_or_bool(args[1]) then
+			return core.vm_raise(vm, core.EXC_TYPE, "_tls_recv(handle, bufsize) invalid args" as *const u8, line)
+		end
+		local hv, hok = _val_to_u64_addr(args[0])
+		if not hok then return core.vm_raise(vm, core.EXC_TYPE, "invalid TLS handle" as *const u8, line) end
+		local cap = core.val_as_i64(args[1])
+		if cap < 0 then return core.vm_raise(vm, core.EXC_VALUE, "bufsize must be >= 0" as *const u8, line) end
+		if cap == 0 then
+			local eb = core.bytes_new(vm, 0 as *const u8, 0, false)
+			if (eb as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_obj(eb as *core.GcHdr)
+		end
+		if cap > 65536 then cap = 65536 end
+		local buf = core.raw_alloc(vm, cap as u64)
+		if (buf as u64) == 0 then return core.VAL_EXC end
+		ta.a0 = hv
+		ta.a1 = buf as u64
+		ta.a2 = cap as u64
+		local r = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_TLS_RECV, (&ta) as u64) as i64
+		if r < 0 then
+			core.raw_free(vm, buf)
+			return core.vm_raise(vm, core.EXC_OS, "TLS recv failed" as *const u8, line)
+		end
+		if r == 0 then
+			core.raw_free(vm, buf)
+			local eb = core.bytes_new(vm, 0 as *const u8, 0, false)
+			if (eb as u64) == 0 then return core.VAL_EXC end
+			return core.val_from_obj(eb as *core.GcHdr)
+		end
+		local bs = core.bytes_new(vm, buf as *const u8, r as u32, false)
+		core.raw_free(vm, buf)
+		if (bs as u64) == 0 then return core.VAL_EXC end
+		return core.val_from_obj(bs as *core.GcHdr)
+	elseif id == STD_TLS_CLOSE then
+		if argc ~= 1 then return core.VAL_NONE end
+		local hv, hok = _val_to_u64_addr(args[0])
+		if hok and hv ~= 0 then
+			ta.a0 = hv
+			local _ = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_TLS_CLOSE, (&ta) as u64)
+		end
+		return core.VAL_NONE
+	elseif id == STD_TLS_CIPHER then
+		if argc ~= 1 then
+			return core.vm_raise(vm, core.EXC_TYPE, "_tls_cipher(handle) takes 1 argument" as *const u8, line)
+		end
+		local hv, hok = _val_to_u64_addr(args[0])
+		if not hok or hv == 0 then return core.val_from_i48(0) end
+		ta.a0 = hv
+		local r = rt.call3(vm.host_ops_fn, vm.host_ctx, HOP_TLS_CIPHER, (&ta) as u64) as i64
+		return core.val_from_i48(r)
+	end
+	return core.VAL_NONE
+end
+
 export function stdlib_call_native(vm: *core.VmState, nat: *core.PyNative, sca: *core.StdCallArgs): u64
 	local id = nat.native_id
 	local args = sca.args
 	local argc = sca.argc
 	local line = sca.line
 	if id >= STD_SYS_READ_FD and id <= STD_SYS_GET_FLAGS then return _call_sys_io(vm, id, args, argc, line) end
+	if id >= STD_TLS_CONNECT and id <= STD_TLS_CIPHER then return _call_tls(vm, id, args, argc, line) end
 	if id >= STD_RE_PAT_MATCH and id <= STD_RE_PAT_SEARCH then return _call_re_pat(vm, nat, id - STD_RE_PAT_MATCH, args, argc, line) end
 	if id >= STD_HEAPQ_PUSH and id <= STD_HEAPQ_PUSHPOP then return _call_heapq(vm, id, args, argc, line) end
 	if id >= STD_SIO_WRITE and id <= STD_BIO_WRITE then return _call_io_buf(vm, id, args, argc, line) end
@@ -3831,10 +3976,29 @@ function _load_frozen_os(vm: *core.VmState, name: *core.PyStr): u64
 		return _exec_py_mod(vm, name, "class Policy: pass\ndefault = Policy(); HTTP = Policy(); compat32 = Policy()\n" as *const u8)
 	elseif core.str_eq_bytes(name, "http.server" as *const u8, 11) then
 		return _exec_py_mod(vm, name, "import socketserver\nclass HTTPServer(socketserver.TCPServer): pass\nclass ThreadingHTTPServer(socketserver.ThreadingMixIn, HTTPServer): pass\nclass BaseHTTPRequestHandler(socketserver.StreamRequestHandler):\n    protocol_version = 'HTTP/1.0'\n    def log_message(self, fmt, *a): pass\nclass SimpleHTTPRequestHandler(BaseHTTPRequestHandler): pass\n" as *const u8)
+	elseif core.str_eq_bytes(name, "ssl" as *const u8, 3) then
+		local rm = core.gc_root_mark(vm)
+		local m = core.module_new(vm, name)
+		if (m as u64) == 0 then core.gc_root_restore(vm, rm); return core.VAL_EXC end
+		core.gc_root_push_obj(vm, m as *core.GcHdr)
+		core.dict_set_str(vm, vm.modules, name, core.val_from_obj(m as *core.GcHdr))
+		_reg_fn(vm, m.dict, "_tls_connect" as *const u8, STD_TLS_CONNECT)
+		_reg_fn(vm, m.dict, "_tls_send" as *const u8, STD_TLS_SEND)
+		_reg_fn(vm, m.dict, "_tls_recv" as *const u8, STD_TLS_RECV)
+		_reg_fn(vm, m.dict, "_tls_close" as *const u8, STD_TLS_CLOSE)
+		_reg_fn(vm, m.dict, "_tls_cipher" as *const u8, STD_TLS_CIPHER)
+		local py = "import os\nfrom collections import namedtuple\nclass SSLError(OSError): pass\nclass SSLZeroReturnError(SSLError): pass\nclass SSLWantReadError(SSLError): pass\nclass SSLWantWriteError(SSLError): pass\nclass SSLSyscallError(SSLError): pass\nclass SSLEOFError(SSLError): pass\nclass SSLCertVerificationError(SSLError): pass\nCertificateError = SSLCertVerificationError\nCERT_NONE = 0\nCERT_OPTIONAL = 1\nCERT_REQUIRED = 2\nPROTOCOL_TLS = 2\nPROTOCOL_TLS_CLIENT = 16\nPROTOCOL_TLS_SERVER = 17\nPROTOCOL_TLSv1_2 = 5\nOP_NO_SSLv2 = 0x1000000\nOP_NO_SSLv3 = 0x2000000\nOP_NO_TLSv1 = 0x4000000\nOP_NO_TLSv1_1 = 0x10000000\nOP_NO_COMPRESSION = 0x20000\nclass Purpose:\n    SERVER_AUTH = '1.3.6.1.5.5.7.3.1'\n    CLIENT_AUTH = '1.3.6.1.5.5.7.3.2'\nclass TLSVersion:\n    MINIMUM_SUPPORTED = -2\n    TLSv1_2 = 771\n    TLSv1_3 = 772\n    MAXIMUM_SUPPORTED = -1\nclass VerifyMode:\n    CERT_NONE = 0\n    CERT_OPTIONAL = 1\n    CERT_REQUIRED = 2\nHAS_SNI = True\nHAS_TLSv1_3 = True\nHAS_ALPN = False\nHAS_NPN = False\nOPENSSL_VERSION = 'Sapphire TLS 1.3 (RFC 8446)'\nOPENSSL_VERSION_INFO = (3, 0, 0, 0, 0)\nDefaultVerifyPaths = namedtuple('DefaultVerifyPaths', ['cafile', 'capath', 'openssl_cafile_env', 'openssl_cafile', 'openssl_capath_env', 'openssl_capath'])\ndef get_default_verify_paths():\n    cands = [os.environ.get('SSL_CERT_FILE'), '/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/cert.pem', '/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem']\n    cafile = None\n    for p in cands:\n        if p and os.path.exists(p):\n            cafile = p; break\n    if cafile is None:\n        try:\n            import certifi\n            p = certifi.where()\n            if p and os.path.exists(p): cafile = p\n        except Exception:\n            pass\n    return DefaultVerifyPaths(cafile, None, 'SSL_CERT_FILE', cafile or '/etc/ssl/certs/ca-certificates.crt', 'SSL_CERT_DIR', '/etc/ssl/certs')\nclass SSLSocket:\n    def __init__(self, sock, context, server_hostname=None):\n        self._sock = sock; self.context = context; self.server_hostname = server_hostname; self._tls = 0; self._closed = False\n    def do_handshake(self):\n        vflags = 2 if self.context.verify_mode == CERT_NONE else (0 if self.context.check_hostname else 1)\n        h = _tls_connect(self._sock.fileno(), self.server_hostname or '', bytes(self.context._ca_pem), vflags)\n        if h == -2: raise SSLCertVerificationError('certificate verify failed')\n        if h <= 0: raise SSLError('TLS 1.3 handshake failed')\n        self._tls = h\n    def send(self, data):\n        if not isinstance(data, (bytes, bytearray)): data = bytes(data)\n        try: return _tls_send(self._tls, data)\n        except OSError as e: raise SSLError(str(e))\n    write = send\n    def sendall(self, data):\n        if not isinstance(data, (bytes, bytearray)): data = bytes(data)\n        pos = 0; n = len(data)\n        while pos < n:\n            try: sent = _tls_send(self._tls, data[pos:])\n            except OSError as e: raise SSLError(str(e))\n            if sent <= 0: raise SSLError('TLS sendall failed')\n            pos += sent\n    def recv(self, bufsize=1024):\n        try: return _tls_recv(self._tls, bufsize)\n        except OSError as e: raise SSLError(str(e))\n    def read(self, len=1024): return self.recv(len)\n    def version(self): return 'TLSv1.3' if self._tls else None\n    def cipher(self):\n        if not self._tls: return None\n        cid = _tls_cipher(self._tls)\n        if cid == 0x1301: return ('TLS_AES_128_GCM_SHA256', 'TLSv1.3', 128)\n        if cid == 0x1303: return ('TLS_CHACHA20_POLY1305_SHA256', 'TLSv1.3', 256)\n        return None\n    def fileno(self): return self._sock.fileno()\n    def close(self):\n        if self._tls:\n            _tls_close(self._tls); self._tls = 0\n        if self._sock is not None: self._sock.close()\n        self._closed = True\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\nclass SSLContext:\n    def __init__(self, protocol=PROTOCOL_TLS_CLIENT):\n        self.protocol = protocol\n        self.verify_mode = CERT_REQUIRED if protocol == PROTOCOL_TLS_CLIENT else CERT_NONE\n        self.check_hostname = (protocol == PROTOCOL_TLS_CLIENT)\n        self._ca_pem = bytearray()\n    def load_verify_locations(self, cafile=None, capath=None, cadata=None):\n        if cafile:\n            with open(cafile, 'rb') as f:\n                self._ca_pem.extend(b'\\n'); self._ca_pem.extend(f.read())\n        if capath and os.path.isdir(capath):\n            for fn in os.listdir(capath):\n                fp = os.path.join(capath, fn)\n                if os.path.isfile(fp) and (fn.endswith('.pem') or fn.endswith('.crt') or fn.endswith('.0')):\n                    with open(fp, 'rb') as f:\n                        self._ca_pem.extend(b'\\n'); self._ca_pem.extend(f.read())\n        if cadata is not None:\n            b = cadata.encode('ascii') if isinstance(cadata, str) else bytes(cadata)\n            self._ca_pem.extend(b'\\n'); self._ca_pem.extend(b)\n    def load_default_certs(self, purpose=None):\n        cafile = get_default_verify_paths().cafile\n        if cafile: self.load_verify_locations(cafile=cafile)\n    def wrap_socket(self, sock, server_side=False, do_handshake_on_connect=True, suppress_ragged_eofs=True, server_hostname=None):\n        ss = SSLSocket(sock, self, server_hostname=server_hostname)\n        if do_handshake_on_connect and getattr(sock, '_fd', -1) >= 0: ss.do_handshake()\n        return ss\ndef create_default_context(purpose=None, *, cafile=None, capath=None, cadata=None):\n    ctx = SSLContext(PROTOCOL_TLS_CLIENT)\n    if cafile or capath or cadata: ctx.load_verify_locations(cafile=cafile, capath=capath, cadata=cadata)\n    else: ctx.load_default_certs()\n    return ctx\ndef _create_unverified_context(*a, **kw):\n    ctx = SSLContext(PROTOCOL_TLS_CLIENT); ctx.check_hostname = False; ctx.verify_mode = CERT_NONE; return ctx\n_create_default_https_context = create_default_context\n" as *const u8
+		local n: u64 = 0; while py[n] ~= 0 do n += 1 end
+		local st = vm_m.vm_eval_in_dict(vm, py, n, m.dict)
+		core.gc_root_restore(vm, rm)
+		if st ~= core.STATUS_OK then return core.VAL_EXC end
+		return core.val_from_obj(m as *core.GcHdr)
 	elseif core.str_eq_bytes(name, "http.client" as *const u8, 11) then
-		return _exec_py_mod(vm, name, "import socket\nclass HTTPException(Exception): pass\nclass NotConnected(HTTPException): pass\nclass InvalidURL(HTTPException): pass\nclass UnknownProtocol(HTTPException): pass\nclass UnknownTransferEncoding(HTTPException): pass\nclass UnimplementedFileMode(HTTPException): pass\nclass IncompleteRead(HTTPException):\n    def __init__(self, partial, expected=None): self.partial = partial; self.expected = expected; super().__init__(f'IncompleteRead({len(partial)} bytes)')\nclass ImproperConnectionState(HTTPException): pass\nclass CannotSendRequest(ImproperConnectionState): pass\nclass CannotSendHeader(ImproperConnectionState): pass\nclass ResponseNotReady(ImproperConnectionState): pass\nclass BadStatusLine(HTTPException): pass\nclass LineTooLong(HTTPException): pass\nclass RemoteDisconnected(ConnectionResetError, BadStatusLine): pass\nclass HTTPMessage(dict): pass\nclass HTTPResponse:\n    def __init__(self, status, reason, headers, body):\n        self.status = status; self.code = status; self.reason = reason; self.headers = headers; self._body = body\n    def read(self): return self._body\n    def getheader(self, name, default=None): return self.headers.get(name.lower(), default)\n    def __enter__(self): return self\n    def __exit__(self, *a): return False\nclass HTTPConnection:\n    def __init__(self, host, port=80, timeout=None):\n        self.host = host; self.port = port; self._sock = None; self._resp = None\n    def request(self, method, url, body=None, headers=None):\n        s = socket.create_connection((self.host, self.port))\n        self._sock = s\n        hdrs = {'Host': f'{self.host}:{self.port}', 'Connection': 'close'}\n        if headers:\n            for k, v in headers.items(): hdrs[k] = v\n        if body is not None:\n            if isinstance(body, str): body = body.encode('utf-8')\n            hdrs['Content-Length'] = str(len(body))\n        req = f'{method} {url} HTTP/1.1\\r\\n' + ''.join(f'{k}: {v}\\r\\n' for k, v in hdrs.items()) + '\\r\\n'\n        s.sendall(req.encode('ascii'))\n        if body: s.sendall(body)\n        chunks = []\n        while True:\n            c = s.recv(4096)\n            if not c: break\n            chunks.append(c)\n        s.close()\n        raw = b''.join(chunks)\n        sep = raw.find(b'\\r\\n\\r\\n')\n        head = raw[:sep].decode('latin-1') if sep >= 0 else raw.decode('latin-1')\n        bdata = raw[sep+4:] if sep >= 0 else b''\n        lines = head.split('\\r\\n')\n        parts = lines[0].split(' ', 2)\n        st = int(parts[1]) if len(parts) > 1 else 200\n        rsn = parts[2] if len(parts) > 2 else 'OK'\n        rh = {}\n        for ln in lines[1:]:\n            if ':' in ln: k, v = ln.split(':', 1); rh[k.strip().lower()] = v.strip()\n        self._resp = HTTPResponse(st, rsn, rh, bdata)\n    def getresponse(self): return self._resp\n    def close(self):\n        if self._sock: self._sock.close()\n" as *const u8)
+		return _exec_py_mod(vm, name, "import socket\nHTTP_PORT = 80\nHTTPS_PORT = 443\nclass HTTPException(Exception): pass\nclass NotConnected(HTTPException): pass\nclass InvalidURL(HTTPException): pass\nclass UnknownProtocol(HTTPException): pass\nclass UnknownTransferEncoding(HTTPException): pass\nclass UnimplementedFileMode(HTTPException): pass\nclass IncompleteRead(HTTPException):\n    def __init__(self, partial, expected=None): self.partial = partial; self.expected = expected; super().__init__(f'IncompleteRead({len(partial)} bytes)')\nclass ImproperConnectionState(HTTPException): pass\nclass CannotSendRequest(ImproperConnectionState): pass\nclass CannotSendHeader(ImproperConnectionState): pass\nclass ResponseNotReady(ImproperConnectionState): pass\nclass BadStatusLine(HTTPException): pass\nclass LineTooLong(HTTPException): pass\nclass RemoteDisconnected(ConnectionResetError, BadStatusLine): pass\nclass HTTPMessage(dict):\n    def __init__(self, items=None):\n        super().__init__(); self._list = []\n        if items:\n            for k, v in (items.items() if hasattr(items, 'items') else items): self[k] = v\n    def __setitem__(self, k, v):\n        self._list.append((k, v)); dict.__setitem__(self, k.lower(), v)\n    def __getitem__(self, k): return dict.__getitem__(self, k.lower())\n    def get(self, k, default=None): return dict.get(self, k.lower(), default)\n    def __contains__(self, k): return dict.__contains__(self, k.lower())\n    def get_all(self, name, failobj=None):\n        kl = name.lower(); res = [v for k, v in self._list if k.lower() == kl]\n        return res if res else failobj\ndef _decode_chunked(bdata):\n    out = bytearray(); i = 0; n = len(bdata); done = False\n    while i < n:\n        eol = bdata.find(b'\\r\\n', i)\n        if eol < 0: raise IncompleteRead(bytes(out))\n        sz_str = bdata[i:eol].split(b';', 1)[0].strip()\n        if not sz_str: i = eol + 2; continue\n        sz = int(sz_str, 16)\n        i = eol + 2\n        if sz == 0: done = True; break\n        if i + sz > n: raise IncompleteRead(bytes(out))\n        out.extend(bdata[i:i+sz])\n        i += sz + 2\n    if not done: raise IncompleteRead(bytes(out))\n    return bytes(out)\nclass HTTPResponse:\n    def __init__(self, status, reason, headers, body, url=None):\n        self.status = status; self.code = status; self.reason = reason; self.version = 11\n        self.headers = headers if isinstance(headers, HTTPMessage) else HTTPMessage(headers)\n        self.msg = self.headers; self._body = body; self._pos = 0; self.url = url; self.closed = False\n    def read(self, amt=None):\n        if amt is None or amt < 0:\n            out = self._body[self._pos:]; self._pos = len(self._body); return out\n        out = self._body[self._pos:self._pos + amt]; self._pos += len(out); return out\n    def getheader(self, name, default=None): return self.headers.get(name, default)\n    def getheaders(self): return list(self.headers._list)\n    def info(self): return self.headers\n    def getcode(self): return self.status\n    def geturl(self): return self.url\n    def close(self): self.closed = True\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\nclass HTTPConnection:\n    default_port = HTTP_PORT\n    def __init__(self, host, port=None, timeout=None):\n        self.host = host; self.port = self.default_port if port is None else int(port); self.timeout = timeout; self._sock = None; self._resp = None\n    def _connect_sock(self): return socket.create_connection((self.host, self.port))\n    def request(self, method, url, body=None, headers=None):\n        s = self._connect_sock(); self._sock = s\n        host_hdr = self.host if self.port == self.default_port else f'{self.host}:{self.port}'\n        hdrs = {'Host': host_hdr, 'Connection': 'close'}\n        if headers:\n            low = {k.lower(): k for k in hdrs}\n            for k, v in headers.items():\n                kl = k.lower()\n                if kl in low and low[kl] != k: del hdrs[low[kl]]\n                hdrs[k] = v; low[kl] = k\n        if body is not None:\n            if isinstance(body, str): body = body.encode('utf-8')\n            if 'content-length' not in {k.lower() for k in hdrs}: hdrs['Content-Length'] = str(len(body))\n        req = f'{method} {url} HTTP/1.1\\r\\n' + ''.join(f'{k}: {v}\\r\\n' for k, v in hdrs.items()) + '\\r\\n'\n        try:\n            s.sendall(req.encode('latin-1'))\n            if body: s.sendall(body)\n            chunks = []\n            while True:\n                c = s.recv(4096)\n                if not c: break\n                chunks.append(c)\n        finally:\n            s.close(); self._sock = None\n        raw = b''.join(chunks)\n        if not raw: raise RemoteDisconnected('Remote end closed connection without response')\n        sep = raw.find(b'\\r\\n\\r\\n')\n        head = raw[:sep].decode('latin-1') if sep >= 0 else raw.decode('latin-1')\n        bdata = raw[sep+4:] if sep >= 0 else b''\n        lines = head.split('\\r\\n')\n        parts = lines[0].split(' ', 2)\n        if len(parts) < 2: raise BadStatusLine(lines[0])\n        st = int(parts[1])\n        rsn = parts[2] if len(parts) > 2 else ''\n        rh = HTTPMessage()\n        for ln in lines[1:]:\n            if ':' in ln: k, v = ln.split(':', 1); rh[k.strip()] = v.strip()\n        if 'chunked' in rh.get('transfer-encoding', '').lower(): bdata = _decode_chunked(bdata)\n        self._resp = HTTPResponse(st, rsn, rh, bdata)\n    def getresponse(self): return self._resp\n    def close(self):\n        if self._sock: self._sock.close(); self._sock = None\nclass HTTPSConnection(HTTPConnection):\n    default_port = HTTPS_PORT\n    def __init__(self, host, port=None, *, timeout=None, context=None):\n        super().__init__(host, port=port, timeout=timeout)\n        import ssl as _ssl\n        self._context = context if context is not None else _ssl.create_default_context()\n    def _connect_sock(self):\n        s = socket.create_connection((self.host, self.port))\n        try: return self._context.wrap_socket(s, server_hostname=self.host)\n        except Exception: s.close(); raise\n" as *const u8)
+	elseif core.str_eq_bytes(name, "urllib.error" as *const u8, 12) then
+		return _exec_py_mod(vm, name, "class URLError(OSError):\n    def __init__(self, reason, filename=None):\n        self.reason = reason; super().__init__(reason)\nclass HTTPError(URLError):\n    def __init__(self, url, code, msg, hdrs, fp):\n        self.url = url; self.code = code; self.status = code; self.msg = msg; self.hdrs = hdrs; self.headers = hdrs; self.fp = fp\n        super().__init__(f'HTTP Error {code}: {msg}')\n    def read(self, amt=None): return self.fp.read(amt) if self.fp is not None else b''\n    def getcode(self): return self.code\n    def geturl(self): return self.url\n    def close(self):\n        if self.fp is not None: self.fp.close()\n    def __enter__(self): return self\n    def __exit__(self, *a): self.close(); return False\nclass ContentTooShortError(URLError):\n    def __init__(self, message, content):\n        super().__init__(message); self.content = content\n" as *const u8)
 	elseif core.str_eq_bytes(name, "urllib.request" as *const u8, 14) then
-		return _exec_py_mod(vm, name, "import http.client as _hc\nclass Request:\n    def __init__(self, url, data=None, headers=None, method=None):\n        self.full_url = url; self.data = data; self.headers = headers or {}; self.method = method or ('POST' if data is not None else 'GET')\ndef urlopen(url, data=None, timeout=None):\n    req = url if isinstance(url, Request) else Request(url, data=data)\n    u = req.full_url\n    if u.startswith('http://'): u = u[7:]\n    slash = u.find('/')\n    hp = u if slash < 0 else u[:slash]\n    path = '/' if slash < 0 else u[slash:]\n    if ':' in hp: h, p = hp.split(':', 1); port = int(p)\n    else: h, port = hp, 80\n    c = _hc.HTTPConnection(h, port)\n    c.request(req.method, path, body=req.data, headers=req.headers)\n    return c.getresponse()\n" as *const u8)
+		return _exec_py_mod(vm, name, "import http.client as _hc, urllib.parse as _up, urllib.error as _ue\nclass Request:\n    def __init__(self, url, data=None, headers=None, origin_req_host=None, unverifiable=False, method=None):\n        self.full_url = url; self.data = data; self.headers = dict(headers) if headers else {}\n        self.origin_req_host = origin_req_host; self.unverifiable = unverifiable; self._method = method\n        sp = _up.urlsplit(url)\n        self.type = sp.scheme; self.host = sp.netloc\n        self.selector = (sp.path or '/') + (f'?{sp.query}' if sp.query else '')\n    def get_method(self): return self._method if self._method is not None else ('POST' if self.data is not None else 'GET')\n    def add_header(self, key, val): self.headers[key] = val\n    def get_header(self, header_name, default=None):\n        kl = header_name.lower()\n        for k, v in self.headers.items():\n            if k.lower() == kl: return v\n        return default\ndef urlopen(url, data=None, timeout=None, *, cafile=None, capath=None, cadefault=False, context=None):\n    req = url if isinstance(url, Request) else Request(url, data=data)\n    if data is not None and isinstance(url, Request): req.data = data\n    if (cafile is not None or capath is not None) and context is None:\n        import ssl as _ssl\n        context = _ssl.create_default_context(cafile=cafile, capath=capath)\n    cur_url = req.full_url; method = req.get_method(); body = req.data; hdrs = dict(req.headers)\n    if not any(k.lower() == 'user-agent' for k in hdrs): hdrs['User-Agent'] = 'Python-urllib/3.12'\n    resp = None\n    for _ in range(11):\n        sp = _up.urlsplit(cur_url)\n        scheme = sp.scheme.lower(); host = sp.hostname; port = sp.port\n        if not host: raise _ue.URLError('no host given')\n        path = (sp.path or '/') + (f'?{sp.query}' if sp.query else '')\n        if scheme == 'https': c = _hc.HTTPSConnection(host, port, timeout=timeout, context=context)\n        elif scheme == 'http': c = _hc.HTTPConnection(host, port, timeout=timeout)\n        else: raise _ue.URLError(f'unknown url type: {scheme}')\n        try:\n            c.request(method, path, body=body, headers=hdrs)\n        except OSError as e:\n            raise _ue.URLError(e)\n        resp = c.getresponse(); resp.url = cur_url\n        if resp.status in (301, 302, 303, 307, 308):\n            loc = resp.getheader('location')\n            if loc:\n                cur_url = _up.urljoin(cur_url, loc)\n                if (resp.status == 303 and method not in ('GET', 'HEAD')) or (resp.status in (301, 302) and method == 'POST'):\n                    method = 'GET'; body = None\n                    hdrs = {k: v for k, v in hdrs.items() if k.lower() not in ('content-length', 'content-type')}\n                continue\n        if resp.status >= 400: raise _ue.HTTPError(cur_url, resp.status, resp.reason, resp.headers, resp)\n        return resp\n    raise _ue.HTTPError(cur_url, 310, 'Too many redirects', resp.headers if resp else {}, resp)\n" as *const u8)
 	elseif core.str_eq_bytes(name, "threading" as *const u8, 9) then
 		return _exec_py_mod(vm, name, "class Lock:\n    def __init__(self): self._l = False\n    def acquire(self, blocking=True): self._l = True; return True\n    def release(self): self._l = False\n    def locked(self): return self._l\n    def __enter__(self): self.acquire(); return self\n    def __exit__(self, *a): self.release(); return False\nRLock = Lock\nclass Event:\n    def __init__(self): self._f = False\n    def is_set(self): return self._f\n    def set(self): self._f = True\n    def clear(self): self._f = False\n    def wait(self, timeout=None): return self._f\nclass Semaphore:\n    def __init__(self, value=1): self._v = value\n    def acquire(self, blocking=True): self._v -= 1; return True\n    def release(self, n=1): self._v += n\n    def __enter__(self): self.acquire(); return self\n    def __exit__(self, *a): self.release(); return False\nclass local: pass\nclass Thread:\n    def __init__(self, target=None, name='Thread', args=(), kwargs=None, daemon=False):\n        self._t = target; self.name = name; self._a = args; self._kw = kwargs or {}; self.daemon = daemon; self._alive = False\n    def start(self):\n        self._alive = True\n        if self._t: self._t(*self._a, **self._kw)\n        self._alive = False\n    def join(self, timeout=None): pass\n    def is_alive(self): return self._alive\n_main = Thread(name='MainThread')\ndef current_thread(): return _main\ndef main_thread(): return _main\n" as *const u8)
 	elseif core.str_eq_bytes(name, "venv" as *const u8, 4) then

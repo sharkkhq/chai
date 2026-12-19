@@ -18,6 +18,7 @@ import "std/os/vm.asm" as osvm
 import "std/os/time.asm" as ostime
 import "std/crypto/random.asm" as osrand
 import "chai/lib.asm" as chai
+import "chai/tls_host.asm" as tlshost
 import "chai/cpyapi.asm" as cpy
 
 BASE            = 0x400000
@@ -1573,6 +1574,25 @@ host_os_dispatch:
 				a0 = mem64[args + 0]
 			a1 = mem64[args + 8]
 			invoke osnet.set_nonblock
+			elseif op == 35 then
+				a0 := args
+				invoke tlshost.tls_connect
+			elseif op == 36 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				a2 = mem64[args + 16]
+				invoke tlshost.tls_send
+			elseif op == 37 then
+				a0 = mem64[args + 0]
+				a1 = mem64[args + 8]
+				a2 = mem64[args + 16]
+				invoke tlshost.tls_recv
+			elseif op == 38 then
+				a0 = mem64[args + 0]
+				invoke tlshost.tls_close
+			elseif op == 39 then
+				a0 = mem64[args + 0]
+				invoke tlshost.tls_cipher
 			elseif op == 40 then
 				// HOP_DLOPEN(path, flags)
 				t0 = mem64[args + 0]
@@ -2568,6 +2588,7 @@ emit osvm.text
 emit osvm.text_jit
 emit ostime.text
 emit osrand.text
+emit tlshost.text
 
 MSG_VER1_LEN     = msg_ver1_end - msg_ver1
 MSG_VER2_LEN     = msg_ver2_end - msg_ver2
@@ -2631,6 +2652,7 @@ msg_arg_m_end: byte 0
 msg_arg_opt:   byte "Argument expected for option", 10
 msg_arg_opt_end: byte 0
 emit chai.rodata
+emit tlshost.rodata
 emit cpy.rodata
 
 align 0x10000
