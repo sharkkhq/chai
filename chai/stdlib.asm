@@ -44284,7 +44284,7 @@ end
 // @hydro-input kind=hydro path=bigint.hydro ver=1.0.0 blake3=be5569a58e84a5dd1b1b54162c95fcad555d7e9878fd20539167a6501191da5a
 // @hydro-input kind=hydro path=cbc.hydro ver=1.0.0 blake3=d020b29e0e1fc5f6e72da410af26232804c2c4806dbc2a82639bc3fbadf47b4b
 // @hydro-input kind=asm path=chai/jit_rt.asm ver=1.0.0 blake3=68610e392a3af1a3b6667de327412f181a51de25dcf76c785a2ad7f53500c1a7
-// @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=f76149bf3fb6ed99d5e708f6ba78eb05ffeeb1f6834df6384f160573957acb65
+// @hydro-input kind=asm path=chai/rt.asm ver=1.0.0 blake3=6503357842400200dc1a23d4896d18c58752789a69f05cfb872428d4b0be0dda
 // @hydro-input kind=hydro path=comp.hydro ver=1.0.0 blake3=d0db98e44b358d705ee797f1f45f22689d822a8181c9943ed35d4338ea920ce5
 // @hydro-input kind=hydro path=core.hydro ver=1.0.0 blake3=04afba9120de9b01a923217ff22d71fb99dc2e0c6eea2d45f3af6b944ac1bfd6
 // @hydro-input kind=hydro path=lexer.hydro ver=1.0.0 blake3=b6eada2322b3054ea6199ac3dffbe3a4e7dd8a10efe67e8bb35817398ac81069
@@ -44294,10 +44294,10 @@ end
 // @hydro-input kind=asm path=std/compress/deflate.asm ver=1.0.0 blake3=d358561084facb012c5b62a966346d20eeab6e7919d6f054fcab70f6b210705c
 // @hydro-input kind=asm path=std/compress/gzip.asm ver=1.0.0 blake3=b462ee6eb53c7c8de750a007a5f2865eb1015e5b783234ab4ac66d02f1e29751
 // @hydro-input kind=asm path=std/compress/lzma.asm ver=1.0.0 blake3=8f4882a68c4cb267ae8e23499d74ad26e75ed9130f2f1e3a741ba840f7185cc2
-// @hydro-input kind=asm path=std/crypto/blake2b.asm ver=1.0.0 blake3=c5c948c9605170b5193854d839b828d4578db2b0283b07afc8e9d4d9ce6832d9
+// @hydro-input kind=asm path=std/crypto/blake2b.asm ver=1.0.0 blake3=f937b8efe25ce5a8294abd863f91071d134a1d04625baac9fa76ea38f37f2325
 // @hydro-input kind=asm path=std/crypto/blake2s.asm ver=1.0.0 blake3=6a0de74b90b83f136ddf97a4bb976858f9b2d7670c6cf39751d5b3edd02e0c66
 // @hydro-input kind=asm path=std/crypto/pbkdf2.asm ver=1.0.0 blake3=a27769bf1fdbb95ba71d40fb1aa82834b8541c3b8ef65da862299f3ee112d2d0
-// @hydro-input kind=asm path=std/crypto/sha256.asm ver=1.0.0 blake3=211ac8ebb9ff1f2524b28f859dd51f2d34f477c8dc05dfa68db90a7e2e1b56df
+// @hydro-input kind=asm path=std/crypto/sha256.asm ver=1.0.0 blake3=21322d4f3d3a8936559ed0337d9ffd0f86f7a760c8a9f44cf1cc4d9fb528efc5
 // @hydro-input kind=asm path=std/crypto/sha3.asm ver=1.0.0 blake3=19a3e2275e8e1b5c8caa03bd675eae60592fb3967127b31a3e8744f43683cb70
 // @hydro-input kind=asm path=std/crypto/sha512.asm ver=1.0.0 blake3=c330a69d81b069af0367621f562405ec0e1b448fa3900d9c79128f11428eb8df
 // @hydro-input kind=asm path=std/enc/bitstream.asm ver=1.0.0 blake3=b6945f71c0425c968f83224cd36f401854c7e1963e7e523271daba0a144d88c8
@@ -44307,9 +44307,9 @@ end
 // @hydro-input kind=asm path=std/fmt_float.asm ver=1.0.0 blake3=8042697b58ad273cf06625f996fb4850c51b6133685aad3e72cc2bad539e3488
 // @hydro-input kind=asm path=std/hash/crc.asm ver=1.0.0 blake3=5a46529a76b6cde3cb66b8dfe018955c23b66aafc433ec26af57e093f5e3b414
 // @hydro-input kind=asm path=std/hash/crc32.asm ver=1.0.0 blake3=9e829757f1fc11ff3bb7944b7e18e9e03d066ee8b7d8e1c5227f49e037f53cc0
-// @hydro-input kind=asm path=std/math_f64.asm ver=1.0.0 blake3=7ba7e1bf3485eec78f467e8b45172b84264f8a0948fe7a03bac9b788eac79ace
+// @hydro-input kind=asm path=std/math/float64.asm ver=1.0.0 blake3=49fa3d7bd6488ed9df8b2ce6c99968c867ccd0e7420eacc17045f9cabb08ba54
 // @hydro-input kind=asm path=std/mem.asm ver=1.0.0 blake3=fd1f6813a4ebc53f61a3d3b344443c6f9a4699fafd712cd1757ffbb641b735e3
-// @hydro-input kind=asm path=std/simd/scan.asm ver=1.0.0 blake3=f7d2f65e5b6ec668a2cfe5774fc85a8bded97133884b3fc124d9d1595d32fd6e
+// @hydro-input kind=asm path=std/scan.asm ver=1.0.0 blake3=d0f8a949371ca8801df1ef57c83b6909804bb6a20af8ff8fbd45a0f0cc568267
 // @hydro-input kind=asm path=std/unicode.asm ver=1.0.0 blake3=a3d68e8a048cc7f293f61e4850a69bfb05ca96e76573c6707c16efb4993624e9
 // @hydro-input kind=hydro path=stdlib.hydro ver=1.0.0 blake3=fb6d76f6f90fd935ad8c38d01244276a797bac0a4fc61e1902c0792a46a06ba4
 // @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=7a448f78f498cfd3aa7686be6c80b449bef427035ffeeb5b5a2aa9c166c0266e

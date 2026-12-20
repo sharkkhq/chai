@@ -12,7 +12,7 @@ Freestanding, zero-libc **Python 3** runtime written in **Hydro** (`src/*.hydro`
   - `src/vm.hydro`: Register VM interpreter, Python 3 builtins, exception unwinding & traceback formatting.
   - **Never hand-edit generated `chai/*.asm` files** — edit `src/*.hydro`, run `make hydro`, and commit both.
 - **Hand-written Sapphire**:
-  - `chai/rt.asm`: 6-ABI runtime bridge (indirect callbacks, GP-clean IEEE-754 `f64` + `std/math_f64.asm` wrappers, hardware 128-bit `i48_mul_checked`).
+  - `chai/rt.asm`: 6-ABI runtime bridge (indirect callbacks, GP-clean IEEE-754 `f64` + `std/math/float64.asm` wrappers, `std/scan.asm` SIMD wrappers, hardware 128-bit `i48_mul_checked`).
   - `cli/chai.asm`: Cross-OS standalone CLI (`-c`, `-`, `<script.py>`, `--fuel`, `--max-memory`, `--disasm`, `--version`).
 
 ## Core Invariants (Never Violate)

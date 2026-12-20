@@ -124,6 +124,7 @@ contract chai_init
 end
 
 region rodata
+	emit rt.rodata
 	emit re_vm.rodata
 	emit stdlib.rodata
 	emit vm.rodata
@@ -132,7 +133,6 @@ region rodata
 	emit lex.rodata
 	emit bi.rodata
 	emit core.rodata
-	emit rt.rodata
 	emit sha512.rodata
 	emit codec.rodata
 	emit crc_mod.rodata
@@ -292,7 +292,6 @@ chai_init:
 	emit lex.text
 	emit bi.text
 	emit core.text
-	emit rt.text
 	emit sha256.text
 	emit sha512.text
 	emit sha3.text
@@ -313,4 +312,5 @@ chai_init:
 	emit unicode.text_props
 	emit fmtf.text
 	emit mem.text
+	emit rt.text
 end

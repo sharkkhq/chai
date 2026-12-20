@@ -3,12 +3,12 @@
 //   - Indirect callback trampolines (<=4 GP args, portable across all 6 ABIs)
 //   - Exact hardware 128-bit signed multiply overflow check for i48 (`i48_mul_checked`)
 //   - IEEE-754 f64 arithmetic, conversions, comparisons (via portable Sapphire FP intrinsics),
-//     and std/math_f64.asm wrappers (clobbering only ABI-volatile registers)
+//     and std/math/float64.asm wrappers (clobbering only ABI-volatile registers)
 
 module_version 1, 0, 0
 
-import "std/math_f64.asm" as mf
-import "std/simd/scan.asm" as scan
+import "std/math/float64.asm" as mf
+import "std/scan.asm" as scan
 
 // hydro: function call1(fn_ptr: u64, a: u64): u64
 // hydro: function call2(fn_ptr: u64, a: u64, b: u64): u64
@@ -871,7 +871,7 @@ f64_cmp_eq:
 		ret
 	end
 
-// ---- Shared std/math_f64.asm Trampolines (ABI-volatile FP regs) ----
+// ---- Shared std/math/float64.asm Trampolines (ABI-volatile FP regs) ----
 
 align 4
 _mf_call1:
@@ -1092,7 +1092,7 @@ f64_cbrt:
 		tail_invoke _mf_call1
 	end
 
-// ---- GP-Clean Silicon-Accelerated std/simd/scan.asm Wrappers (NEON asimd / SSE2) ----
+// ---- GP-Clean Silicon-Accelerated std/scan.asm Wrappers (NEON asimd / SSE2) ----
 
 align 4
 simd_find_byte:
