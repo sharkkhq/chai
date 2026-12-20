@@ -118,14 +118,6 @@ contract tls_cipher
 	stack_net 0
 end
 
-// Internal: check ptr[0..11) == "CERTIFICATE" -> 1 or 0
-contract _is_cert_label
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.arg0, abi.arg1, abi.t0, abi.t1, flags
-	stack_net 0
-end
-
 // ============================================================================
 // Read-Only Regions (TLS 1.3 transitive crypto constants; excludes lib.asm's sha512/codec)
 // ============================================================================
@@ -163,71 +155,16 @@ region text, align=16
 	emit pem.text
 	emit https.text
 
-// ---- Internal: exact "CERTIFICATE" PEM label match ----
-align 16
-_is_cert_label:
-	do
-		let a0 @ abi.arg0, p @ abi.arg1, rv @ abi.ret0, t0 @ abi.t0
-		p = a0
-		rv = 0
-		t0 = mem8[p + 0]
-		if t0 ~= 'C' then
-			ret
-		end
-		t0 = mem8[p + 1]
-		if t0 ~= 'E' then
-			ret
-		end
-		t0 = mem8[p + 2]
-		if t0 ~= 'R' then
-			ret
-		end
-		t0 = mem8[p + 3]
-		if t0 ~= 'T' then
-			ret
-		end
-		t0 = mem8[p + 4]
-		if t0 ~= 'I' then
-			ret
-		end
-		t0 = mem8[p + 5]
-		if t0 ~= 'F' then
-			ret
-		end
-		t0 = mem8[p + 6]
-		if t0 ~= 'I' then
-			ret
-		end
-		t0 = mem8[p + 7]
-		if t0 ~= 'C' then
-			ret
-		end
-		t0 = mem8[p + 8]
-		if t0 ~= 'A' then
-			ret
-		end
-		t0 = mem8[p + 9]
-		if t0 ~= 'T' then
-			ret
-		end
-		t0 = mem8[p + 10]
-		if t0 ~= 'E' then
-			ret
-		end
-		rv = 1
-		ret
-	end
-
 // ---- Public: tls_connect(args_ptr) -> handle (>0) or -1 / -2 ----
 align 16
 tls_connect:
 	do
-		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4
-		let rv0 @ abi.ret0, rv1 @ abi.ret1
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
+		let rv0 @ abi.ret0
 		let t0 @ abi.t0, t1 @ abi.t1
 		let wrap_s @ abi.s0, fd_s @ abi.s1, ca_slab_s @ abi.s2
 		let ca_pem_len_s @ abi.s3, verify_s @ abi.s4, ret_s @ abi.s5
-		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(pblk: pem.PemBlock, host_ptr: u64, host_len: u64, ca_pem_ptr: u64, ca_slab_sz: u64, max_certs: u64, der_dst: u64, der_rem: u64, count: u64, off: u64, host_copied: u64), align 16
+		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(req: pem.PemCertBundleReq, host_ptr: u64, host_len: u64, ca_pem_ptr: u64, ca_slab_sz: u64, max_certs: u64, host_copied: u64), align 16
 			// Unpack args [fd, host_ptr, host_len, ca_pem_ptr, ca_pem_len, verify_flags]
 			fd_s = mem64[a0 + 0]
 			t0 = mem64[a0 + 8]
@@ -349,81 +286,26 @@ tls_connect:
 							ret_s = -1
 							goto .free_wrap
 						end
+
+						// Decode all CERTIFICATE blocks into ca_slab_s via pem.decode_cert_bundle
+						t0 = mem64[stack + frame.ca_pem_ptr]
+						mem64[stack + frame.req + pem.PemCertBundleReq.pem_ptr] = t0
+						mem64[stack + frame.req + pem.PemCertBundleReq.pem_len] = ca_pem_len_s
 						t0 = mem64[stack + frame.max_certs]
-						t0 <<= 4
-						t1 = ca_slab_s
-						t1 += t0
-						mem64[stack + frame.der_dst] = t1
-						mem64[stack + frame.der_rem] = ca_pem_len_s
-						t0 = 0
-						mem64[stack + frame.count] = t0
-						mem64[stack + frame.off] = t0
+						mem64[stack + frame.req + pem.PemCertBundleReq.max_certs] = t0
+						mem64[stack + frame.req + pem.PemCertBundleReq.ders_out] = ca_slab_s
+						t1 = t0
+						t1 <<= 3
+						t1 += ca_slab_s
+						mem64[stack + frame.req + pem.PemCertBundleReq.lens_out] = t1
+						t1 = t0
+						t1 <<= 4
+						t1 += ca_slab_s
+						mem64[stack + frame.req + pem.PemCertBundleReq.der_buf] = t1
+						mem64[stack + frame.req + pem.PemCertBundleReq.der_cap] = ca_pem_len_s
 
-						t0 = 1
-						while t0 ~= 0 do
-							t1 = mem64[stack + frame.off]
-							if t1 >=u ca_pem_len_s then
-								break
-							end
-							t0 = mem64[stack + frame.count]
-							t1 = mem64[stack + frame.max_certs]
-							if t0 >=u t1 then
-								break
-							end
-
-							// Decode next PEM block into slab DER tail
-							t1 = mem64[stack + frame.off]
-							a0 = mem64[stack + frame.ca_pem_ptr]
-							a0 += t1
-							a1 = ca_pem_len_s
-							a1 -= t1
-							a2 = mem64[stack + frame.der_dst]
-							a3 = mem64[stack + frame.der_rem]
-							addr_stack @a4, frame.pblk
-							invoke pem.decode_next
-							if rv0 == 0 then
-								break
-							end
-							t0 = mem64[stack + frame.pblk + pem.PemBlock.next_off]
-							if t0 == 0 then
-								break
-							end
-							t1 = mem64[stack + frame.off]
-							t1 += t0
-							mem64[stack + frame.off] = t1
-
-							// Keep only "CERTIFICATE" blocks with non-empty DER
-							t0 = mem64[stack + frame.pblk + pem.PemBlock.label_len]
-							if t0 == 11 then
-								a0 = mem64[stack + frame.pblk + pem.PemBlock.label_ptr]
-								invoke _is_cert_label
-								if rv0 ~= 0 then
-									t0 = mem64[stack + frame.pblk + pem.PemBlock.der_len]
-									if t0 ~= 0 then
-										a0 = mem64[stack + frame.count]
-										a0 <<= 3
-										a1 = ca_slab_s
-										a1 += a0
-										t1 = mem64[stack + frame.der_dst]
-										mem64[a1] = t1
-										t0 = mem64[stack + frame.pblk + pem.PemBlock.der_len]
-										a2 = mem64[stack + frame.max_certs]
-										a2 <<= 3
-										a2 += a1
-										mem64[a2] = t0
-										t1 += t0
-										mem64[stack + frame.der_dst] = t1
-										t1 = mem64[stack + frame.der_rem]
-										t1 -= t0
-										mem64[stack + frame.der_rem] = t1
-										t1 = mem64[stack + frame.count]
-										t1 += 1
-										mem64[stack + frame.count] = t1
-									end
-								end
-							end
-							t0 = 1
-						end
+						addr_stack @a0, frame.req
+						invoke pem.decode_cert_bundle
 
 						a2 = wrap_s
 						a2 += TlsWrap.cfg
@@ -432,8 +314,7 @@ tls_connect:
 						t1 <<= 3
 						t1 += ca_slab_s
 						mem64[a2 + tls.Tls13ClientCfg.roots_lens] = t1
-						t0 = mem64[stack + frame.count]
-						mem64[a2 + tls.Tls13ClientCfg.roots_count] = t0
+						mem64[a2 + tls.Tls13ClientCfg.roots_count] = rv0
 					end
 				end
 			end

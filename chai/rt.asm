@@ -144,52 +144,6 @@ contract _cb4
 	stack_net 0
 end
 
-if_arch x86
-	contract _mf1_cb
-		callback
-		inputs    xmm0
-		outputs   xmm0
-		clobbers  rax, rcx, rdx, r8, r9, r10, r11, xmm0..xmm5, flags
-		stack_net 0
-	end
-	contract _mf2_cb
-		callback
-		inputs    xmm0, xmm1
-		outputs   xmm0
-		clobbers  rax, rcx, rdx, r8, r9, r10, r11, xmm0..xmm5, flags
-		stack_net 0
-	end
-elseif_arch aarch64
-	contract _mf1_cb
-		callback
-		inputs    d0
-		outputs   d0
-		clobbers  x0..x3, x9..x11, v0..v6, flags
-		stack_net 0
-	end
-	contract _mf2_cb
-		callback
-		inputs    d0, d1
-		outputs   d0
-		clobbers  x0..x3, x9..x11, v0..v6, flags
-		stack_net 0
-	end
-end
-
-contract _mf_call1
-	inputs    abi.arg0, abi.arg1
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-
-contract _mf_call2
-	inputs    abi.arg0, abi.arg1, abi.arg2
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-
 contract call1
 	inputs    abi.arg0, abi.arg1
 	outputs   abi.ret0
@@ -339,120 +293,28 @@ contract f64_cmp_eq
 	clobbers  abi.volatile, flags
 	stack_net 0
 end
-contract f64_floor
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_ceil
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_trunc
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_fmod
-	inputs    abi.arg0, abi.arg1
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_pow
-	inputs    abi.arg0, abi.arg1
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_sin
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_cos
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_tan
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_exp
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_log
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_asin
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_acos
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_atan
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_atan2
-	inputs    abi.arg0, abi.arg1
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_log2
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_exp2
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_tanh
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_hypot
-	inputs    abi.arg0, abi.arg1
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
-contract f64_cbrt
-	inputs    abi.arg0
-	outputs   abi.ret0
-	clobbers  abi.volatile, flags
-	stack_net 0
-end
+
+// Zero-byte aliases to std/math/float64.asm opt-in GP-ABI wrappers (emitted via `emit mf.text_gp`)
+alias f64_floor = mf.gp_floor_f64
+alias f64_ceil  = mf.gp_ceil_f64
+alias f64_trunc = mf.gp_trunc_f64
+alias f64_fmod  = mf.gp_fmod_f64
+alias f64_pow   = mf.gp_pow_f64
+alias f64_sin   = mf.gp_sin_f64
+alias f64_cos   = mf.gp_cos_f64
+alias f64_tan   = mf.gp_tan_f64
+alias f64_exp   = mf.gp_exp_f64
+alias f64_log   = mf.gp_log_f64
+alias f64_asin  = mf.gp_asin_f64
+alias f64_acos  = mf.gp_acos_f64
+alias f64_atan  = mf.gp_atan_f64
+alias f64_atan2 = mf.gp_atan2_f64
+alias f64_log2  = mf.gp_log2_f64
+alias f64_exp2  = mf.gp_exp2_f64
+alias f64_tanh  = mf.gp_tanh_f64
+alias f64_hypot = mf.gp_hypot_f64
+alias f64_cbrt  = mf.gp_cbrt_f64
+
 contract _cb2_vol
 	callback
 	inputs    abi.arg0, abi.arg1
@@ -869,227 +731,6 @@ f64_cmp_eq:
 		let a0 @ abi.arg0, a1 @ abi.arg1, r0 @ abi.ret0
 		r0 = f64_cmp_eq(a0, a1)
 		ret
-	end
-
-// ---- Shared std/math/float64.asm Trampolines (ABI-volatile FP regs) ----
-
-align 4
-_mf_call1:
-	do
-		let fn @ abi.arg0, x @ abi.arg1, r0 @ abi.ret0
-		if_arch x86
-			// Stack: 8 (ret) + 40 (32 shadow + 8 align) = 48 -> 16B aligned
-			sub rsp, 40
-			movq xmm0, @x
-			call @fn // advise:contract _mf1_cb
-			movq @r0, xmm0
-			add rsp, 40
-		elseif_arch aarch64
-			stp x29, x30, [sp, #-16]!
-			fmov d0, @x
-			blr @fn // advise:contract _mf1_cb
-			fmov @r0, d0
-			ldp x29, x30, [sp], #16
-		end
-		ret
-	end
-
-align 4
-_mf_call2:
-	do
-		let fn @ abi.arg0, x @ abi.arg1, y @ abi.arg2, r0 @ abi.ret0
-		if_arch x86
-			// Stack: 8 (ret) + 40 (32 shadow + 8 align) = 48 -> 16B aligned
-			sub rsp, 40
-			movq xmm0, @x
-			movq xmm1, @y
-			call @fn // advise:contract _mf2_cb
-			movq @r0, xmm0
-			add rsp, 40
-		elseif_arch aarch64
-			stp x29, x30, [sp, #-16]!
-			fmov d0, @x
-			fmov d1, @y
-			blr @fn // advise:contract _mf2_cb
-			fmov @r0, d0
-			ldp x29, x30, [sp], #16
-		end
-		ret
-	end
-
-align 4
-f64_floor:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.floor_f64
-		tail_invoke _mf_call1
-	end
-
-align 4
-f64_ceil:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.ceil_f64
-		tail_invoke _mf_call1
-	end
-
-align 4
-f64_trunc:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.trunc_f64
-		tail_invoke _mf_call1
-	end
-
-align 4
-f64_fmod:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
-		a2 := a1
-		a1 := a0
-		addr @a0, mf.fmod_f64
-		tail_invoke _mf_call2
-	end
-
-align 4
-f64_pow:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
-		a2 := a1
-		a1 := a0
-		addr @a0, mf.pow_f64
-		tail_invoke _mf_call2
-	end
-
-align 4
-f64_sin:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.sin_f64
-		tail_invoke _mf_call1
-	end
-
-align 4
-f64_cos:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.cos_f64
-		tail_invoke _mf_call1
-	end
-
-align 4
-f64_tan:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.tan_f64
-		tail_invoke _mf_call1
-	end
-
-align 4
-f64_exp:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.exp_f64
-		tail_invoke _mf_call1
-	end
-
-align 4
-f64_log:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.log_f64
-		tail_invoke _mf_call1
-	end
-
-align 4
-f64_asin:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.asin_f64
-		tail_invoke _mf_call1
-	end
-
-align 4
-f64_acos:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.acos_f64
-		tail_invoke _mf_call1
-	end
-
-align 4
-f64_atan:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.atan_f64
-		tail_invoke _mf_call1
-	end
-
-align 4
-f64_atan2:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
-		a2 := a1
-		a1 := a0
-		addr @a0, mf.atan2_f64
-		tail_invoke _mf_call2
-	end
-
-align 4
-f64_log2:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.log2_f64
-		tail_invoke _mf_call1
-	end
-
-align 4
-f64_exp2:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.exp2_f64
-		tail_invoke _mf_call1
-	end
-
-align 4
-f64_tanh:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.tanh_f64
-		tail_invoke _mf_call1
-	end
-
-align 4
-f64_hypot:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
-		a2 := a1
-		a1 := a0
-		addr @a0, mf.hypot_f64
-		tail_invoke _mf_call2
-	end
-
-align 4
-f64_cbrt:
-	do
-		let a0 @ abi.arg0, a1 @ abi.arg1
-		a1 := a0
-		addr @a0, mf.cbrt_f64
-		tail_invoke _mf_call1
 	end
 
 // ---- GP-Clean Silicon-Accelerated std/scan.asm Wrappers (NEON asimd / SSE2) ----
@@ -2369,6 +2010,7 @@ bi_mod1_u32:
 	end
 
 emit mf.text
+emit mf.text_gp
 emit scan.text
 emit scan.text_simd
 end
