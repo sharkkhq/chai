@@ -45,33 +45,34 @@ end
 // Caller-owned Connection Wrapper (page-aligned allocation via osvm.alloc_rw)
 // ============================================================================
 
+TLS_REC_BUF_CAP = 36864
+TLS_RECV_BUF_CAP = 16384
+
 struct TlsWrap, layout=c
 	fd:        i64               // +0    connected TCP socket fd
 	recv_pos:  u64               // +8    read cursor into recv_buf
 	recv_len:  u64               // +16   valid bytes in recv_buf
 	alloc_sz:  u64               // +24   page-rounded allocation size (passed to osvm.free)
-	cfg:       tls.Tls13ClientCfg // +32  64 bytes
-	seed32:    u8[32]            // +96   CSPRNG seed for client_init
-	host_buf:  u8[256]           // +128  NUL-terminated SNI hostname copy
-	conn:      tls.Tls13Conn     // +384  33920 bytes
-	rec_buf:   u8[36864]         // +34304 https handshake/send/recv/close scratch
-	recv_buf:  u8[16384]         // +71168 decrypted application plaintext buffer
+	cfg:       tls.Tls13ClientCfg
+	seed32:    u8[32]            // CSPRNG seed for client_init
+	host_buf:  u8[256]           // NUL-terminated SNI hostname copy
+	conn:      tls.Tls13Conn
+	rec_buf:   u8[TLS_REC_BUF_CAP]  // HTTPS handshake/send/recv/close scratch
+	recv_buf:  u8[TLS_RECV_BUF_CAP] // decrypted application plaintext buffer
 end
-assert TlsWrap.SIZE == 87552
 assert TlsWrap.fd == 0
 assert TlsWrap.recv_pos == 8
 assert TlsWrap.recv_len == 16
 assert TlsWrap.alloc_sz == 24
 assert TlsWrap.cfg == 32
-assert TlsWrap.seed32 == 96
-assert TlsWrap.host_buf == 128
-assert TlsWrap.conn == 384
-assert TlsWrap.rec_buf == 34304
-assert TlsWrap.recv_buf == 71168
+assert TlsWrap.seed32 == TlsWrap.cfg + tls.Tls13ClientCfg.SIZE
+assert TlsWrap.host_buf == TlsWrap.seed32 + 32
+assert TlsWrap.conn == TlsWrap.host_buf + 256
+assert TlsWrap.rec_buf == TlsWrap.conn + tls.Tls13Conn.SIZE
+assert TlsWrap.recv_buf == TlsWrap.rec_buf + TLS_REC_BUF_CAP
+assert TlsWrap.SIZE == TlsWrap.recv_buf + TLS_RECV_BUF_CAP
 
-TLS_REC_BUF_CAP = 36864
-TLS_RECV_BUF_CAP = 16384
-WRAP_ALLOC_SZ = 90112
+WRAP_ALLOC_SZ = (TlsWrap.SIZE + 4095) & -4096
 assert WRAP_ALLOC_SZ >= TlsWrap.SIZE
 
 // ============================================================================
