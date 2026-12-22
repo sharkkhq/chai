@@ -3052,20 +3052,11 @@ contract _hydro_cb_156
 			stack_net 0
 		end
 		// hydro: function fmt_f64_python(bits: u64, dst: *u8, cap: u64): u64
-		if_arch x86
-			contract fmt_f64_python
-				inputs    abi.arg0, abi.arg1, abi.arg2
-				outputs   abi.ret0
-				clobbers  abi.volatile_gp, flags
-				stack_net 0
-			end
-		else
-			contract fmt_f64_python
-				inputs    abi.arg0, abi.arg1, abi.arg2
-				outputs   abi.ret0
-				clobbers  x0, x1, x2, x3, x4, x5, x9, x10, flags
-				stack_net 0
-			end
+		contract fmt_f64_python
+			inputs    abi.arg0, abi.arg1, abi.arg2
+			outputs   abi.ret0
+			clobbers  abi.volatile_gp, flags
+			stack_net 0
 		end
 		// hydro: function fmt_i64_dec(n: i64, dst: *u8): u64
 		if_arch x86
