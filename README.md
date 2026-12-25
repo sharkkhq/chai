@@ -41,12 +41,15 @@ Measured on Linux AArch64 (`./build/chai_a64`, **828 KiB** standalone zero-libc 
 ```bash
 make hydro      # Recompile src/*.hydro -> chai/*.asm
 make check      # Static Sapphire contract proofs across 6 ABIs (917/917 proven, 0 findings)
+make windows    # Cross-build build/chai_a64.exe and build/chai_x64.exe
 make cli        # Build static (chai_a64, chai_x64) + dynamic ctypes/abi3 (chai_dyn_a64, chai_dyn_x64)
 make test       # Native core tests + 55 differential CPython tests (aapcs64 + qemu-x86_64) + ctypes/abi3 .so test
 make exe        # Build dual-arch freestanding strict-W^X EXE1 smoke binaries
 make bench      # Run benchmark suite vs host CPython 3 with freestanding RSS measurement
 make all        # Run hydro + check + cli + test + exe
 ```
+
+On Windows 10 (1903+) or Windows 11, use `./build.ps1 -Test` in PowerShell with a sibling Sapphire checkout, or pass `-Sapphire C:\path\to\sapphire.exe`. This builds both static CLIs from the checked-in assembly and runs the compatible binaries. The x64 PE host embeds a position-independent SysV core so the VM, JIT and codecs keep their six-register convention; only host calls cross to Win64. ARM64 uses Win64 throughout. The dynamic ctypes/ABI3 CLI and POSIX-only operations are not part of these builds.
 
 ## CLI Usage
 

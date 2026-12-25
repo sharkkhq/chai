@@ -37,7 +37,7 @@ CHAI_HYDRO_ASM := \
 	chai/jit_a64.asm \
 	chai/jit_x64.asm
 
-CHAI_DEPS := chai/lib.asm chai/rt.asm chai/jit_rt.asm $(CHAI_HYDRO_ASM)
+CHAI_DEPS := chai/lib.asm chai/layout.asm chai/rt.asm chai/jit_rt.asm $(CHAI_HYDRO_ASM)
 
 .PHONY: all hydro cli check test test-m0-a64 test-m0-x64 test-conformance-a64 test-conformance-x64 bench exe clean
 
@@ -90,11 +90,26 @@ tests/m0_core_test.asm: tests/m0_core_test.hydro chai/core.asm chai/rt.asm
 # Standalone cross-OS CLI binaries (static zero-libc + dynamic ctypes/abi3)
 cli: $(BUILD_DIR)/chai_a64 $(BUILD_DIR)/chai_x64 $(BUILD_DIR)/chai_dyn_a64 $(BUILD_DIR)/chai_dyn_x64
 
-$(BUILD_DIR)/chai_a64: cli/chai.asm $(CHAI_DEPS) | $(BUILD_DIR)
+WINDOWS_HOST := cli/windows_host.asm cli/windows_start.asm cli/windows_os.asm cli/windows_process.asm
+.PHONY: windows
+windows: $(BUILD_DIR)/chai_a64.exe $(BUILD_DIR)/chai_x64.exe
+
+$(BUILD_DIR)/chai_a64.exe: cli/chai.asm chai/tls_host.asm $(CHAI_DEPS) $(WINDOWS_HOST) | $(BUILD_DIR)
+	$(SAPPHIRE) build --opt $(SAPPHIRE_OPT) -t win64_a64 -o $@ $<
+
+# The PE host embeds this position-independent core with a source-relative incbin.
+build/chai_windows_core.bin: cli/chai.asm chai/tls_host.asm cli/windows_bridge.asm $(CHAI_DEPS)
+	@mkdir -p $(@D)
+	$(SAPPHIRE) build --opt $(SAPPHIRE_OPT) -t sysv_x64 -D CHAI_WINDOWS_CORE -o $@ $<
+
+$(BUILD_DIR)/chai_x64.exe: cli/windows_x64.asm build/chai_windows_core.bin $(WINDOWS_HOST) | $(BUILD_DIR)
+	$(SAPPHIRE) build --opt $(SAPPHIRE_OPT) -t win64_x64 -o $@ $<
+
+$(BUILD_DIR)/chai_a64: cli/chai.asm chai/tls_host.asm $(CHAI_DEPS) | $(BUILD_DIR)
 	$(SAPPHIRE) build --opt $(SAPPHIRE_OPT) --target aapcs64 -o $@ cli/chai.asm
 	@chmod +x $@
 
-$(BUILD_DIR)/chai_x64: cli/chai.asm $(CHAI_DEPS) | $(BUILD_DIR)
+$(BUILD_DIR)/chai_x64: cli/chai.asm chai/tls_host.asm $(CHAI_DEPS) | $(BUILD_DIR)
 	$(SAPPHIRE) build --opt $(SAPPHIRE_OPT) --target sysv_x64 -o $@ cli/chai.asm
 	@chmod +x $@
 

@@ -21,9 +21,15 @@ module_version 1, 0, 0
 import "std/net/tls13.asm" as tls
 import "std/net/https.asm" as https
 import "std/parse/pem.asm" as pem
-import "std/os/vm.asm" as osvm
-import "std/os/time.asm" as ostime
-import "std/crypto/random.asm" as osrand
+if_const cli_defined(CHAI_WINDOWS_CORE)
+	import "../cli/windows_bridge.asm" as osvm
+	import "../cli/windows_bridge.asm" as ostime
+	import "../cli/windows_bridge.asm" as osrand
+else
+	import "std/os/vm.asm" as osvm
+	import "std/os/time.asm" as ostime
+	import "std/crypto/random.asm" as osrand
+end
 import "std/net/tls13_record.asm" as rec
 import "std/parse/asn1.asm" as asn1
 import "std/crypto/fe25519.asm" as fe
@@ -83,7 +89,7 @@ assert WRAP_ALLOC_SZ >= TlsWrap.SIZE
 contract tls_connect
 	inputs    abi.arg0
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
@@ -91,7 +97,7 @@ end
 contract tls_send
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
@@ -99,7 +105,7 @@ end
 contract tls_recv
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
@@ -107,7 +113,7 @@ end
 contract tls_close
 	inputs    abi.arg0
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
@@ -115,7 +121,7 @@ end
 contract tls_cipher
 	inputs    abi.arg0
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
@@ -154,7 +160,11 @@ region text, align=16
 	emit rec.text
 	emit tls.text
 	emit pem.text
-	emit https.text
+	if_const cli_defined(CHAI_WINDOWS_CORE)
+		emit https.text(send_fn=osvm.send_all, recv_fn=osvm.recv_some)
+	else
+		emit https.text
+	end
 
 // ---- Public: tls_connect(args_ptr) -> handle (>0) or -1 / -2 ----
 align 16

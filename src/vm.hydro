@@ -19588,13 +19588,13 @@ export function vm_get_exit_code(vm: *core.VmState): (i32, bool)
 	local code_v = core.tuple_items(ex.args)[0]
 	if code_v == core.VAL_NONE then return 0, true end
 	if core.val_is_int_or_bool(code_v) then
-		return (core.val_as_i64(code_v) & 255) as i32, true
+		return core.val_as_i64(code_v) as i32, true // POSIX truncates at exit; Windows keeps 32 bits.
 	end
 	if core.val_is_bigint(code_v) then
 		local b = core.val_as_bigint(code_v)
 		local lo: i64 = 0
-		if b.len >= 1 then lo = (b.limbs[0] & 255) as i64 end
-		if b.sign < 0 then lo = (0 - lo) & 255 end
+		if b.len >= 1 then lo = b.limbs[0] as i64 end
+		if b.sign < 0 then lo = 0 - lo end
 		return lo as i32, true
 	end
 	local rm = core.gc_root_mark(vm)
