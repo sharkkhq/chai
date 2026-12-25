@@ -11,6 +11,20 @@ import "std/os/time.asm" as ostime
 import "std/crypto/random.asm" as osrand
 emit windows.header(entry_fn=run_core, memory_end=mem_end)
 
+// The embedded image is verified separately with CHAI_WINDOWS_CORE.
+contract core_entry // advise:abi sysv_x64
+	callback
+	inputs abi.arg0, abi.arg1, abi.arg2
+	outputs abi.ret0
+	clobbers abi.volatile, flags
+	stack_net 0
+end
+contract run_core
+	inputs abi.arg0, abi.arg1, abi.arg2
+	outputs abi.ret0
+	clobbers abi.volatile, flags
+	stack_net 0
+end
 run_core:
 	push rdi
 	push rsi
