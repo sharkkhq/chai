@@ -5,6 +5,7 @@ import "std/os/proc.asm" as proc
 import "std/os/fs.asm" as files
 import "std/os/vm.asm" as pages
 import "std/os/time.asm" as clock
+import "std/os/net.asm" as net
 
 struct Child, layout=c
 	info: win.ProcessInformation
@@ -449,7 +450,7 @@ poll:
 		let args @ abi.s0, index @ abi.s1, ready @ abi.s2, start @ abi.s3, events @ abi.s4
 		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
 		let rv @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
-		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, outargs 48, locals(available: u32), align 16
+		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, outargs 48, locals(available: u32, socket: win.WsaPollFd), align 16
 			args := a0
 			invoke clock.clock_monotonic_ns
 			start := rv
@@ -460,6 +461,48 @@ poll:
 				while index <u t0 do
 					t1 = mem64[args + 8]
 					events = mem32[t1 + index * 4]
+					t1 = mem64[args]
+					a0 = mem64[t1 + index * 8]
+					mem64[stack + frame.socket + win.WsaPollFd.fd] = a0
+					t0 = 0
+					t1 := events
+					t1 &= 1
+					if t1 ~= 0 then
+						t0 = win.POLLIN
+					end
+					t1 := events
+					t1 &= 2
+					if t1 ~= 0 then
+						t0 |= win.POLLOUT
+					end
+					mem16[stack + frame.socket + win.WsaPollFd.events] = t0
+					addr_stack @a0, frame.socket
+					a1 = 1
+					a2 = 0
+					invoke net.poll
+					if rv == 0 then
+						events = 0
+						goto .save
+					elseif rv >s 0 then
+						t0 = mem16[stack + frame.socket + win.WsaPollFd.revents]
+						t1 := t0
+						t1 &= win.POLLNVAL
+						if t1 == 0 then
+							events := t0
+							events &= 3
+							events <<= 2
+							t1 := t0
+							t1 &= win.POLLIN
+							if t1 ~= 0 then
+								events |= 1
+							end
+							t0 &= win.POLLOUT
+							if t0 ~= 0 then
+								events |= 2
+							end
+							goto .save
+						end
+					end
 					t1 := events
 					t1 &= 1
 					events &= 2
@@ -489,6 +532,7 @@ poll:
 							end
 						end
 					end
+				.save:
 					t1 = mem64[args + 32]
 					mem32[t1 + index * 4] = events:32
 					if events ~= 0 then
