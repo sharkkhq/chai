@@ -11,6 +11,9 @@ import tempfile
 assert sys.argv[1:] == ['two words']
 assert sys.platform == 'win32' and os.name == 'nt'
 assert os.getpid() > 0 and os.getenv('OS') == 'Windows_NT'
+for name in (None, sys.executable):
+    module = ctypes.CDLL(name)
+    ctypes._dlclose(module._handle)
 kernel = ctypes.CDLL('kernel32.dll')
 assert kernel.GetCurrentProcessId() == os.getpid()
 assert kernel.lstrlenA(b'Windows') == 7

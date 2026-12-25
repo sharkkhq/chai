@@ -61,7 +61,7 @@ dll_import kernel, "KERNEL32.dll"
 	FreeLibrary
 	GetCurrentProcessId
 	GetLastError
-	GetModuleHandleA
+	GetModuleHandleExA
 	GetProcAddress
 	GetStdHandle
 	LoadLibraryA
@@ -87,9 +87,9 @@ contract iat_GetLastError
 	clobbers abi.volatile, flags
 	stack_net 0
 end
-contract iat_GetModuleHandleA
+contract iat_GetModuleHandleExA
 	callback
-	inputs abi.arg0
+	inputs abi.arg0, abi.arg1, abi.arg2
 	outputs abi.ret0
 	clobbers abi.volatile, flags
 	stack_net 0
@@ -181,7 +181,7 @@ dispatch:
 		let out_p @ abi.s3, out_cap @ abi.s4
 		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
 		let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
-		frame save abi.lr, abi.s1, abi.s2, abi.s3, abi.s4, outargs 32, locals(walker: u8[48], ent: u8[24], out_pos: u64), align 16
+		frame save abi.lr, abi.s1, abi.s2, abi.s3, abi.s4, outargs 32, locals(walker: u8[48], ent: u8[24], out_pos: u64, module_handle: u64), align 16
 			op := a1
 			args := a2
 
@@ -405,9 +405,15 @@ dispatch:
 					// dlopen(path, flags) -> handle | 0 (NULL path loads current module)
 					a0 = mem64[args + 0]
 					if a0 == 0 then
-						addr @t0, iat_GetModuleHandleA
+						// Acquire an owned reference, just like LoadLibraryA.
+						a1 = 0
+						addr_stack @a2, frame.module_handle
+						addr @t0, iat_GetModuleHandleExA
 						t0 = mem64[t0]
-						invoke_ind @t0 // advise:contract iat_GetModuleHandleA
+						invoke_ind @t0 // advise:contract iat_GetModuleHandleExA
+						if r0 ~= 0 then
+							r0 = mem64[stack + frame.module_handle]
+						end
 					else
 						addr @t0, iat_LoadLibraryA
 						t0 = mem64[t0]
@@ -421,17 +427,7 @@ dispatch:
 					t0 = mem64[t0]
 					invoke_ind @t0 // advise:contract iat_GetProcAddress
 				when 42 then
-					// GetModuleHandle(NULL) returned a borrowed handle.
-					a0 = 0
-					addr @t0, iat_GetModuleHandleA
-					t0 = mem64[t0]
-					invoke_ind @t0 // advise:contract iat_GetModuleHandleA
-					t0 = mem64[args]
-					if r0 == t0 then
-						r0 = 0
-						goto .done
-					end
-					a0 := t0
+					a0 = mem64[args]
 					addr @t0, iat_FreeLibrary
 					t0 = mem64[t0]
 					invoke_ind @t0 // advise:contract iat_FreeLibrary
