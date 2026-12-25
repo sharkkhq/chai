@@ -147092,7 +147092,6 @@ vm_get_exit_code:
 			t0 <<= 16
 			t0 >>>= 16
 			.L5477:
-			t0 &= 255
 			t0 = sext32(t0)
 			mem64[stack + frame.e0] = t0
 			t0 = 1
@@ -147121,7 +147120,6 @@ vm_get_exit_code:
 			if t0 >=u 1 then
 				t0 = mem64[r_s3 + 24]
 				t0 = mem32[t0]
-				t0:32 &= 255
 				mem64[stack + frame.l9] = t0
 			end
 			// @loc vm.hydro:19597
@@ -147130,7 +147128,6 @@ vm_get_exit_code:
 				t0 = 0
 				t1 = mem64[stack + frame.l9]
 				t0 -= t1
-				t0 &= 255
 				mem64[stack + frame.l9] = t0
 			end
 			// @loc vm.hydro:19598
@@ -147798,7 +147795,7 @@ _repl_exec_buf:
 						.L5514:
 						// @loc vm.hydro:19726
 						a0 := r_s0
-						addr @t0, _hstr_143362
+						addr @t0, _hstr_143356
 						a1 := t0
 						a2 = 1
 						invoke core.str_intern
@@ -148022,7 +148019,7 @@ vm_run_repl:
 			// @loc vm.hydro:19763
 			if r_s1 == 0 then
 				// @loc vm.hydro:19764
-				addr @t0, _hstr_143571
+				addr @t0, _hstr_143565
 				r_s2 := t0
 				// @loc vm.hydro:19765
 				r_s1 = 0
@@ -148161,10 +148158,10 @@ vm_run_repl:
 			t0 = 0
 			mem64[stack + frame.l11] = t0
 			// @loc vm.hydro:19783
-			addr @t0, _hstr_143669
+			addr @t0, _hstr_143663
 			mem64[stack + frame.l12] = t0
 			// @loc vm.hydro:19784
-			addr @t0, _hstr_143674
+			addr @t0, _hstr_143668
 			mem64[stack + frame.l13] = t0
 			// @loc vm.hydro:19785
 			.L5524:
@@ -151620,13 +151617,13 @@ _hstr_142559:
 	byte "SystemExit", 0
 _hstr_142581:
 	byte "SystemExit", 0
-_hstr_143362:
+_hstr_143356:
 	byte "_", 0
-_hstr_143571:
+_hstr_143565:
 	byte "Python 3.12.0 (Chai) on linux", 10, "Type ", 34, "help", 34, ", ", 34, "copyright", 34, ", ", 34, "credits", 34, " or ", 34, "license", 34, " for more information.", 10, 0
-_hstr_143669:
+_hstr_143663:
 	byte ">>> ", 0
-_hstr_143674:
+_hstr_143668:
 	byte "... ", 0
 end
 // @hydro-provenance v1
@@ -151643,5 +151640,5 @@ end
 // @hydro-input kind=asm path=std/math/float64.asm ver=1.0.0 blake3=9919f1ab7c559acf62c3c5f83f167f6599d35de73a0284d56ebf0641ccc8b9f4
 // @hydro-input kind=asm path=std/mem.asm ver=1.0.0 blake3=fd1f6813a4ebc53f61a3d3b344443c6f9a4699fafd712cd1757ffbb641b735e3
 // @hydro-input kind=asm path=std/scan.asm ver=1.0.0 blake3=d0f8a949371ca8801df1ef57c83b6909804bb6a20af8ff8fbd45a0f0cc568267
-// @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=7a448f78f498cfd3aa7686be6c80b449bef427035ffeeb5b5a2aa9c166c0266e
+// @hydro-input kind=hydro path=vm.hydro ver=1.0.0 blake3=6e2451ff39474be9e518be5d4067beef4c104bf2a5c93bc881ac354812ed90ef
 // @hydro-provenance-end

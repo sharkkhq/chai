@@ -28,6 +28,7 @@
 
 module_version 1, 0, 0
 
+import "layout.asm" as layout
 import "std/mem.asm" as mem
 import "std/fmt_float.asm" as fmtf
 import "std/crypto/sha256.asm" as sha256
@@ -61,7 +62,7 @@ import "chai/stdlib.asm" as stdlib
 import "chai/jit_a64.asm" as jita64
 import "chai/jit_x64.asm" as jitx64
 
-CHAI_VM_SIZE            = 768
+CHAI_VM_SIZE            = layout.VM_SIZE
 CHAI_STATUS_OK          = 0
 CHAI_STATUS_SYNTAX_ERR  = 1
 CHAI_STATUS_RUNTIME_ERR = 2

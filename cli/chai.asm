@@ -12,95 +12,114 @@
 //            -u -v -V -W -X -h -?) plus --disasm, --fuel <N>, --max-memory <N>,
 //            --version, --help, and "--" end-of-options.
 
-import "std/host_exe.asm" as host
-import "std/os/io.asm" as osio
-import "std/os/fs.asm" as osfs
-import "std/os/proc.asm" as osproc
-import "std/os/net.asm" as osnet
-import "std/os/vm.asm" as osvm
-import "std/os/time.asm" as ostime
-import "std/crypto/random.asm" as osrand
 import "chai/lib.asm" as chai
 import "chai/tls_host.asm" as tlshost
-import "chai/os_host.asm" as oshost
+if_const cli_defined(CHAI_WINDOWS_CORE)
+	import "windows_bridge.asm" as osio
+	import "windows_bridge.asm" as osfs
+	import "windows_bridge.asm" as osvm
+	import "windows_bridge.asm" as ostime
+	import "windows_bridge.asm" as osrand
+	import "windows_bridge.asm" as winops
+	org 0
+	jmp main
+elseif_abi win64
+	org 0
+	import "windows_host.asm" as windows
+	import "windows_os.asm" as winops
+	import "std/os/io.asm" as osio
+	import "std/os/fs.asm" as osfs
+	import "std/os/vm.asm" as osvm
+	import "std/os/time.asm" as ostime
+	import "std/crypto/random.asm" as osrand
+	emit windows.header(entry_fn=main, memory_end=mem_end)
+else
+	import "std/host_exe.asm" as host
+	import "std/os/io.asm" as osio
+	import "std/os/fs.asm" as osfs
+	import "std/os/proc.asm" as osproc
+	import "std/os/net.asm" as osnet
+	import "std/os/vm.asm" as osvm
+	import "std/os/time.asm" as ostime
+	import "std/crypto/random.asm" as osrand
+	import "chai/os_host.asm" as oshost
+	org host.ORG_BASE
+	emit host.header_wx(entry=host._start, text_end=text_end, mem_end=mem_end)
+	emit host.start_main(entry_fn=main)
+end
 
 STDIN_FD        = 0
 STDOUT_FD       = 1
 STDERR_FD       = 2
 INIT_HEAP_BYTES = 1048576  // 1 MiB initial heap (grows dynamically via osvm.alloc_rw)
 
-org host.ORG_BASE
-
-emit host.header_wx(entry=host._start, text_end=text_end, mem_end=mem_end)
-emit host.start_main(entry_fn=main)
-
 contract host_alloc_pages
 	inputs    abi.arg0, abi.arg1
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
 contract host_free_pages
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
 contract host_write_stdout
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
 contract host_write_stderr
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
 contract host_now_ms
 	inputs    abi.arg0
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
 contract host_mono_ns
 	inputs    abi.arg0
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
 contract host_read_file
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0, abi.ret1
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
 contract host_write_file
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
 contract host_os_dispatch
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
 contract host_jit_alloc
 	inputs    abi.arg0
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
@@ -121,14 +140,14 @@ end
 contract host_jit_free
 	inputs    abi.arg0, abi.arg1
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
 contract _write_fd
 	inputs    abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
@@ -159,26 +178,33 @@ end
 contract read_all_fd
 	inputs    abi.arg0
 	outputs   abi.ret0, abi.ret1
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
 contract write_cstr
 	inputs    abi.arg0, abi.arg1
 	outputs   none
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
 	stack_net 0
 end
 
 contract push_argv_cstr
-	inputs    abi.arg0
+	inputs    abi.arg0, abi.s5
 	outputs   none
-	clobbers  abi.volatile_gp, flags
+	clobbers  abi.volatile, flags
+	stack_net 0
+end
+
+contract _setup
+	inputs none
+	outputs abi.ret0
+	clobbers abi.volatile_gp, flags
 	stack_net 0
 end
 
 contract main
-	inputs    abi.arg0, abi.arg1, abi.arg2
+	inputs abi.arg0, abi.arg1, abi.arg2
 	outputs   abi.ret0
 	clobbers  abi.volatile, flags
 	stack_net 0
@@ -289,6 +315,47 @@ host_write_file:
 // host_os_dispatch(envp, op, args_ptr) -> i64
 align 4
 host_os_dispatch:
+	do
+		let op @ abi.arg1, args @ abi.arg2
+		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, t0 @ abi.t0
+		if op == 35 then
+			a0 := args
+			tail_invoke tlshost.tls_connect
+		elseif op == 36 then
+			t0 := args
+			a0 = mem64[t0]
+			a1 = mem64[t0 + 8]
+			a2 = mem64[t0 + 16]
+			tail_invoke tlshost.tls_send
+		elseif op == 37 then
+			t0 := args
+			a0 = mem64[t0]
+			a1 = mem64[t0 + 8]
+			a2 = mem64[t0 + 16]
+			tail_invoke tlshost.tls_recv
+		elseif op == 38 then
+			a0 = mem64[args]
+			tail_invoke tlshost.tls_close
+		elseif op == 39 then
+			a0 = mem64[args]
+			tail_invoke tlshost.tls_cipher
+		end
+		tail_invoke _platform_dispatch
+	end
+
+if_const cli_defined(CHAI_WINDOWS_CORE)
+	alias _platform_dispatch = winops.dispatch
+elseif_abi win64
+	alias _platform_dispatch = winops.dispatch
+else
+contract _platform_dispatch
+	inputs abi.arg0, abi.arg1, abi.arg2
+	outputs abi.ret0
+	clobbers abi.volatile_gp, flags
+	stack_net 0
+end
+align 4
+_platform_dispatch:
 	do
 		let envp @ abi.s0, op @ abi.s1, args @ abi.s2
 		let out_p @ abi.s3, out_cap @ abi.s4, out_pos @ abi.s5
@@ -459,25 +526,6 @@ host_os_dispatch:
 				a0 = mem64[args + 0]
 				a1 = mem64[args + 8]
 				invoke osnet.set_nonblock
-			elseif op == 35 then
-				a0 := args
-				invoke tlshost.tls_connect
-			elseif op == 36 then
-				a0 = mem64[args + 0]
-				a1 = mem64[args + 8]
-				a2 = mem64[args + 16]
-				invoke tlshost.tls_send
-			elseif op == 37 then
-				a0 = mem64[args + 0]
-				a1 = mem64[args + 8]
-				a2 = mem64[args + 16]
-				invoke tlshost.tls_recv
-			elseif op == 38 then
-				a0 = mem64[args + 0]
-				invoke tlshost.tls_close
-			elseif op == 39 then
-				a0 = mem64[args + 0]
-				invoke tlshost.tls_cipher
 			elseif op == 50 then
 				a0 := args
 				a1 := envp
@@ -550,6 +598,8 @@ host_os_dispatch:
 		ret
 	end
 
+end
+
 // host_read_file(vm_ptr, path_cstr, path_len) -> (raw_alloc_buf, len) or (0, -1)
 // Includes EMFILE (-24) retry after GC collect!
 align 4
@@ -594,9 +644,8 @@ host_read_file:
 			a1 += 1
 			invoke chai.chai_raw_alloc
 			if r0 == 0 then
-				r0 = 0
-				r1 = -1
-				goto .done
+				fd = 0
+				goto .release
 			end
 			// Copy flen bytes from tmp_buf to r0
 			t0 = 0
@@ -609,19 +658,20 @@ host_read_file:
 			mem8[r0 + flen] = t1
 			// Free temporary osvm buffer allocated by read_all_fd
 			fd := r0 // preserve returned raw_alloc buf in fd
+		.release:
 			movi @a1, 65536
-			repeat
-				t0 := a1
-				t0 -= flen
-				if t0 >=u 4095 then
-					break
-				end
+			t0 := flen
+			t0 += 4095
+			while a1 <u t0 do
 				a1 <<= 1
-			until a1 == 0
+			end
 			a0 := tmp_buf
 			invoke osvm.free
 			r0 := fd
 			r1 := flen
+			if fd == 0 then
+				r1 = -1
+			end
 		.done:
 		end
 		ret
@@ -800,7 +850,14 @@ read_all_fd:
 				a1 += len
 				a2 := t0
 				invoke osio.read
-				if r0 <=s 0 then
+				if r0 <s 0 then
+					a0 := buf
+					a1 := cap
+					invoke osvm.free
+					r0 = 0
+					r1 = 0
+					goto .done
+				elseif r0 == 0 then
 					break
 				end
 				len += r0
@@ -836,7 +893,7 @@ write_cstr:
 align 4
 push_argv_cstr:
 	do
-		let s @ abi.s0
+		let s @ abi.s0, vm_base @ abi.s5
 		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
 		let r0 @ abi.ret0
 		frame save abi.lr, abi.s0, align 16
@@ -845,27 +902,50 @@ push_argv_cstr:
 			invoke cstr_len
 			a2 := r0
 			a1 := s
-			addr @a0, cli_vm
+			a0 := vm_base
 			invoke chai.chai_push_argv
 		end
 		ret
 	end
+
+align 4
+_setup:
+if_const cli_defined(CHAI_WINDOWS_CORE)
+	lea rax, [rel winops.targets]
+	add rax, [rax + 17 * 8]
+	ret
+elseif_abi win64
+	do
+		let result @ abi.ret0
+		addr @result, cli_vm
+		ret
+	end
+else
+	do
+		let a0 @ abi.arg0, result @ abi.ret0
+		frame save abi.lr, align 16
+			a0 = 1
+			invoke oshost.sigpipe_set
+			addr @result, cli_vm
+		end
+		ret
+	end
+end
 
 // ---- Main Entry ----
 
 align 4
 main:
 	do
-		let argc @ abi.s0, argv @ abi.s1, arg_i @ abi.s2, j @ abi.s3, arg @ abi.s4
+		let argc @ abi.s0, argv @ abi.s1, arg_i @ abi.s2, j @ abi.s3, arg @ abi.s4, vm_base @ abi.s5
 		let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4
 		let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
-		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(disasm: u64, fuel: u64, max_mem: u64, from_stdin: u64, file_path: u64, mod_name: u64, envp_p: u64, argv_start: u64, heap_ptr: u64, seed0: u64, seed1: u64, cli_flags: u64, cli_opt: u64, ver_cnt: u64, is_dash_c: u64, run_repl: u64, exit_code: u64, was_sys_exit: u64, stop_parse: u64, src_ptr: u64, src_len: u64), align 16
+		frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(disasm: u64, fuel: u64, max_mem: u64, from_stdin: u64, file_path: u64, mod_name: u64, envp_p: u64, argv_start: u64, heap_ptr: u64, seed0: u64, seed1: u64, cli_flags: u64, cli_opt: u64, ver_cnt: u64, is_dash_c: u64, run_repl: u64, exit_code: u64, was_sys_exit: u64, stop_parse: u64, src_ptr: u64, src_len: u64), align 16
 			argc := a0
 			argv := a1
 			mem64[stack + frame.envp_p] = a2
-			// Ignore SIGPIPE (CPython parity: write to closed pipe returns -EPIPE -> BrokenPipeError)
-			a0 = 1
-			invoke oshost.sigpipe_set
+			invoke _setup
+			vm_base := r0
 			t0 = 0
 			mem64[stack + frame.disasm] = t0
 			mem64[stack + frame.fuel] = t0
@@ -1319,7 +1399,7 @@ main:
 			end
 			mem64[stack + frame.heap_ptr] = r0
 
-			addr @a0, cli_vm
+			a0 := vm_base
 			a1 = mem64[stack + frame.heap_ptr]
 			movi @a2, INIT_HEAP_BYTES
 			invoke chai.chai_init
@@ -1329,39 +1409,39 @@ main:
 			end
 
 			// Wire OS hooks
-			addr @a0, cli_vm
+			a0 := vm_base
 			addr @a1, host_alloc_pages
 			addr @a2, host_free_pages
 			invoke chai.chai_set_page_hooks
 
-			addr @a0, cli_vm
+			a0 := vm_base
 			addr @a1, host_write_stdout
 			addr @a2, host_write_stderr
 			invoke chai.chai_set_write_hooks
 
-			addr @a0, cli_vm
+			a0 := vm_base
 			addr @a1, host_now_ms
 			addr @a2, host_mono_ns
 			invoke chai.chai_set_time_hooks
 
-			addr @a0, cli_vm
+			a0 := vm_base
 			addr @a1, host_read_file
 			invoke chai.chai_set_read_file_hook
 
-			addr @a0, cli_vm
+			a0 := vm_base
 			addr @a1, host_write_file
 			invoke chai.chai_set_write_file_hook
 
-			addr @a0, cli_vm
+			a0 := vm_base
 			a1 = mem64[stack + frame.envp_p]
 			invoke chai.chai_set_host_ctx
 
-			addr @a0, cli_vm
+			a0 := vm_base
 			addr @a1, host_os_dispatch
 			invoke chai.chai_set_host_ops_hook
 
 			// Apply parsed CLI flags (before env vars are imported)
-			addr @a0, cli_vm
+			a0 := vm_base
 			a1 = mem64[stack + frame.cli_flags]
 			a2 = mem64[stack + frame.cli_opt]
 			invoke chai.chai_set_cli_flags
@@ -1372,7 +1452,7 @@ main:
 					invoke cstr_len
 					a2 := r0
 					a1 = mem64[argv + 0]
-					addr @a0, cli_vm
+					a0 := vm_base
 					invoke chai.chai_set_executable
 				end
 			end
@@ -1446,7 +1526,7 @@ main:
 					if a2 == 0 then
 						a2 = 1
 					end
-					addr @a0, cli_vm
+					a0 := vm_base
 					invoke chai.chai_prepend_sys_path
 				end
 			end
@@ -1461,13 +1541,13 @@ main:
 				invoke cstr_len
 				a2 := r0
 				a1 = mem64[arg_i]
-				addr @a0, cli_vm
+				a0 := vm_base
 				invoke chai.chai_set_env_entry
 				arg_i += 8
 			end
 
 			// Wire cross-OS W^X JIT slab hooks (osvm.jit_alloc / jit_write_begin / jit_seal / jit_free)
-			addr @a0, cli_vm
+			a0 := vm_base
 			addr @a1, host_jit_alloc
 			addr @a2, host_jit_write_begin
 			addr @a3, host_jit_seal
@@ -1479,7 +1559,7 @@ main:
 			movi @a1, 16
 			invoke osrand.fill_bytes
 			if r0 >=s 0 then
-				addr @a0, cli_vm
+				a0 := vm_base
 				a1 = mem64[stack + frame.seed0]
 				a2 = mem64[stack + frame.seed1]
 				invoke chai.chai_set_hash_seed
@@ -1487,14 +1567,14 @@ main:
 
 			t0 = mem64[stack + frame.max_mem]
 			if t0 ~= 0 then
-				addr @a0, cli_vm
+				a0 := vm_base
 				a1 := t0
 				invoke chai.chai_set_max_memory
 			end
 
 			t0 = mem64[stack + frame.fuel]
 			if t0 ~= 0 then
-				addr @a0, cli_vm
+				a0 := vm_base
 				a1 := t0
 				invoke chai.chai_set_fuel
 			end
@@ -1502,7 +1582,7 @@ main:
 			// ---- Execute ----
 			t0 = mem64[stack + frame.run_repl]
 			if t0 ~= 0 then
-				addr @a0, cli_vm
+				a0 := vm_base
 				t0 = mem64[stack + frame.cli_flags]
 				t0 >>= 7
 				t0 &= 1
@@ -1518,11 +1598,11 @@ main:
 				invoke cstr_len
 				a2 := r0
 				a1 = mem64[stack + frame.mod_name]
-				addr @a0, cli_vm
+				a0 := vm_base
 				invoke chai.chai_run_module
 				t0 := r0
 			else
-				addr @a0, cli_vm
+				a0 := vm_base
 				a1 = mem64[stack + frame.src_ptr]
 				a2 = mem64[stack + frame.src_len]
 				a3 = mem64[stack + frame.disasm]
@@ -1531,21 +1611,23 @@ main:
 			end
 
 			if t0 ~= 0 then
-				addr @a0, cli_vm
+				a0 := vm_base
 				invoke chai.chai_get_exit_code
 				if r1 ~= 0 then
 					mem64[stack + frame.exit_code] = r0
 					t0 = 1
 					mem64[stack + frame.was_sys_exit] = t0
 				else
-					addr @a0, cli_vm
-					addr @a1, cli_err_buf
+					a0 := vm_base
+					a1 := vm_base
+					a1 += chai.CHAI_VM_SIZE
 					movi @a2, 4096
 					invoke chai.chai_format_exception
 					if r0 >u 0 then
 						a2 := r0
 						movi @a0, STDERR_FD
-						addr @a1, cli_err_buf
+						a1 := vm_base
+						a1 += chai.CHAI_VM_SIZE
 						invoke _write_fd
 					end
 					t0 = 1
@@ -1559,7 +1641,7 @@ main:
 			if t0 ~= 0 then
 				t0 = mem64[stack + frame.was_sys_exit]
 				if t0 == 0 then
-					addr @a0, cli_vm
+					a0 := vm_base
 					movi @a1, 1
 					invoke chai.chai_run_repl
 					mem64[stack + frame.exit_code] = r0
@@ -1567,7 +1649,7 @@ main:
 			end
 
 		.cleanup:
-			addr @a0, cli_vm
+			a0 := vm_base
 			invoke chai.chai_destroy
 
 			a0 = mem64[stack + frame.heap_ptr]
@@ -1583,16 +1665,20 @@ main:
 	end
 
 emit chai.text
-emit osio.text
-emit osfs.text
-emit osproc.text
-emit osnet.text
-emit osvm.text
-emit osvm.text_jit
-emit ostime.text
-emit osrand.text
 emit tlshost.text
-emit oshost.text
+if_const cli_defined(CHAI_WINDOWS_CORE)
+elseif_abi win64
+else
+	emit osio.text
+	emit osfs.text
+	emit osproc.text
+	emit osnet.text
+	emit osvm.text
+	emit osvm.text_jit
+	emit ostime.text
+	emit osrand.text
+	emit oshost.text
+end
 
 align 8
 s_flag_ver:    byte "--version", 0
@@ -1616,16 +1702,24 @@ msg_open_err:  byte "chai: could not open script\n", 0
 msg_help:      byte "usage: python3 [option] ... [-c cmd | -m mod | file | -] [arg] ...\n\nOptions and arguments (and corresponding environment variables):\n-c cmd     : program passed in as string (terminates option list)\n-m mod     : run library module as a script (terminates option list)\n-B         : don't write .pyc files on import\n-E         : ignore PYTHON* environment variables\n-i         : inspect interactively after running script\n-I         : isolate Python from the user's environment\n-O         : optimize generated bytecode (may be used more than once)\n-P         : don't prepend a potentially unsafe path to sys.path\n-q         : don't print version and copyright messages on interactive startup\n-s         : don't add user site directory to sys.path\n-S         : don't imply 'import site' on initialization\n-u         : force the stdout and stderr streams to be unbuffered\n-v         : verbose mode\n-V, --version  : print the Python version number and exit\n-h, --help     : print this help message and exit\n--disasm       : disassemble compiled bytecode\n--fuel N       : set instruction fuel limit\n--max-memory N : set heap memory limit\n", 0
 emit chai.rodata
 emit tlshost.rodata
-emit oshost.rodata
-
-align host.PAGE_SIZE
+if_const cli_defined(CHAI_WINDOWS_CORE)
+	emit winops.text
+elseif_abi win64
+	emit windows.footer
+else
+	emit oshost.rodata
+	align host.PAGE_SIZE
 text_end:
-emit host.footer
+	emit host.footer
+end
 
+if_const cli_defined(CHAI_WINDOWS_CORE) == 0
 region bss, nobits
 	align 16
 	cli_vm:      reserve u8[chai.CHAI_VM_SIZE]
-	cli_err_buf: reserve u8[4096]
+	reserve u8[4096]
+	align 4096
 mem_end:
 end
 emit bss
+end
