@@ -90,7 +90,7 @@ tests/m0_core_test.asm: tests/m0_core_test.hydro chai/core.asm chai/rt.asm
 # Standalone cross-OS CLI binaries (static zero-libc + dynamic ctypes/abi3)
 cli: $(BUILD_DIR)/chai_a64 $(BUILD_DIR)/chai_x64 $(BUILD_DIR)/chai_dyn_a64 $(BUILD_DIR)/chai_dyn_x64
 
-WINDOWS_HOST := cli/windows_host.asm cli/windows_start.asm cli/windows_os.asm cli/windows_process.asm
+WINDOWS_HOST := cli/windows_host.asm cli/windows_start.asm cli/windows_os.asm cli/windows_process.asm cli/windows_mapping.asm
 .PHONY: windows
 windows: $(BUILD_DIR)/chai_a64.exe $(BUILD_DIR)/chai_x64.exe
 

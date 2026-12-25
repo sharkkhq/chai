@@ -29,10 +29,14 @@
 //     16 write_stderr(buf, len)                -> bytes written >= 0 | -1
 //     53 fd_write(fd_or_handle, buf, len)      -> bytes written >= 0 | -1
 //     54 fd_close(handle)                      -> 0 | -1
+//   Dynamic Libraries & C FFI (ctypes):
+//     40 dlopen(path, flags)                   -> handle | 0
+//     41 dlsym(handle, sym)                    -> fn_ptr | 0
+//     42 dlclose(handle)                       -> 0 | -1
+//     43 ffi_call(fn, gp_args, fp_args, out_fp)-> ret0
 //
 // Explicitly unsupported on Windows (returns ERR_UNSUPPORTED = -38 / -ENOSYS):
-//   40..43 (dlopen/FFI),
-//   59 (POSIX uid/gid/ppid), 61..66 (fcntl/ioctl/rusage/rlimit/mmap).
+//   59 (POSIX uid/gid/ppid), 61..64 (fcntl/ioctl/rusage/rlimit).
 //
 // windows_host.asm emits all dependencies, including the Winsock transport.
 
@@ -44,20 +48,55 @@ else
 end
 
 import "std/abi/win32.asm" as w32
+import "std/ffi.asm" as ffi
 import "std/os/io.asm" as osio
 import "std/os/fs.asm" as osfs
 import "std/os/proc.asm" as osproc
 import "windows_process.asm" as child
+import "windows_mapping.asm" as mapping
 import "std/os/net.asm" as osnet
 
 dll_import kernel, "KERNEL32.dll"
+	FlushViewOfFile
+	FreeLibrary
 	GetCurrentProcessId
 	GetLastError
+	GetModuleHandleA
+	GetProcAddress
 	GetStdHandle
+	LoadLibraryA
+end
+contract iat_FlushViewOfFile
+	callback
+	inputs abi.arg0, abi.arg1
+	outputs abi.ret0
+	clobbers abi.volatile, flags
+	stack_net 0
+end
+contract iat_FreeLibrary
+	callback
+	inputs abi.arg0
+	outputs abi.ret0
+	clobbers abi.volatile, flags
+	stack_net 0
 end
 contract iat_GetLastError
 	callback
 	inputs none
+	outputs abi.ret0
+	clobbers abi.volatile, flags
+	stack_net 0
+end
+contract iat_GetModuleHandleA
+	callback
+	inputs abi.arg0
+	outputs abi.ret0
+	clobbers abi.volatile, flags
+	stack_net 0
+end
+contract iat_GetProcAddress
+	callback
+	inputs abi.arg0, abi.arg1
 	outputs abi.ret0
 	clobbers abi.volatile, flags
 	stack_net 0
@@ -72,6 +111,13 @@ end
 contract iat_GetCurrentProcessId
 	callback
 	inputs none
+	outputs abi.ret0
+	clobbers abi.volatile, flags
+	stack_net 0
+end
+contract iat_LoadLibraryA
+	callback
+	inputs abi.arg0
 	outputs abi.ret0
 	clobbers abi.volatile, flags
 	stack_net 0
@@ -355,6 +401,52 @@ dispatch:
 						a1 = mem64[args + 8]
 						invoke child.set_pipe_mode
 					end
+				when 40 then
+					// dlopen(path, flags) -> handle | 0 (NULL path loads current module)
+					a0 = mem64[args + 0]
+					if a0 == 0 then
+						addr @t0, iat_GetModuleHandleA
+						t0 = mem64[t0]
+						invoke_ind @t0 // advise:contract iat_GetModuleHandleA
+					else
+						addr @t0, iat_LoadLibraryA
+						t0 = mem64[t0]
+						invoke_ind @t0 // advise:contract iat_LoadLibraryA
+					end
+				when 41 then
+					// dlsym(handle, sym) -> fn_ptr | 0
+					a0 = mem64[args + 0]
+					a1 = mem64[args + 8]
+					addr @t0, iat_GetProcAddress
+					t0 = mem64[t0]
+					invoke_ind @t0 // advise:contract iat_GetProcAddress
+				when 42 then
+					// GetModuleHandle(NULL) returned a borrowed handle.
+					a0 = 0
+					addr @t0, iat_GetModuleHandleA
+					t0 = mem64[t0]
+					invoke_ind @t0 // advise:contract iat_GetModuleHandleA
+					t0 = mem64[args]
+					if r0 == t0 then
+						r0 = 0
+						goto .done
+					end
+					a0 := t0
+					addr @t0, iat_FreeLibrary
+					t0 = mem64[t0]
+					invoke_ind @t0 // advise:contract iat_FreeLibrary
+					if r0 == 0 then
+						r0 = -1
+					else
+						r0 = 0
+					end
+				when 43 then
+					// ffi_call(fn_ptr, gp_args, fp_args, out_fp) -> ret0 (writes *out_fp)
+					a0 = mem64[args + 0]
+					a1 = mem64[args + 8]
+					a2 = mem64[args + 16]
+					a3 = mem64[args + 24]
+					invoke ffi.call_c
 				when 50 then
 					a0 := args
 					invoke child.spawn
@@ -428,8 +520,28 @@ dispatch:
 					a0 = mem64[args + 0]
 					a1 = mem64[args + 8]
 					invoke osfs.flock
+				when 65 then
+					a0 = mem64[args]
+					invoke mapping.open
+				when 66 then
+					a0 = mem64[args]
+					a1 = mem64[args + 8]
+					invoke osfs.unmap_file_ro
 				when 67 then
 					r0 = 1
+				when 68 then
+					// Win64 x64 assigns GP and FP arguments by position.
+					if_arch x86
+						mov eax, 1
+					elseif_arch aarch64
+						mov x0, 0
+					end
+				when 69 then
+					a0 = mem64[args]
+					a1 = mem64[args + 8]
+					addr @t0, iat_FlushViewOfFile
+					t0 = mem64[t0]
+					invoke_ind @t0 // advise:contract iat_FlushViewOfFile
 				else
 					movi @r0, ERR_UNSUPPORTED
 			end
@@ -437,5 +549,8 @@ dispatch:
 		end
 		ret
 	end
+
+	emit mapping.text
+	emit ffi.text
 
 end
